@@ -89,13 +89,58 @@ assert(process.env.JUNRU_SQLITE==='sample'&&process.env.JUNRU_PORT==='17366')
   await btn('保存文件',modal).click();await btn('完成',modal).click()
   await text('试用.md');await shot('个人文件')
   await visit('skills','技能库');await btn('Accio Work 技能',main).click()
-  await text('广告预算规划');await btn('查看',main).click()
+  await text('广告预算规划')
+  const skillRow=title=>main.getByRole('row').filter({hasText:title})
+  await btn('运行',skillRow('广告投放监测')).click()
+  assert.equal(await field('投放月份').inputValue(),'2027-09')
+  await field('店铺').selectOption('1688君如')
+  const live=process.env.TEST_JUNRU_SKILLS==='yes'
+  async function saveTask(label){
+   const file=modal.locator('.jr-download')
+   await file.waitFor({timeout:70000})
+   const event=page.waitForEvent('download')
+   await file.click()
+   const x=await event
+   assert.equal(await x.failure(),null)
+   if(output)await x.saveAs(path.join(output,label+'.xlsx'))
+   await shot(label)
+  }
+  if(live){
+   stage='云端广告脚本'
+   await btn('生成监测表',modal).click()
+   await saveTask('云端广告监测')
+   assert.match(await modal.innerText(),/1335\.00/)
+  }else await shot('云端广告监测')
+  await btn('关闭弹窗',modal).click()
+  await btn('运行',skillRow('每日新增询盘核对')).click()
+  await role('tab','核对两份导出',modal).click()
+  await field('询盘日期').fill('2027-09-03')
+  const json=(name,value)=>({name:name+'.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(value))})
+  await field('CRM 客户清单').setInputFiles(json('CRM',{data:{items:['2027-09-03','2027-08-03','2027-09-04'].map((gmt_create,i)=>({buyer_nick:'模拟编号'+i,gmt_create,last_inquiry_time:'2027-09-03'}))}}))
+  await field('当日询盘记录').setInputFiles(json('询盘',{data:{inquiries:[0,0,1,2,3].map(i=>({buyer_loginId:'模拟编号'+i,date:'2027-09-03'}))}}))
+  if(live){
+   stage='云端双源核对脚本'
+   await btn('生成核对表',modal).click()
+   await saveTask('云端询盘核对')
+   assert.match(await modal.innerText(),/当日建档 1 人，历史复询 1 人，延迟入库 1 人，缺少建档 1 人/)
+  }else await shot('云端询盘核对')
+  await btn('关闭弹窗',modal).click()
+  await btn('查看',main).click()
   await btn('在聊天中使用',modal).click();await role('heading','业务聊天',main).waitFor()
   await main.locator('.chat-skill-pill').waitFor()
   assert.match(await main.locator('.chat-skill-pill').innerText(),/广告预算规划/)
   stage='对话生成工作簿'
   await btn('新对话',main).click()
   const ask=role('textbox','输入问题',main)
+  if(live){
+   stage='聊天运行云端技能'
+   await ask.fill('生成九月广告监测表。')
+   await ask.press('Enter')
+   await main.locator('.jr-product .jr-download').waitFor({timeout:70000})
+   await main.locator('.chat-markdown strong').getByText('3 个投放工具',{exact:true}).waitFor()
+   await shot('对话使用云端技能')
+   await btn('新对话',main).click()
+  }
   await ask.fill('把9月各投放工具的消耗画个柱状图，给我 Excel。')
   await ask.press('Enter')
   await main.locator('.jr-product .jr-chart svg').waitFor({timeout:15000})

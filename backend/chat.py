@@ -10,7 +10,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from mcp.shared.memory import create_connected_server_and_client_session
 from agent import server
-from agent.extended_schemas import REPORTS,FILES,SHOP,EXTRA
+from agent.extended_schemas import REPORTS,FILES,SHOP,EXTRA,NATIVE,ATTACHED
 from agent.toolkit import TOOLS, check, wrap
 from . import admin,ai_access as acl,auth,config,db,gateway,skills
 from .core import Rule,get,need,only,period,trace,txt,in_team,day
@@ -158,6 +158,11 @@ class Turn:
 
     def resolve_sync(self,name,raw):
         need(name in self.allowed and name in acl.TOOL_RIGHTS,"当前账号或技能不能使用此工具。",403,"FORBIDDEN")
+        if name in ATTACHED:
+            need(self.file_id and not ({"file_id","inquiry_file_id"}&set(raw)),"请先附上本轮要读取的文件",403,"FORBIDDEN")
+            args=dict(raw,file_id=self.file_id)
+            check(name,args)
+            return args
         if name=="read_file":
             need(self.file_id and not set(raw)-{"length","offset"},"请先附上本轮要读取的文件",403,"FORBIDDEN")
             args=dict(raw,file_id=self.file_id)
@@ -257,7 +262,7 @@ def prepare(s,req,d):
         from . import artifacts
         need("read_file" in allowed,"此技能或账号未开启文件读取",403,"FORBIDDEN")
         artifacts.read(u,file_id,True)
-    else:allowed.discard("read_file")
+    else:allowed.difference_update({"read_file",*ATTACHED})
     thread=txt(d.get("thread_id"),"会话编号",48,False)
     previous={};last_id="";memory=[];aliases={}
     if thread:
@@ -348,6 +353,7 @@ class Timeline:
 
 
 def describe(plan,name,args):
+    if name in NATIVE:return "云端技能 · "+(args.get("date") or args.get("month") or "本轮附件")
     if name in EXTRA:return args.get("store") or ("隔离容器" if name=="run_python" else "授权工作区")
     pieces=[]
     if plan.target:pieces.append(plan.target["label"])
@@ -367,6 +373,7 @@ def describe(plan,name,args):
 
 def outcome(name,d):
     if name=="load_skill":return "已读取工作流参考"
+    if name in NATIVE:return "工作簿已生成"
     if name in FILES:return "已读取附件" if name=="read_file" else "已保存到我的文件"
     if name=="run_python":return "云端计算完成"
     if name in SHOP and name!="list_1688_stores":return "已取回该店铺的授权数据"
@@ -513,7 +520,7 @@ async def generate(turn):
                         if state.choices:delivered["candidates"]=evidence.candidates(state.choices)
                         if state.blocked:allow=False
                     executed.append(name)
-                    remembered={k:v for k,v in args.items() if k in ("store","days","device","dataset","month")} if name in EXTRA else args
+                    remembered={k:v for k,v in args.items() if k in ("store","days","device","dataset","month","date")} if name in EXTRA else args
                     state.calls.append((name,remembered))
                     result=dict(tool=name,success=True,data=delivered)
                     if state.target and name not in EXTRA:

@@ -47,7 +47,11 @@ class Browser:
         self.post('session/login',dict(username=name,password=pw))
 
 @pytest.fixture
-def web():
+def web(monkeypatch,tmp_path):
+    from backend import artifacts
+    old_home=artifacts.home
+    # Each database is dropped between tests. Give its file shelf the same lifetime.
+    monkeypatch.setattr(artifacts,"home",lambda user:tmp_path/"files"/old_home(user).name)
     assert not db.use_mysql() and db.engine.dialect.name=='sqlite'
     Base.metadata.drop_all(db.engine)
     with TestClient(app,base_url=UI_ORIGIN,headers={'X-Junru':'workspace'})as client:

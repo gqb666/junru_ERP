@@ -5,7 +5,7 @@ from . import auth,db,artifacts,config,excel,cloud,grids,worktools,ai_access,adm
 from .core import need,only,period,trace,require,txt,Rule,day
 from .models import Workspace
 from agent.toolkit import check
-from agent.extended_schemas import TABS,SHOP
+from agent.extended_schemas import TABS,SHOP,NATIVE
 
 router=APIRouter(prefix="/api/work")
 
@@ -14,7 +14,7 @@ def attachment(blob,name,mime):
 
 def runtime(u):
     flags=ai_access.flags(u)
-    return dict(cloud=cloud.mode() if {"compute","shop"}&flags else "offline",
+    return dict(cloud=cloud.mode() if {"compute","shop","playbooks"}&flags else "offline",
         stores=cloud.visible_stores(u) if "shop" in flags else [],
         datasets=[dict(id=k,title=grids.TITLES[k]) for k in TABS if grids.can_table(u,k)] if "files" in flags else [])
 
@@ -88,7 +88,7 @@ def work(req:Request,d:dict):
     only(d,("tool","args"))
     tool=d.get("tool");args=d.get("args")
     need(tool in ("write_file","draw_chart","create_workbook","run_python","shop_1688_metrics",
-                  *SHOP),"不支持的操作")
+                  *SHOP,*NATIVE),"不支持的操作")
     try:check(tool,args)
     except ValueError:raise Rule("请检查输入项和表头格式") from None
     with db.Session.begin() as s:

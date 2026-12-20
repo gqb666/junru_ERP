@@ -34,10 +34,15 @@ EXT_STORE={**DAILY,"abnormal":"异常商品分析","products":"商品概况","pr
            "activities":"营销活动查询","opportunities":"商机推荐"}
 SHOP.update({"shop_1688_"+k:"1688 "+v for k,v in EXT_STORE.items()})
 GUIDES={"search_skills":"检索业务技能","load_skill":"读取技能指南"}
-EXTRA={**GUIDES,**FILES,**SHOP,"run_python":"云端 Python 计算"}
-WRITES={"write_file","create_workbook","draw_chart","run_python","create_inquiry_draft","create_slip_draft"}
+NATIVE={"accio_ad_monitor":"广告监测工作簿","accio_inquiry_check":"每日询盘复核","accio_inquiry_files":"双源询盘核对"}
+NATIVE_RIGHTS={"accio_ad_monitor":"view_ads","accio_inquiry_check":"view_inquiries","accio_inquiry_files":"view_inquiries"}
+NATIVE_GUIDES={"1688-ads-plan-monitor":["accio_ad_monitor"],
+               "1688-daily-new-inquiry-customers":["accio_inquiry_check","accio_inquiry_files"]}
+ATTACHED={"accio_inquiry_files"}
+EXTRA={**NATIVE,**GUIDES,**FILES,**SHOP,"run_python":"云端 Python 计算"}
+WRITES={*NATIVE,"write_file","create_workbook","draw_chart","run_python","create_inquiry_draft","create_slip_draft"}
 DRAFTS={"create_inquiry_draft":"起草线上询盘","create_slip_draft":"起草历史群报单"}
-SCOPES={"playbooks":set(GUIDES),"files":set(FILES),"compute":{"run_python"},"shop":set(SHOP),"intake":set(DRAFTS)}
+SCOPES={"native":set(NATIVE),"playbooks":set(GUIDES),"files":set(FILES),"compute":{"run_python"},"shop":set(SHOP),"intake":set(DRAFTS)}
 TABS={"daily":"每日下单登记","inquiries":"运营询盘","cash":"财务回款","contracts":"已审合同","follows":"跟进明细"}
 TABS.update({v[0]:v[3] for v in REPORTS.values()})
 def register(add,obj,text,nullable,array,ident,day,month,money,num,limit):
@@ -67,6 +72,13 @@ def register(add,obj,text,nullable,array,ident,day,month,money,num,limit):
         if tab=="slips":tips="历史群报单不重复计入业绩。"
         add(name,"查看"+title+"，金额元，百分比为小数。"+tips,optional(params,["month"]),cellout)
     meta=obj(dict(file_id=ident,name=text(110),kind=text(10),size=num))
+    artifact=obj({**meta["properties"],"engine":enum("accio-cli"),"summary":text(480)})
+    add("accio_ad_monitor","用已审核的 Accio 脚本，按月、可选店铺，汇总可见的广告监测表，生成含点击成本、转化率和询盘成本公式的 Excel。仅在需要制表时使用。",
+        optional(dict(month=month,store=text(64)),["month"]),artifact)
+    add("accio_inquiry_check","复核某日的 1688 运营询盘台账。按确认首询关系核对重复与历史复询，生成 Excel，不改台账。可指定店铺。",
+        optional(dict(date=day,store=text(64)),["date"]),artifact)
+    add("accio_inquiry_files","将所附 1688 CRM 与当日询盘的 JSON 导出交叉核对后制成 Excel。合并文件包含 crm 和 inquiries 两组数据。只读，未匹配或延后建档需人工核对。",
+        optional(dict(date=day,file_id=ident,inquiry_file_id=ident),["date","file_id"]),artifact)
     add("list_files","列出本账号当前权限范围内的个人文件。",optional(page),obj(dict(total=num,items=array(meta))))
     add("read_file","按文件编号读取文本或工作簿内容，跳过隐藏与已停工作表。",optional(dict(file_id=ident,offset=num,length={**num,"minimum":1,"maximum":12000}),["file_id"]),
         obj(dict(name=text(110),text={"type":"string","maxLength":12000},offset=num,total=num,more={"type":"boolean"})))

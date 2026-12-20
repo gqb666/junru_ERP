@@ -90,14 +90,20 @@ def mock_provider(chat_only=False,roles=False):
             if body.get("model") != "demo-1":
                 return self.reply(400, {"error": "Incorrect model assignment"})
             question=next((msg["content"] for msg in reversed(body["messages"]) if msg["role"]=="user"),None)
-            if roles and question in ("把9月各投放工具的消耗画个柱状图，给我 Excel。","附件中要核对哪个月？"):
+            if roles and question in ("把9月各投放工具的消耗画个柱状图，给我 Excel。","附件中要核对哪个月？","生成九月广告监测表。"):
                 exposed={t["function"]["name"] for t in body.get("tools",[])}
                 results=[json.loads(m["content"]) for m in body["messages"] if m["role"]=="tool"]
                 msg={"role":"assistant","content":""}
                 def ask_tool(name,**payload):
                     assert name in exposed
                     msg["tool_calls"]=[dict(id="check_"+name,type="function",function={"name":name,"arguments":json.dumps(payload,ensure_ascii=False)})]
-                if question.startswith("附件"):
+                if question.startswith("生成九月"):
+                    if not results:ask_tool("accio_ad_monitor",month="2027-09")
+                    else:
+                        assert results[0]["data"]["created"] and "1335.00" in results[0]["data"]["summary"]
+                        assert "file_id" not in str(results)
+                        msg["content"]="已汇总 **3 个投放工具**，工作簿包含成本与转化率公式。"
+                elif question.startswith("附件"):
                     if not results:ask_tool("read_file")
                     else:
                         assert results[-1]["data"]["text"]=="请核对八月广告计划。"
@@ -262,10 +268,12 @@ def mock_provider(chat_only=False,roles=False):
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--workbench",action="store_true",help="Exercise operations, private files, charts and Excel downloads")
+    cli.add_argument("--live-skills",action="store_true",help="Opt in to the configured Netcatty offline skills worker for synthetic workbench fixtures")
     cli.add_argument("--roles",action="store_true",help="Exercise seven role profiles across a single order")
     cli.add_argument("--chat-only",action="store_true",help="Only run the isolated model chat flow")
     cli.add_argument("--screenshots", type=Path, help="Save JPEG previews to an empty directory")
     args = cli.parse_args()
+    if args.live_skills and not args.workbench:cli.error("--live-skills requires --workbench")
     if not (ROOT / "web/dist/index.html").is_file():
         cli.error("Build the frontend before running browser checks.")
     output = []
@@ -304,6 +312,14 @@ def main():
             return await query(turn,name,params)
         chat.query_one=paced_query
         env = os.environ.copy()
+        if args.live_skills:
+            from backend import cloud
+            profile=config.read_secret(Path(os.environ["LOCALAPPDATA"])/"Junru"/"Workspace"/cloud.PROFILE)
+            def approved_only(task):
+                if task.get("action")!="approved":raise ValueError("Only pinned skill tests are permitted")
+                return asyncio.run(asyncio.wait_for(cloud.exchange(json.dumps(task,ensure_ascii=False).encode(),profile),65))
+            cloud.request=approved_only
+            env["TEST_JUNRU_SKILLS"]="yes"
         bundled = Path.home() / ".cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules"
         if bundled.is_dir():
             env.setdefault("NODE_PATH", str(bundled))
@@ -363,6 +379,11 @@ def main():
                     from backend.config import HOME
                     catalog=[dict(id="ad-spend-planner",title="广告预算规划",summary="对照广告预算和实际投入",
                         mode="mapped",category="广告营销",guide="核对当前店铺的投放消耗。",tools=["ad_monitor"])]
+                    catalog.extend([
+                        dict(id="1688-ads-plan-monitor",title="广告投放监测",summary="按投放工具生成工作簿",
+                           category="1688",mode="mapped",guide="核对投放明细。",tools=["ad_monitor"]),
+                        dict(id="1688-daily-new-inquiry-customers",title="每日新增询盘核对",summary="复核新客和历史复询",
+                           category="1688",mode="mapped",guide="仅核对，不改台账。",tools=["list_inquiries"])])
                     (HOME/"playbooks.json").write_text(json.dumps(catalog,ensure_ascii=False),encoding="utf8")
                 with mock_provider(args.chat_only,args.roles or args.workbench) as settings:
                     if args.chat_only or args.roles or args.workbench:

@@ -1,6 +1,6 @@
 """Assistant grants are separate from the business tables. Settings are workspace scoped."""
 from sqlalchemy import select
-from agent.extended_schemas import REPORTS,EXTRA,SCOPES
+from agent.extended_schemas import REPORTS,EXTRA,SCOPES,NATIVE_RIGHTS
 from . import permissions
 from .core import ROLES, need, only, require, trace, rights
 from .models import User
@@ -12,7 +12,7 @@ BASE = [
  ("library","技能库","查看、选择与自动加载技能","助手"),
  ("skill_create","新增技能","新建或导入技能草稿","技能库管理"),
  ("skill_delete","删除技能","普通成员仅可删除本人创建的技能","技能库管理"),
- ("playbooks","扩展技能目录","按需检索和读取已安装的工作流参考","工作工具"),
+ ("playbooks","扩展技能目录","检索技能，按表和个人文件权限运行已审核的云端技能","工作工具"),
  ("files","个人文件和图表","读取本人文件、制作工作簿与图表","工作工具"),
  ("compute","云端 Python","隔离执行，禁用网络，仅使用本次传入数据","工作工具"),
  ("shop","1688 店铺分析","读取授权店铺的经营数据，不自动投放","工作工具"),
@@ -63,6 +63,9 @@ def configured(u,key):
 def permitted(u,tool):
     key=TOOL_RIGHTS.get(tool)
     if key in ("details","manager"):return permissions.access(u)[key]!="hidden"
+    if key=="native":
+        return (all(configured(u,k) for k in ("playbooks","library","files"))
+                and NATIVE_RIGHTS[tool] in rights(u))
     if key=="playbooks":return configured(u,"playbooks") and configured(u,"library")
     if key=="shop":return "view_online" in rights(u) and configured(u,"shop")
     if key in ("files","compute"):return configured(u,key)
@@ -74,7 +77,10 @@ def allowed_tools(u):
     if configured(u,"playbooks") and configured(u,"library"):extra.add("playbooks")
     if "view_online" not in grants:extra.discard("shop")
     extra.update(k for k in ("details","manager") if levels[k]!="hidden")
-    return {k for k,r in TOOL_RIGHTS.items() if r in grants or r in extra}
+    result={k for k,r in TOOL_RIGHTS.items() if r in grants or r in extra}
+    if {"files","playbooks"}<=extra:
+        result.update(k for k,r in NATIVE_RIGHTS.items() if r in grants)
+    return result
 
 def flags(u,model=None):
     """Independent capabilities. A hidden chat does not disable the user's external client."""
@@ -119,11 +125,12 @@ def editor(s,u,catalog):
         available=permissions.table_rights(r,levels)
         if "draft" not in available:blocked["entry"]="需可编辑草稿和目标表"
         if "agent" not in available:blocked["external"]="无接入权限"
-        available.update({"files","compute"})
+        available.update({"files","compute","playbooks"})
         if "view_online" in available:available.add("shop")
         else:blocked["shop"]="需开放线上数据分析表"
         available.update(k for k in ("details","manager") if levels[k]!="hidden")
         tools={k for k,v in TOOL_RIGHTS.items() if v in available}
+        tools.update(k for k,v in NATIVE_RIGHTS.items() if v in available)
         if not tools:blocked["query"]="表权限不足"
         for skill in active:
             if not set(skill["tools"])<=tools:blocked[skill["id"]]="表权限不足"

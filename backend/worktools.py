@@ -1,6 +1,6 @@
 """Business projections and private work products. No model-authored paths or shell commands."""
 import base64,json,math
-from agent.extended_schemas import REPORTS,FILES,SHOP,TABS,DRAFTS
+from agent.extended_schemas import REPORTS,FILES,SHOP,TABS,DRAFTS,NATIVE
 from . import artifacts,grids,excel,tool_scope,operations,cloud,config
 from .core import need,period,txt,day,Rule,require,datestr,normalize_phone,choice,rights
 from .models import Workspace
@@ -71,6 +71,9 @@ def intake(s,u,token,tool,args):
     return dict(draft_id=row.id,status=row.status,replayed=False)
 
 def run(s,u,tool,args):
+    if tool in NATIVE:
+        from . import native_jobs
+        return native_jobs.run(s,u,tool,args)
     if tool in REPORTS:return report(s,u,tool,args)
     if tool in ("search_skills","load_skill"):
         from . import playbooks

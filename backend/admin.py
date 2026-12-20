@@ -178,9 +178,12 @@ def save_token(s,u,d):
             expires_at=int(time.time()+days*86400),auth_version=u.auth_version)
     from . import ai_access
     scopes=d.get("scopes",[])
-    need(isinstance(scopes,list) and all(isinstance(k,str) and k in ("files","shop","compute","intake","playbooks") for k in scopes),"请核对附加授权")
+    need(isinstance(scopes,list) and all(isinstance(k,str) and k in ("files","shop","compute","intake","playbooks","native") for k in scopes),"请核对附加授权")
     for key in scopes:
-        if key=="intake":
+        if key=="native":
+            from agent.extended_schemas import NATIVE
+            need(set(NATIVE)&ai_access.allowed_tools(u),"未获云端技能授权",403,"FORBIDDEN")
+        elif key=="intake":
             need("draft" in rights(u) and rights(u).intersection({"inquiry","slip"}),"无权起草运营记录",403,"FORBIDDEN")
         else:ai_access.require_flag(u,key)
     if scopes:

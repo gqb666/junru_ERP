@@ -3,7 +3,7 @@
 from __future__ import annotations
 import re
 from .ai_access import TOOL_NAMES
-from agent.extended_schemas import REPORTS,FILES,SHOP
+from agent.extended_schemas import REPORTS,FILES,SHOP,NATIVE
 
 ROUTES={
     "list_orders":"sales","get_order":"sales","sales_summary":"sales","receivables":"sales",
@@ -104,6 +104,9 @@ class Evidence:
         if tool in ("load_skill","search_skills"):
             self.sources.append(dict(title=TOOL_NAMES[tool],tool=tool,month=date[:7],route="skills"))
             return data
+        if tool in NATIVE:
+            self.sources.append(dict(title=data["name"],file_id=data["file_id"],file_kind=data["kind"],tool=tool,month=(args.get("date") or date)[:7]))
+            return dict(created=True,kind=data["kind"],size=data["size"],summary=data["summary"])
         if tool in FILES:
             if tool=="read_file":
                 return {"text":data["text"],"total":data["total"],"more":data["more"],"offset":data["offset"]}

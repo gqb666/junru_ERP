@@ -7,7 +7,7 @@ import {WorkDialog} from './Operations'
 
 type Maker='draw_chart'|'create_workbook'|'write_file'|'run_python'
 const names={draw_chart:'绘制图表',create_workbook:'制作 Excel',write_file:'新建文件',run_python:'云端计算'}
-const formats:Record<string,string>={chart:'图表',workbook:'工作簿',uploaded:'上传',assistant:'创建'}
+const formats:Record<string,string>={accio:'云端技能',chart:'图表',workbook:'工作簿',uploaded:'上传',assistant:'创建'}
 const kinds:[string,string][]=[['bar','柱状图'],['line','折线图'],['pie','饼图']]
 const toolCall=<T=AnyRow,>(tool:string,args:AnyRow)=>api<T>('work/tool',{tool,args})
 export async function uploadFile(file:File){

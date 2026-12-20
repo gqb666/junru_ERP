@@ -8753,6 +8753,322 @@
       }
     },
     {
+      "name": "accio_ad_monitor",
+      "description": "用已审核的 Accio 脚本，按月、可选店铺，汇总可见的广告监测表，生成含点击成本、转化率和询盘成本公式的 Excel。仅在需要制表时使用。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "month": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{3}-(0[1-9]|1[0-2])$",
+            "description": "业务年月 YYYY-MM，例如 2027-09"
+          },
+          "store": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          }
+        },
+        "required": [
+          "month"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "trace_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "source": {
+            "enum": [
+              "demo",
+              "mysql-test",
+              "business-api"
+            ],
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "file_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[a-zA-Z0-9_-]+$"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 110,
+                "pattern": "\\S"
+              },
+              "kind": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 10,
+                "pattern": "\\S"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "engine": {
+                "type": "string",
+                "enum": [
+                  "accio-cli"
+                ]
+              },
+              "summary": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 480,
+                "pattern": "\\S"
+              }
+            },
+            "required": [
+              "file_id",
+              "name",
+              "kind",
+              "size",
+              "engine",
+              "summary"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "trace_id",
+          "source",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "accio_inquiry_check",
+      "description": "复核某日的 1688 运营询盘台账。按确认首询关系核对重复与历史复询，生成 Excel，不改台账。可指定店铺。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+          },
+          "store": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          }
+        },
+        "required": [
+          "date"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "trace_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "source": {
+            "enum": [
+              "demo",
+              "mysql-test",
+              "business-api"
+            ],
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "file_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[a-zA-Z0-9_-]+$"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 110,
+                "pattern": "\\S"
+              },
+              "kind": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 10,
+                "pattern": "\\S"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "engine": {
+                "type": "string",
+                "enum": [
+                  "accio-cli"
+                ]
+              },
+              "summary": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 480,
+                "pattern": "\\S"
+              }
+            },
+            "required": [
+              "file_id",
+              "name",
+              "kind",
+              "size",
+              "engine",
+              "summary"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "trace_id",
+          "source",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "accio_inquiry_files",
+      "description": "将所附 1688 CRM 与当日询盘的 JSON 导出交叉核对后制成 Excel。合并文件包含 crm 和 inquiries 两组数据。只读，未匹配或延后建档需人工核对。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+          },
+          "file_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "inquiry_file_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          }
+        },
+        "required": [
+          "date",
+          "file_id"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "trace_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "source": {
+            "enum": [
+              "demo",
+              "mysql-test",
+              "business-api"
+            ],
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "file_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[a-zA-Z0-9_-]+$"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 110,
+                "pattern": "\\S"
+              },
+              "kind": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 10,
+                "pattern": "\\S"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "engine": {
+                "type": "string",
+                "enum": [
+                  "accio-cli"
+                ]
+              },
+              "summary": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 480,
+                "pattern": "\\S"
+              }
+            },
+            "required": [
+              "file_id",
+              "name",
+              "kind",
+              "size",
+              "engine",
+              "summary"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "trace_id",
+          "source",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
       "name": "list_files",
       "description": "列出本账号当前权限范围内的个人文件。",
       "inputSchema": {

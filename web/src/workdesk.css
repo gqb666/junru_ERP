@@ -63,3 +63,11 @@
 .jr-checkrows label{display:flex;align-items:center;gap:9px;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid var(--line)}
 .jr-checkrows label>span:first-of-type{flex:1}
 .jr-checkrows small{color:#566e81}
+.jr-native p,.jr-native-footer>span,.jr-instructions summary{color:#526b7b;line-height:1.7;font-size:13px}
+.jr-native-footer{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:10px}
+.jr-native .switcher{align-self:start}
+.jr-native input[type=file]{height:auto;padding:7px}
+.jr-native input[type=file]::file-selector-button{background:#eaf6f4;color:var(--teal-dark);font:inherit;border:none;padding:5px 9px;border-radius:6px;cursor:pointer}
+.jr-instructions{margin:18px 0 12px;padding-top:12px;border-top:1px solid var(--line)}
+.jr-instructions summary{cursor:pointer;width:fit-content}
+.jr-instructions summary:hover{color:var(--teal-dark)}

@@ -29,7 +29,7 @@ def tool_definitions(allowed):
         src=tool["inputSchema"]["properties"]
         props={}
         for k,v in src.items():
-            if k in HIDDEN or k=="file_id":continue
+            if k in HIDDEN or k in ("file_id","inquiry_file_id"):continue
             if v.get("type")=="array":
                 props[k]=v
                 continue
@@ -252,9 +252,9 @@ class ConversationScope:
                 self._check_calendar(when)
                 if when not in self.dates:self.dates.append(when)
         if name in EXTRA and not f.get("dataset"):
-            # User-created documents, computation and authorized shop queries never read the business ledger.
-            if name in SHOP and name!="list_1688_stores" and "store" not in f:
-                last=next((a.get("store") for n,a in reversed(self.calls or self.previous.get("calls",[])) if n in SHOP and a.get("store")),None)
+            # The selected tool performs its own table and file permission checks.
+            if "store" in props and "store" not in f and mode=="continue":
+                last=next((a.get("store") for n,a in reversed(self.calls or self.previous.get("calls",[])) if (n in SHOP or n in REPORTS or n.startswith("accio_")) and a.get("store")),None)
                 if last:f["store"]=last
             check(name,f)
             return f

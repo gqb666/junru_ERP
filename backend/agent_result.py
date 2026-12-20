@@ -55,7 +55,7 @@ def _order_summary(data):
 
 
 def _content(name,d):
-    if d.get("created"):return "文件已生成，可在下方下载。"
+    if d.get("created"):return d.get("summary","")+"文件已生成，可在下方下载。"
     if "columns" in d and "rows" in d and "total" in d:return f'本次返回 {len(d["rows"])} 行，共 {d["total"]} 行。'
     if name=="run_python":return "云端计算完成。"
     if name=="list_orders":return _order_summary(d)

@@ -75,7 +75,8 @@ def workbook(tables,month,trial=True,chart=None):
         ws["A1"].font=Font(name="微软雅黑",bold=True,color="FFFFFF",size=15)
         ws.row_dimensions[1].height=34;ws.row_dimensions[2].height=23;ws.row_dimensions[3].height=27
         period="全量可见" if t.key in ("clients","drafts","files","models","staff","skills","agents","permissions","assistant_access","stores") else month
-        put(ws["A2"],("模拟数据  ·  " if trial else "")+f"{period}  ·  {len(t.rows)} 行  ·  金额单位元")
+        unit="  ·  金额单位元" if "¥" in t.formats else ""
+        put(ws["A2"],("模拟数据  ·  " if trial else "")+f"{period}  ·  {len(t.rows)} 行"+unit)
         ws["A2"].font=Font(name="微软雅黑",color="456375",size=10)
         for j,label in enumerate(t.columns,1):
             h=ws.cell(3,j);put(h,label);h.fill=teal;h.font=head
