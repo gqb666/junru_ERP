@@ -28,6 +28,7 @@ def main():
     if os.environ.get("JUNRU_VALIDATE")!="offline":raise SystemExit("Run from the release validation container")
     seen=set()
     gated=0
+    failures=[]
     for name,spec in merchant.SPECS.items():
         args=merchant.argv(dict(action=name,date="2026-11-28",item="1234",days=7,device="ALL",keyword="测试"))
         key=(spec.vendor,args[0],tuple(args[1::2]))
@@ -45,13 +46,14 @@ def main():
         absent=[k for k in args[1::2] if k not in help_text]
         try:info=json.loads(result.stdout)
         except ValueError:info={}
-        if isinstance(info,dict) and info.get("success") is False and "AK 未配置" in info.get("markdown",""):
+        if isinstance(info,dict) and info.get("success") is False and any(reason in info.get("markdown","") for reason in ("AK 未配置","AK 未注入")):
             gated+=1
             continue
         if result.returncode or absent or not help_text.strip():
             error=re.findall(r"(?:ImportError|ModuleNotFoundError): [^\n]{1,80}",help_text)
             print("FAILED",name,result.returncode,absent,error[:1],help_text[:190],flush=True)
-            raise SystemExit(1)
+            failures.append(name)
+    if failures:raise SystemExit(1)
     print("Validated",len(merchant.SPECS),"shop operations using",len(seen),"CLI signatures;",gated,"require a store key before help. No keys or network supplied.")
 
 if __name__=="__main__":main()
