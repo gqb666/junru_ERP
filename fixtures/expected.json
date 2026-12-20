@@ -1,0 +1,411 @@
+{
+  "schema_version": 1,
+  "scenarios": {
+    "prototype": {
+      "initial": {
+        "as_of": "2027-09-30",
+        "duplicate_to_first": {
+          "Q05": "Q04"
+        },
+        "current_owner": {
+          "P01": "S01",
+          "P02": "S01",
+          "P03": "S01",
+          "P04": "S01",
+          "P05": "S01",
+          "P06": "S01"
+        },
+        "pending_orders": [
+          "O10",
+          "O11"
+        ],
+        "months": {
+          "2027-08": {
+            "inquiries": 1,
+            "effective": 1,
+            "duplicates": 0,
+            "approved_orders": 3,
+            "net_sales": "390000.00",
+            "net_cash": "362000.00",
+            "allocated_cash": "362000.00",
+            "unallocated_cash": "0.00",
+            "signed_month_collected": "362000.00",
+            "receivable_end": "28000.00",
+            "sales_completion": "0.780000",
+            "cash_completion": "0.952632",
+            "sales_by_owner": {
+              "S01": "390000.00"
+            },
+            "sales_by_product": {
+              "方形": "160000.00",
+              "圆形": "80000.00",
+              "管道": "150000.00"
+            },
+            "sales_by_label": {
+              "1688": "230000.00",
+              "百度": "160000.00"
+            }
+          },
+          "2027-09": {
+            "inquiries": 6,
+            "effective": 5,
+            "duplicates": 1,
+            "approved_orders": 6,
+            "net_sales": "486000.00",
+            "net_cash": "328000.00",
+            "allocated_cash": "328000.00",
+            "unallocated_cash": "0.00",
+            "signed_month_collected": "300000.00",
+            "receivable_end": "186000.00",
+            "sales_completion": "0.810000",
+            "cash_completion": "0.820000",
+            "sales_by_owner": {
+              "S01": "486000.00"
+            },
+            "sales_by_product": {
+              "方形": "200000.00",
+              "圆形": "76000.00",
+              "管道": "144000.00",
+              "外购": "66000.00"
+            },
+            "sales_by_label": {
+              "1688": "204000.00",
+              "百度": "96000.00",
+              "老客复购": "72000.00",
+              "抖音": "66000.00",
+              "线下开发": "48000.00"
+            }
+          }
+        },
+        "period": {
+          "net_sales": "876000.00",
+          "net_cash": "690000.00",
+          "receivable_end": "186000.00"
+        }
+      }
+    },
+    "cross_year": {
+      "before_approval": {
+        "as_of": "2027-01-31",
+        "duplicate_to_first": {
+          "Q2": "Q1"
+        },
+        "current_owner": {
+          "P1": "S01"
+        },
+        "pending_orders": [
+          "O1"
+        ],
+        "months": {
+          "2026-12": {
+            "inquiries": 2,
+            "effective": 1,
+            "duplicates": 1,
+            "approved_orders": 0,
+            "net_sales": "0.00",
+            "net_cash": "0.00",
+            "allocated_cash": "0.00",
+            "unallocated_cash": "0.00",
+            "signed_month_collected": "0.00",
+            "receivable_end": "0.00",
+            "sales_completion": null,
+            "cash_completion": null,
+            "sales_by_owner": {},
+            "sales_by_product": {},
+            "sales_by_label": {}
+          },
+          "2027-01": {
+            "inquiries": 0,
+            "effective": 0,
+            "duplicates": 0,
+            "approved_orders": 0,
+            "net_sales": "0.00",
+            "net_cash": "30000.00",
+            "allocated_cash": "0.00",
+            "unallocated_cash": "30000.00",
+            "signed_month_collected": "0.00",
+            "receivable_end": "0.00",
+            "sales_completion": null,
+            "cash_completion": null,
+            "sales_by_owner": {},
+            "sales_by_product": {},
+            "sales_by_label": {}
+          }
+        },
+        "period": {
+          "net_sales": "0.00",
+          "net_cash": "30000.00",
+          "receivable_end": "0.00"
+        }
+      },
+      "at_approval": {
+        "as_of": "2027-02-28",
+        "duplicate_to_first": {
+          "Q2": "Q1"
+        },
+        "current_owner": {
+          "P1": "S01"
+        },
+        "pending_orders": [],
+        "months": {
+          "2026-12": {
+            "inquiries": 2,
+            "effective": 1,
+            "duplicates": 1,
+            "approved_orders": 0,
+            "net_sales": "0.00",
+            "net_cash": "0.00",
+            "allocated_cash": "0.00",
+            "unallocated_cash": "0.00",
+            "signed_month_collected": "0.00",
+            "receivable_end": "0.00",
+            "sales_completion": null,
+            "cash_completion": null,
+            "sales_by_owner": {},
+            "sales_by_product": {},
+            "sales_by_label": {}
+          },
+          "2027-01": {
+            "inquiries": 0,
+            "effective": 0,
+            "duplicates": 0,
+            "approved_orders": 1,
+            "net_sales": "100000.00",
+            "net_cash": "30000.00",
+            "allocated_cash": "30000.00",
+            "unallocated_cash": "0.00",
+            "signed_month_collected": "30000.00",
+            "receivable_end": "70000.00",
+            "sales_completion": null,
+            "cash_completion": null,
+            "sales_by_owner": {
+              "S01": "100000.00"
+            },
+            "sales_by_product": {
+              "方形": "60000.00",
+              "圆形": "40000.00"
+            },
+            "sales_by_label": {
+              "1688": "100000.00"
+            }
+          },
+          "2027-02": {
+            "inquiries": 0,
+            "effective": 0,
+            "duplicates": 0,
+            "approved_orders": 0,
+            "net_sales": "0.00",
+            "net_cash": "0.00",
+            "allocated_cash": "0.00",
+            "unallocated_cash": "0.00",
+            "signed_month_collected": "0.00",
+            "receivable_end": "70000.00",
+            "sales_completion": null,
+            "cash_completion": null,
+            "sales_by_owner": {},
+            "sales_by_product": {},
+            "sales_by_label": {}
+          }
+        },
+        "period": {
+          "net_sales": "100000.00",
+          "net_cash": "30000.00",
+          "receivable_end": "70000.00"
+        }
+      },
+      "after_approval": {
+        "as_of": "2027-03-31",
+        "duplicate_to_first": {
+          "Q2": "Q1"
+        },
+        "current_owner": {
+          "P1": "S02"
+        },
+        "pending_orders": [],
+        "months": {
+          "2026-12": {
+            "inquiries": 2,
+            "effective": 1,
+            "duplicates": 1,
+            "approved_orders": 0,
+            "net_sales": "0.00",
+            "net_cash": "0.00",
+            "allocated_cash": "0.00",
+            "unallocated_cash": "0.00",
+            "signed_month_collected": "0.00",
+            "receivable_end": "0.00",
+            "sales_completion": null,
+            "cash_completion": null,
+            "sales_by_owner": {},
+            "sales_by_product": {},
+            "sales_by_label": {}
+          },
+          "2027-01": {
+            "inquiries": 0,
+            "effective": 0,
+            "duplicates": 0,
+            "approved_orders": 1,
+            "net_sales": "100000.00",
+            "net_cash": "30000.00",
+            "allocated_cash": "30000.00",
+            "unallocated_cash": "0.00",
+            "signed_month_collected": "30000.00",
+            "receivable_end": "70000.00",
+            "sales_completion": null,
+            "cash_completion": null,
+            "sales_by_owner": {
+              "S01": "100000.00"
+            },
+            "sales_by_product": {
+              "方形": "60000.00",
+              "圆形": "40000.00"
+            },
+            "sales_by_label": {
+              "1688": "100000.00"
+            }
+          },
+          "2027-02": {
+            "inquiries": 0,
+            "effective": 0,
+            "duplicates": 0,
+            "approved_orders": 0,
+            "net_sales": "0.00",
+            "net_cash": "0.00",
+            "allocated_cash": "0.00",
+            "unallocated_cash": "0.00",
+            "signed_month_collected": "0.00",
+            "receivable_end": "70000.00",
+            "sales_completion": null,
+            "cash_completion": null,
+            "sales_by_owner": {},
+            "sales_by_product": {},
+            "sales_by_label": {}
+          },
+          "2027-03": {
+            "inquiries": 0,
+            "effective": 0,
+            "duplicates": 0,
+            "approved_orders": 0,
+            "net_sales": "0.00",
+            "net_cash": "70000.00",
+            "allocated_cash": "70000.00",
+            "unallocated_cash": "0.00",
+            "signed_month_collected": "0.00",
+            "receivable_end": "0.00",
+            "sales_completion": null,
+            "cash_completion": null,
+            "sales_by_owner": {},
+            "sales_by_product": {},
+            "sales_by_label": {}
+          }
+        },
+        "period": {
+          "net_sales": "100000.00",
+          "net_cash": "100000.00",
+          "receivable_end": "0.00"
+        }
+      }
+    },
+    "split_refund": {
+      "before_refund": {
+        "as_of": "2027-04-30",
+        "duplicate_to_first": {},
+        "current_owner": {},
+        "pending_orders": [],
+        "months": {
+          "2027-04": {
+            "inquiries": 0,
+            "effective": 0,
+            "duplicates": 0,
+            "approved_orders": 2,
+            "net_sales": "1500.00",
+            "net_cash": "1600.00",
+            "allocated_cash": "1500.00",
+            "unallocated_cash": "100.00",
+            "signed_month_collected": "1500.00",
+            "receivable_end": "0.00",
+            "sales_completion": null,
+            "cash_completion": "0.750000",
+            "sales_by_owner": {
+              "S01": "1500.00"
+            },
+            "sales_by_product": {
+              "方形": "1000.25",
+              "圆形": "499.75"
+            },
+            "sales_by_label": {
+              "线下开发": "1000.25",
+              "老客复购": "499.75"
+            }
+          }
+        },
+        "period": {
+          "net_sales": "1500.00",
+          "net_cash": "1600.00",
+          "receivable_end": "0.00"
+        }
+      },
+      "after_refund": {
+        "as_of": "2027-05-31",
+        "duplicate_to_first": {},
+        "current_owner": {},
+        "pending_orders": [],
+        "months": {
+          "2027-04": {
+            "inquiries": 0,
+            "effective": 0,
+            "duplicates": 0,
+            "approved_orders": 2,
+            "net_sales": "1500.00",
+            "net_cash": "1600.00",
+            "allocated_cash": "1500.00",
+            "unallocated_cash": "100.00",
+            "signed_month_collected": "1500.00",
+            "receivable_end": "0.00",
+            "sales_completion": null,
+            "cash_completion": "0.750000",
+            "sales_by_owner": {
+              "S01": "1500.00"
+            },
+            "sales_by_product": {
+              "方形": "1000.25",
+              "圆形": "499.75"
+            },
+            "sales_by_label": {
+              "线下开发": "1000.25",
+              "老客复购": "499.75"
+            }
+          },
+          "2027-05": {
+            "inquiries": 0,
+            "effective": 0,
+            "duplicates": 0,
+            "approved_orders": 0,
+            "net_sales": "-199.99",
+            "net_cash": "-199.99",
+            "allocated_cash": "-199.99",
+            "unallocated_cash": "0.00",
+            "signed_month_collected": "0.00",
+            "receivable_end": "0.00",
+            "sales_completion": null,
+            "cash_completion": null,
+            "sales_by_owner": {
+              "S01": "-199.99"
+            },
+            "sales_by_product": {
+              "方形": "-199.99"
+            },
+            "sales_by_label": {
+              "线下开发": "-199.99"
+            }
+          }
+        },
+        "period": {
+          "net_sales": "1300.01",
+          "net_cash": "1400.01",
+          "receivable_end": "0.00"
+        }
+      }
+    }
+  }
+}

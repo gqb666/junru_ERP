@@ -1,0 +1,327 @@
+import {useEffect,useRef,useState,type ReactNode} from 'react'
+import {Blocks,ChartColumn,Check,ChevronDown,ChevronRight,CircleCheck,CirclePlus,ClipboardList,Eye,EyeOff,FilePenLine,Inbox,LockKeyhole,MessagesSquare,Plug,RotateCcw,Save,Search,ShieldCheck,Table2,Trash2,UsersRound,X,type LucideIcon} from 'lucide-react'
+import {ApiError,asMsg,isMatch,Role,Snapshot,Staff,useApp} from './domain'
+import {Btn,Empty,Find,IconBtn,PageTitle} from './ui'
+import './assistant-access.css'
+
+type Policy=NonNullable<Snapshot['assistant_policy']>
+type Feature=Policy['features'][number]
+type Row=Record<string,boolean>
+type Mode='role'|'user'
+type Draft={base:Policy;roles:Record<string,Row>;users:Record<string,Row>}
+type Target={id:string;role:Role;person?:Staff}
+type Popup='preview'|'overview'|'pick'
+const icons:Record<string,LucideIcon>={
+ entry:FilePenLine,chat:MessagesSquare,query:Search,library:Blocks,skill_create:CirclePlus,
+ skill_delete:Trash2,monthly:ChartColumn,inquiry:Inbox,deals:ClipboardList,cash:Table2,external:Plug
+}
+const labels=(feature:Feature,enabled:boolean)=>feature.action?(enabled?'允许':'禁止'):(enabled?'可见':'不可见')
+const different=(policy:Policy,original:Row|undefined,row:Row)=>
+ policy.features.filter(f=>original?.[f.id]!==row[f.id])
+
+// A personal row contains explicit exceptions only. A false value is a real denial.
+function evaluate(policy:Policy,role:Role,member?:Staff){
+ const personal=member?policy.users[member.id]:undefined
+ const requested=(key:string)=>personal?.[key]??policy.roles[role]?.[key]??false
+ function limit(key:string){
+  if(member&&!member.enabled)return '账号已停用'
+  return (member&&policy.user_limits?.[member.id]?.[key])||policy.limits?.[role]?.[key]||''
+ }
+ function barrier(f:Feature){
+  if(!requested(f.id))return ''
+  if(limit(f.id))return limit(f.id)
+  if(f.id==='skill_create'||f.id==='skill_delete')return requested('library')&&!limit('library')?'':'技能库未开启'
+  if(f.id==='query'||f.group==='业务技能'){
+   if(!requested('chat')||limit('chat'))return '业务聊天未开启'
+  }
+  if(f.group==='业务技能'){
+   if(!requested('library')||limit('library'))return '技能库未开启'
+   if(f.needs_query!==false&&(!requested('query')||limit('query')))return '聊天查数未开启'
+  }
+  return ''
+ }
+ return policy.features.map(feature=>{
+  const reason=barrier(feature)
+  return {feature,reason,enabled:requested(feature.id)&&!reason}
+ })
+}
+
+function emptyDraft(base:Policy):Draft{return {base,roles:{},users:{}}}
+function stage(draft:Draft,mode:Mode,id:string,row:Row):Draft{
+ const section=mode==='role'?'roles':'users'
+ const changed={...draft[section]}
+ const initial=mode==='role'?draft.base.roles[id as Role]:draft.base.users[id]
+ if(different(draft.base,initial,row).length)changed[id]=row
+ else delete changed[id]
+ return {...draft,[section]:changed}
+}
+
+function AccessDialog({title,dismiss,children}:{title:string;dismiss:()=>void;children:ReactNode}){
+ const ref=useRef<HTMLDialogElement>(null)
+ useEffect(()=>{
+  const dialog=ref.current!
+  dialog.showModal()
+  return ()=>dialog.close()
+ },[])
+ return <dialog ref={ref} className="aa-dialog" aria-label={title} onCancel={dismiss} onKeyDown={e=>e.stopPropagation()}
+  onClick={e=>{if(e.target===ref.current)dismiss()}}>
+  <div className="aa-dialog-content">
+   <div className="between"><h2>{title}</h2><IconBtn label="关闭" onClick={dismiss}><X size={18}/></IconBtn></div>
+   {children}
+  </div>
+ </dialog>
+}
+
+export function AssistantAccess(){
+ const {data:d}=useApp()
+ if(!d.assistant_policy)return <Empty title="暂无助手权限配置"/>
+ return <AccessEditor live={d.assistant_policy}/>
+}
+
+function AccessEditor({live}:{live:Policy}){
+ const {data:d,submit,refresh,notice}=useApp()
+ const [mode,setMode]=useState<Mode>('role')
+ const [selected,setRole]=useState<Role>('sales')
+ const [memberId,setMember]=useState('')
+ const [draft,setDraft]=useState<Draft|null>(null)
+ const [saving,setSaving]=useState(false)
+ const [popup,open]=useState<Popup>()
+ const [search,setSearch]=useState(''),[filter,setFilter]=useState('')
+ const [conflict,flag]=useState(false)
+ const personal=mode==='user'
+ const base=draft?.base??live
+ const policy:Policy={...base,limits:live.limits,user_limits:live.user_limits,
+  roles:{...base.roles,...draft?.roles},users:{...base.users,...draft?.users}}
+ const roles=(Object.keys(d.roles) as Role[]).filter(key=>policy.roles[key])
+ const users=d.users.filter(u=>policy.roles[u.role])
+ const staff=new Map(users.map(u=>[u.id,u]))
+ const department=new Map(d.departments.map(item=>[item.id,item.name]))
+ const roleMembers=(r:Role)=>users.filter(u=>u.role===r)
+ const roleId=roles.includes(selected)?selected:roles[0]
+ const person=personal?(staff.get(memberId)??roleMembers(roleId)[0]??users[0]):undefined
+ const role=person?.role??roleId,id=person?.id??role
+ const row=person?policy.users[id]||{}:policy.roles[role]
+ const original=person?base.users[id]||{}:base.roles[role]
+ const choice=person?.name||d.roles[role]
+ const allRoles=roles.map(role=>({id:role,role}))
+ const allPeople=users.map(person=>({id:person.id,role:person.role,person}))
+ const overrides=(uid:string)=>Object.keys(policy.users[uid]??{}).length
+ const exceptions=roleMembers(role).filter(u=>overrides(u.id)).length
+ const groups=Array.from(new Set(policy.features.map(f=>f.group)))
+ const effective=evaluate(policy,role,person)
+ const allowEdit=live.manageable.includes(role)&&(!personal||!!person)
+ const stale=!!draft&&!saving&&(conflict||live.version!==base.version||
+   live.features.length!==base.features.length||live.features.some((f,i)=>f.id!==base.features[i].id)||
+   Object.keys(draft.users).some(key=>!staff.has(key)||!live.manageable.includes(staff.get(key)!.role)))
+ const disabled=stale||saving||!allowEdit
+ const count=draft?Object.entries(draft.roles).reduce((n,[key,value])=>n+different(base,base.roles[key as Role],value).length,0)
+  +Object.entries(draft.users).reduce((n,[key,value])=>n+different(base,base.users[key],value).length,0):0
+ const affected=draft?users.filter(u=>{
+  if(!draft.roles[u.role]&&!draft.users[u.id])return false
+  const previous=evaluate(base,u.role,u)
+  return evaluate(policy,u.role,u).some((item,index)=>previous[index].enabled!==item.enabled)
+ }).length:0
+ const atDefault=personal?!overrides(id):!different(policy,policy.defaults[role],row).length
+ const scope=personal?'个人设置优先，其余项目跟随角色。':
+   exceptions?exceptions+' 人有单独设置，修改角色会保留个人例外。':'新成员自动跟随角色设置。'
+
+ useEffect(()=>{
+  if(!draft)return
+  const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=true}
+  window.addEventListener('beforeunload',warn)
+  return ()=>window.removeEventListener('beforeunload',warn)
+ },[!!draft])
+ function select(target:Target){
+  setMode(target.person?'user':'role')
+  if(target.person)setMember(target.person.id)
+  setRole(target.role)
+  open(undefined)
+  document.getElementById('main-view')?.scrollTo({top:0})
+ }
+ function switchMode(next:Mode){
+  if(next===mode)return
+  setSearch('')
+  const current=staff.get(memberId)
+  const candidate=current?.role===role?current:roleMembers(role)[0]??users[0]
+  if(next==='user'&&candidate)select({id:candidate.id,role:candidate.role,person:candidate})
+  else select({id:role,role})
+ }
+ function showPopup(name:Popup){setFilter('');open(name)}
+ function matches(t:Target,q:string){
+  const u=t.person
+  return isMatch(q,d.roles[t.role],u?.id,u?.name,u?.username,u?.team,u&&department.get(u.department_id))
+ }
+ function update(next:Row){
+  if(disabled)return
+  const edit=stage(draft??emptyDraft(live),mode,id,next)
+  setDraft(Object.keys(edit.roles).length||Object.keys(edit.users).length?edit:null)
+ }
+ function setFeature(key:string,value:'inherit'|'show'|'hide'){
+  const next={...row}
+  if(value==='inherit')delete next[key]
+  else next[key]=value==='show'
+  update(next)
+ }
+ function undo(){setDraft(null);flag(false)}
+ // Reapply only changed cells to the latest snapshot. Never overwrite another
+ // administrator's unrelated settings or revive a skill that has been removed.
+ function reconcile(){
+  if(!draft)return
+  let merged=emptyDraft(live)
+  let skipped=false
+  const currentKeys=new Set(live.features.map(f=>f.id))
+  for(const mode of ['role','user'] as const){
+   const isUser=mode==='user'
+   for(const [key,row] of Object.entries(isUser?draft.users:draft.roles)){
+    const target=isUser?staff.get(key)?.role:key as Role
+    if(!target||!live.manageable.includes(target)){skipped=true;continue}
+    const next={...(isUser?live.users[key]:live.roles[target])}
+    for(const f of different(base,isUser?base.users[key]:base.roles[target],row)){
+     if(!currentKeys.has(f.id)){skipped=true;continue}
+     if(row[f.id]===undefined)delete next[f.id]
+     else next[f.id]=row[f.id]
+    }
+    merged=stage(merged,mode,key,next)
+   }
+  }
+  const pending=Object.keys(merged.users).length||Object.keys(merged.roles).length
+  setDraft(pending?merged:null)
+  flag(false)
+  notice(skipped?'已跳过失效或无权修改的项目，请重新核对':pending?'已载入最新设置，请核对标记的修改后再保存':'已同步最新权限')
+ }
+ async function save(){
+  if(!draft||saving||stale)return
+  setSaving(true)
+  try{
+   await submit('assistant_policy',{version:base.version,roles:draft.roles,users:draft.users})
+   undo()
+  }catch(error){
+   if(error instanceof ApiError&&error.status===409){flag(true);await refresh()}
+   notice(asMsg(error),true)
+  }finally{setSaving(false)}
+ }
+ function picker(q:string,overview=false){
+  const items:Target[]=(overview||personal?allPeople:allRoles).filter(t=>matches(t,q))
+  return items.length?items.map(target=>{
+   const u=target.person,key=target.id
+   const changed=u?draft?.users[key]:draft?.roles[key]
+   const enabled=overview&&u?evaluate(policy,u.role,u).filter(item=>item.enabled):[]
+   return <button type="button" className="aa-subject" key={key} data-subject={key} aria-pressed={overview?undefined:key===id}
+     onClick={()=>{if(overview)setSearch('');select(target)}}>
+    {u&&<span className="aa-person">{u.name[0]}</span>}
+    <span className="aa-identity"><b>{u?.name||d.roles[target.role]}{changed&&<i className="aa-dot" aria-label="有修改" role="img"/>}</b>
+     {u&&<small>{d.roles[u.role]} · {u.team||department.get(u.department_id)}{!u.enabled&&' · 已停用'}</small>}
+    </span>
+    {overview?<span className="aa-names">{enabled.map(item=>item.feature.title).join('、')||'无可用功能'}</span>:
+     <span className="aa-count">{u?(overrides(key)>0&&<small>单设</small>):roleMembers(target.role).length+' 人'}</span>}
+    {live.manageable.includes(target.role)?<ChevronRight size={14}/>:<LockKeyhole size={14}/>}
+   </button>
+  }):<p className="aa-none">无匹配结果</p>
+ }
+ const enabled=effective.filter(e=>e.enabled).map(e=>e.feature)
+ const canSee=(key:string)=>enabled.some(f=>f.id===key)
+ const blocked=effective.filter(e=>e.reason)
+ return <>
+  <PageTitle title="助手权限"><Btn onClick={()=>showPopup('overview')}><UsersRound size={16}/>全员概览</Btn></PageTitle>
+  <div className="aa-layout">
+   <section className="card aa-side" aria-label="设置对象">
+    <div className="aa-segment" role="group" aria-label="授权范围">
+     <button type="button" data-mode="role" aria-pressed={!personal} onClick={()=>switchMode('role')}>按角色</button>
+     <button type="button" data-mode="user" aria-pressed={personal} disabled={!users.length} onClick={()=>switchMode('user')}>按个人</button>
+    </div>
+    <div className="aa-directory">
+     <Find value={search} on={setSearch} placeholder={personal?'搜索姓名、部门或角色':'搜索角色'}/>
+     <small>{personal?users.length+' 名成员 · '+users.filter(u=>overrides(u.id)).length+' 人单独设置':roles.length+' 个角色'}</small>
+     <div className="aa-list" key={mode}>{picker(search)}</div>
+    </div>
+    <button type="button" id="assistant-subject" aria-label={personal?'选择成员':'选择角色'} onClick={()=>showPopup('pick')}>
+     <span>{choice}{personal&&' · '+d.roles[role]}</span><ChevronDown size={15}/>
+    </button>
+   </section>
+   <section className="card aa-board" aria-label="功能权限">
+    <div className="aa-heading">
+     <div>
+      <h2>{choice}<span className="aa-badge">{person?d.roles[role]+' · '+(person.team||department.get(person.department_id)||'未分组'):roleMembers(role).length+' 人'}</span></h2>
+      <small>{allowEdit?scope:'仅工作区负责人可修改该对象的权限。'}</small>
+     </div>
+     <div className="actions">
+      {allowEdit&&<Btn id="inheritAll" variant="ghost" className="sm" onClick={()=>update(personal?{}:policy.defaults[role])} disabled={disabled||atDefault}>
+       <RotateCcw size={14}/>{personal?'全部跟随角色':'恢复角色默认'}
+      </Btn>}
+      <Btn id="preview" variant="soft" className="sm" onClick={()=>showPopup('preview')}><Eye size={15}/>{personal?'预览员工界面':'预览角色界面'}</Btn>
+     </div>
+    </div>
+    <div className="aa-headings"><span>功能</span><span>{personal?'个人设置':'角色默认'}</span><span>实际权限</span></div>
+    {groups.map(group=><section className="aa-group" key={group}>
+     {group&&<h3 className="aa-group-title">{group}
+      {group==='业务技能'&&<small>查数类技能还需开启聊天查数</small>}
+      {group==='技能库管理'&&<small>单独授权，需开启技能库</small>}
+     </h3>}
+     {effective.filter(item=>item.feature.group===group).map(({feature:f,enabled,reason})=>{
+      const k=f.id,Icon=icons[k]||Blocks
+      const setting=row[k]===undefined?'inherit':row[k]?'show':'hide'
+      const source=!personal?'角色默认':setting==='inherit'?'跟随'+d.roles[role]:'个人设置'
+      const changed=original[k]!==row[k]
+      const help=k==='skill_delete'?(['owner','admin'].includes(role)?'工作区自定义技能，删除需确认':'仅本人创建的自定义技能'):f.help
+      return <div className="aa-feature" key={k} data-feature={k}>
+       <div className="aa-desc"><Icon size={17}/><div>
+        <b>{f.title}{changed&&<i className="aa-dot" role="img" aria-label="已修改"/>}</b><small>{help}</small>
+       </div></div>
+       <div className="aa-segment" role="group" aria-label={f.title}>
+        {personal&&<button type="button" disabled={disabled} data-setting="inherit" aria-pressed={setting==='inherit'} onClick={()=>setFeature(k,'inherit')}>跟随角色</button>}
+        {([false,true] as const).map(value=>{
+         const key=value?'show':'hide',Symbol=f.action?value?Check:X:value?Eye:EyeOff
+         return <button type="button" key={key} disabled={disabled} data-setting={key} aria-pressed={setting===key} onClick={()=>setFeature(k,key)}>
+          <Symbol size={14}/>{labels(f,value)}
+         </button>
+        })}
+       </div>
+       <div className="aa-effective" data-effective={enabled?'show':'hide'}>
+        <b>{labels(f,enabled)}</b><small className={reason?'aa-blocked':''}>{reason||source}</small>
+       </div>
+      </div>
+     })}
+    </section>)}
+    <div className="aa-footer">
+     <div aria-live="polite">{stale?<b>权限已更新，请重新核对</b>:draft?<b>{count} 处修改 · {affected} 人受影响</b>:
+      <span className="inline"><CircleCheck size={15}/>已同步</span>}</div>
+     <div className="actions">
+      {draft&&<Btn variant="ghost" disabled={saving} onClick={undo}>撤销修改</Btn>}
+      {stale?<Btn variant="primary" onClick={reconcile}>重新核对</Btn>:
+       <Btn variant="primary" id="save" disabled={!draft} busy={saving} onClick={save}><Save size={16}/>保存设置</Btn>}
+     </div>
+    </div>
+   </section>
+  </div>
+  <p className="aa-info"><ShieldCheck size={15}/>助手只能在现有表权限和数据范围内操作。</p>
+  {popup&&<AccessDialog key={popup} title={popup==='overview'?'全员概览':popup==='preview'?'界面预览':personal?'选择成员':'选择角色'} dismiss={()=>open(undefined)}>
+   {popup==='preview'?<>
+    <p>{choice} · {personal?d.roles[role]:'角色默认'}{draft?'。预览包含未保存的修改。':''}</p>
+    <div className="aa-sample">
+     <div className="between"><b>君如协同</b>{canSee('entry')&&<span className="aa-badge"><FilePenLine size={14}/>智能录单助手</span>}</div>
+     {!enabled.length&&<p>暂无可用助手</p>}
+     {canSee('chat')&&<div className="aa-preview-row"><MessagesSquare size={17}/>业务聊天
+      <span className="aa-badge">{canSee('query')?'可查授权数据':'仅普通对话'}</span></div>}
+     {canSee('library')&&<>
+      <div className="aa-preview-row"><Blocks size={17}/>技能库
+       {canSee('skill_create')&&<span className="aa-badge">新增技能</span>}
+       {canSee('skill_delete')&&<span className="aa-badge">删除技能</span>}
+      </div>
+      <div className="aa-skills">{enabled.some(f=>f.group==='业务技能')?
+       enabled.filter(f=>f.group==='业务技能').map(f=><span className="aa-badge" key={f.id}>{f.title}</span>):<small>暂无可用业务技能</small>}</div>
+     </>}
+     {canSee('external')&&<div className="aa-preview-row"><Plug size={17}/>MCP 接入</div>}
+    </div>
+    {!!blocked.length&&<><h3>以下设置暂未生效</h3><div className="aa-block-list">
+     {blocked.map(({feature,reason})=><div key={feature.id}>{feature.title}<small>{reason}</small></div>)}
+    </div></>}
+    {!personal&&<p>有单独设置的成员，以个人设置为准。</p>}
+    <Btn onClick={()=>showPopup('overview')}><UsersRound size={15}/>查看全员</Btn>
+   </>:<>
+    {popup==='overview'&&<p>点击成员可单独设置权限。{draft?'当前预览包含未保存的修改。':''}</p>}
+    <Find placeholder={popup==='overview'||personal?'搜索姓名、部门或角色':'搜索角色'} value={filter} on={setFilter}/>
+    <div className={'aa-list'+(popup==='overview'?' aa-overview':'')}>{picker(filter,popup==='overview')}</div>
+   </>}
+  </AccessDialog>}
+ </>
+}

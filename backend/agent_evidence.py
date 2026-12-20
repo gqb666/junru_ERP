@@ -1,0 +1,148 @@
+
+"""Minimal model evidence and clickable sources are different representations."""
+from __future__ import annotations
+import re
+from .ai_access import TOOL_NAMES
+
+ROUTES={
+    "list_orders":"sales","get_order":"sales","sales_summary":"sales","receivables":"sales",
+    "list_payments":"cash","cash_summary":"cash","get_payment":"cash",
+    "inquiry_summary":"inquiries","list_inquiries":"inquiries","list_deals":"deals","deal_queue":"deals",
+    "customer_followups":"clients","search_customers":"clients","find_subjects":"clients"
+}
+
+# Whitelist the values a model may need for a business answer. Never forward raw
+# data, contacts, free text, internal identifiers, keys, full logs or prior tool messages.
+SAFE=frozenset("""
+month start end as_of total group_by group_total approved_count pending_count rejected_count
+approved_orders pending_orders rejected_orders net_sales adjustments allocated_cash signed_month_collected
+receivable_end sales_target cash_budget sales_completion cash_completion signed_amount net_amount gross_amount
+discount period_collected collected_to_date receivable overpaid received refunds net_received allocated
+unassigned inquiries effective duplicates pending invalid converted verified choices first repeat customers
+scoped approved status payment_status kind date posted_on signed_on amount acquired_on stage bucket
+last_follow_on next_on review category product_type products lead_on won_on needs_choice matched assigned
+partial_payments has_payment_access sales target exact
+date_basis entry_scope entered_on entry_time entry_type entry_amount self_entered_count delegated_count unknown_operator_count
+""".split())
+IDENTITY={"external_no":"合同","customer_name":"客户","display_name":"客户","seller":"销售","team":"分组",
+          "payer":"付款方","number":"流水","account":"账号","store":"店铺","name":"人员","detail":"信息"}
+KEYS={"order":"order","customer":"client","seller":"seller"}
+SUBJECTS={"order":"合同","customer":"客户","seller":"销售"}
+
+
+def escape(text):
+    return re.sub(r'([\\|*_<>\[\]\x60~])',r'\\\1'," ".join(str(text).split()))
+
+
+class Evidence:
+    def __init__(self,old=None):
+        self.values=dict(old or {})
+        self.index={(v["type"],v["label"],v.get("key")):k for k,v in self.values.items()}
+        self.buffer=""
+        self.refs=set()
+        self.sources=[]
+        self.used=set()
+        self.rows=[]
+
+    def tag(self,kind,label,record_id=None):
+        if not label:return None
+        label=str(label)[:240]
+        key=(kind,label,record_id)
+        if key not in self.index:
+            i=1
+            while f"【{kind}{i}】" in self.values:i+=1
+            token=f"【{kind}{i}】"
+            self.index[key]=token
+            self.values[token]=dict(type=kind,label=label,key=record_id)
+        token=self.index[key]
+        self.used.add(token)
+        return token
+
+    def visible(self,chunk,final=False):
+        # Aliases can straddle UTF-8 and SSE chunk boundaries.
+        text=self.buffer+chunk
+        self.buffer=""
+        if not final and text.rfind("【")>text.rfind("】"):
+            pos=text.rfind("【")
+            if len(text)-pos<36:
+                self.buffer=text[pos:]
+                text=text[:pos]
+        def public(m):
+            token=m[0]
+            if token not in self.values:return token
+            self.used.add(token)
+            return escape(self.values[token]["label"])
+        return re.sub(r"【[^】\n]{1,35}】",public,text)
+
+    def render(self,obj,group=""):
+        result={}
+        for k,v in obj.items():
+            if k in ("items","groups","people","products","splits","payments"):
+                if isinstance(v,list):
+                    result[k]=[self.render(i,group) if isinstance(i,dict) else i for i in v[:10]]
+                    if len(v)>10:result[k+"_truncated"]=True
+            elif k=="label":
+                if group in ("day","month","channel","product","category","status","payment_status"):
+                    result[k]=v
+                elif not group and obj.get("kind") in SUBJECTS and obj.get("id"):
+                    # A directory result must be reversible only on the server. Two
+                    # people with the same display name must get distinct aliases.
+                    result[k]=self.tag(SUBJECTS[obj["kind"]],v,obj["id"])
+                else:result[k]=self.tag({"seller":"销售","customer":"客户","team":"分组","store":"店铺","payer":"付款方"}.get(group,SUBJECTS.get(obj.get("kind"),"对象")),v)
+            elif k in IDENTITY:
+                link={"external_no":"order_id","number":"payment_id","display_name":"customer_id","customer_name":"customer_id"}.get(k)
+                result[k]=self.tag(IDENTITY[k],v,obj.get(link) if link else None)
+            elif k=="channel":
+                from .core import ORDER_CHANNELS
+                result[k]=v if v in ORDER_CHANNELS else self.tag("渠道",v)
+            elif k in SAFE and not isinstance(v,(list,dict)):result[k]=v
+        return result
+
+    def record(self,tool,args,data,base):
+        date=data.get("as_of") or data.get("end") or data.get("posted_on") or args.get("month") or base
+        route=ROUTES[tool]
+        def register(kind,key,label,dt):
+            if not key:return
+            self.refs.add(("order" if kind=="deal" else kind,key))
+            if kind=="seller" or len(self.sources)>=24:return
+            if any(i.get("kind")==kind and i.get("id")==key for i in self.sources):return
+            destination={"order":"sales","receipt":"cash","inquiry":"inquiries","deal":"deals","client":"clients"}[kind]
+            self.sources.append(dict(kind=kind,id=key,tool=tool,route=destination,
+                                month=(dt or date)[:7],title=(label or TOOL_NAMES[tool])[:65]))
+        before=len(self.sources)
+        for row in [data,*data.get("items",[])]:
+            if "order_id" in row:
+                register("deal" if route=="deals" else "order",row["order_id"],row.get("external_no"),row.get("signed_on"))
+            if "payment_id" in row:register("receipt",row["payment_id"],row.get("number"),row.get("posted_on"))
+            if "inquiry_id" in row:register("inquiry",row["inquiry_id"],row.get("account"),row.get("date"))
+            if route=="clients" and "customer_id" in row:register("client",row["customer_id"],row.get("display_name"),None)
+            if tool=="find_subjects" and "id" in row:register(KEYS[row["kind"]],row["id"],row["label"],None)
+            for split in row.get("splits",[]):self.refs.add(("order",split["order_id"]))
+            for p in row.get("payments",[]):register("receipt",p.get("payment_id"),p.get("number"),p.get("posted_on"))
+        if tool!="find_subjects" and before==len(self.sources) and not any(i["tool"]==tool and i["month"]==date[:7] for i in self.sources):
+            ref=dict(title="首次录单" if args.get("date_basis")=="entered" else TOOL_NAMES[tool],tool=tool,month=date[:7])
+            if args.get("start") and args.get("end"):
+                start,end=args["start"],args["end"]
+                if start==end:ref["period"]=start
+                elif start.endswith("-01-01") and end==start[:4]+"-12-31":
+                    ref["period"]=start[:4]+" 年全年"
+                else:ref["period"]=start+" 至 "+end
+            if set(args)<={"month","limit","offset","by_person"}:ref["route"]=route
+            if tool=="sales_summary" and args.get("by_person"):ref["tab"]="manager"
+            if route=="deals":ref["tab"]="contracts"
+            self.sources.append(ref)
+        fact=self.render(data,data.get("group_by",""))
+        # Preserve displayed row order for a natural “第二笔呢” follow-up. Only
+        # placeholders are sent to the model. IDs stay in the encrypted store.
+        for record in fact.get("items",[]):
+            token=record.get("external_no") or record.get("number") or record.get("display_name")
+            if token and token not in self.rows and len(self.rows)<20:self.rows.append(token)
+        return fact
+
+    def candidates(self,choices):
+        items=[]
+        for i,row in enumerate(choices,1):
+            self.refs.add((KEYS[row["kind"]],row["id"]))
+            items.append(dict(candidate=i,kind=SUBJECTS[row["kind"]],
+               detail=self.tag("候选",row["detail"]+" · "+row["id"][-6:])))
+        return items

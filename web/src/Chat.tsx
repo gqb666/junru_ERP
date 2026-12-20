@@ -1,0 +1,237 @@
+import {useEffect,useLayoutEffect,useRef,useState} from 'react'
+import Sender,{type SenderRef} from '@ant-design/x/es/sender'
+import Welcome from '@ant-design/x/es/welcome'
+import {
+ ArrowDown,ArrowUp,Blocks,History,Info,PanelLeftClose,ShieldAlert,
+ Square,SquarePen,X,
+} from 'lucide-react'
+import {type Skill,useApp} from './domain'
+import {Btn,IconBtn,Mark,Notice,Spin} from './ui'
+import {useConversation} from './useConversation'
+import {Answer} from './ChatTranscript'
+import './chat.css'
+
+import {ChatHistory} from './ChatHistory'
+import {ChatWelcome} from './ChatWelcome'
+
+const overlayWidth='(max-width: 1080px)'
+
+function AboutChat(){
+ const {data:{model},chatMonth:month,can}=useApp()
+ const ref=useRef<HTMLDetailsElement>(null)
+ useEffect(()=>{
+  function outside(e:Event){if(ref.current?.open&&!ref.current.contains(e.target as Node))ref.current.open=false}
+  function esc(e:KeyboardEvent){if(e.key==='Escape'&&ref.current)ref.current.open=false}
+  document.addEventListener('pointerdown',outside);document.addEventListener('keydown',esc)
+  return()=>{document.removeEventListener('pointerdown',outside);document.removeEventListener('keydown',esc)}
+ },[])
+ return <details ref={ref} className="chat-about">
+  <summary aria-label="模型与会话说明" title={model.plaintext?'当前模型使用 HTTP 明文连接，点击查看详情':'查看模型与会话说明'}>
+   {model.plaintext?<ShieldAlert size={16} color="#b57522"/>:<Info size={16}/>}
+  </summary>
+  <div>
+   <b>{model.model}</b>
+   <p>本次对话由 {model.endpoint} 处理，使用当前问题、最近六轮对话和已启用的技能。</p>
+   {can('query')&&<p>默认查询 {month}。可直接说月份和对象。仅按本人权限查表，发送必要数字与脱敏明细。</p>}
+   {model.plaintext&&<p className="chat-warning">当前服务使用 HTTP 明文连接，请勿发送敏感信息。</p>}
+   <p>每次提问最多请求模型 4 次。新对话会重置上下文。</p>
+   {can('library')&&<p>输入 / 使用已授权的技能。</p>}
+  </div>
+ </details>
+}
+
+function skillText(s:Skill){
+ return ({monthly:'本月签约多少？距目标还差多少？',inquiry:'本月有效询盘和重复询盘各有多少？',
+          cash:'本月到账多少？还有哪些款项未分配？',deals:'哪些已审合同还需要运营核对？'} as Record<string,string>)[s.id]||''
+}
+
+export function Chat(){
+ const {data:d,can,tab,notice,go}=useApp()
+ const chat=useConversation()
+ const {threads,current,selected,attempt,locked,busy}=chat
+ const {model}=d
+ const ready=model.mode==='remote'
+ const historyKey='junru:chat:hide-history:'+d.identity.id
+ const [desktopHistory,setDesktopHistory]=useState<'auto'|'open'|'hidden'>(()=>{
+  try{if(localStorage.getItem(historyKey)==='1')return 'hidden'}catch{}
+  return 'auto'
+ })
+ const [drawerOpen,setDrawerOpen]=useState(false)
+ const [small,resize]=useState(()=>window.matchMedia(overlayWidth).matches)
+ const historyOpen=small?drawerOpen:desktopHistory==='open'
+ const historyAction=historyOpen&&!small?'隐藏侧边栏':'历史会话'
+ const started=!!current||!!attempt
+ const [welcome,restartWelcome]=useState(0)
+ // Open once on the first accepted message or a restored thread. Streaming
+ // updates must never override a deliberate close.
+ useLayoutEffect(()=>{
+  if(started&&!small)setDesktopHistory(state=>state==='auto'?'open':state)
+ },[started,small])
+ function setHistoryOpen(open:boolean){
+  if(small){setDrawerOpen(open);return}
+  setDesktopHistory(open?'open':'hidden')
+  try{
+   if(open)localStorage.removeItem(historyKey)
+   else localStorage.setItem(historyKey,'1')
+  }catch{}
+ }
+ useEffect(()=>{
+  const size=window.matchMedia(overlayWidth)
+  const change=()=>{resize(size.matches);setDrawerOpen(false)}
+  size.addEventListener('change',change)
+  return()=>size.removeEventListener('change',change)
+ },[])
+ const [question,write]=useState(''),[selection,selectSkill]=useState('')
+ const [below,more]=useState(false)
+ const [menuIndex,highlight]=useState(0)
+ const input=useRef<SenderRef>(null),feed=useRef<HTMLDivElement>(null)
+ const follow=useRef(true),historyButton=useRef<HTMLButtonElement>(null)
+ const messages=selected?.messages||[]
+ const empty=!messages.length&&!attempt
+ const skills=can('library')?d.skills.filter(s=>s.usable):[]
+ const trial=can('library')&&can('admin')&&tab.startsWith('test:')?d.skills.find(s=>s.id===tab.slice(5)&&s.can_manage&&['草稿','已停用'].includes(s.status)):undefined
+ const skill=trial&&selection===tab?trial:skills.find(s=>s.id===selection)
+ const slash=question.match(/^\/([^\s]*)$/)
+ const options=slash?skills.filter(s=>[s.name,s.id].some(name=>name.toLowerCase().startsWith(slash[1].toLowerCase()))).slice(0,7):[]
+ function focus(){window.requestAnimationFrame(()=>input.current?.focus())}
+ function useSkill(s:Skill){
+  selectSkill(s===trial?tab:s.id);write(skillText(s));highlight(0);focus()
+ }
+ useEffect(()=>{
+  if(tab==='daily')return
+  const picked=trial||skills.find(s=>s.id===tab)
+  if(picked)useSkill(picked)
+ },[tab])
+ useEffect(()=>{
+  if(!historyOpen)return
+  const close=(e:KeyboardEvent)=>{
+   if(e.key!=='Escape')return
+   if(small)setDrawerOpen(false)
+   else setDesktopHistory(started?'hidden':'auto')
+   historyButton.current?.focus({preventScroll:true})
+  }
+  document.addEventListener('keydown',close)
+  return()=>document.removeEventListener('keydown',close)
+ },[historyOpen,small,started])
+ useLayoutEffect(()=>{
+  const scroll=feed.current
+  if(!scroll||!follow.current)return
+  scroll.scrollTop=scroll.scrollHeight
+  more(false)
+ },[attempt,current,selected?.updated_at])
+ useLayoutEffect(()=>{
+  const scroll=feed.current,content=scroll?.firstElementChild
+  if(!busy||!scroll||!content)return
+  const observer=new ResizeObserver(()=>{
+   if(follow.current)scroll.scrollTop=scroll.scrollHeight
+  })
+  observer.observe(content)
+  return()=>observer.disconnect()
+ },[busy])
+ function bottom(){
+  follow.current=true;more(false)
+  if(feed.current)feed.current.scrollTo({top:feed.current.scrollHeight,behavior:'smooth'})
+ }
+ function switchThread(id:string){
+  if(locked)return
+  chat.select(id);write('');selectSkill('')
+  if(!id)restartWelcome(n=>n+1)
+  if(small)setDrawerOpen(false)
+  follow.current=true;more(false);focus()
+ }
+ function send(value=question,choice=selection){
+  if(!ready||locked||!value.trim())return
+  let text=value.trim(),id=choice
+  if(text.startsWith('/')){
+   const command=text.slice(1)
+   const named=skills.find(item=>[item.name,item.id].includes(command.split(/\s+/)[0]))
+   if(!named){notice('没有找到这项技能。输入 / 查看可用技能。',true);return}
+   text=command.slice(command.split(/\s+/)[0].length).trim()
+   if(!text){useSkill(named);return}
+   id=named.id
+  }
+  const chosen=trial&&id===tab?trial:skills.find(s=>s.id===id)
+  if(id&&!chosen){notice('此技能已停用或未授权。',true);return}
+  if(text.length>4000){notice('一次最多发送 4000 字，请分段提问。',true);return}
+  follow.current=true;more(false);write('');selectSkill('');highlight(0)
+  void chat.send(text,id,chosen?.name)
+  focus()
+ }
+ if(!can('chat'))return null
+ function closeHistory(){
+  setHistoryOpen(false)
+  window.requestAnimationFrame(()=>historyButton.current?.focus({preventScroll:true}))
+ }
+ return <section className={'chat-page'+(historyOpen?' history-open':'')}>
+  {historyOpen&&small&&<button type="button" className="chat-shade" tabIndex={-1} aria-label="关闭历史会话" onClick={closeHistory}/>}
+  <ChatHistory items={threads} active={current} sendingTitle={!current&&busy?attempt?.question.slice(0,60):undefined} select={switchThread} remove={chat.deleteThread} loading={chat.fetching} error={chat.error}
+   request={()=>void chat.history()} close={closeHistory} locked={locked} open={historyOpen} small={small}/>
+  <div className="chat-stage" inert={small&&historyOpen}>
+  <div className="chat-title">
+   <div className="chat-heading"><h1>业务聊天</h1>{ready&&<AboutChat/>}</div>
+   <div className="chat-actions">
+    <button type="button" ref={historyButton} className="chat-toolbtn" aria-label={historyAction} title={historyAction} aria-expanded={historyOpen} aria-controls="chat-history-panel"
+     onClick={()=>setHistoryOpen(!historyOpen)}>
+     {historyOpen&&!small?<><PanelLeftClose size={17}/><span>隐藏侧边栏</span></>:<><History size={18}/><span>历史</span></>}
+    </button>
+    <button type="button" className="chat-toolbtn new-chat" disabled={locked} aria-label="新对话" onClick={()=>switchThread('')}><SquarePen size={16}/>新对话</button>
+   </div>
+  </div>
+
+   <div className={'chat-main'+(empty?' chat-start':'')}>
+    <div className="chat-feed" ref={feed} onScroll={e=>{
+     const el=e.currentTarget
+     follow.current=el.scrollHeight-el.scrollTop-el.clientHeight<80
+     more(!follow.current)
+    }}>
+     <div className="chat-wrap">
+      {empty?<section className="chat-empty">
+       {chat.fetching?<Spin/>:<>
+        {ready&&!skill?<ChatWelcome key={welcome}/>:<Welcome variant="borderless" className="jr-welcome" classNames={{title:'jr-welcome-title',description:'jr-welcome-description'}}
+         icon={<Mark size={48}/>} title={ready?skill?.name:'还没有分配聊天模型'}
+         description={ready?skill?.description:can('admin')?'添加模型服务并分配给成员，之后就能在这里直接聊天。':'请联系管理员为你的账号分配模型。'}/>} 
+        {!ready&&can('admin')&&<Btn variant="primary" onClick={()=>go('models')}>配置模型</Btn>}
+        {chat.error&&<Btn variant="link" onClick={()=>void chat.history()}>重新加载历史会话</Btn>}
+       </>}
+      </section>:<>
+       {(attempt?[...messages,attempt]:messages).map((m,index)=><Answer key={m.renderKey||current+'-'+index}
+        message={m} attempt={m===attempt?attempt:undefined} locked={locked}
+        retry={m===attempt?()=>send(m.question,attempt.selection):
+         m.retryable&&ready&&index===messages.length-1&&!attempt?()=>send(m.question,''):undefined}/>)}
+      </>}
+     </div>
+    </div>
+
+    {ready?<div className="chat-wrap chat-bottom">
+     {below&&<IconBtn label="滚动到最新回复" className="chat-latest" onClick={bottom}><ArrowDown size={16}/></IconBtn>}
+     {!!options.length&&<div className="chat-slash" role="listbox" aria-label="可用技能">
+      {options.map((s,i)=><button type="button" key={s.id} role="option" aria-selected={menuIndex===i} onClick={()=>useSkill(s)}>
+       <Blocks size={15}/><b>{s.name}</b><small>{s.description}</small></button>)}
+     </div>}
+     {skill&&<button className="chat-skill-pill" type="button" aria-label="移除技能" onClick={()=>{selectSkill('');if(question===skillText(skill))write('');focus()}}>
+       <Blocks size={14}/>{selection.startsWith('test:')?'试跑 · ':''}{skill.name}<X size={13}/></button>}
+     <Sender ref={input} className="chat-compose" aria-label="输入问题" value={question} onChange={s=>{write(s);highlight(0)}}
+      autoSize={{minRows:1,maxRows:6}} placeholder={skill?'使用「'+skill.name+'」提问':empty?'输入问题…':'继续追问…'}
+      submitType="enter" loading={busy} onSubmit={v=>send(v)} onCancel={chat.stop}
+      onKeyDown={e=>{
+       if(e.nativeEvent.isComposing||e.keyCode===229)return false
+       if(!options.length){
+        if(e.key==='Enter'&&!e.shiftKey&&!e.ctrlKey&&!e.altKey&&!e.metaKey){
+         e.preventDefault()
+         if(!e.repeat)send()
+         return false
+        }
+        return
+       }
+       if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();highlight((menuIndex+(e.key==='ArrowDown'?1:-1)+options.length)%options.length);return false}
+       if(e.key==='Escape'){write('');return false}
+       if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();useSkill(options[menuIndex]||options[0]);return false}
+      }}
+      suffix={busy?<button type="button" className="chat-send" aria-label="停止生成" title="停止生成" onClick={chat.stop}><Square size={14} fill="currentColor"/></button>:
+       <button type="button" className="chat-send" aria-label="发送" title="发送" disabled={locked||!question.trim()} onClick={()=>send()}><ArrowUp size={20} strokeWidth={2.3}/></button>}
+     />
+    </div>:!empty&&<div className="chat-wrap chat-bottom"><Notice>当前账号尚未分配聊天模型。</Notice></div>}
+   </div>
+  </div>
+ </section>
+}

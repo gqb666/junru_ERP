@@ -1,0 +1,540 @@
+"""Authenticated SSE chat. A separate in-memory MCP session is opened for each query.
+No user credentials, raw database access, or mutating tools are delegated to a model.
+"""
+import asyncio,json,re
+from dataclasses import dataclass
+from datetime import timedelta
+from typing import Any
+import anyio
+from fastapi.responses import StreamingResponse
+from sqlalchemy import select
+from mcp.shared.memory import create_connected_server_and_client_session
+from agent import server
+from agent.toolkit import TOOLS, check, wrap
+from . import admin,ai_access as acl,auth,config,db,gateway,skills
+from .core import Rule,get,need,only,period,trace,txt,in_team,day
+from .models import Draft,User,Sale,Customer,Inquiry,Payment,uid
+from . import tool_scope,finance,agent_flow,agent_result
+from .agent_context import ConversationScope,KINDS
+from .agent_evidence import Evidence,KEYS
+from .chat_protocol import contains_packet
+from .core import visible_inquiry,rights,ROLES
+from .models import Workspace
+
+KIND="chat_turn"
+RUNNING=set()
+
+def context(s,req):
+    u=auth.current(req,s)
+    model,_=admin.effective(s,u)
+    flags=acl.flags(u,model)
+    need("chat" in flags,"业务聊天未开放或已停用",403,"FORBIDDEN")
+    items=skills.catalog(s) if "library" in flags else []
+    return u,model,flags,items,skills.scope(u,flags,items)
+
+def chosen_skill(u,items,flags,key):
+    if not key:return None
+    test=key.startswith("test:")
+    name=key[5:] if test else key
+    item=next((x for x in items if x["id"]==name),None)
+    need(item and (not test or u.role in ("admin","owner") and item["status"] in ("草稿","已停用")),
+         "技能不存在或不能试跑",403,"FORBIDDEN")
+    need(not acl.usable(u,item,flags,test),"当前账号无法使用此技能，请核对技能和表权限",403,"FORBIDDEN")
+    return item
+
+def visible_messages(s,u,docs,scope):
+    # Batch reference checks so replaying a long thread has a bounded query count.
+    # Never trust client-supplied links or assume that a historical row remains visible.
+    messages=[]
+    keys={}
+    for doc in docs:
+        if not doc or doc.kind!=KIND or doc.actor_id!=u.id or doc.fingerprint!=scope:continue
+        msg=json.loads(config.decrypt(doc.payload_enc))
+        # Older builds could save a provider command as the answer. Keep the
+        # original record, but never render or forward the broken response.
+        if contains_packet(msg.get("answer","")) or contains_packet(msg.get("masked","")):
+            msg.update(answer="上次没有生成有效答复，可以重新查询。",retryable=True,sources=[],prior={},steps=[])
+            msg.pop("masked",None)
+            msg.pop("aliases",None)
+        messages.append((doc,msg))
+        for kind,key in msg.get("references",[]):keys.setdefault(kind,set()).add(key)
+    visible=set()
+    entities={"client":Customer,"seller":User,"inquiry":Inquiry,"order":Sale,"receipt":Payment}
+    grants=rights(u)
+    for kind,ids in keys.items():
+        entity=entities.get(kind)
+        if not entity or (kind=="receipt" and "view_cash" not in grants):continue
+        allowed=finance.allowed_receipts(s,u) if kind=="receipt" else None
+        ids=list(ids)
+        for i in range(0,len(ids),500):
+            for row in s.scalars(select(entity).where(entity.id.in_(ids[i:i+500]))):
+                if kind=="receipt":
+                    if allowed is not None and row.id not in allowed:continue
+                elif kind=="inquiry":
+                    if not visible_inquiry(u,row):continue
+                elif kind=="seller":
+                    if not in_team(u,row.id,row.team):continue
+                elif not in_team(u,row.owner_id,row.team) or kind=="client" and row.stage=="已关联":continue
+                visible.add((kind,row.id))
+    for doc,msg in messages:
+        if all((k,v) in visible for k,v in msg.get("references",[])):yield doc,msg
+
+
+def readable(s,u,doc,scope):
+    return next((m for _,m in visible_messages(s,u,[doc],scope)),None)
+
+
+def history(s,req):
+    u,_,_,_,scope=context(s,req)
+    out={}
+    q=select(Draft).filter_by(actor_id=u.id,kind=KIND,fingerprint=scope).order_by(Draft.created_at.desc(),Draft.id.desc()).limit(150)
+    for item,msg in visible_messages(s,u,s.scalars(q),scope):
+        record=out.setdefault(item.model_name,dict(id=item.model_name,title="",updated_at=item.created_at,messages=[]))
+        record["messages"].insert(0,{k:msg[k] for k in ("question","answer","sources","skill","steps","model","month","retryable") if k in msg})
+        record["title"]=msg["question"][:60]
+    return dict(threads=list(out.values()))
+
+
+def delete(s,req,data):
+    only(data,("id",))
+    u,*_=context(s,req)
+    key=txt(data.get("id"),"会话",48)
+    docs=list(s.scalars(select(Draft).filter_by(actor_id=u.id,kind=KIND,model_name=key)))
+    need(docs,"会话不存在",404,"NOT_FOUND")
+    # The trial DB account has UPDATE but no DELETE on jr2_drafts. Erase the
+    # encrypted question/answer itself, then detach the tombstone from the chat.
+    for doc in docs:
+        doc.payload_enc=""
+        doc.kind="chat_removed"
+        doc.status="已删除"
+        doc.model_name=""
+        doc.fingerprint=""
+        doc.version+=1
+    trace(s,u,"删除个人会话",key)
+    return {"ok":True}
+
+@dataclass
+class Turn:
+    req:Any
+    actor:str
+    scope:str
+    text:str
+    month:str
+    previous:dict
+    thread:str
+    last:str
+    key:str
+    policy:list
+    skill_id:str
+    skill:Any
+    allowed:set
+    scope_state:ConversationScope
+    evidence:Evidence
+    memory:list
+    role:str
+    trial:bool
+    model:str
+    requests:int=0
+    transport:str="native"
+    streaming:bool=True
+    directory:Any=None
+
+    def verify(self,s):
+        u,model,flags,items,scope=context(s,self.req)
+        need(u.id==self.actor and scope==self.scope,"权限已变更，请刷新后重新提问",403,"FORBIDDEN")
+        need(model["mode"]=="remote" and self.policy==model_key(model),
+             "模型配置已更新，请刷新后重新提问。",409,"STALE_VERSION")
+        if self.skill:
+            selected=chosen_skill(u,items,flags,self.skill_id)
+            need(selected["version"]==self.skill["version"],"技能已变更，请重新选择。",409)
+        return u
+
+    def resolve_sync(self,name,raw):
+        need(name in self.allowed and name in acl.TOOL_RIGHTS,"当前账号或技能不能使用此工具。",403,"FORBIDDEN")
+        if self.directory is None:
+            with db.Session() as s:
+                u=self.verify(s)
+                view,_=tool_scope.snapshot(s,u,self.month)
+                self.directory=tool_scope.Directory(u,view)
+        return self.scope_state.resolve(name,raw,self.directory)
+
+    def checkpoint(self):
+        with db.Session() as s:self.verify(s)
+
+    def execute_sync(self,tool,args,trace_id):
+        need(tool in self.allowed and tool in acl.TOOL_RIGHTS,"工具不可用",403)
+        check(tool,args)
+        with db.Session() as s:
+            u=self.verify(s)
+            need(tool in acl.allowed_tools(u),"数据权限已收回",403)
+            value=gateway.handle(s,None,u,tool,args)
+            return wrap(tool,"mysql-test" if db.use_mysql() else "demo",value,trace_id)
+
+    async def execute(self,tool,args,trace_id):
+        try:return await anyio.to_thread.run_sync(self.execute_sync,tool,args,trace_id)
+        except Rule as e:raise ValueError(e.code) from None
+
+    def meter(self):
+        with db.write() as (s,ws):
+            u=self.verify(s)
+            info,provider=admin.effective(s,u,True)
+            trace(s,u,"业务聊天调用模型",provider.id,info["model"])
+            return provider,info["model"]
+
+    def persist(self,answer,masked,steps,results):
+        evidence=self.evidence
+        state=self.scope_state
+        for row in list(state.targets.values())+state.choices:
+            evidence.refs.add((KEYS[row["kind"]],row["id"]))
+        state_data=state.state()
+        rows=evidence.rows or (self.previous.get("rows",[]) if not results else [])
+        state_data["rows"]=rows
+        aliases={k:v for k,v in evidence.values.items() if (k in masked and k in evidence.used) or k in rows}
+        for alias in aliases.values():
+            kind={"合同":"order","客户":"client","流水":"receipt","销售":"seller"}.get(alias["type"])
+            if kind and alias.get("key"):evidence.refs.add((kind,alias["key"]))
+        msg=dict(question=self.text,answer=answer,sources=evidence.sources,month=self.month,
+                 skill=self.skill["name"] if self.skill else "",steps=steps,
+                 references=sorted(evidence.refs),prior=state_data,model=self.model,
+                 binding=self.policy,masked=masked[:2800],aliases=aliases)
+        encrypted=config.encrypt(config.serialize(msg))
+        need(len(encrypted)<64000,"回复过长，未保存，请缩小查询范围。")
+        with db.write() as (s,ws):
+            u=self.verify(s)
+            last=s.scalar(latest(u,self.thread))
+            need((last.id if last else "")==self.last,"会话已更新或已删除，请刷新后重试。",409)
+            doc=Draft(id=uid(),kind=KIND,status="已完成",origin="chat",request_key=self.key,model_name=self.thread,
+                      actor_id=u.id,fingerprint=self.scope,payload_enc=encrypted)
+            s.add(doc)
+            for name in results:trace(s,u,"聊天查询 · "+name,self.thread,"",doc.id)
+            trace(s,u,"保存个人会话",self.thread,"",doc.id)
+
+
+def latest(u,thread,count=1):
+    return select(Draft).filter_by(actor_id=u.id,kind=KIND,model_name=thread).order_by(Draft.created_at.desc(),Draft.id.desc()).limit(count)
+
+
+def model_key(model):
+    return [model["id"],model["version"],model.get("provider_version",0)]
+
+
+def prepare(s,req,d):
+    need(not any(k in d for k in ("target","clear_target","consent","deep")),
+         "聊天已更新。请刷新页面，使用已分配的模型。",409,"STALE_VERSION")
+    only(d,("text","skill","month","key","policy","thread_id"))
+    u,model,flags,items,scope=context(s,req)
+    text=txt(d.get("text"),"问题",4000)
+    base=period(d.get("month"))
+    key=txt(d.get("key"),"请求号",96)
+    need(re.fullmatch("[-a-zA-Z0-9_]{8,96}",key),"请求号格式不正确")
+    key="chat:"+key
+    need(not s.scalar(select(Draft.id).filter_by(actor_id=u.id,request_key=key)),"这条消息已保存，请查看历史会话。",409)
+    selection=txt(d.get("skill"),"技能",80,False)
+    skill=chosen_skill(u,items,flags,selection)
+    need(model["mode"]=="remote","尚未分配聊天模型，请联系管理员配置。",409,"MODEL_REQUIRED")
+    policy=model_key(model)
+    need(d.get("policy")==policy,"模型配置已更新，请刷新页面。",409,"STALE_VERSION")
+    allowed=acl.allowed_tools(u) if "query" in flags else set()
+    if skill and not skill["builtin"]:allowed.intersection_update(skill["tools"])
+    thread=txt(d.get("thread_id"),"会话编号",48,False)
+    previous={};last_id="";memory=[];aliases={}
+    if thread:
+        docs=list(s.scalars(latest(u,thread,agent_flow.MEMORY_TURNS)))
+        visible={doc.id:msg for doc,msg in visible_messages(s,u,docs,scope)}
+        need(docs and docs[0].id in visible,"该会话不可用，请新建对话。",404)
+        last_id=docs[0].id
+        last=visible[last_id]
+        if "query" in flags and last.get("binding") in (None,policy):
+            previous=last.get("prior",{})
+        # Preserve consecutive turns only. Never transmit historical 2.8 replies
+        # or forward messages from a different provider, role or login.
+        budget=7200
+        for doc in docs:
+            msg=visible.get(doc.id)
+            if not msg or msg.get("binding")!=policy or "masked" not in msg:break
+            question=msg["question"][:1400];reply=msg["masked"][:1600]
+            if len(question)+len(reply)>budget:break
+            budget-=len(question)+len(reply)
+            memory[0:0]=[dict(role="user",content=question),dict(role="assistant",content=reply)]
+            for token,entry in msg.get("aliases",{}).items():aliases.setdefault(token,entry)
+    else:thread=uid()
+    trial=bool(s.get(Workspace,"main").options.get("trial",True))
+    evidence=Evidence(aliases)
+    return Turn(req,u.id,scope,text,base,previous,thread,last_id,key,policy,selection,skill,allowed,
+        ConversationScope(text,base,previous,aliases=evidence.values),evidence,memory,ROLES[u.role],trial,model["model"])
+
+
+async def query_one(turn,name,args):
+    # Leave the MCP cancellation scope before emitting anything to the browser.
+    async with create_connected_server_and_client_session(server.build(turn,True,turn.allowed),
+                   read_timeout_seconds=timedelta(seconds=30)) as client:
+        result=await client.call_tool(name,args)
+    if result.isError:
+        err=json.loads(result.content[0].text)
+        message="有重名或条件冲突，请先选定具体对象。" if err["code"]=="CONFLICT" else err["message"]
+        raise Rule(message,403 if err["code"]=="FORBIDDEN" else 422,err["code"])
+    data=result.structuredContent
+    check(name,data,True)
+    return data["data"]
+
+def event(kind,**data):
+    return "data: "+config.serialize(dict(type=kind,**data))+"\n\n"
+
+class Timeline:
+    """Only concrete operations and their verified outcomes enter the public trace."""
+    def __init__(self):
+        self.steps=[]
+        self.since=0
+        self.started=asyncio.get_running_loop().time()
+
+    def begin(self,title,detail="",tool=None,*,caption="",model=False):
+        self.since=asyncio.get_running_loop().time()
+        row=dict(id=str(len(self.steps)+1),title=title,detail=detail,status="running")
+        if tool:row["tool"]=tool
+        if caption:row["caption"]=caption
+        if model:row["model_step"]=True
+        self.steps.append(row)
+        return event("step",step=row)
+
+    def finish(self,detail="",failed=False,*,summary=""):
+        row=self.steps[-1]
+        elapsed=asyncio.get_running_loop().time()-self.since
+        row.update(status="error" if failed else "done",duration_ms=max(1,round(elapsed*1000)))
+        if detail:row["detail"]=detail
+        if summary:row["summary"]=summary
+        return event("step",step=row)
+
+    def progress(self,part):
+        row=self.steps[-1]
+        row["caption"]=row.get("caption","")+part
+        return event("progress",id=row["id"],text=part)
+
+    def reply(self):
+        # Thinking time ends at the first displayable token, not at the end
+        # of the entire answer. A provider preamble may later be reset.
+        delay=max(1,round((asyncio.get_running_loop().time()-self.started)*1000))
+        self.steps[-1]["reply_ms"]=delay
+        return event("reply",duration_ms=delay)
+
+    def reset(self):
+        self.steps[-1].pop("reply_ms",None)
+        return event("reset")
+
+    @property
+    def pending(self):
+        return self.steps and self.steps[-1]["status"]=="running"
+
+
+def describe(plan,name,args):
+    pieces=[]
+    if plan.target:pieces.append(plan.target["label"])
+    when=args.get("month") or (args["start"]+" 至 "+args["end"] if "start" in args and args["start"]!=args["end"] else args.get("end",""))
+    if when:pieces.append(when)
+    pieces.extend(args[k] for k in ("team","channel","store","category","product","status","kind","payment_status",
+                                    "assigned","bucket","stage","review") if args.get(k))
+    if "offset" in args:pieces.append("第 "+str(args["offset"]//args.get("limit",10)+1)+" 页")
+    if name=="list_orders" and args.get("date_basis")=="entered":
+        pieces.extend(("按首次录入时间","实际录入人" if args.get("entry_scope")=="operator" else "归属销售"))
+    elif name in ("list_orders","list_deals","deal_queue"):pieces.append("按签约日")
+    if name=="receivables":pieces.append("含往期未收合同")
+    if name in ("list_payments","cash_summary"):pieces.append("按到账日")
+    if name in ("list_inquiries","inquiry_summary"):pieces.append("按获取日")
+    return " · ".join(pieces) or "当前可见范围"
+
+
+def outcome(name,d):
+    if name=="sales_summary":return "已审 "+str(d["approved_orders"])+" 笔，销售净额 "+d["net_sales"]+" 元"
+    if name=="list_orders":
+        result=f'{d["total"]} 笔订单，已审 {d["approved_count"]} 笔，待审 {d["pending_count"]} 笔，退回 {d["rejected_count"]} 笔'
+        if d.get("date_basis")=="entered":
+            result+=f'，登记金额 {d["entry_amount"]} 元'
+            if d.get("entry_scope")=="owner":result+=f'（本人录入 {d["self_entered_count"]} 笔，代录 {d["delegated_count"]} 笔）'
+        return result
+    if name=="receivables":return f'{d["total"]} 笔未收清'
+    if name in ("list_payments","cash_summary"):
+        return f'{d["total"]} 笔流水，'+("按合同分摊" if d["scoped"] else "按流水金额")+f'，净回款 {d["net_received"]} 元'
+    if name in ("inquiry_summary","list_inquiries"):return f'{d["inquiries"]} 条，其中有效 {d["effective"]} 条'
+    if name in ("list_deals","deal_queue"):return f'{d["total"]} 笔，其中待核对 {d["pending"]} 笔'
+    if name=="get_order":return "已核对合同及可见的回款记录"
+    if name=="get_payment":return f'已核对 {len(d["splits"])} 份合同分摊'
+    return f'匹配 {d.get("total",0)} 条'
+
+
+
+async def generate(turn):
+    """Stream one answer. Only the configured model can request business tools."""
+    if turn.actor in RUNNING:
+        yield event("error",message="上一条回复仍在生成，请稍后再试。")
+        return
+    RUNNING.add(turn.actor)
+    log=Timeline()
+    clock=asyncio.get_running_loop().time
+    evidence=turn.evidence
+    state=turn.scope_state
+    records=[];executed=[];seen=set()
+    masked=answer=""
+    allow=True
+    try:
+        yield log.begin("核对会话权限")
+        await anyio.to_thread.run_sync(turn.checkpoint)
+        detail=f"衔接最近 {len(turn.memory)//2} 轮对话" if turn.memory else "新问题"
+        if turn.skill:detail+=" · 已加载「"+turn.skill["name"]+"」"
+        yield log.finish(detail)
+        while turn.requests<agent_flow.MAX_REQUESTS:
+            round_no=turn.requests+1
+            next_step="确认查询范围" if records and records[-1]["tool"] in ("find_subjects","search_customers") else "整理查询结果"
+            yield log.begin("阅读问题" if not records else next_step,turn.model,model=True)
+            pending=[]
+            direct=False
+            last_at=0
+            progress_size=0
+            async for kind,value in agent_flow.invoke(turn,records,allow):
+                if kind=="progress":
+                    if masked or pending or not isinstance(value,str) or not value:continue
+                    if progress_size+len(value)>80 or not re.fullmatch(r"[\u3400-\u9fff ，。、；：！？…]+",value):continue
+                    if not progress_size or clock()-last_at>0.7:
+                        await anyio.to_thread.run_sync(turn.checkpoint)
+                        last_at=clock()
+                    progress_size+=len(value)
+                    yield log.progress(value)
+                    continue
+                if kind=="format_error":
+                    # Only a failed presentation step may expose the verified
+                    # result view. Never run another query or widen a scope.
+                    need(not pending and not state.blocked and not state.choices,
+                         "未能完成查询，请补充对象或日期后重试。",502)
+                    text=agent_result.render(records)
+                    need(text and len(text)<=agent_flow.MAX_ANSWER,"模型没有完成答复，请重试。",502)
+                    await anyio.to_thread.run_sync(turn.checkpoint)
+                    if masked:yield log.reset()
+                    evidence.buffer=""
+                    masked=text
+                    answer=evidence.visible(masked,True)
+                    direct=True
+                    yield log.reply()
+                    yield event("delta",text=answer)
+                    continue
+                if kind=="reset":
+                    masked=answer=""
+                    evidence.buffer=""
+                    yield log.reset()
+                    continue
+                if kind=="call":
+                    need(allow and isinstance(value,dict) and isinstance(value.get("name"),str)
+                         and value["name"] in turn.allowed and isinstance(value.get("arguments"),dict),
+                         "模型请求了未开放的工具，请核对权限。",403)
+                    raw=dict(value["arguments"])
+                    caption=raw.pop("progress","")
+                    if not isinstance(caption,str) or not re.fullmatch(r"[\u3400-\u9fff ，。、！？]{2,28}",caption):
+                        caption=""
+                    if not any(p["name"]==value["name"] and p["arguments"]==raw for p in pending):
+                        pending.append(dict(name=value["name"],arguments=raw,caption=caption))
+                    need(len(pending)+len(records)<=agent_flow.MAX_CALLS,"本次查询范围过大，请减少查询条件。")
+                    continue
+                if kind!="text" or pending:continue
+                need(isinstance(value,str) and len(masked)+len(value)<=agent_flow.MAX_ANSWER,"模型回复过长，请缩小范围。")
+                if not masked or clock()-last_at>0.7:
+                    await anyio.to_thread.run_sync(turn.checkpoint)
+                    last_at=clock()
+                masked+=value
+                part=evidence.visible(value)
+                if part:
+                    if not answer.strip() and part.strip():yield log.reply()
+                    answer+=part
+                    yield event("delta",text=part)
+            await anyio.to_thread.run_sync(turn.checkpoint)
+            if not pending:
+                tail=evidence.visible("",True)
+                if tail:
+                    if not answer.strip() and tail.strip():yield log.reply()
+                    answer+=tail
+                    yield event("delta",text=tail)
+                need(answer.strip(),"模型没有返回答复，请重试。")
+                yield log.finish("已展示本轮 MCP 查询结果" if direct else "已根据本轮查询作答" if executed else "已回复")
+                break
+            if masked:
+                # Some providers send a preamble before a tool call. Keep one answer.
+                masked=answer=""
+                evidence.buffer=""
+                yield log.reset()
+            selected=list(dict.fromkeys(acl.TOOL_NAMES[item["name"]] for item in pending))
+            yield log.finish("模型选择 · "+"、".join(selected))
+            reused=False
+            for item in pending:
+                name=item["name"];raw=item["arguments"]
+                title="查找业务对象" if name=="find_subjects" else "查询"+acl.TOOL_NAMES[name]
+                args={};repair=False;subject=""
+                try:
+                    args=await anyio.to_thread.run_sync(turn.resolve_sync,name,raw)
+                    signature=(name,config.serialize(args))
+                    if signature in seen or agent_result.covered_status(name,args,records):
+                        reused=True
+                        continue
+                    seen.add(signature)
+                    if args.get("date_basis")=="entered":title="查询录单记录"
+                    yield log.begin(title,"核对条件与可见范围",name,caption=item["caption"])
+                    data=await query_one(turn,name,args)
+                    await anyio.to_thread.run_sync(turn.checkpoint)
+                    detail=describe(state,name,args)
+                    delivered=evidence.record(name,args,data,turn.month)
+                    if name=="find_subjects" or name=="search_customers" and args.get("query"):
+                        rows=data["items"] if name=="find_subjects" else [
+                            turn.directory.get("customer",row["customer_id"]) for row in data["items"]]
+                        state.bind_search(rows,data["total"])
+                        if not state.blocked:detail=KINDS[state.target["kind"]]+" · "+state.target["label"]
+                        if state.choices:delivered["candidates"]=evidence.candidates(state.choices)
+                        if state.blocked:allow=False
+                    executed.append(name)
+                    state.calls.append((name,args))
+                    result=dict(tool=name,success=True,data=delivered)
+                    if state.target:
+                        result["scope"]=KINDS[state.target["kind"]]
+                        subject=" · ".join(evidence.tag(KINDS[k],r["label"],r["id"]) for k,r in state.targets.items())
+                    summary=outcome(name,data)
+                    yield log.finish(detail+" · "+summary,summary=summary)
+                except (ValueError,Rule) as exc:
+                    if isinstance(exc,Rule) and exc.status in (401,403):raise
+                    if not log.pending:yield log.begin(title,"核对条件与可见范围",name)
+                    code=exc.code if isinstance(exc,Rule) else "INVALID_ARGUMENT"
+                    reason=exc.message if isinstance(exc,Rule) else "该工具的参数不完整或不符合要求，请核对条件。"
+                    result=dict(tool=name,success=False,error=reason)
+                    repair=code in ("CALENDAR_MISMATCH","ALIAS_MISMATCH","BASIS_MISMATCH") and not any(
+                        r["result"].get("error")==reason for r in records)
+                    if code=="AMBIGUOUS":
+                        result["candidates"]=evidence.candidates(state.choices)
+                        yield log.finish("同名对象，等待用户说明")
+                    elif repair:yield log.finish("已要求模型核对查询条件")
+                    else:
+                        yield log.finish(reason,True)
+                    if not repair:
+                        state.blocked=True
+                        allow=False
+                records.append(dict(tool=name,args=raw,id=f"jr_{round_no}_{len(records)}",round=round_no,result=result,
+                    resolved=args,subject=subject,title=title,repairable=repair,filter_label=args.get("status","")))
+                if not allow:break
+            if reused:
+                yield log.begin("核对查询范围")
+                yield log.finish("本轮结果已覆盖查询条件，未重复查表")
+                allow=False
+            if len(records)>=agent_flow.MAX_CALLS or turn.requests>=agent_flow.MAX_REQUESTS-1:allow=False
+        need(answer.strip(),"模型未完成答复，请重新提问。")
+        await anyio.to_thread.run_sync(turn.persist,answer,masked,log.steps,executed)
+        yield event("done",thread_id=turn.thread,sources=evidence.sources,skill=turn.skill["name"] if turn.skill else "",
+                    model=turn.model,steps=log.steps,month=turn.month)
+    except Rule as exc:
+        if log.pending:yield log.finish(exc.message,True)
+        yield event("error",message=exc.message)
+    except Exception as exc:
+        import logging
+        logging.getLogger("junru").warning("chat incomplete (%s)",type(exc).__name__)
+        if log.pending:yield log.finish("此步骤未完成",True)
+        yield event("error",message="本次对话未完成，请稍后重试。")
+    finally:RUNNING.discard(turn.actor)
+
+
+async def send(req,d):
+    def start():
+        with db.Session() as s:return prepare(s,req,d)
+    turn=await anyio.to_thread.run_sync(start)
+    need(turn.actor not in RUNNING,"上一条回复仍在生成，请稍后再试",409)
+    return StreamingResponse(generate(turn),media_type="text/event-stream",headers={"X-Accel-Buffering":"no"})

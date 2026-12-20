@@ -1,0 +1,579 @@
+{
+  "schema_version": 1,
+  "notes": [
+    "纯模拟，按场景隔离，金额为人民币元，业务日期按北京时间。id 是场景内唯一事件键，order_ref 和 payment_ref 指向事件键，contract_no 只作外部编号。按给定顺序重放，每次快照只处理截至 as_of 的事件。",
+    "同键同内容为技术重试，内容不同则报错。person_key 是已核实的联系人键，不得替换成姓名或电话。inquiry 只表示线上咨询。current_owner 是最新跟进人，订单的 sales_owner 单独保存。",
+    "订单审核通过后按 signed_on 归月。示例月份均允许回看，已关账情况下须另走审批。posted_on 记录真实到账或退款日。allocate 仅分配原流水，回看时归回原流水月。refund 金额填正数，核算时扣减。adjustment 是已核准的销售调整，按给定生效日处理。",
+    "sales_by_label 仅复刻第一版页面的互斥展示标签。正式系统须分开记录渠道和复购。products 为已分摊至产品的净额。无目标时完成率为 null。金额保留两位小数，完成率为六位小数的比例字符串。",
+    "cash_completion 按销售可认领的已分配净额除以同范围预算回款，财务净到账单列。4 月 1,500.00 除以 2,000.00 等于 0.750000，待分配 100.00 不能算给销售。"
+  ],
+  "scenarios": {
+    "prototype": {
+      "description": "第一版销售台账初始状态。界面中的林晓记为 S01，直接采用演示数据的合同、金额及日期。审核日期在样本中设为签约当天，未通过审核的两笔不计业绩。",
+      "snapshots": {
+        "initial": {
+          "as_of": "2027-09-30",
+          "months": [
+            "2027-08",
+            "2027-09"
+          ]
+        }
+      },
+      "targets": {
+        "2027-08": {
+          "sales": "500000.00",
+          "cash": "380000.00"
+        },
+        "2027-09": {
+          "sales": "600000.00",
+          "cash": "400000.00"
+        }
+      },
+      "events": [
+        {
+          "id": "O01",
+          "type": "order",
+          "contract_no": "JR-2708-001",
+          "signed_on": "2027-08-05",
+          "customer": "明瑞新材料",
+          "sales_owner": "S01",
+          "source_label": "1688",
+          "products": {
+            "管道": "150000.00"
+          }
+        },
+        {
+          "id": "A01",
+          "type": "approve",
+          "order_ref": "O01",
+          "approved_on": "2027-08-05"
+        },
+        {
+          "id": "R01",
+          "type": "receipt",
+          "posted_on": "2027-08-07",
+          "amount": "150000.00",
+          "allocations": {
+            "O01": "150000.00"
+          }
+        },
+        {
+          "id": "Q01",
+          "type": "inquiry",
+          "acquired_on": "2027-08-15",
+          "person_key": "P01",
+          "platform": "1688",
+          "owner": "S01"
+        },
+        {
+          "id": "O02",
+          "type": "order",
+          "contract_no": "JR-2708-002",
+          "signed_on": "2027-08-17",
+          "customer": "众成环保",
+          "sales_owner": "S01",
+          "source_label": "百度",
+          "products": {
+            "方形": "160000.00"
+          }
+        },
+        {
+          "id": "A02",
+          "type": "approve",
+          "order_ref": "O02",
+          "approved_on": "2027-08-17"
+        },
+        {
+          "id": "R02",
+          "type": "receipt",
+          "posted_on": "2027-08-19",
+          "amount": "160000.00",
+          "allocations": {
+            "O02": "160000.00"
+          }
+        },
+        {
+          "id": "O03",
+          "type": "order",
+          "contract_no": "JR-2708-003",
+          "signed_on": "2027-08-28",
+          "customer": "江海电气",
+          "sales_owner": "S01",
+          "source_label": "1688",
+          "products": {
+            "圆形": "80000.00"
+          }
+        },
+        {
+          "id": "A03",
+          "type": "approve",
+          "order_ref": "O03",
+          "approved_on": "2027-08-28"
+        },
+        {
+          "id": "R03",
+          "type": "receipt",
+          "posted_on": "2027-08-30",
+          "amount": "52000.00",
+          "allocations": {
+            "O03": "52000.00"
+          }
+        },
+        {
+          "id": "O04",
+          "type": "order",
+          "contract_no": "JR-2709-001",
+          "signed_on": "2027-09-03",
+          "customer": "景和精工",
+          "sales_owner": "S01",
+          "source_label": "线下开发",
+          "products": {
+            "管道": "48000.00"
+          }
+        },
+        {
+          "id": "A04",
+          "type": "approve",
+          "order_ref": "O04",
+          "approved_on": "2027-09-03"
+        },
+        {
+          "id": "R04",
+          "type": "receipt",
+          "posted_on": "2027-09-05",
+          "amount": "48000.00",
+          "allocations": {
+            "O04": "48000.00"
+          }
+        },
+        {
+          "id": "R05",
+          "type": "receipt",
+          "posted_on": "2027-09-07",
+          "amount": "28000.00",
+          "allocations": {
+            "O03": "28000.00"
+          }
+        },
+        {
+          "id": "Q02",
+          "type": "inquiry",
+          "acquired_on": "2027-09-08",
+          "person_key": "P02",
+          "platform": "百度",
+          "owner": "S01"
+        },
+        {
+          "id": "O05",
+          "type": "order",
+          "contract_no": "JR-2709-002",
+          "signed_on": "2027-09-08",
+          "customer": "华晟制药",
+          "sales_owner": "S01",
+          "source_label": "抖音",
+          "products": {
+            "外购": "66000.00"
+          }
+        },
+        {
+          "id": "A05",
+          "type": "approve",
+          "order_ref": "O05",
+          "approved_on": "2027-09-08"
+        },
+        {
+          "id": "R06",
+          "type": "receipt",
+          "posted_on": "2027-09-10",
+          "amount": "66000.00",
+          "allocations": {
+            "O05": "66000.00"
+          }
+        },
+        {
+          "id": "Q03",
+          "type": "inquiry",
+          "acquired_on": "2027-09-12",
+          "person_key": "P03",
+          "platform": "1688",
+          "owner": "S01"
+        },
+        {
+          "id": "O06",
+          "type": "order",
+          "contract_no": "JR-2709-003",
+          "signed_on": "2027-09-12",
+          "customer": "明瑞新材料",
+          "sales_owner": "S01",
+          "source_label": "老客复购",
+          "products": {
+            "方形": "72000.00"
+          }
+        },
+        {
+          "id": "A06",
+          "type": "approve",
+          "order_ref": "O06",
+          "approved_on": "2027-09-12"
+        },
+        {
+          "id": "R07",
+          "type": "receipt",
+          "posted_on": "2027-09-14",
+          "amount": "42000.00",
+          "allocations": {
+            "O06": "42000.00"
+          }
+        },
+        {
+          "id": "Q04",
+          "type": "inquiry",
+          "acquired_on": "2027-09-15",
+          "person_key": "P04",
+          "platform": "1688",
+          "owner": "S01"
+        },
+        {
+          "id": "Q05",
+          "type": "inquiry",
+          "acquired_on": "2027-09-18",
+          "person_key": "P04",
+          "platform": "百度",
+          "owner": "S01"
+        },
+        {
+          "id": "O07",
+          "type": "order",
+          "contract_no": "JR-2709-004",
+          "signed_on": "2027-09-18",
+          "customer": "新禾食品工业",
+          "sales_owner": "S01",
+          "source_label": "1688",
+          "products": {
+            "圆形": "76000.00"
+          }
+        },
+        {
+          "id": "A07",
+          "type": "approve",
+          "order_ref": "O07",
+          "approved_on": "2027-09-18"
+        },
+        {
+          "id": "O08",
+          "type": "order",
+          "contract_no": "JR-2709-005",
+          "signed_on": "2027-09-22",
+          "customer": "恒远机电设备",
+          "sales_owner": "S01",
+          "source_label": "百度",
+          "products": {
+            "管道": "96000.00"
+          }
+        },
+        {
+          "id": "A08",
+          "type": "approve",
+          "order_ref": "O08",
+          "approved_on": "2027-09-22"
+        },
+        {
+          "id": "R08",
+          "type": "receipt",
+          "posted_on": "2027-09-24",
+          "amount": "96000.00",
+          "allocations": {
+            "O08": "96000.00"
+          }
+        },
+        {
+          "id": "Q06",
+          "type": "inquiry",
+          "acquired_on": "2027-09-26",
+          "person_key": "P05",
+          "platform": "抖音",
+          "owner": "S01"
+        },
+        {
+          "id": "O09",
+          "type": "order",
+          "contract_no": "JR-2709-006",
+          "signed_on": "2027-09-26",
+          "customer": "云川环保科技",
+          "sales_owner": "S01",
+          "source_label": "1688",
+          "products": {
+            "方形": "128000.00"
+          }
+        },
+        {
+          "id": "A09",
+          "type": "approve",
+          "order_ref": "O09",
+          "approved_on": "2027-09-26"
+        },
+        {
+          "id": "O10",
+          "type": "order",
+          "contract_no": "JR-2709-007",
+          "signed_on": "2027-09-27",
+          "customer": "星源装备",
+          "sales_owner": "S01",
+          "source_label": "百度",
+          "products": {
+            "圆形": "36000.00"
+          }
+        },
+        {
+          "id": "R09",
+          "type": "receipt",
+          "posted_on": "2027-09-28",
+          "amount": "48000.00",
+          "allocations": {
+            "O09": "48000.00"
+          }
+        },
+        {
+          "id": "Q07",
+          "type": "inquiry",
+          "acquired_on": "2027-09-28",
+          "person_key": "P06",
+          "platform": "1688",
+          "owner": "S01"
+        },
+        {
+          "id": "O11",
+          "type": "order",
+          "contract_no": "JR-2709-008",
+          "signed_on": "2027-09-28",
+          "customer": "北辰电子",
+          "sales_owner": "S01",
+          "source_label": "1688",
+          "products": {
+            "方形": "52000.00"
+          }
+        }
+      ]
+    },
+    "cross_year": {
+      "description": "同一自然人两次线上询盘，第一次保存时发生技术重试。1 月签约收款，2 月补审并分配，3 月结清并转派，已确认订单业绩保持在 S01。",
+      "snapshots": {
+        "before_approval": {
+          "as_of": "2027-01-31",
+          "months": [
+            "2026-12",
+            "2027-01"
+          ]
+        },
+        "at_approval": {
+          "as_of": "2027-02-28",
+          "months": [
+            "2026-12",
+            "2027-01",
+            "2027-02"
+          ]
+        },
+        "after_approval": {
+          "as_of": "2027-03-31",
+          "months": [
+            "2026-12",
+            "2027-01",
+            "2027-02",
+            "2027-03"
+          ]
+        }
+      },
+      "events": [
+        {
+          "id": "Q1",
+          "type": "inquiry",
+          "acquired_on": "2026-12-20",
+          "person_key": "P1",
+          "platform": "1688",
+          "owner": "S01"
+        },
+        {
+          "id": "Q1",
+          "type": "inquiry",
+          "acquired_on": "2026-12-20",
+          "person_key": "P1",
+          "platform": "1688",
+          "owner": "S01"
+        },
+        {
+          "id": "Q2",
+          "type": "inquiry",
+          "acquired_on": "2026-12-29",
+          "person_key": "P1",
+          "platform": "百度",
+          "owner": "S01"
+        },
+        {
+          "id": "O1",
+          "type": "order",
+          "contract_no": "DEMO-001",
+          "signed_on": "2027-01-16",
+          "customer": "演示企业甲",
+          "person_key": "P1",
+          "sales_owner": "S01",
+          "source_label": "1688",
+          "products": {
+            "方形": "60000.00",
+            "圆形": "40000.00"
+          }
+        },
+        {
+          "id": "R1",
+          "type": "receipt",
+          "posted_on": "2027-01-17",
+          "amount": "30000.00",
+          "allocations": {}
+        },
+        {
+          "id": "A1",
+          "type": "approve",
+          "order_ref": "O1",
+          "approved_on": "2027-02-03"
+        },
+        {
+          "id": "A1",
+          "type": "approve",
+          "order_ref": "O1",
+          "approved_on": "2027-02-03"
+        },
+        {
+          "id": "D1",
+          "type": "allocate",
+          "payment_ref": "R1",
+          "effective_on": "2027-02-03",
+          "allocations": {
+            "O1": "30000.00"
+          }
+        },
+        {
+          "id": "R2",
+          "type": "receipt",
+          "posted_on": "2027-03-05",
+          "amount": "70000.00",
+          "allocations": {
+            "O1": "70000.00"
+          }
+        },
+        {
+          "id": "R2",
+          "type": "receipt",
+          "posted_on": "2027-03-05",
+          "amount": "70000.00",
+          "allocations": {
+            "O1": "70000.00"
+          }
+        },
+        {
+          "id": "T1",
+          "type": "transfer",
+          "effective_on": "2027-03-09",
+          "person_key": "P1",
+          "owner": "S02"
+        }
+      ]
+    },
+    "split_refund": {
+      "description": "同一笔回款分给两单，剩余 100 元待分配。发生退货时销售调减与实际退款各记一次。末期快照中的退款重放不再入账。",
+      "snapshots": {
+        "before_refund": {
+          "as_of": "2027-04-30",
+          "months": [
+            "2027-04"
+          ]
+        },
+        "after_refund": {
+          "as_of": "2027-05-31",
+          "months": [
+            "2027-04",
+            "2027-05"
+          ]
+        }
+      },
+      "events": [
+        {
+          "id": "O1",
+          "type": "order",
+          "contract_no": "DEMO-002",
+          "signed_on": "2027-04-01",
+          "customer": "演示企业乙",
+          "sales_owner": "S01",
+          "source_label": "线下开发",
+          "products": {
+            "方形": "1000.25"
+          }
+        },
+        {
+          "id": "A1",
+          "type": "approve",
+          "order_ref": "O1",
+          "approved_on": "2027-04-02"
+        },
+        {
+          "id": "O2",
+          "type": "order",
+          "contract_no": "DEMO-003",
+          "signed_on": "2027-04-03",
+          "customer": "演示企业乙",
+          "sales_owner": "S01",
+          "source_label": "老客复购",
+          "products": {
+            "圆形": "499.75"
+          }
+        },
+        {
+          "id": "A2",
+          "type": "approve",
+          "order_ref": "O2",
+          "approved_on": "2027-04-05"
+        },
+        {
+          "id": "R1",
+          "type": "receipt",
+          "posted_on": "2027-04-06",
+          "amount": "1600.00",
+          "allocations": {
+            "O1": "1000.25",
+            "O2": "499.75"
+          }
+        },
+        {
+          "id": "J1",
+          "type": "adjustment",
+          "order_ref": "O1",
+          "effective_on": "2027-05-03",
+          "products": {
+            "方形": "-199.99"
+          }
+        },
+        {
+          "id": "F1",
+          "type": "refund",
+          "posted_on": "2027-05-04",
+          "amount": "199.99",
+          "allocations": {
+            "O1": "199.99"
+          }
+        },
+        {
+          "id": "F1",
+          "type": "refund",
+          "posted_on": "2027-05-04",
+          "amount": "199.99",
+          "allocations": {
+            "O1": "199.99"
+          }
+        }
+      ],
+      "targets": {
+        "2027-04": {
+          "cash": "2000.00"
+        }
+      }
+    }
+  }
+}

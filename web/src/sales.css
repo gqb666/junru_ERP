@@ -1,0 +1,17 @@
+.monthly-note{border-top:1px solid var(--line);padding:12px 20px;display:grid;gap:10px;color:var(--muted);font-size:13px}
+.monthly-note>.between>.inline{gap:10px;flex-wrap:wrap}
+.monthly-note b{font-weight:600;color:var(--ink)}
+.monthly-note p{color:var(--ink);line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere}
+.monthly-note .between>.btn{flex-shrink:0}
+.monthly-note .inline span{font-size:12px}
+.budget-heading{flex-wrap:wrap}
+.budget-heading .select{width:min(100%,260px)}
+.metrics .metric:disabled .metric-title>svg:last-child{display:none}
+@media(max-width:560px){
+ .monthly-note{padding:12px 14px}
+ .monthly-note>.between>.inline{gap:4px}
+ .budget-heading .select{width:100%}
+}
+
+.cash-period-note{padding:7px 20px;color:#496a80;font-size:12px;line-height:1.6;display:flex;gap:6px;align-items:center;border-top:1px solid var(--soft-line);background:#f7fbfd}
+@media(max-width:720px){.cash-period-note{padding:7px 12px;align-items:flex-start}.cash-period-note svg{margin-top:3px}}

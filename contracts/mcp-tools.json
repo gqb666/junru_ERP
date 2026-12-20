@@ -1,0 +1,5455 @@
+{
+  "tools": [
+    {
+      "name": "sales_summary",
+      "description": "已审签约业绩及调整、已分配回款和期末未收。month 或 start/end 二选一。支持客户/销售/组/合同/渠道/产品/首复购筛选；产品条件按含该产品的整单筛选，group_by=product 按产品净额。by_person 查看个人目标和差额。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "month": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{3}-(0[1-9]|1[0-2])$",
+            "description": "业务年月 YYYY-MM，例如 2027-09"
+          },
+          "start": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+          },
+          "end": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+          },
+          "seller": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "pattern": "\\S"
+          },
+          "seller_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "team": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48,
+            "pattern": "\\S"
+          },
+          "channel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48,
+            "pattern": "\\S"
+          },
+          "online": {
+            "type": "boolean",
+            "description": "true 仅线上渠道，false 仅线下开发，均排除待定"
+          },
+          "customer": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 140,
+            "pattern": "\\S"
+          },
+          "customer_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "external_no": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "\\S"
+          },
+          "order_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "product": {
+            "enum": [
+              "方形",
+              "圆形",
+              "管道",
+              "外购"
+            ],
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "首购",
+              "复购",
+              "待核"
+            ]
+          },
+          "by_person": {
+            "type": "boolean"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 10
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000,
+            "default": 0
+          },
+          "group_by": {
+            "type": "string",
+            "enum": [
+              "seller",
+              "team",
+              "channel",
+              "day",
+              "month",
+              "product",
+              "customer"
+            ]
+          }
+        },
+        "required": [],
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "required": [
+              "month"
+            ]
+          },
+          {
+            "required": [
+              "start",
+              "end"
+            ]
+          }
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "trace_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "source": {
+            "enum": [
+              "demo",
+              "mysql-test",
+              "business-api"
+            ],
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "month": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{3}-(0[1-9]|1[0-2])$",
+                "description": "业务年月 YYYY-MM，例如 2027-09"
+              },
+              "start": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+              },
+              "end": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+              },
+              "approved_orders": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "pending_orders": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "rejected_orders": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "net_sales": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "adjustments": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "allocated_cash": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "signed_month_collected": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "receivable_end": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "sales_target": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "cash_budget": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "sales_completion": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^-?[0-9]+\\.[0-9]{6}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "cash_completion": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^-?[0-9]+\\.[0-9]{6}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "people": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 60,
+                      "pattern": "\\S"
+                    },
+                    "sales": {
+                      "type": "string",
+                      "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                    },
+                    "target": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "sales",
+                    "target"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 200
+              },
+              "group_by": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 30,
+                "pattern": "\\S"
+              },
+              "group_total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "groups": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 160,
+                      "pattern": "\\S"
+                    },
+                    "sales": {
+                      "type": "string",
+                      "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                    },
+                    "contracts": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "label",
+                    "sales",
+                    "contracts"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 50
+              }
+            },
+            "required": [
+              "month",
+              "start",
+              "end",
+              "approved_orders",
+              "pending_orders",
+              "rejected_orders",
+              "net_sales",
+              "adjustments",
+              "allocated_cash",
+              "signed_month_collected",
+              "receivable_end",
+              "sales_target",
+              "cash_budget",
+              "sales_completion",
+              "cash_completion"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "trace_id",
+          "source",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "inquiry_summary",
+      "description": "按询盘获取日期统计总量、有效、重复、待核、无效及截至期末转化。可按人员、组、平台、店铺或日分组。重复记录不计有效，转化仅计有效首询。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "month": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{3}-(0[1-9]|1[0-2])$",
+            "description": "业务年月 YYYY-MM，例如 2027-09"
+          },
+          "start": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+          },
+          "end": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+          },
+          "seller": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "pattern": "\\S"
+          },
+          "seller_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "team": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48,
+            "pattern": "\\S"
+          },
+          "channel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48,
+            "pattern": "\\S"
+          },
+          "customer": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 140,
+            "pattern": "\\S"
+          },
+          "customer_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "store": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "\\S"
+          },
+          "account": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "\\S"
+          },
+          "assigned": {
+            "type": "string",
+            "enum": [
+              "待接收",
+              "已接收"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "有效",
+              "重复",
+              "待核",
+              "无效"
+            ]
+          },
+          "converted": {
+            "type": "boolean"
+          },
+          "group_by": {
+            "type": "string",
+            "enum": [
+              "seller",
+              "team",
+              "channel",
+              "store",
+              "day"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 10
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000,
+            "default": 0
+          }
+        },
+        "required": [],
+        "additionalProperties": false,
+        "anyOf": [
+          {
+            "required": [
+              "month"
+            ]
+          },
+          {
+            "required": [
+              "start",
+              "end"
+            ]
+          }
+        ],
+        "dependentRequired": {
+          "start": [
+            "end"
+          ],
+          "end": [
+            "start"
+          ]
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "trace_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "source": {
+            "enum": [
+              "demo",
+              "mysql-test",
+              "business-api"
+            ],
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "month": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{3}-(0[1-9]|1[0-2])$",
+                "description": "业务年月 YYYY-MM，例如 2027-09"
+              },
+              "start": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+              },
+              "end": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+              },
+              "inquiries": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "effective": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "duplicates": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "pending": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "invalid": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "converted": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "group_by": {
+                "type": "string",
+                "enum": [
+                  "seller",
+                  "team",
+                  "channel",
+                  "store",
+                  "day"
+                ]
+              },
+              "group_total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "groups": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 192,
+                      "pattern": "\\S"
+                    },
+                    "inquiries": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "effective": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "duplicates": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "pending": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "invalid": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "converted": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "label",
+                    "inquiries",
+                    "effective",
+                    "duplicates",
+                    "pending",
+                    "invalid",
+                    "converted"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 50
+              }
+            },
+            "required": [
+              "month",
+              "start",
+              "end",
+              "inquiries",
+              "effective",
+              "duplicates",
+              "pending",
+              "invalid",
+              "converted"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "trace_id",
+          "source",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "list_orders",
+      "description": "查订单或录单记录。问录单、录入或登记用 date_basis=entered，问签约用 signed（默认）。录单按首次登记时间，entry_amount 含全部匹配状态，默认按归属销售列本人录入和代录。一次已返回已审核、待审核和已退回笔数，状态未限定时不用逐项复查。signed_amount 仅计已审原签约净额，net_amount 含截止日调整，collected_to_date 为该批合同累计已收。产品筛选按包含该产品的整单计算。金额单位元。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "month": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{3}-(0[1-9]|1[0-2])$",
+            "description": "业务年月 YYYY-MM，例如 2027-09"
+          },
+          "start": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+          },
+          "end": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+          },
+          "seller": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "pattern": "\\S"
+          },
+          "seller_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "team": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48,
+            "pattern": "\\S"
+          },
+          "channel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48,
+            "pattern": "\\S"
+          },
+          "online": {
+            "type": "boolean",
+            "description": "true 仅线上渠道，false 仅线下开发，均排除待定"
+          },
+          "customer": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 140,
+            "pattern": "\\S"
+          },
+          "customer_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "external_no": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "\\S"
+          },
+          "order_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "product": {
+            "enum": [
+              "方形",
+              "圆形",
+              "管道",
+              "外购"
+            ],
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "首购",
+              "复购",
+              "待核"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "已审核",
+              "待审核",
+              "已退回"
+            ]
+          },
+          "payment_status": {
+            "type": "string",
+            "enum": [
+              "未回款",
+              "部分回款",
+              "已结清",
+              "超收"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 10
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000,
+            "default": 0
+          },
+          "group_by": {
+            "type": "string",
+            "enum": [
+              "seller",
+              "team",
+              "customer",
+              "channel",
+              "day",
+              "month",
+              "category",
+              "status",
+              "payment_status"
+            ]
+          },
+          "date_basis": {
+            "type": "string",
+            "enum": [
+              "signed",
+              "entered"
+            ],
+            "description": "signed 按合同签约日；entered 按首次录单时间（北京时间），含代录，排除内置样例。"
+          },
+          "entry_scope": {
+            "type": "string",
+            "enum": [
+              "owner",
+              "operator"
+            ],
+            "description": "仅录单时使用。owner 查销售名下（默认），operator 查该销售本人实际录入的可见订单。"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "trace_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "source": {
+            "enum": [
+              "demo",
+              "mysql-test",
+              "business-api"
+            ],
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "start": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+              },
+              "end": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+              },
+              "approved_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "pending_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "rejected_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "gross_amount": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "discount": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "signed_amount": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "net_amount": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "collected_to_date": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "period_collected": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "receivable": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "overpaid": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "order_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^[a-zA-Z0-9_-]+$"
+                    },
+                    "external_no": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 100,
+                          "pattern": "\\S"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "signed_on": {
+                      "type": "string",
+                      "format": "date",
+                      "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+                    },
+                    "customer_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^[a-zA-Z0-9_-]+$"
+                    },
+                    "customer_name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 120,
+                      "pattern": "\\S"
+                    },
+                    "net_amount": {
+                      "type": "string",
+                      "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                    },
+                    "approved": {
+                      "type": "boolean"
+                    },
+                    "receivable": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "collected_to_date": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "已审核",
+                        "待审核",
+                        "已退回"
+                      ]
+                    },
+                    "seller": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 60,
+                      "pattern": "\\S"
+                    },
+                    "team": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 48,
+                      "pattern": "\\S"
+                    },
+                    "unit": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 140,
+                      "pattern": "\\S"
+                    },
+                    "channel": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 48,
+                      "pattern": "\\S"
+                    },
+                    "category": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 8,
+                      "pattern": "\\S"
+                    },
+                    "payment_status": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "未回款",
+                            "部分回款",
+                            "已结清",
+                            "超收"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "gross_amount": {
+                      "type": "string",
+                      "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                    },
+                    "discount": {
+                      "type": "string",
+                      "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                    },
+                    "signed_amount": {
+                      "type": "string",
+                      "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                    },
+                    "adjustments": {
+                      "type": "string",
+                      "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                    },
+                    "period_collected": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "overpaid": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "products": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "product_type": {
+                            "enum": [
+                              "方形",
+                              "圆形",
+                              "管道",
+                              "外购"
+                            ],
+                            "type": "string"
+                          },
+                          "net_amount": {
+                            "type": "string",
+                            "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                          }
+                        },
+                        "required": [
+                          "product_type",
+                          "net_amount"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "maxItems": 500
+                    },
+                    "entered_on": {
+                      "type": "string",
+                      "format": "date",
+                      "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+                    },
+                    "entry_time": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 8,
+                      "pattern": "\\S"
+                    },
+                    "entry_type": {
+                      "type": "string",
+                      "enum": [
+                        "本人录入",
+                        "他人代录",
+                        "录入人未知"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "order_id",
+                    "external_no",
+                    "signed_on",
+                    "customer_id",
+                    "customer_name",
+                    "net_amount",
+                    "approved",
+                    "receivable",
+                    "collected_to_date"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 50
+              },
+              "group_by": {
+                "type": "string",
+                "enum": [
+                  "seller",
+                  "team",
+                  "customer",
+                  "channel",
+                  "day",
+                  "month",
+                  "category",
+                  "status",
+                  "payment_status"
+                ]
+              },
+              "group_total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "groups": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 180,
+                      "pattern": "\\S"
+                    },
+                    "total": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "approved_count": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "net_amount": {
+                      "type": "string",
+                      "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                    },
+                    "collected_to_date": {
+                      "type": "string",
+                      "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                    },
+                    "receivable": {
+                      "type": "string",
+                      "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                    }
+                  },
+                  "required": [
+                    "label",
+                    "total",
+                    "approved_count",
+                    "net_amount",
+                    "collected_to_date",
+                    "receivable"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 50
+              },
+              "date_basis": {
+                "type": "string",
+                "enum": [
+                  "signed",
+                  "entered"
+                ],
+                "description": "signed 按合同签约日；entered 按首次录单时间（北京时间），含代录，排除内置样例。"
+              },
+              "entry_scope": {
+                "type": "string",
+                "enum": [
+                  "owner",
+                  "operator"
+                ],
+                "description": "仅录单时使用。owner 查销售名下（默认），operator 查该销售本人实际录入的可见订单。"
+              },
+              "entry_amount": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "self_entered_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "delegated_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "unknown_operator_count": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "start",
+              "end",
+              "approved_count",
+              "pending_count",
+              "rejected_count",
+              "gross_amount",
+              "discount",
+              "signed_amount",
+              "net_amount",
+              "collected_to_date",
+              "period_collected",
+              "receivable",
+              "overpaid",
+              "total",
+              "items"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "trace_id",
+          "source",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "get_order",
+      "description": "用 order_id 或合同编号 external_no 二选一查合同、产品、调整及可见的每笔回款。不指定日期时取最新快照，指定 end 或 month 时计算截至该日或月末的余额。金额单位元。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "month": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{3}-(0[1-9]|1[0-2])$",
+            "description": "业务年月 YYYY-MM，例如 2027-09"
+          },
+          "start": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+          },
+          "end": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+          },
+          "seller": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "pattern": "\\S"
+          },
+          "seller_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "team": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48,
+            "pattern": "\\S"
+          },
+          "channel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48,
+            "pattern": "\\S"
+          },
+          "online": {
+            "type": "boolean",
+            "description": "true 仅线上渠道，false 仅线下开发，均排除待定"
+          },
+          "customer": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 140,
+            "pattern": "\\S"
+          },
+          "customer_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "external_no": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "\\S"
+          },
+          "order_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "product": {
+            "enum": [
+              "方形",
+              "圆形",
+              "管道",
+              "外购"
+            ],
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "首购",
+              "复购",
+              "待核"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "已审核",
+              "待审核",
+              "已退回"
+            ]
+          },
+          "payment_status": {
+            "type": "string",
+            "enum": [
+              "未回款",
+              "部分回款",
+              "已结清",
+              "超收"
+            ]
+          }
+        },
+        "required": [],
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "required": [
+              "order_id"
+            ]
+          },
+          {
+            "required": [
+              "external_no"
+            ]
+          }
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "trace_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "source": {
+            "enum": [
+              "demo",
+              "mysql-test",
+              "business-api"
+            ],
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "order_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[a-zA-Z0-9_-]+$"
+              },
+              "external_no": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100,
+                    "pattern": "\\S"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "signed_on": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+              },
+              "customer_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[a-zA-Z0-9_-]+$"
+              },
+              "customer_name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120,
+                "pattern": "\\S"
+              },
+              "net_amount": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "approved": {
+                "type": "boolean"
+              },
+              "receivable": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "collected_to_date": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "已审核",
+                  "待审核",
+                  "已退回"
+                ]
+              },
+              "seller": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60,
+                "pattern": "\\S"
+              },
+              "team": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 48,
+                "pattern": "\\S"
+              },
+              "unit": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 140,
+                "pattern": "\\S"
+              },
+              "channel": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 48,
+                "pattern": "\\S"
+              },
+              "category": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 8,
+                "pattern": "\\S"
+              },
+              "payment_status": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "未回款",
+                      "部分回款",
+                      "已结清",
+                      "超收"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "gross_amount": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "discount": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "signed_amount": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "adjustments": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "period_collected": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "overpaid": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "as_of": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+              },
+              "products": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "product_type": {
+                      "enum": [
+                        "方形",
+                        "圆形",
+                        "管道",
+                        "外购"
+                      ],
+                      "type": "string"
+                    },
+                    "net_amount": {
+                      "type": "string",
+                      "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                    }
+                  },
+                  "required": [
+                    "product_type",
+                    "net_amount"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 500
+              },
+              "payments": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "payment_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^[a-zA-Z0-9_-]+$"
+                    },
+                    "number": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100,
+                      "pattern": "\\S"
+                    },
+                    "posted_on": {
+                      "type": "string",
+                      "format": "date",
+                      "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+                    },
+                    "amount": {
+                      "type": "string",
+                      "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                    }
+                  },
+                  "required": [
+                    "posted_on",
+                    "amount"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 1000
+              },
+              "has_payment_access": {
+                "type": "boolean"
+              },
+              "partial_payments": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "order_id",
+              "external_no",
+              "signed_on",
+              "customer_id",
+              "customer_name",
+              "net_amount",
+              "approved",
+              "receivable",
+              "collected_to_date",
+              "as_of",
+              "products",
+              "payments"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "trace_id",
+          "source",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "search_customers",
+      "description": "按名称或联系人关键词 query 查客户档案，不返回电话或联系人。可按当前跟进人、组、渠道、预算分类、阶段或建档日期筛选。未给日期时跨期查找。同名需用户选定。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "seller": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "pattern": "\\S"
+          },
+          "seller_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "team": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48,
+            "pattern": "\\S"
+          },
+          "channel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48,
+            "pattern": "\\S"
+          },
+          "customer": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 140,
+            "pattern": "\\S"
+          },
+          "customer_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 140,
+            "pattern": "\\S"
+          },
+          "bucket": {
+            "type": "string",
+            "enum": [
+              "预算客户",
+              "非预算客户",
+              "待评估"
+            ]
+          },
+          "month": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{3}-(0[1-9]|1[0-2])$",
+            "description": "业务年月 YYYY-MM，例如 2027-09"
+          },
+          "start": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+          },
+          "end": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 10
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000,
+            "default": 0
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "待接收",
+              "待跟进",
+              "已联系",
+              "已报价",
+              "持续跟进",
+              "已签约",
+              "暂停跟进"
+            ]
+          }
+        },
+        "required": [],
+        "additionalProperties": false,
+        "dependentRequired": {
+          "start": [
+            "end"
+          ],
+          "end": [
+            "start"
+          ]
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "trace_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "source": {
+            "enum": [
+              "demo",
+              "mysql-test",
+              "business-api"
+            ],
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "customer_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^[a-zA-Z0-9_-]+$"
+                    },
+                    "display_name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 140,
+                      "pattern": "\\S"
+                    },
+                    "seller": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "pattern": "\\S"
+                    },
+                    "team": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 48,
+                      "pattern": "\\S"
+                    },
+                    "channel": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80,
+                      "pattern": "\\S"
+                    },
+                    "stage": {
+                      "type": "string",
+                      "enum": [
+                        "待接收",
+                        "待跟进",
+                        "已联系",
+                        "已报价",
+                        "持续跟进",
+                        "已签约",
+                        "暂停跟进"
+                      ]
+                    },
+                    "bucket": {
+                      "type": "string",
+                      "enum": [
+                        "预算客户",
+                        "非预算客户",
+                        "待评估"
+                      ]
+                    },
+                    "acquired_on": {
+                      "type": "string",
+                      "format": "date",
+                      "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+                    },
+                    "last_follow_on": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "date",
+                          "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "next_on": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "date",
+                          "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "customer_id",
+                    "display_name",
+                    "seller",
+                    "team",
+                    "channel",
+                    "stage",
+                    "bucket",
+                    "acquired_on",
+                    "last_follow_on",
+                    "next_on"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 50
+              }
+            },
+            "required": [
+              "total",
+              "items"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "trace_id",
+          "source",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "deal_queue",
+      "description": "按签约日查已审核合同的运营核对进度。未指定状态时，统计全部，明细只列待办。待选择询盘包含在待核对中。按产品筛选时，金额只算命中产品的净额。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "month": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{3}-(0[1-9]|1[0-2])$",
+            "description": "业务年月 YYYY-MM，例如 2027-09"
+          },
+          "start": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+          },
+          "end": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+          },
+          "seller": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "pattern": "\\S"
+          },
+          "seller_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "team": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48,
+            "pattern": "\\S"
+          },
+          "channel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48,
+            "pattern": "\\S"
+          },
+          "online": {
+            "type": "boolean",
+            "description": "true 仅线上渠道，false 仅线下开发，均排除待定"
+          },
+          "customer": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 140,
+            "pattern": "\\S"
+          },
+          "customer_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "external_no": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "\\S"
+          },
+          "order_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "product": {
+            "enum": [
+              "方形",
+              "圆形",
+              "管道",
+              "外购"
+            ],
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "首购",
+              "复购",
+              "待核"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "待核对",
+              "待选择询盘",
+              "已核对"
+            ]
+          },
+          "review": {
+            "type": "string",
+            "enum": [
+              "待核",
+              "一致",
+              "有差异"
+            ]
+          },
+          "store": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "\\S"
+          },
+          "group_by": {
+            "type": "string",
+            "enum": [
+              "seller",
+              "team",
+              "channel",
+              "store",
+              "day"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 10
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000,
+            "default": 0
+          }
+        },
+        "required": [],
+        "additionalProperties": false,
+        "anyOf": [
+          {
+            "required": [
+              "month"
+            ]
+          },
+          {
+            "required": [
+              "start",
+              "end"
+            ]
+          }
+        ],
+        "dependentRequired": {
+          "start": [
+            "end"
+          ],
+          "end": [
+            "start"
+          ]
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "trace_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "source": {
+            "enum": [
+              "demo",
+              "mysql-test",
+              "business-api"
+            ],
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "month": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{3}-(0[1-9]|1[0-2])$",
+                "description": "业务年月 YYYY-MM，例如 2027-09"
+              },
+              "start": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+              },
+              "end": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+              },
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "pending": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "verified": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "choices": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "amount": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "first": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "repeat": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "group_by": {
+                "type": "string",
+                "enum": [
+                  "seller",
+                  "team",
+                  "channel",
+                  "store",
+                  "day"
+                ]
+              },
+              "group_total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "groups": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 192,
+                      "pattern": "\\S"
+                    },
+                    "total": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "pending": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "verified": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "choices": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "amount": {
+                      "type": "string",
+                      "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                    },
+                    "first": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "repeat": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "label",
+                    "total",
+                    "pending",
+                    "verified",
+                    "choices",
+                    "amount",
+                    "first",
+                    "repeat"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 50
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "order_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^[a-zA-Z0-9_-]+$"
+                    },
+                    "external_no": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100,
+                      "pattern": "\\S"
+                    },
+                    "customer_name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 140,
+                      "pattern": "\\S"
+                    },
+                    "signed_on": {
+                      "type": "string",
+                      "format": "date",
+                      "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+                    },
+                    "seller": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "pattern": "\\S"
+                    },
+                    "team": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 48,
+                      "pattern": "\\S"
+                    },
+                    "category": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 8,
+                      "pattern": "\\S"
+                    },
+                    "channel": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 48,
+                      "pattern": "\\S"
+                    },
+                    "store": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 80,
+                          "pattern": "\\S"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "lead_on": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "date",
+                          "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "won_on": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "date",
+                          "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "products": {
+                      "type": "array",
+                      "items": {
+                        "enum": [
+                          "方形",
+                          "圆形",
+                          "管道",
+                          "外购"
+                        ],
+                        "type": "string"
+                      },
+                      "maxItems": 4
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "待核对",
+                        "待选择询盘",
+                        "已核对"
+                      ]
+                    },
+                    "review": {
+                      "type": "string",
+                      "enum": [
+                        "待核",
+                        "一致",
+                        "有差异"
+                      ]
+                    },
+                    "amount": {
+                      "type": "string",
+                      "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                    },
+                    "needs_choice": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "order_id",
+                    "external_no",
+                    "customer_name",
+                    "signed_on",
+                    "seller",
+                    "team",
+                    "category",
+                    "channel",
+                    "store",
+                    "lead_on",
+                    "won_on",
+                    "products",
+                    "status",
+                    "review",
+                    "amount",
+                    "needs_choice"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 50
+              },
+              "matched": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "month",
+              "start",
+              "end",
+              "total",
+              "pending",
+              "verified",
+              "choices",
+              "amount",
+              "first",
+              "repeat",
+              "items",
+              "matched"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "trace_id",
+          "source",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "cash_summary",
+      "description": "查询回款汇总，refunds 为退款绝对值。按实际到账日，退款在退款日冲减。按客户、合同、销售、组、渠道、产品或首复购筛选时，scoped=true，仅统计匹配合同的分摊份额，不能把未分配款归到某个客户。payer 精确筛选付款方原始流水，与 customer 客户合同分摊不同。按销售或客户分组时按分摊金额统计，笔数不能跨组合计。金额单位元。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "month": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{3}-(0[1-9]|1[0-2])$",
+            "description": "业务年月 YYYY-MM，例如 2027-09"
+          },
+          "start": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+          },
+          "end": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+          },
+          "seller": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "pattern": "\\S"
+          },
+          "seller_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "team": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48,
+            "pattern": "\\S"
+          },
+          "channel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48,
+            "pattern": "\\S"
+          },
+          "online": {
+            "type": "boolean",
+            "description": "true 仅线上渠道，false 仅线下开发，均排除待定"
+          },
+          "customer": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 140,
+            "pattern": "\\S"
+          },
+          "customer_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "external_no": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "\\S"
+          },
+          "order_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "product": {
+            "enum": [
+              "方形",
+              "圆形",
+              "管道",
+              "外购"
+            ],
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "首购",
+              "复购",
+              "待核"
+            ]
+          },
+          "payer": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 140,
+            "pattern": "\\S"
+          },
+          "number": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "\\S"
+          },
+          "payment_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "收款",
+              "退款",
+              "未分配"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 10
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000,
+            "default": 0
+          },
+          "group_by": {
+            "type": "string",
+            "enum": [
+              "seller",
+              "team",
+              "customer",
+              "channel",
+              "day",
+              "month",
+              "category",
+              "payer"
+            ]
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "trace_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "source": {
+            "enum": [
+              "demo",
+              "mysql-test",
+              "business-api"
+            ],
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "month": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{3}-(0[1-9]|1[0-2])$",
+                "description": "业务年月 YYYY-MM，例如 2027-09"
+              },
+              "received": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "refunds": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "net_received": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "allocated": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "unassigned": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "scoped": {
+                "type": "boolean"
+              },
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "start": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+              },
+              "end": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+              },
+              "group_by": {
+                "type": "string",
+                "enum": [
+                  "seller",
+                  "team",
+                  "customer",
+                  "channel",
+                  "day",
+                  "month",
+                  "category",
+                  "payer"
+                ]
+              },
+              "group_total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "groups": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 180,
+                      "pattern": "\\S"
+                    },
+                    "total": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "received": {
+                      "type": "string",
+                      "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                    },
+                    "refunds": {
+                      "type": "string",
+                      "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                    },
+                    "net_received": {
+                      "type": "string",
+                      "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                    }
+                  },
+                  "required": [
+                    "label",
+                    "total",
+                    "received",
+                    "refunds",
+                    "net_received"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 50
+              }
+            },
+            "required": [
+              "month",
+              "received",
+              "refunds",
+              "net_received",
+              "allocated",
+              "unassigned",
+              "scoped",
+              "total",
+              "start",
+              "end"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "trace_id",
+          "source",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "create_order_draft",
+      "description": "仅在用户明确要求起草订单时使用。先确认客户、日期、产品、金额和合同号。只写一条单产品草稿，重试沿用 request_id，不能审批或入账。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "customer_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "external_no": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "\\S"
+          },
+          "signed_on": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+          },
+          "product_type": {
+            "enum": [
+              "方形",
+              "圆形",
+              "管道",
+              "外购"
+            ],
+            "type": "string"
+          },
+          "net_amount": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,15})\\.[0-9]{2}$",
+            "not": {
+              "const": "0.00"
+            }
+          }
+        },
+        "required": [
+          "request_id",
+          "customer_id",
+          "external_no",
+          "signed_on",
+          "product_type",
+          "net_amount"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "trace_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "source": {
+            "enum": [
+              "demo",
+              "mysql-test",
+              "business-api"
+            ],
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "draft_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[a-zA-Z0-9_-]+$"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "DRAFT",
+                  "ADOPTED",
+                  "REJECTED",
+                  "EXPIRED"
+                ]
+              },
+              "replayed": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "draft_id",
+              "status",
+              "replayed"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "trace_id",
+          "source",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "get_order_draft",
+      "description": "只读当前用户和客户端的草稿箱记录。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "draft_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          }
+        },
+        "required": [
+          "draft_id"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "trace_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "source": {
+            "enum": [
+              "demo",
+              "mysql-test",
+              "business-api"
+            ],
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "draft_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[a-zA-Z0-9_-]+$"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "DRAFT",
+                  "ADOPTED",
+                  "REJECTED",
+                  "EXPIRED"
+                ]
+              },
+              "customer_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[a-zA-Z0-9_-]+$"
+              },
+              "external_no": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "pattern": "\\S"
+              },
+              "signed_on": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+              },
+              "product_type": {
+                "enum": [
+                  "方形",
+                  "圆形",
+                  "管道",
+                  "外购"
+                ],
+                "type": "string"
+              },
+              "net_amount": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]{0,15})\\.[0-9]{2}$",
+                "not": {
+                  "const": "0.00"
+                }
+              }
+            },
+            "required": [
+              "draft_id",
+              "status",
+              "customer_id",
+              "external_no",
+              "signed_on",
+              "product_type",
+              "net_amount"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "trace_id",
+          "source",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "receivables",
+      "description": "截至 end 或指定月末仍未收清的已审合同，含以前月份签约的合同。可按客户、销售、组、渠道、合同、产品筛选。receivable 为未收余额，period_collected 为查询期内分配给这些合同的净回款。金额单位元。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "month": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{3}-(0[1-9]|1[0-2])$",
+            "description": "业务年月 YYYY-MM，例如 2027-09"
+          },
+          "start": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+          },
+          "end": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+          },
+          "seller": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "pattern": "\\S"
+          },
+          "seller_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "team": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48,
+            "pattern": "\\S"
+          },
+          "channel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48,
+            "pattern": "\\S"
+          },
+          "online": {
+            "type": "boolean",
+            "description": "true 仅线上渠道，false 仅线下开发，均排除待定"
+          },
+          "customer": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 140,
+            "pattern": "\\S"
+          },
+          "customer_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "external_no": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "\\S"
+          },
+          "order_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "product": {
+            "enum": [
+              "方形",
+              "圆形",
+              "管道",
+              "外购"
+            ],
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "首购",
+              "复购",
+              "待核"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "已审核",
+              "待审核",
+              "已退回"
+            ]
+          },
+          "payment_status": {
+            "type": "string",
+            "enum": [
+              "未回款",
+              "部分回款",
+              "已结清",
+              "超收"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 10
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000,
+            "default": 0
+          },
+          "group_by": {
+            "type": "string",
+            "enum": [
+              "seller",
+              "team",
+              "customer",
+              "channel",
+              "day",
+              "month",
+              "category",
+              "status",
+              "payment_status"
+            ]
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "trace_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "source": {
+            "enum": [
+              "demo",
+              "mysql-test",
+              "business-api"
+            ],
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "start": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+              },
+              "end": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+              },
+              "approved_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "pending_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "rejected_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "gross_amount": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "discount": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "signed_amount": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "net_amount": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "collected_to_date": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "period_collected": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "receivable": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "overpaid": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "order_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^[a-zA-Z0-9_-]+$"
+                    },
+                    "external_no": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 100,
+                          "pattern": "\\S"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "signed_on": {
+                      "type": "string",
+                      "format": "date",
+                      "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+                    },
+                    "customer_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^[a-zA-Z0-9_-]+$"
+                    },
+                    "customer_name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 120,
+                      "pattern": "\\S"
+                    },
+                    "net_amount": {
+                      "type": "string",
+                      "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                    },
+                    "approved": {
+                      "type": "boolean"
+                    },
+                    "receivable": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "collected_to_date": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "已审核",
+                        "待审核",
+                        "已退回"
+                      ]
+                    },
+                    "seller": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 60,
+                      "pattern": "\\S"
+                    },
+                    "team": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 48,
+                      "pattern": "\\S"
+                    },
+                    "unit": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 140,
+                      "pattern": "\\S"
+                    },
+                    "channel": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 48,
+                      "pattern": "\\S"
+                    },
+                    "category": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 8,
+                      "pattern": "\\S"
+                    },
+                    "payment_status": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "未回款",
+                            "部分回款",
+                            "已结清",
+                            "超收"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "gross_amount": {
+                      "type": "string",
+                      "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                    },
+                    "discount": {
+                      "type": "string",
+                      "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                    },
+                    "signed_amount": {
+                      "type": "string",
+                      "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                    },
+                    "adjustments": {
+                      "type": "string",
+                      "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                    },
+                    "period_collected": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "overpaid": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "products": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "product_type": {
+                            "enum": [
+                              "方形",
+                              "圆形",
+                              "管道",
+                              "外购"
+                            ],
+                            "type": "string"
+                          },
+                          "net_amount": {
+                            "type": "string",
+                            "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                          }
+                        },
+                        "required": [
+                          "product_type",
+                          "net_amount"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "maxItems": 500
+                    },
+                    "entered_on": {
+                      "type": "string",
+                      "format": "date",
+                      "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+                    },
+                    "entry_time": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 8,
+                      "pattern": "\\S"
+                    },
+                    "entry_type": {
+                      "type": "string",
+                      "enum": [
+                        "本人录入",
+                        "他人代录",
+                        "录入人未知"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "order_id",
+                    "external_no",
+                    "signed_on",
+                    "customer_id",
+                    "customer_name",
+                    "net_amount",
+                    "approved",
+                    "receivable",
+                    "collected_to_date"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 50
+              },
+              "group_by": {
+                "type": "string",
+                "enum": [
+                  "seller",
+                  "team",
+                  "customer",
+                  "channel",
+                  "day",
+                  "month",
+                  "category",
+                  "status",
+                  "payment_status"
+                ]
+              },
+              "group_total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "groups": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 180,
+                      "pattern": "\\S"
+                    },
+                    "total": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "approved_count": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "net_amount": {
+                      "type": "string",
+                      "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                    },
+                    "collected_to_date": {
+                      "type": "string",
+                      "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                    },
+                    "receivable": {
+                      "type": "string",
+                      "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                    }
+                  },
+                  "required": [
+                    "label",
+                    "total",
+                    "approved_count",
+                    "net_amount",
+                    "collected_to_date",
+                    "receivable"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 50
+              },
+              "date_basis": {
+                "type": "string",
+                "enum": [
+                  "signed",
+                  "entered"
+                ],
+                "description": "signed 按合同签约日；entered 按首次录单时间（北京时间），含代录，排除内置样例。"
+              },
+              "entry_scope": {
+                "type": "string",
+                "enum": [
+                  "owner",
+                  "operator"
+                ],
+                "description": "仅录单时使用。owner 查销售名下（默认），operator 查该销售本人实际录入的可见订单。"
+              },
+              "entry_amount": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "self_entered_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "delegated_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "unknown_operator_count": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "start",
+              "end",
+              "approved_count",
+              "pending_count",
+              "rejected_count",
+              "gross_amount",
+              "discount",
+              "signed_amount",
+              "net_amount",
+              "collected_to_date",
+              "period_collected",
+              "receivable",
+              "overpaid",
+              "total",
+              "items"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "trace_id",
+          "source",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "list_payments",
+      "description": "逐笔列流水和合同分摊，amount 为有符号金额，kind 可选收款、退款或未分配。按实际到账日，退款在退款日冲减。按客户、合同、销售、组、渠道、产品或首复购筛选时，scoped=true，仅统计匹配合同的分摊份额，不能把未分配款归到某个客户。payer 精确筛选付款方原始流水，与 customer 客户合同分摊不同。按销售或客户分组时按分摊金额统计，笔数不能跨组合计。金额单位元。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "month": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{3}-(0[1-9]|1[0-2])$",
+            "description": "业务年月 YYYY-MM，例如 2027-09"
+          },
+          "start": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+          },
+          "end": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+          },
+          "seller": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "pattern": "\\S"
+          },
+          "seller_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "team": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48,
+            "pattern": "\\S"
+          },
+          "channel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48,
+            "pattern": "\\S"
+          },
+          "online": {
+            "type": "boolean",
+            "description": "true 仅线上渠道，false 仅线下开发，均排除待定"
+          },
+          "customer": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 140,
+            "pattern": "\\S"
+          },
+          "customer_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "external_no": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "\\S"
+          },
+          "order_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "product": {
+            "enum": [
+              "方形",
+              "圆形",
+              "管道",
+              "外购"
+            ],
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "首购",
+              "复购",
+              "待核"
+            ]
+          },
+          "payer": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 140,
+            "pattern": "\\S"
+          },
+          "number": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "\\S"
+          },
+          "payment_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "收款",
+              "退款",
+              "未分配"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 10
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000,
+            "default": 0
+          },
+          "group_by": {
+            "type": "string",
+            "enum": [
+              "seller",
+              "team",
+              "customer",
+              "channel",
+              "day",
+              "month",
+              "category",
+              "payer"
+            ]
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "trace_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "source": {
+            "enum": [
+              "demo",
+              "mysql-test",
+              "business-api"
+            ],
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "month": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{3}-(0[1-9]|1[0-2])$",
+                "description": "业务年月 YYYY-MM，例如 2027-09"
+              },
+              "received": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "refunds": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "net_received": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "allocated": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "unassigned": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "scoped": {
+                "type": "boolean"
+              },
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "start": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+              },
+              "end": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "payment_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^[a-zA-Z0-9_-]+$"
+                    },
+                    "number": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100,
+                      "pattern": "\\S"
+                    },
+                    "posted_on": {
+                      "type": "string",
+                      "format": "date",
+                      "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "收款",
+                        "退款"
+                      ]
+                    },
+                    "payer": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 140,
+                      "pattern": "\\S"
+                    },
+                    "amount": {
+                      "type": "string",
+                      "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                    },
+                    "allocated": {
+                      "type": "string",
+                      "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                    },
+                    "unassigned": {
+                      "type": "string",
+                      "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                    },
+                    "scoped": {
+                      "type": "boolean"
+                    },
+                    "original_id": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 64,
+                          "pattern": "^[a-zA-Z0-9_-]+$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "splits": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "order_id": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64,
+                            "pattern": "^[a-zA-Z0-9_-]+$"
+                          },
+                          "external_no": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 100,
+                            "pattern": "\\S"
+                          },
+                          "customer_name": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 140,
+                            "pattern": "\\S"
+                          },
+                          "seller": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 60,
+                            "pattern": "\\S"
+                          },
+                          "amount": {
+                            "type": "string",
+                            "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                          }
+                        },
+                        "required": [
+                          "order_id",
+                          "external_no",
+                          "customer_name",
+                          "seller",
+                          "amount"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "maxItems": 1000
+                    }
+                  },
+                  "required": [
+                    "payment_id",
+                    "number",
+                    "posted_on",
+                    "kind",
+                    "payer",
+                    "amount",
+                    "allocated",
+                    "unassigned",
+                    "scoped",
+                    "original_id",
+                    "splits"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 50
+              },
+              "group_by": {
+                "type": "string",
+                "enum": [
+                  "seller",
+                  "team",
+                  "customer",
+                  "channel",
+                  "day",
+                  "month",
+                  "category",
+                  "payer"
+                ]
+              },
+              "group_total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "groups": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 180,
+                      "pattern": "\\S"
+                    },
+                    "total": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "received": {
+                      "type": "string",
+                      "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                    },
+                    "refunds": {
+                      "type": "string",
+                      "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                    },
+                    "net_received": {
+                      "type": "string",
+                      "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                    }
+                  },
+                  "required": [
+                    "label",
+                    "total",
+                    "received",
+                    "refunds",
+                    "net_received"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 50
+              }
+            },
+            "required": [
+              "month",
+              "received",
+              "refunds",
+              "net_received",
+              "allocated",
+              "unassigned",
+              "scoped",
+              "total",
+              "start",
+              "end",
+              "items"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "trace_id",
+          "source",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "get_payment",
+      "description": "用 payment_id 或流水号 number 二选一查询一笔收退款及分摊合同。按实际到账日，退款在退款日冲减。按客户、合同、销售、组、渠道、产品或首复购筛选时，scoped=true，仅统计匹配合同的分摊份额，不能把未分配款归到某个客户。payer 精确筛选付款方原始流水，与 customer 客户合同分摊不同。按销售或客户分组时按分摊金额统计，笔数不能跨组合计。金额单位元。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "month": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{3}-(0[1-9]|1[0-2])$",
+            "description": "业务年月 YYYY-MM，例如 2027-09"
+          },
+          "start": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+          },
+          "end": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+          },
+          "seller": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "pattern": "\\S"
+          },
+          "seller_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "team": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48,
+            "pattern": "\\S"
+          },
+          "channel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48,
+            "pattern": "\\S"
+          },
+          "online": {
+            "type": "boolean",
+            "description": "true 仅线上渠道，false 仅线下开发，均排除待定"
+          },
+          "customer": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 140,
+            "pattern": "\\S"
+          },
+          "customer_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "external_no": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "\\S"
+          },
+          "order_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "product": {
+            "enum": [
+              "方形",
+              "圆形",
+              "管道",
+              "外购"
+            ],
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "首购",
+              "复购",
+              "待核"
+            ]
+          },
+          "payer": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 140,
+            "pattern": "\\S"
+          },
+          "number": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "\\S"
+          },
+          "payment_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "收款",
+              "退款",
+              "未分配"
+            ]
+          }
+        },
+        "required": [],
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "required": [
+              "payment_id"
+            ]
+          },
+          {
+            "required": [
+              "number"
+            ]
+          }
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "trace_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "source": {
+            "enum": [
+              "demo",
+              "mysql-test",
+              "business-api"
+            ],
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "payment_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[a-zA-Z0-9_-]+$"
+              },
+              "number": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "pattern": "\\S"
+              },
+              "posted_on": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "收款",
+                  "退款"
+                ]
+              },
+              "payer": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 140,
+                "pattern": "\\S"
+              },
+              "amount": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "allocated": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "unassigned": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "scoped": {
+                "type": "boolean"
+              },
+              "original_id": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "pattern": "^[a-zA-Z0-9_-]+$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "splits": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "order_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^[a-zA-Z0-9_-]+$"
+                    },
+                    "external_no": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100,
+                      "pattern": "\\S"
+                    },
+                    "customer_name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 140,
+                      "pattern": "\\S"
+                    },
+                    "seller": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 60,
+                      "pattern": "\\S"
+                    },
+                    "amount": {
+                      "type": "string",
+                      "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                    }
+                  },
+                  "required": [
+                    "order_id",
+                    "external_no",
+                    "customer_name",
+                    "seller",
+                    "amount"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 1000
+              }
+            },
+            "required": [
+              "payment_id",
+              "number",
+              "posted_on",
+              "kind",
+              "payer",
+              "amount",
+              "allocated",
+              "unassigned",
+              "scoped",
+              "original_id",
+              "splits"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "trace_id",
+          "source",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "list_inquiries",
+      "description": "列出授权范围内的询盘明细。可按平台账号、客户、店铺、状态、分配与转化筛选。converted 只筛选有效首询。返回明细 ID，不返回电话。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inquiry_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "month": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{3}-(0[1-9]|1[0-2])$",
+            "description": "业务年月 YYYY-MM，例如 2027-09"
+          },
+          "start": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+          },
+          "end": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+          },
+          "seller": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "pattern": "\\S"
+          },
+          "seller_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "team": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48,
+            "pattern": "\\S"
+          },
+          "channel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48,
+            "pattern": "\\S"
+          },
+          "customer": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 140,
+            "pattern": "\\S"
+          },
+          "customer_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "store": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "\\S"
+          },
+          "account": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "\\S"
+          },
+          "assigned": {
+            "type": "string",
+            "enum": [
+              "待接收",
+              "已接收"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "有效",
+              "重复",
+              "待核",
+              "无效"
+            ]
+          },
+          "converted": {
+            "type": "boolean"
+          },
+          "group_by": {
+            "type": "string",
+            "enum": [
+              "seller",
+              "team",
+              "channel",
+              "store",
+              "day"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 10
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000,
+            "default": 0
+          }
+        },
+        "required": [],
+        "additionalProperties": false,
+        "anyOf": [
+          {
+            "required": [
+              "month"
+            ]
+          },
+          {
+            "required": [
+              "start",
+              "end"
+            ]
+          }
+        ],
+        "dependentRequired": {
+          "start": [
+            "end"
+          ],
+          "end": [
+            "start"
+          ]
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "trace_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "source": {
+            "enum": [
+              "demo",
+              "mysql-test",
+              "business-api"
+            ],
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "month": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{3}-(0[1-9]|1[0-2])$",
+                "description": "业务年月 YYYY-MM，例如 2027-09"
+              },
+              "start": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+              },
+              "end": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+              },
+              "inquiries": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "effective": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "duplicates": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "pending": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "invalid": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "converted": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "group_by": {
+                "type": "string",
+                "enum": [
+                  "seller",
+                  "team",
+                  "channel",
+                  "store",
+                  "day"
+                ]
+              },
+              "group_total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "groups": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 192,
+                      "pattern": "\\S"
+                    },
+                    "inquiries": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "effective": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "duplicates": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "pending": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "invalid": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "converted": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "label",
+                    "inquiries",
+                    "effective",
+                    "duplicates",
+                    "pending",
+                    "invalid",
+                    "converted"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 50
+              },
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "inquiry_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^[a-zA-Z0-9_-]+$"
+                    },
+                    "date": {
+                      "type": "string",
+                      "format": "date",
+                      "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+                    },
+                    "account": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 128,
+                          "pattern": "\\S"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "seller": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "pattern": "\\S"
+                    },
+                    "team": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 48,
+                      "pattern": "\\S"
+                    },
+                    "channel": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 48,
+                      "pattern": "\\S"
+                    },
+                    "store": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 80,
+                          "pattern": "\\S"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "有效",
+                        "重复",
+                        "待核",
+                        "无效"
+                      ]
+                    },
+                    "assigned": {
+                      "type": "string",
+                      "enum": [
+                        "待接收",
+                        "已接收"
+                      ]
+                    },
+                    "converted": {
+                      "anyOf": [
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "inquiry_id",
+                    "date",
+                    "account",
+                    "seller",
+                    "team",
+                    "channel",
+                    "store",
+                    "status",
+                    "assigned",
+                    "converted"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 50
+              }
+            },
+            "required": [
+              "month",
+              "start",
+              "end",
+              "inquiries",
+              "effective",
+              "duplicates",
+              "pending",
+              "invalid",
+              "converted",
+              "total",
+              "items"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "trace_id",
+          "source",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "list_deals",
+      "description": "按签约日列已审成交，可筛选合同号、客户、销售、产品、首复购、店铺、核对进度和凭证结果。按产品筛选时，金额只算命中产品的净额。可分组汇总。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "month": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{3}-(0[1-9]|1[0-2])$",
+            "description": "业务年月 YYYY-MM，例如 2027-09"
+          },
+          "start": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+          },
+          "end": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+          },
+          "seller": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "pattern": "\\S"
+          },
+          "seller_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "team": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48,
+            "pattern": "\\S"
+          },
+          "channel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48,
+            "pattern": "\\S"
+          },
+          "online": {
+            "type": "boolean",
+            "description": "true 仅线上渠道，false 仅线下开发，均排除待定"
+          },
+          "customer": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 140,
+            "pattern": "\\S"
+          },
+          "customer_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "external_no": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "\\S"
+          },
+          "order_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "product": {
+            "enum": [
+              "方形",
+              "圆形",
+              "管道",
+              "外购"
+            ],
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "首购",
+              "复购",
+              "待核"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "待核对",
+              "待选择询盘",
+              "已核对"
+            ]
+          },
+          "review": {
+            "type": "string",
+            "enum": [
+              "待核",
+              "一致",
+              "有差异"
+            ]
+          },
+          "store": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "\\S"
+          },
+          "group_by": {
+            "type": "string",
+            "enum": [
+              "seller",
+              "team",
+              "channel",
+              "store",
+              "day"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 10
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000,
+            "default": 0
+          }
+        },
+        "required": [],
+        "additionalProperties": false,
+        "anyOf": [
+          {
+            "required": [
+              "month"
+            ]
+          },
+          {
+            "required": [
+              "start",
+              "end"
+            ]
+          }
+        ],
+        "dependentRequired": {
+          "start": [
+            "end"
+          ],
+          "end": [
+            "start"
+          ]
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "trace_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "source": {
+            "enum": [
+              "demo",
+              "mysql-test",
+              "business-api"
+            ],
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "month": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{3}-(0[1-9]|1[0-2])$",
+                "description": "业务年月 YYYY-MM，例如 2027-09"
+              },
+              "start": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+              },
+              "end": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+              },
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "pending": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "verified": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "choices": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "amount": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "first": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "repeat": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "group_by": {
+                "type": "string",
+                "enum": [
+                  "seller",
+                  "team",
+                  "channel",
+                  "store",
+                  "day"
+                ]
+              },
+              "group_total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "groups": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 192,
+                      "pattern": "\\S"
+                    },
+                    "total": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "pending": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "verified": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "choices": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "amount": {
+                      "type": "string",
+                      "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                    },
+                    "first": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "repeat": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "label",
+                    "total",
+                    "pending",
+                    "verified",
+                    "choices",
+                    "amount",
+                    "first",
+                    "repeat"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 50
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "order_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^[a-zA-Z0-9_-]+$"
+                    },
+                    "external_no": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100,
+                      "pattern": "\\S"
+                    },
+                    "customer_name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 140,
+                      "pattern": "\\S"
+                    },
+                    "signed_on": {
+                      "type": "string",
+                      "format": "date",
+                      "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+                    },
+                    "seller": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "pattern": "\\S"
+                    },
+                    "team": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 48,
+                      "pattern": "\\S"
+                    },
+                    "category": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 8,
+                      "pattern": "\\S"
+                    },
+                    "channel": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 48,
+                      "pattern": "\\S"
+                    },
+                    "store": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 80,
+                          "pattern": "\\S"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "lead_on": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "date",
+                          "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "won_on": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "date",
+                          "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "products": {
+                      "type": "array",
+                      "items": {
+                        "enum": [
+                          "方形",
+                          "圆形",
+                          "管道",
+                          "外购"
+                        ],
+                        "type": "string"
+                      },
+                      "maxItems": 4
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "待核对",
+                        "待选择询盘",
+                        "已核对"
+                      ]
+                    },
+                    "review": {
+                      "type": "string",
+                      "enum": [
+                        "待核",
+                        "一致",
+                        "有差异"
+                      ]
+                    },
+                    "amount": {
+                      "type": "string",
+                      "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                    },
+                    "needs_choice": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "order_id",
+                    "external_no",
+                    "customer_name",
+                    "signed_on",
+                    "seller",
+                    "team",
+                    "category",
+                    "channel",
+                    "store",
+                    "lead_on",
+                    "won_on",
+                    "products",
+                    "status",
+                    "review",
+                    "amount",
+                    "needs_choice"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 50
+              },
+              "matched": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "month",
+              "start",
+              "end",
+              "total",
+              "pending",
+              "verified",
+              "choices",
+              "amount",
+              "first",
+              "repeat",
+              "items",
+              "matched"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "trace_id",
+          "source",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "customer_followups",
+      "description": "按跟进发生日查客户跟进时间线，可按客户、当前负责人、来源、预算类别和跟进时阶段筛选。仅展示日期、阶段和当前下次跟进日，不返回跟进原文、联系方式。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "seller": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "pattern": "\\S"
+          },
+          "seller_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "team": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48,
+            "pattern": "\\S"
+          },
+          "channel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48,
+            "pattern": "\\S"
+          },
+          "customer": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 140,
+            "pattern": "\\S"
+          },
+          "customer_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 140,
+            "pattern": "\\S"
+          },
+          "bucket": {
+            "type": "string",
+            "enum": [
+              "预算客户",
+              "非预算客户",
+              "待评估"
+            ]
+          },
+          "month": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{3}-(0[1-9]|1[0-2])$",
+            "description": "业务年月 YYYY-MM，例如 2027-09"
+          },
+          "start": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+          },
+          "end": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 10
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000,
+            "default": 0
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "待接收",
+              "待跟进",
+              "已联系",
+              "已报价",
+              "持续跟进",
+              "已签约",
+              "暂停跟进",
+              "转派"
+            ]
+          }
+        },
+        "required": [],
+        "additionalProperties": false,
+        "anyOf": [
+          {
+            "required": [
+              "month"
+            ]
+          },
+          {
+            "required": [
+              "start",
+              "end"
+            ]
+          }
+        ],
+        "dependentRequired": {
+          "start": [
+            "end"
+          ],
+          "end": [
+            "start"
+          ]
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "trace_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "source": {
+            "enum": [
+              "demo",
+              "mysql-test",
+              "business-api"
+            ],
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "month": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{3}-(0[1-9]|1[0-2])$",
+                "description": "业务年月 YYYY-MM，例如 2027-09"
+              },
+              "start": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+              },
+              "end": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+              },
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "customers": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "customer_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^[a-zA-Z0-9_-]+$"
+                    },
+                    "display_name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 140,
+                      "pattern": "\\S"
+                    },
+                    "seller": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "pattern": "\\S"
+                    },
+                    "team": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 48,
+                      "pattern": "\\S"
+                    },
+                    "date": {
+                      "type": "string",
+                      "format": "date",
+                      "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+                    },
+                    "stage": {
+                      "type": "string",
+                      "enum": [
+                        "待接收",
+                        "待跟进",
+                        "已联系",
+                        "已报价",
+                        "持续跟进",
+                        "已签约",
+                        "暂停跟进",
+                        "转派"
+                      ]
+                    },
+                    "next_on": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "date",
+                          "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "customer_id",
+                    "display_name",
+                    "seller",
+                    "team",
+                    "date",
+                    "stage",
+                    "next_on"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 50
+              }
+            },
+            "required": [
+              "month",
+              "start",
+              "end",
+              "total",
+              "customers",
+              "items"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "trace_id",
+          "source",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "find_subjects",
+      "description": "按客户名、联系人、销售姓名或合同号查询授权范围内的候选。重名先选择，再用对应 ID 查业务明细。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 140,
+            "pattern": "\\S"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "seller",
+              "customer",
+              "order"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 10
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000,
+            "default": 0
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "trace_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "source": {
+            "enum": [
+              "demo",
+              "mysql-test",
+              "business-api"
+            ],
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "exact": {
+                "type": "boolean"
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "seller",
+                        "customer",
+                        "order"
+                      ]
+                    },
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^[a-zA-Z0-9_-]+$"
+                    },
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 140,
+                      "pattern": "\\S"
+                    },
+                    "detail": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 240,
+                      "pattern": "\\S"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "id",
+                    "label",
+                    "detail"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 50
+              }
+            },
+            "required": [
+              "total",
+              "exact",
+              "items"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "trace_id",
+          "source",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    }
+  ]
+}

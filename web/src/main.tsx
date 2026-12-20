@@ -1,0 +1,194 @@
+import {lazy,Suspense,useCallback,useEffect,useRef,useState} from 'react'
+import {createRoot} from 'react-dom/client'
+import {MotionConfig,AnimatePresence,motion} from 'motion/react'
+import {AlertCircle,CheckCircle2,X} from 'lucide-react'
+import {api,ApiError,asMsg,AssistantIntent,Context,Filter,fresh,matchOrder,noFilter,Panel,Route,Snapshot,Store} from './domain'
+import {Login,Shell,pages,firstPage} from './Shell'
+import {IconBtn,Mark,Spin,Btn} from './ui'
+const ChatPage=lazy(()=>import('./Chat').then(m=>({default:m.Chat})))
+function Chat(){return <Suspense fallback={<div className="pad"><Spin/></div>}><ChatPage/></Suspense>}
+import {Skills} from './Skills'
+import {AssistantAccess} from './AssistantAccess'
+import {Permissions} from './Permissions'
+import {Deals} from './Deals'
+import {Sales,Approval,Plans} from './Sales'
+import {Inquiries,Clients,Cash,Drafts} from './Business'
+import {Models,Members,Audit,Access} from './Settings'
+import {PanelHost} from './Panels'
+import {Assistant} from './Assistant'
+import './base.css'
+import './work.css'
+import './panels.css'
+import './mobile.css'
+
+const initial=new URLSearchParams(location.hash.slice(1))
+const entry=initial.get('launch')
+const setupProvider=new URLSearchParams(location.search).get('setup')==='provider'
+if(entry)history.replaceState(null,'',location.pathname+location.search+(setupProvider?'#models':initial.get('page')==='deals'?'#deals':initial.get('page')==='chat'?'#chat':''))
+const shows:Record<Route,React.ComponentType>={
+ chat:Chat,skills:Skills,assistant_access:AssistantAccess,empty:()=> <section className="card" style={{padding:28}}>当前账号暂无可用页面，请联系管理员。</section>,
+ permissions:Permissions,deals:Deals,sales:Sales,insights:Sales,plans:Plans,approval:Approval,clients:Clients,cash:Cash,inquiries:Inquiries,
+ drafts:Drafts,models:Models,agents:Access,staff:Members,audit:Audit,
+}
+function App(){
+ const [auth,setAuth] =useState<'loading'|'login'|'must'|'ok'|'retry'>('loading')
+ const [data,setData]=useState<Snapshot>(),last=useRef<Snapshot>(undefined)
+ const [chatPeriod,startChatIn]=useState('')
+ const [route,setRoute]=useState<Route>('sales'),[tab,setTab]=useState('daily')
+ const [filter,setFilter]=useState<Filter>(noFilter),filterRef=useRef(noFilter)
+ const [stack,setStack]=useState<Panel[]>([]),[busy,setBusy]=useState(false),[online,setOnline]=useState(true)
+ const [assistantIntent,setIntent]=useState<AssistantIntent>({seq:0}),[aiOpen,setAI]=useState(false)
+ const [toast,setToast]=useState<{msg:string;error:boolean}>(),toaster=useRef(0)
+ const [problem,setProblem]=useState(''),sequence=useRef(0)
+ const [newVersion,setNewVersion]=useState(false)
+ const startProvider=useRef(setupProvider)
+ const notice:Store['notice']=useCallback((msg,error=false)=>{
+  clearTimeout(toaster.current);setToast({msg,error});toaster.current=window.setTimeout(()=>setToast(undefined),error?6200:3000)
+ },[])
+ const show:Store['show']=useCallback((kind,id,payload)=>setStack(a=>[...a,{kind,id,payload,key:fresh()}]),[])
+ const close:Store['close']=useCallback(all=>setStack(a=>all?[]:a.slice(0,-1)),[])
+ const reset=(status=401,message='')=>{
+  sequence.current++;last.current=undefined;setData(undefined);setStack([]);setAI(false);startChatIn('');setProblem(message)
+  setAuth(status===428?'must':'login');setFilter(noFilter);filterRef.current=noFilter;setIntent({seq:0});setToast(undefined)
+ }
+ const refresh=useCallback(async(m?:string,f?:Filter)=>{
+  const id=++sequence.current
+  const previous=last.current
+  const params=new URLSearchParams({month:m??previous?.month??'',...(f??filterRef.current)})
+  setBusy(true)
+  try{
+   const d=await api<Snapshot>('state?'+params.toString())
+   if(id!==sequence.current)return
+   d.rights=[...d.rights,...d.assistant_rights]
+   if(!previous||previous.identity.id!==d.identity.id||previous.identity.role!==d.identity.role||previous.rights.join()!==d.rights.join()||Object.keys(d.access).some(k=>previous.access[k]!==d.access[k])){
+     setIntent({seq:0})
+     const desired=startProvider.current?'models':location.hash.slice(1)
+     const page=pages.find(r=>r.id===desired&&d.rights.includes(r.right))?.id||firstPage(d)
+     setRoute(page);setTab(page==='insights'?'manager':'daily');setStack([]);setAI(false)
+     if(desired&&page!==desired)history.replaceState(null,'','#'+page)
+     if(startProvider.current){
+       startProvider.current=false
+       history.replaceState(null,'',location.pathname+'#'+page)
+       if(page==='models')setStack([{kind:'provider',key:fresh()}])
+     }
+   }
+   if(f){setFilter(f);filterRef.current=f}
+   last.current=d;setData(d);setOnline(true);setAuth('ok')
+  }catch(e){
+    if(id!==sequence.current)return
+    if(e instanceof ApiError&&(e.status===401||e.status===428)){reset(e.status);return}
+    if(!previous){setProblem(asMsg(e));setAuth('retry')}
+    else{setOnline(false);notice(asMsg(e),true)}
+  }finally{if(id===sequence.current)setBusy(false)}
+ },[notice])
+ const boot=useCallback(async()=>{
+   setAuth('loading')
+   if(entry){
+     try{await api('session/launch',{ticket:entry})}catch(e){reset(401,asMsg(e));return}
+   }
+   await refresh()
+ },[refresh])
+ useEffect(()=>{
+   const onAuth=(e:Event)=>reset((e as CustomEvent).detail)
+   window.addEventListener('auth-reset',onAuth)
+   void boot()
+   return()=>window.removeEventListener('auth-reset',onAuth)
+ },[boot])
+ const go:Store['go']=useCallback((r,tab)=>{
+   const d=last.current
+   if(!d||!pages.some(p=>p.id===r&&d.rights.includes(p.right)))return
+   if(r==='chat'){
+     startChatIn(['sales','inquiries','deals','cash','approval','insights','plans'].includes(route)?d.month:'')
+   }
+   setStack([]);setAI(false);setRoute(r);setTab(tab||(r==='insights'?'manager':'daily'))
+   history.replaceState(null,'','#'+r)
+   if(!['sales','insights'].includes(r)&&Object.values(filterRef.current).some(Boolean))void refresh(undefined,noFilter)
+   document.getElementById('main-view')?.scrollTo({top:0})
+ },[refresh,route])
+ useEffect(()=>{
+  if(auth!=='ok')return
+  function changePage(){
+    const target=location.hash.slice(1)
+    if(pages.some(p=>p.id===target))go(target as Route)
+  }
+  window.addEventListener('hashchange',changePage)
+  return()=>window.removeEventListener('hashchange',changePage)
+ },[auth,go])
+ const assistant:Store['assistant']=(kind,draft,sample,text)=>{
+   if(!draft&&!last.current?.rights.includes('entry'))return
+   if(!kind&&!draft&&aiOpen){setAI(false);return}
+   if(kind||draft)setIntent({kind,draft,sample,text,seq:Date.now()})
+   setAI(true)
+ }
+ const submit:Store['submit']=async(action,data,key=fresh())=>{
+   const result=await api('command',{action,data,key})
+   const m=result.date?.slice(0,7)
+   await refresh(m,['order','inquiry','slip','draft_confirm'].includes(action)?noFilter:undefined)
+   notice(result.message||'已保存')
+   return result
+ }
+ useEffect(()=>{
+   if(auth!=='ok')return
+   let pending=false
+   const loaded=document.querySelector<HTMLScriptElement>('script[type="module"][src]')?.getAttribute('src')
+   let lastCheck=Date.now()
+   async function checkUI(){
+     if(!loaded||!loaded.startsWith('/assets/'))return
+     lastCheck=Date.now()
+     try{
+       const res=await fetch('/index.html',{cache:'no-store',credentials:'omit'})
+       if(!res.ok)return
+       const freshPage=new DOMParser().parseFromString(await res.text(),'text/html')
+       const src=freshPage.querySelector('script[type="module"][src]')?.getAttribute('src')
+       if(src&&src!==loaded)setNewVersion(true)
+     }catch{/* Connection status is handled by the workspace poll. */}
+   }
+   async function poll(){
+    if(document.hidden||pending||!last.current)return
+    pending=true
+    try{
+      if(Date.now()-lastCheck>60000)void checkUI()
+      const r=await api('revision')
+      if(r.identity!==last.current?.identity.id){location.reload();return}
+      if(r.revision!==last.current?.revision)await refresh()
+      else setOnline(true)
+    }catch{setOnline(false)}finally{pending=false}
+   }
+   const id=window.setInterval(poll,18000)
+   document.addEventListener('visibilitychange',poll)
+   return()=>{clearInterval(id);document.removeEventListener('visibilitychange',poll)}
+ },[auth,refresh])
+ useEffect(()=>{
+  function key(e:KeyboardEvent){
+   if(auth!=='ok')return
+   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){
+    e.preventDefault();if(!stack.length)show('palette')
+   }
+   if(e.key==='Escape'&&!e.defaultPrevented){
+    if(stack.length)close()
+    else if(aiOpen)setAI(false)
+   }
+  }
+  window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key)
+ },[auth,stack.length,aiOpen,close,show])
+ if(auth==='login'||auth==='must')return <Login key={auth} problem={problem} must={auth==='must'} onSuccess={refresh}/>
+ if(!data||auth!=='ok')return <div className="boot"><div><Mark size={54}/></div><b>君如协同</b>{auth==='retry'?<><p>{problem}</p><Btn variant="primary" onClick={()=>void refresh()} busy={busy}>重新连接</Btn></>:<span><Spin/>连接工作区</span>}</div>
+ const me=data.identity
+ const store:Store={data,route,chatMonth:chatPeriod||data.today.slice(0,7),go,tab,setTab,can:r=>data.rights.includes(r),show,close,submit,refresh,busy,filter,notice,assistant,
+   logout:async()=>{try{await api('session/logout',{});history.replaceState(null,'',location.pathname);reset()}catch(e){notice(asMsg(e),true)}},
+   staff:id=>data.users.find(u=>id===u.id)?.name||id||'—',
+   customer:id=>data.customers.find(c=>c.id===id)?.name||data.customer_refs.find(c=>c.id===id)?.name||data.orders.find(o=>o.customer_id===id)?.name||'—',
+   sellers:data.users.filter(u=>u.enabled&&['sales','owner','leader'].includes(u.role)&&
+     (['owner','ops','manager','admin','finance'].includes(me.role)||u.id===me.id||me.role==='leader'&&me.team===u.team))}
+ const Page=shows[route]
+ const scope=JSON.stringify([me.id,me.role,me.team,data.access,data.rights])
+ const chatKey=route==='chat'?scope+data.chat_scope+JSON.stringify([data.model.id,data.model.version,data.model.provider_version]):scope
+ return <Context.Provider value={store}><Shell online={online} aiOpen={aiOpen}>
+ {newVersion&&<div className="ui-update" role="status">页面有更新，请先保存正在编辑的内容。<Btn variant="link" onClick={()=>location.reload()}>刷新到新版</Btn></div>}
+ <Page key={chatKey}/></Shell>
+ {(data.rights.includes('entry')||(data.rights.includes('view_drafts')&&!!assistantIntent.draft))&&<Assistant key={scope+data.chat_scope} open={aiOpen} intent={assistantIntent} hide={()=>setAI(false)}/>}
+ <PanelHost key={scope} stack={stack}/>
+ <AnimatePresence>{toast&&<motion.div key="toast" className={'toast'+(toast.error?' bad':'')} role="status" initial={{y:16,opacity:0}} animate={{y:0,opacity:1}} exit={{y:8,opacity:0}}>{toast.error?<AlertCircle size={18}/>:<CheckCircle2 size={18}/>}<span>{toast.msg}</span><IconBtn label="关闭提示" onClick={()=>setToast(undefined)}><X size={15}/></IconBtn></motion.div>}</AnimatePresence>
+ </Context.Provider>
+}
+createRoot(document.getElementById('root')!).render(<MotionConfig reducedMotion="user"><App/></MotionConfig>)

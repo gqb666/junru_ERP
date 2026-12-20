@@ -1,0 +1,279 @@
+"""Junru Workspace local gateway. Listen only on the loopback interface."""
+from __future__ import annotations
+from contextlib import asynccontextmanager
+import logging,os,time,uuid,hmac
+from pathlib import Path
+from typing import Any
+from fastapi import FastAPI,Request,Response,UploadFile,File
+from fastapi.responses import JSONResponse,FileResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.exceptions import RequestValidationError
+from sqlalchemy.exc import SQLAlchemyError,IntegrityError,OperationalError
+from . import admin,assistant,auth,config,db,extract,finance,gateway,reports,trading,deals,slips,shops,permissions,matching,ai_access,skills,chat
+from .core import *
+from .models import *
+
+log=logging.getLogger("junru")
+BUILD="2.9.3"
+PUBLIC=config.ROOT/'web'/'dist'
+HOST="127.0.0.1:"+str(config.WEB_PORT)
+UI_ORIGIN="http://"+HOST
+
+@asynccontextmanager
+async def lifespan(app):
+    db.init()
+    yield
+    db.engine.dispose()
+
+app=FastAPI(title="君如协同",version=BUILD,docs_url=None,openapi_url=None,redoc_url=None,lifespan=lifespan)
+
+def fail(message,status=400,code="INVALID_ARGUMENT",trace=None):
+    return JSONResponse({"error":message,"code":code,"trace_id":trace or uid()},status_code=status)
+
+@app.middleware("http")
+async def protect(req:Request,call_next):
+    if req.headers.get('host')!=HOST:return fail("请通过本机工作区入口访问",403)
+    path=req.url.path
+    if req.method not in ("GET","HEAD"):
+        if req.method!="POST":return fail("请求方式不支持",405)
+        origin=req.headers.get("origin")
+        if origin and origin!=UI_ORIGIN:return fail("访问来源不符",403)
+        if path.startswith("/api/v1/agent/"):
+            if origin:return fail("智能体仅限本机 MCP 连接",403)
+        elif req.headers.get('x-junru')!="workspace":return fail("缺少请求标识",403)
+        size=req.headers.get("content-length","")
+        if not size.isdigit() or len(size)>9 or int(size)>7300000:return fail("请求过大或缺少长度",413)
+        if path!='/api/assistant/read-file' and "application/json" not in req.headers.get("content-type",""):
+            return fail("请求格式应为 JSON",415)
+    if path.startswith("/api/") and req.headers.get("sec-fetch-site") in ('cross-site','same-site'):
+        return fail("请返回本机工作区",403)
+    try:res=await call_next(req)
+    except Exception as exc:
+        ref=uid()
+        log.error("internal error %s %s",ref,type(exc).__name__)
+        return fail("本次操作未完成，请刷新核对或提供错误编号",500,"INTERNAL",ref)
+    res.headers['Cache-Control']='public, max-age=31536000, immutable' if path.startswith('/assets/') else 'no-store'
+    res.headers["Referrer-Policy"]="no-referrer"
+    res.headers["X-Content-Type-Options"]="nosniff"
+    res.headers["X-Frame-Options"]="DENY"
+    res.headers["Content-Security-Policy"]="default-src 'self'; img-src 'self' blob: data:; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'"
+    res.headers["Permissions-Policy"]="camera=(), microphone=(), geolocation=()"
+    return res
+
+@app.exception_handler(Rule)
+async def invalid(req,e):
+    return fail(e.message,e.status,e.code)
+
+@app.exception_handler(RequestValidationError)
+async def bad_input(req,e):
+    return fail("请求结构有误，请重新填写",422)
+
+@app.exception_handler(IntegrityError)
+async def duplicate(req,e):
+    return fail("记录冲突，可能已保存。请刷新核对",409,"CONFLICT")
+
+@app.exception_handler(SQLAlchemyError)
+async def db_error(req,e):
+    ref=uid()
+    log.error("database error %s %s",ref,type(e).__name__)
+    return fail("数据库暂不可用，请保留输入，稍后刷新核对",503,"UNAVAILABLE",ref)
+
+@app.get("/api/health")
+def health(challenge:str=''):
+    with db.Session()as s:
+        w=get(s,Workspace,"main")
+        return dict(ok=True,app="junru-workspace",version=BUILD,storage="mysql-test" if db.use_mysql()else "sqlite-sample",
+            trial=w.options.get("trial",True),proof=config.sign("service",challenge) if re.fullmatch(r"[a-z0-9]{32}",challenge) else "")
+
+@app.post("/api/local/stop")
+def stop(d:dict):
+    ticket=d.get('ticket')
+    need(isinstance(ticket,str) and re.fullmatch(r"\d{10}\.[a-f0-9]{32}\.[a-f0-9]{64}",ticket),'无效的操作',403)
+    body,tag=ticket.rsplit('.',1)
+    need(abs(time.time()-int(body[:10]))<15 and hmac.compare_digest(tag,config.sign("stop",body)),'无效的操作',403)
+    need(hasattr(app.state,'server'),'此实例请从启动器关闭',409)
+    app.state.server.should_exit=True
+    return {"ok":True}
+
+@app.get("/api/revision")
+def revision(req:Request):
+    with db.Session()as s:
+        u=auth.current(req,s)
+        return {"revision":get(s,Workspace,"main").revision,"identity":u.id}
+
+@app.post("/api/session/login")
+def login(req:Request,res:Response,d:dict):
+    with db.write()as(s,ws):
+        u=auth.authenticate(s,d)
+        trace(s,u,'登录工作区',u.id)
+    return auth.establish(req,res,u)
+
+@app.post("/api/session/launch")
+def launch(req:Request,res:Response,d:dict):
+    auth.consume(d.get("ticket"))
+    with db.Session()as s:
+        u=get(s,User,"U0")
+        need(u.enabled and u.role=="owner","本机负责人未启用",403)
+        return auth.establish(req,res,u)
+
+@app.post("/api/session/logout")
+def logout(req:Request,res:Response):
+    auth.logout(req,res);return dict(ok=True)
+
+@app.post("/api/session/password")
+def password(req:Request,res:Response,d:dict):
+    with db.write()as(s,ws):
+        u=auth.current(req,s,True)
+        out=admin.change_password(s,u,d)
+    auth.establish(req,res,u)
+    return out
+
+@app.get("/api/state")
+def state(req:Request,month:str='',owner:str='',team:str='',channel:str=''):
+    with db.Session()as s:
+        u=auth.current(req,s)
+        ws=get(s,Workspace,'main')
+        chosen=month or ws.options.get("show_month") or day()[:7]
+        view=reports.get_view(s,u,chosen,owner,team,channel)
+        info,p=admin.effective(s,u)
+        grants=rights(u)
+        if "admin" in grants:view["permissions"]=permissions.editor(u)
+        view.update(skills.snapshot(s,u,info))
+        if "agent" in grants:view["mcp_catalog"]=gateway.capabilities(u)
+        view.update(access=access(u),notes=permissions.notes(u,chosen),identity=reports.attrs(u,'id username name role department_id team')|dict(has_password=bool(u.pw_hash)),
+            roles=ROLES,rights=sorted(grants),products=PRODUCTS,platforms=CHANNELS,order_channels=ORDER_CHANNELS,
+            buckets=BUCKETS,stages=STAGES,deal_sources=deals.STORES if grants.intersection({"deals","view_inquiries","order"}) else {},today=day(),workspace={k:ws.options[k] for k in ("name","show_month","trial") if k in ws.options},revision=ws.revision,
+            storage="mysql-test" if db.use_mysql()else "sqlite-sample",model=info,
+            departments=[reports.attrs(i,"id name version enabled")for i in s.scalars(select(Department))],
+            slips=slips.view(s,u),drafts=assistant.pending(s,u),**admin.settings(s,u))
+        return view
+
+COMMANDS={
+    'assistant_policy':ai_access.save,
+    **{k:(lambda s,u,d,action=k:skills.mutate(s,u,d,action)) for k in skills.TRANSITIONS},
+    'permissions':permissions.save,'table_note':permissions.save_note,
+    'inquiry':lambda s,u,d:trading.add_inquiry(s,u,d,'manual'),
+    'inquiry_review':trading.review_inquiry,'inquiry_store':shops.change,
+    'customer':trading.offline_customer,'follow':trading.follow,'assign':trading.transfer,
+    'order':lambda s,u,d:trading.new_sale(s,u,d,'manual'),
+    'review':trading.review,'goal':trading.save_goal,'budget':trading.save_budget,
+    'slip':slips.register,'deal':deals.save,'verify_deal':matching.verify,'receipt':finance.receipt,'allocate':finance.allocate,'change':finance.change_sale,
+    'draft_confirm':assistant.resolve_draft,'draft_save':assistant.save_fields,'user':admin.manage_user,'department':admin.manage_department,
+    'provider':admin.save_provider,'rule':admin.set_policy,'revoke_token':admin.revoke_token,
+}
+
+# Recheck even on retries after an administrator changed the policy.
+COMMAND_RIGHTS={
+    'assistant_policy':'admin',
+    'inquiry':'inquiry','inquiry_store':'inquiry_review','inquiry_review':'inquiry_review',
+    'customer':'customer','follow':'customer','assign':'assign','order':'order','review':'approve',
+    'goal':'plan','budget':'budget','slip':'slip','deal':'edit_contracts','verify_deal':'verify_contracts','receipt':'receipt',
+    'allocate':'receipt','change':'approve','revoke_token':'agent','user':'admin','department':'admin',
+    'provider':'admin','rule':'admin','permissions':'admin',
+}
+@app.post("/api/command")
+def command(req:Request,d:dict):
+    only(d,('action','key','data'))
+    action=txt(d.get('action'),'操作',32)
+    need(action in COMMANDS,"无法执行此操作")
+    key=txt(d.get("key"),"请求号",96)
+    need(re.fullmatch(r"[\w-]{8,96}",key,re.ASCII),'请求号无效')
+    data=d.get('data')
+    need(isinstance(data,dict),'操作字段有误')
+    fp=config.hash_body(d)
+    with db.write() as(s,ws):
+        u=auth.current(req,s)
+        if action in skills.TRANSITIONS:skills.authorize(s,u,action,data)
+        elif action=='table_note':permissions.require_note(u,data)
+        elif action in ('draft_save','draft_confirm'):assistant.read_draft(s,u,data.get("id"),write=True)
+        else:require(u,COMMAND_RIGHTS[action])
+        record=s.scalar(select(RequestLog).filter_by(actor_id=u.id,key=key))
+        if record:
+            need(record.payload_hash==fp,'请求号已使用，请刷新核对',409,"CONFLICT")
+            return {**record.reply,"replayed":True}
+        result=COMMANDS[action](s,u,data)
+        s.add(RequestLog(actor_id=u.id,key=key,payload_hash=fp,reply=result))
+    return result
+
+@app.get("/api/chat/history")
+def chat_history(req:Request):
+    with db.Session() as s:return chat.history(s,req)
+
+@app.post("/api/chat/delete")
+def delete_chat(req:Request,d:dict):
+    with db.write() as (s,ws):return chat.delete(s,req,d)
+
+@app.post("/api/chat/stream")
+async def chat_stream(req:Request,d:dict):
+    return await chat.send(req,d)
+
+@app.post("/api/contact")
+def contact(req:Request,d:dict):
+    with db.write()as(s,ws):return trading.reveal(s,auth.current(req,s),d)
+
+@app.post("/api/agent/token")
+def token(req:Request,d:dict):
+    with db.write()as(s,ws):return admin.save_token(s,auth.current(req,s),d)
+
+@app.post("/api/v1/agent/catalog")
+def agent_catalog(req:Request,d:dict):
+    only(d,())
+    return gateway.catalog(req.headers.get("authorization",""))
+
+@app.post("/api/v1/agent/{tool}")
+def agent(req:Request,tool:str,d:dict):
+    return gateway.run(req.headers.get("authorization",""),tool,d,req.headers.get('x-request-id',''))
+
+@app.post("/api/assistant/read-file")
+def read_file(req:Request,file:UploadFile=File(...)):
+    with db.Session() as s:
+        u=auth.current(req,s);require(u,'draft')
+        ai_access.require_flag(u,"entry",admin.effective(s,u)[0])
+    return {"text":extract.from_file(file.filename or '',file.file.read(5*1024*1024+1))}
+
+@app.post("/api/assistant/parse")
+def parse(req:Request,d:dict):
+    with db.Session() as s:u=auth.current(req,s)
+    return assistant.parse(u.id,u.auth_version,d)
+
+@app.post("/api/slips/stores")
+def store_candidates(req:Request,d:dict):
+    with db.Session()as s:
+        return shops.candidates(s,auth.current(req,s),d)
+
+@app.get("/api/drafts/{draft_id}")
+def draft(req:Request,draft_id:str):
+    with db.Session() as s:
+        u=auth.current(req,s)
+        return assistant.open_draft(assistant.read_draft(s,u,draft_id),session=s,user=u)
+
+@app.post("/api/admin/models")
+def available_models(req:Request,d:dict):
+    with db.Session()as s:base,key=assistant.available_models(s,auth.current(req,s),d)
+    return assistant.list_models(base,key)
+
+@app.post("/api/admin/test")
+def test_connection(req:Request,d:dict):
+    with db.Session() as s:p,model=assistant.test_provider(s,auth.current(req,s),d)
+    start=time.perf_counter()
+    assistant.invoke(p,model,[{"role":"user","content":"请仅回复 OK"}])
+    took=round((time.perf_counter()-start)*1000)
+    with db.write()as(s,ws):
+        user=auth.current(req,s)
+        current,model=assistant.test_provider(s,user,d)
+        current.verified_at=now();current.version+=1
+        trace(s,user,"测试模型连接",p.id,model)
+    return dict(message=f"{model} 已连通 · {took} ms")
+
+if PUBLIC.is_dir():app.mount("/",StaticFiles(directory=PUBLIC,html=True),name="web")
+
+def serve():
+    from .runtime import apply_local_profile
+    apply_local_profile(config.HOME)
+    import uvicorn
+    server=uvicorn.Server(uvicorn.Config(app,host="127.0.0.1",port=config.WEB_PORT,
+        log_level="warning",proxy_headers=False,access_log=False,timeout_graceful_shutdown=100))
+    app.state.server=server
+    server.run()
+
+if __name__=="__main__":serve()

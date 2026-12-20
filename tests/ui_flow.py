@@ -1,0 +1,363 @@
+"""Launch the built UI against a disposable local dataset for a browser smoke test.
+
+Usage: python -B tests/ui_flow.py [--screenshots C:/path/to/empty-directory]
+Requires Node, Playwright, and Chrome or Playwright Chromium. The test creates a disposable
+SQLite workspace and a loopback HTTP fixture for the user-supplied model API.
+"""
+import argparse
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import secrets
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+
+ROOT = Path(__file__).resolve().parents[1]
+PORT = 17366
+
+
+def fixture_for(messages):
+    """Only the final user message selects a test fixture. System prompts are ignored."""
+    content = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "")
+    if isinstance(content, list):
+        content = " ".join(item["text"] for item in content if item.get("type") == "text")
+    if "模拟水箱厂甲有限公司" in content:
+        return "slip", dict(
+            placed_on="2026-12-18", lead_on="2025-12-18", channel="1688", category="首购",
+            product="水箱", address="南京", amount="1250", rate="20", client_type="水箱厂",
+            name="模拟水箱厂甲有限公司", number="", owner="", note="客户不愿意操作",
+        )
+    if "苏州远山环保有限公司" in content:
+        return "order", dict(
+            number="JR-2709-009", signed_on="2027-09-18", name="苏州远山环保有限公司",
+            unit="苏州远山环保有限公司", owner="林晓", channel="1688", amount="100000",
+            discount="", category="首购",
+            lines=[dict(product="方形", amount="60000"), dict(product="圆形", amount="40000")],
+            payment_terms="", note="", won_on="", lead_on="", store="", client_type="",
+            address="", rate="", period_label="",
+        )
+    if "线上询盘" in content and "13800000000" in content:
+        return "inquiry", dict(
+            date="2027-09-18", account="00328", platform="1688", team="一组", owner="林晓",
+            phone="13800000000",
+        )
+    return None, None
+
+
+@contextmanager
+def mock_provider(chat_only=False,roles=False):
+    api_key = "demo-" + secrets.token_hex(16)
+    calls = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def reply(self, status, value):
+            encoded = json.dumps(value, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(encoded)))
+            self.end_headers()
+            self.wfile.write(encoded)
+
+        def require_key(self):
+            if self.headers.get("Authorization") == "Bearer " + api_key:
+                return True
+            self.reply(401, {"error": "Expected a temporary test credential"})
+            return False
+
+        def do_GET(self):
+            if self.path != "/v1/models":
+                return self.reply(404, {})
+            if self.require_key():
+                calls.append("models")
+                self.reply(200, {"data": [{"id": "demo-1"}, {"id": "demo-2"}]})
+
+        def do_POST(self):
+            if self.path != "/v1/chat/completions":
+                return self.reply(404, {})
+            if not self.require_key():
+                return
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if body.get("model") != "demo-1":
+                return self.reply(400, {"error": "Incorrect model assignment"})
+            question=next((msg["content"] for msg in reversed(body["messages"]) if msg["role"]=="user"),None)
+            if roles and question=="我能核对什么？":
+                exposed={t["function"]["name"] for t in body.get("tools",[])}
+                # Controlled response lists the actual tool set, so the browser can compare
+                # it to this role's allowed scope, independently of page navigation.
+                content="、".join(sorted(exposed)) or "没有业务表"
+                return self.reply(200,{"choices":[{"message":{"role":"assistant","content":content}}]})
+            q1="2027年9月云川环保科技的订单和回款情况"
+            q2="还有多少没收？"
+            q3="上个月呢？"
+            annual="云川环保科技2027年全年回款了多少？"
+            entry_question="林晓今天的录单信息"
+            if isinstance(question,str) and question in (q1,q2,q3,annual,entry_question,"演示中途停止"):
+                messages=body["messages"]
+                facts=[json.loads(m["content"]) for m in messages if m["role"]=="tool"]
+                payload=json.dumps(facts,ensure_ascii=False)
+                if any(x in payload for x in ("云川环保科技","JR-2709-006","EX-R09","C08","328000.00","486000.00")):
+                    return self.reply(400,{"error":"unexpected row data"})
+                self.send_response(200)
+                self.send_header("Content-Type","text/event-stream")
+                self.end_headers()
+                def chunk(data,finish=None):
+                    obj=dict(choices=[dict(delta=data,finish_reason=finish)])
+                    self.wfile.write(("data: "+json.dumps(obj,ensure_ascii=False)+"\n\n").encode("utf-8"))
+                    self.wfile.flush()
+                def request(name,args,idx=0):
+                    assert any(t["function"]["name"]==name for t in body.get("tools",[]))
+                    return dict(index=idx,function=dict(name=name,arguments=json.dumps(args,ensure_ascii=False)))
+                try:
+                    if question=="演示中途停止":
+                        assert not any(q1 in m["content"] for m in messages)
+                        calls.append("cancel")
+                        chunk(dict(content="这条回复可以中途停止。"))
+                        time.sleep(2)
+                        chunk(dict(content="不应在停止后显示。"),"stop")
+                    elif question==entry_question and chat_only:
+                        from backend.core import day
+                        period=dict(start=day(),end=day(),date_basis="entered")
+                        if "tools" not in body:
+                            # Reproduce a provider emitting a fourth tool packet in
+                            # a text-only final turn. No untrusted packet may render.
+                            assert not facts and "12500.00" in messages[0]["content"]
+                            assert "模拟录单甲" not in str(messages) and "DEMO-ENTRY-" not in str(messages)
+                            calls.append("entry-finish")
+                            chunk(dict(content="<｜DS"))
+                            chunk(dict(content='ML｜calls><｜DSML｜invoke name="list_orders"></｜DSML｜invoke></｜DSML｜calls>'),"stop")
+                        elif not facts:
+                            calls.append("entry-person")
+                            chunk(dict(tool_calls=[request("find_subjects",dict(query="林晓"))]),"tool_calls")
+                        elif len(facts)==1:
+                            assert facts[0]["success"] and facts[0]["data"]["total"]==1
+                            calls.append("entry-list")
+                            chunk(dict(public_progress="按首次录入时间核对订单。"))
+                            time.sleep(1.45)
+                            chunk(dict(tool_calls=[request("list_orders",period)]),"tool_calls")
+                        else:
+                            assert facts[1]["data"]["delegated_count"]==2 and facts[1]["data"]["entry_amount"]=="12500.00"
+                            calls.append("entry-status")
+                            chunk(dict(public_progress="正在核对各审核状态。"))
+                            time.sleep(1.2)
+                            chunk(dict(tool_calls=[request("list_orders",{"status":"待审核"}),
+                                request("list_orders",{"status":"已退回"},1)]),"tool_calls")
+                    elif question==annual:
+                        if not facts:
+                            calls.append("identify")
+                            chunk(dict(tool_calls=[request("find_subjects",dict(query="云川环保科技"))]),"tool_calls")
+                        elif len(facts)==1:
+                            assert facts[0]["success"] and facts[0]["tool"]=="find_subjects"
+                            assert facts[0]["data"]["items"][0]["label"]=="【客户1】"
+                            calls.append("packet")
+                            wire=('<｜DSML｜calls><｜DSML｜invoke name="cash_summary">'
+                                  '<｜DSML｜parameter name="customer" string="true">【客户1】</｜DSML｜parameter>'
+                                  '<｜DSML｜parameter name="end" string="true">2027-12-31</｜DSML｜parameter>'
+                                  '<｜DSML｜parameter name="start" string="true">2027-01-01</｜DSML｜parameter>'
+                                  '<｜DSML｜parameter name="subject" string="true">云川环保科技</｜DSML｜parameter>'
+                                  '</｜DSML｜invoke></｜DSML｜calls>')
+                            for pos in range(0,len(wire),3):
+                                chunk(dict(content=wire[pos:pos+3]))
+                            chunk({},"stop")
+                        else:
+                            assert len(facts)==2 and facts[1]["success"]
+                            cash=facts[1]["data"]
+                            assert cash["scoped"] and cash["start"]=="2027-01-01" and cash["end"]=="2027-12-31"
+                            assert cash["net_received"]=="48000.00" and cash["total"]==1
+                            calls.append("yearly")
+                            chunk(dict(content="【客户1】2027 年共收到 1 笔回款，"))
+                            chunk(dict(content="合计 **4.8 万元**。"),"stop")
+                    elif question==q1 and not facts:
+                        calls.append("start")
+                        chunk(dict(reasoning_content="非公开内容占位"))
+                        chunk(dict(content="【进"))
+                        chunk(dict(content="度】先核对签约订单"))
+                        time.sleep(.52)
+                        chunk(dict(content="，再查看到账记录。\n"))
+                        time.sleep(.62)
+                        chunk(dict(tool_calls=[request("list_orders",{"subject":"云川环保科技","month":"2027-09","date_basis":"signed","progress":"核对签约订单"}),
+                            request("list_payments",{"subject":"云川环保科技","progress":"查看到账记录"},1)]),"tool_calls")
+                    elif question==q1:
+                        assert "48000.00" in payload and "128000.00" in payload and "80000.00" in payload
+                        calls.append("explain")
+                        chunk(dict(public_progress="正在整理订单和回款。"))
+                        time.sleep(.95)
+                        chunk(dict(content="云川环保科技 9 月签了 **12.8 万元**，"))
+                        time.sleep(1.2)
+                        chunk(dict(content="已收 **4.8 万元**，还差 **8 万元**。\n\n"))
+                        chunk(dict(content="| 合同号 | 签约日 | 到账日 | 未收 |\n| --- | --- | --- | --- |\n| 【合"))
+                        chunk(dict(content="同1】 | 9 月 26 日 | 9 月 28 日 | 80,000 元 |"),"stop")
+                    elif not facts:
+                        assert any(q1==m["content"] for m in messages)
+                        args={} if question==q2 else {"month":"2027-08"}
+                        calls.append("follow")
+                        chunk(dict(tool_calls=[request("receivables",args)]),"tool_calls")
+                    else:
+                        calls.append("followed")
+                        if question==q2:
+                            assert facts[0]["data"]["receivable"]=="80000.00"
+                            chunk(dict(content="算上往期，这家客户还有 **8 万元** 未收。"),"stop")
+                        else:
+                            assert facts[0]["data"]["total"]==0 and facts[0]["data"]["end"]=="2027-08-31"
+                            chunk(dict(content="截至 8 月底，这家客户没有未收款。"),"stop")
+                    self.wfile.write(b"data: [DONE]\n\n")
+                except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError):
+                    pass
+                return
+            kind, row = fixture_for(body["messages"])
+            if kind is None:
+                return self.reply(422, {"error": "Unknown test fixture"})
+            calls.append(kind)
+            content = json.dumps({"kind": kind, "records": [row]}, ensure_ascii=False)
+            self.reply(200, {"choices": [{"message": {"role": "assistant", "content": content}}]})
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as api:
+        thread = threading.Thread(target=api.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield {"baseUrl": f"http://127.0.0.1:{api.server_port}/v1", "apiKey": api_key}
+            expected=["start","explain","follow","followed","follow","followed","identify","packet","yearly","cancel"]
+            if chat_only:expected[-1:-1]=["entry-person","entry-list","entry-status","entry-finish"]
+            else:expected+=["order","inquiry","slip"]
+            if not roles and ((not chat_only and "models" not in calls) or [k for k in calls if k!="models"]!=expected):
+                raise RuntimeError("The expected model discovery and extraction calls were not received.")
+        finally:
+            api.shutdown()
+            thread.join(5)
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--roles",action="store_true",help="Exercise seven role profiles across a single order")
+    cli.add_argument("--chat-only",action="store_true",help="Only run the isolated model chat flow")
+    cli.add_argument("--screenshots", type=Path, help="Save JPEG previews to an empty directory")
+    args = cli.parse_args()
+    if not (ROOT / "web/dist/index.html").is_file():
+        cli.error("Build the frontend before running browser checks.")
+    output = []
+    if args.screenshots:
+        dest = args.screenshots.resolve()
+        dest.mkdir(parents=True, exist_ok=True)
+        if any(dest.iterdir()):
+            cli.error("Choose an empty output directory.")
+        output = [str(dest)]
+    with tempfile.TemporaryDirectory(prefix="junru-ui-") as tmp:
+        sys.dont_write_bytecode = True
+        sys.path.insert(0, str(ROOT))
+        from backend.runtime import apply_local_profile
+        apply_local_profile()
+        os.environ.update(
+            JUNRU_SQLITE="sample",
+            JUNRU_HOME=tmp,
+            JUNRU_TRIAL="1",
+            JUNRU_PORT=str(PORT),
+        )
+        import uvicorn
+        from backend import auth, db, config
+        from backend.app import app
+
+        if (db.use_mysql() or db.engine.dialect.name != "sqlite" or config.HOME != Path(tmp)
+                or Path(db.engine.url.database).resolve().parent != Path(tmp).resolve()):
+            raise RuntimeError("Disposable SQLite profile required.")
+        # Give browser assertions a deterministic window in which each real
+        # read is in flight, even on an extremely fast loopback database.
+        import asyncio
+        from backend import chat
+        query=chat.query_one
+        async def paced_query(turn,name,params):
+            if turn.text=="2027年9月云川环保科技的订单和回款情况":
+                await asyncio.sleep(.65)
+            return await query(turn,name,params)
+        chat.query_one=paced_query
+        env = os.environ.copy()
+        bundled = Path.home() / ".cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules"
+        if bundled.is_dir():
+            env.setdefault("NODE_PATH", str(bundled))
+        server = uvicorn.Server(
+            uvicorn.Config(app, host="127.0.0.1", port=PORT, log_level="error",
+                           access_log=False, proxy_headers=False)
+        )
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+            listener.bind(("127.0.0.1", PORT))
+            thread = threading.Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
+            thread.start()
+            try:
+                start = time.monotonic()
+                while not server.started:
+                    if not thread.is_alive() or time.monotonic() - start > 120:
+                        raise RuntimeError("Temporary application did not start.")
+                    time.sleep(0.03)
+                # Same simulated sales customer contacted two shops in a prior year.
+                from backend import trading,admin
+                from backend.models import User
+                temporary=secrets.token_urlsafe(26)
+                with db.write() as (s,ws):
+                    operator=s.get(User,"P01")
+                    operator.pw_hash=admin.check_password(temporary)
+                    for date,shop in (("2025-12-18","1688君如"),("2025-12-22","1688君梦")):
+                        rec=trading.add_inquiry(s,operator,dict(date=date,account="苏州远山环保有限公司",
+                            platform=shop,team="一组",owner_id="S01",phone=""),"manual")
+                        s.flush()
+                members={}
+                if args.chat_only:
+                    from datetime import date,timedelta
+                    from backend.core import day
+                    signed=(date.fromisoformat(day())-timedelta(days=2)).isoformat()
+                    with db.write() as (s,ws):
+                        owner=s.get(User,"U0")
+                        for seq,label,amount in (("A","模拟录单甲","5000"),("B","模拟录单乙","7500")):
+                            row=trading.new_sale(s,owner,dict(number="DEMO-ENTRY-"+seq,signed_on=signed,
+                                owner_id="S01",unit=label,name=label,channel="线下开发",
+                                category="首购",amount=amount,lines=[dict(product="方形",amount=amount)]),"manual")
+                            s.flush()
+                            trading.review(s,owner,dict(id=row["id"],decision="approve",version=1))
+                            s.flush()
+                if args.roles:
+                    with db.write() as (s,ws):
+                        s.add(User(id="A01",name="测试管理员",username="role-admin",team="技术组",department_id="management",role="admin"))
+                        s.flush()
+                        for key in ("S01","S02","P01","L01","F01","B01","A01","U0"):
+                            usr=s.get(User,key)
+                            secret=secrets.token_urlsafe(22)
+                            usr.pw_hash=admin.check_password(secret)
+                            usr.must_change=False
+                            members[key]={"username":usr.username,"password":secret}
+                        trading.new_sale(s,s.get(User,"S01"),dict(number="ROLE-AUG-PENDING",signed_on="2027-08-22",
+                            owner_id="S01",unit="模拟待审单位",name="模拟待审单位",channel="线下开发",
+                            category="首购",amount="100.00",lines=[dict(product="管道",amount="100.00")]),"manual")
+                with mock_provider(args.chat_only,args.roles) as settings:
+                    if args.chat_only or args.roles:
+                        env["TEST_JUNRU_CHAT"]="yes"
+                        with db.write() as (s,ws):
+                            owner=s.get(User,"U0")
+                            provider=admin.save_provider(s,owner,dict(name="回环模拟",base_url=settings["baseUrl"],
+                                api_key=settings["apiKey"],models=["demo-1"]))
+                            s.flush()
+                            admin.set_policy(s,owner,dict(scope="global",version=1,mode="remote",
+                                model="demo-1",provider_id=provider["id"]))
+                    stdin = json.dumps({"ticket": auth.issue_ticket(), "testOperator":temporary,
+                                        "secondId":rec["id"],"members":members,**settings}).encode("utf-8")
+                    check = subprocess.run(
+                        ["node", str(ROOT / ("tests/ui_roles.cjs" if args.roles else "tests/ui_flow.cjs")), *output],
+                        cwd=ROOT, env=env, input=stdin, timeout=480,
+                    )
+                    if check.returncode:
+                        raise SystemExit(check.returncode)
+            finally:
+                server.should_exit = True
+                thread.join(timeout=10)
+                if thread.is_alive():
+                    raise RuntimeError("Temporary application did not stop.")
+
+
+if __name__ == "__main__":
+    main()

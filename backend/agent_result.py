@@ -1,0 +1,109 @@
+"""A compact view of completed, authorized MCP responses when model formatting fails.
+
+No natural-language routing, SQL or additional tool calls. Render only the same
+masked facts released to the model for this turn; the usual reference checks
+also apply when this is saved or reopened.
+"""
+from decimal import Decimal
+
+
+def _amount(value):
+    return f"{Decimal(value):,.2f}".removesuffix(".00")+" 元"
+
+
+def _period(d):
+    if d.get("start") and d.get("end"):
+        if d["start"]==d["end"]:return d["start"]
+        return d["start"]+" 至 "+d["end"]
+    return d.get("as_of") or d.get("posted_on") or d.get("month") or ""
+
+
+def _order_summary(data):
+    total=data["total"]
+    entry=data.get("date_basis")=="entered"
+    operator=data.get("entry_scope")=="operator"
+    states=[(name,data[key]) for name,key in (("已审核","approved_count"),("待审核","pending_count"),("已退回","rejected_count")) if data[key]]
+    status="，".join(f"{name} {count} 笔" for name,count in states)
+    if len(states)==1:status=("均" if total>1 else "")+states[0][0]
+    if entry:
+        scope="本人实际录入" if operator else "首次录单"
+        if not total:return f'{scope} **0 笔**。'
+        out=[f'{scope} **{total} 笔**，合计 **{_amount(data["entry_amount"])}**，{status}。']
+        if not operator:
+            count=f'销售本人录入 {data["self_entered_count"]} 笔，他人代录 {data["delegated_count"]} 笔'
+            if data.get("unknown_operator_count"):count+=f'，录入人未知 {data["unknown_operator_count"]} 笔'
+            out.append(count+"。")
+    else:
+        out=[f'按签约日共 **{total} 笔订单**，已审签约金额 **{_amount(data["signed_amount"])}**。']
+        if status:out.append(status+"。")
+    items=data.get("items",[])
+    if items:
+        head=["单号","客户","签约日","金额","状态"]
+        if entry:head=["录入时间",*head,"归属销售" if operator else "录入方式"]
+        rows=[head,["---"]*len(head)]
+        for row in items:
+            cells=[row.get("external_no") or "—",row.get("customer_name") or "—",row["signed_on"],
+                   _amount(row["signed_amount"]),row["status"]]
+            if entry:
+                stamp=row["entry_time"][:5]
+                if data["start"]!=data["end"]:stamp=row["entered_on"]+" "+stamp
+                cells=[stamp,*cells,row["seller"] if operator else row["entry_type"]]
+            rows.append(cells)
+        out.append("\n".join("| "+" | ".join(r)+" |" for r in rows))
+        if len(items)<total:out.append(f'本页显示 {len(items)} 笔。')
+    return "\n\n".join(out)
+
+
+def _content(name,d):
+    if name=="list_orders":return _order_summary(d)
+    if name in ("cash_summary","list_payments"):
+        return f'按到账日共 {d["total"]} 笔流水，净回款 **{_amount(d["net_received"])}**，其中退款 {_amount(d["refunds"])}。'
+    if name=="sales_summary":
+        return f'已审 {d["approved_orders"]} 笔，净销售额 **{_amount(d["net_sales"])}**。'
+    if name=="receivables":
+        return f'含往期共 {d["total"]} 笔未结清，未收 **{_amount(d["receivable"])}**。'
+    if name in ("inquiry_summary","list_inquiries"):
+        return f'共 {d["inquiries"]} 条询盘，有效 {d["effective"]} 条，重复 {d["duplicates"]} 条。'
+    if name in ("list_deals","deal_queue"):
+        return f'已审合同 {d["total"]} 笔，待核对 {d["pending"]} 笔。'
+    if name=="get_order":
+        return f'{d["external_no"]} · {d["signed_on"]} 签约 · {_amount(d["signed_amount"])} · {d["status"]}'
+    if name=="get_payment":
+        return f'{d["number"]} · {d["kind"]} · {_amount(d["amount"])}'
+    return ""
+
+
+def render(records):
+    blocks=[]
+    for record in records:
+        result=record["result"]
+        if not result.get("success"):
+            if record.get("repairable"):continue
+            return ""
+        name=record["tool"]
+        if name in ("find_subjects","search_customers"):continue
+        d=result["data"]
+        text=_content(name,d)
+        if not text:return ""
+        label=" · ".join(x for x in (record.get("subject"),_period(d),record.get("filter_label")) if x)
+        blocks.append(("**"+label+"**\n\n" if label else "")+text)
+    if not blocks or not records[-1]["result"].get("success"):return ""
+    return "\n\n".join(blocks)+"\n\n> MCP 查询结果 · 模型未生成文字总结"
+
+
+def covered_status(name,args,records):
+    """A prior all-status page may prove the answer without a second SQL read."""
+    if name!="list_orders" or not args.get("status") or args.get("offset") or args.get("group_by"):
+        return False
+    def scope(values):
+        effective={"date_basis":"signed",**values}
+        if effective["date_basis"]=="entered":effective.setdefault("entry_scope","owner")
+        return {k:v for k,v in effective.items() if k not in ("limit","offset","status")}
+    for rec in records:
+        if rec["tool"]!=name or not rec["result"].get("success"):continue
+        prev=rec["resolved"]
+        if prev.get("status") or prev.get("offset") or scope(prev)!=scope(args):continue
+        data=rec["result"]["data"]
+        count={"待审核":"pending_count","已审核":"approved_count","已退回":"rejected_count"}.get(args["status"])
+        if count and (data[count]==0 or data["total"]==len(data.get("items",[]))):return True
+    return False

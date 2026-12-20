@@ -1,0 +1,302 @@
+"""Single-attempt OpenAI-compatible chat transport. No database or tool execution."""
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+from contextlib import AsyncExitStack
+
+import httpx
+
+from . import admin, config
+from .core import Rule, need
+
+MAX_BYTES = 1024 * 1024
+MAX_CALLS = 12
+MAX_ARGUMENTS = 32768
+TOTAL_SECONDS = 100
+_END = object()
+
+
+class Unsupported(Exception):
+    """The caller decides whether another explicitly metered request is appropriate."""
+
+    def __init__(self, status):
+        self.status = status
+        self.option = None
+        super().__init__(f"模型服务未接受当前请求格式（HTTP {status}）")
+
+
+def _status(code, optional):
+    if code == 200:
+        return
+    if optional and code in (400, 404, 405, 422):
+        raise Unsupported(code)
+    if code in (401, 403):
+        raise Rule("模型服务拒绝访问，请管理员核对密钥和模型权限", 502)
+    if code == 429:
+        raise Rule("模型服务限流或额度不足，请稍后重试", 429)
+    if 300 <= code < 400:
+        raise Rule("模型服务要求跳转，请管理员填写最终服务地址", 502)
+    raise Rule(f"模型服务返回 HTTP {code}，请核对地址和模型 ID", 502)
+
+
+async def _frames(response, deadline):
+    """Bound decoded bytes even when a peer never terminates a line.
+
+    Some providers return one JSON response to a streaming request. Sniff the
+    first non-whitespace byte rather than relying on the requested format.
+    """
+    source = response.aiter_bytes()
+    total = 0
+    pending = bytearray()
+    data = []
+    is_json = None
+    previous_cr = False
+    while True:
+        # Never hold a cancellation scope across a yield into the caller.
+        async with asyncio.timeout_at(deadline):
+            chunk = await anext(source, None)
+        eof = chunk is None
+        if not eof:
+            total += len(chunk)
+            need(total <= MAX_BYTES, "模型响应过长，请缩小查询范围", 502)
+            if previous_cr and chunk.startswith(b"\n"):
+                chunk = chunk[1:]
+            previous_cr = chunk.endswith(b"\r")
+            pending.extend(chunk.replace(b"\r\n", b"\n").replace(b"\r", b"\n"))
+        if is_json is None:
+            if pending.startswith(b"\xef") and len(pending) < 3 and not eof:
+                continue
+            if pending.startswith(b"\xef\xbb\xbf"):
+                del pending[:3]
+            if not pending.strip() and not eof:
+                pending.clear()
+                continue
+            is_json = pending.lstrip().startswith(b"{")
+        if is_json:
+            if eof:
+                yield json.loads(pending)
+                yield _END
+                return
+            continue
+        if not eof and b"\r" not in chunk and b"\n" not in chunk:
+            continue
+        if eof:
+            pending.extend(b"\n\n")
+        lines = pending.split(b"\n")
+        pending = lines.pop()
+        for line in lines:
+            if line.startswith(b"data:"):
+                data.append(line[5:].removeprefix(b" "))
+            elif not line and data:
+                value = b"\n".join(data).strip()
+                data.clear()
+                if value == b"[DONE]":
+                    yield _END
+                    return
+                if value:
+                    yield json.loads(value)
+        if eof:
+            return
+
+
+def _append_calls(acc, fragments):
+    need(isinstance(fragments, list), "模型返回的工具调用格式有误", 502)
+    for position, fragment in enumerate(fragments):
+        index = fragment.get("index", position)
+        need(type(index) is int and 0 <= index < MAX_CALLS, "模型请求的工具数量超出限制", 502)
+        need(fragment.get("type", "function") == "function", "模型请求了不支持的工具类型", 502)
+        fn = fragment.get("function") or {}
+        part = acc.setdefault(index, {"name": "", "args": []})
+        name, args = fn.get("name") or "", fn.get("arguments") or ""
+        need(isinstance(name, str) and isinstance(args, str), "模型返回的工具参数格式有误", 502)
+        part["name"] += name
+        need(len(part["name"]) <= 128, "模型返回的工具名称过长", 502)
+        part["args"].append(args)
+
+
+def _complete_calls(acc, allowed):
+    calls = []
+    for index in sorted(acc):
+        name = acc[index]["name"]
+        if not allowed:
+            raise UnexpectedCalls({value["name"] for value in acc.values()})
+        need(name in allowed, "模型请求了未开放的查询工具", 502)
+        raw = "".join(acc[index]["args"])
+        need(len(raw) <= MAX_ARGUMENTS, "模型返回的查询参数过长", 502)
+        try:
+            args = json.loads(raw)
+        except (ValueError, RecursionError):
+            raise Rule("模型未返回完整的查询参数，请重试", 502) from None
+        need(isinstance(args, dict), "模型返回的查询参数需为对象", 502)
+        calls.append(("call", {"name": name, "arguments": args}))
+    return calls
+
+
+class UnexpectedCalls(Rule):
+    """The provider sent a native tool call during a text-only response."""
+    def __init__(self,names):
+        super().__init__("本轮只接受文字结论，模型又请求了工具。",502)
+        self.names=names
+
+
+class PublicText:
+    """Forward public content only, including across chunk boundaries.
+
+    Compatible endpoints sometimes embed a hidden block in content instead of
+    using the separate reasoning field. Never emit or store those blocks.
+    """
+    tags=("think","thinking","reasoning","analysis")
+    marker=re.compile(r"<\s*(/?)\s*(think|thinking|analysis|reasoning)(?:\s+[^>]*)?>",re.I)
+
+    def __init__(self):
+        self.depth=0
+        self.hold=""
+
+    def feed(self,text,final=False):
+        text=self.hold+text
+        self.hold=""
+        output=[]
+        pos=0
+        for match in self.marker.finditer(text):
+            if not self.depth:output.append(text[pos:match.start()])
+            if match[1]:self.depth=max(0,self.depth-1)
+            else:self.depth+=1
+            pos=match.end()
+        tail=text[pos:]
+        cut=tail.rfind("<")
+        if cut>=0 and ">" not in tail[cut:]:
+            fragment=tail[cut:]
+            part=fragment[1:].strip().lstrip("/").strip().casefold()
+            if any(tag.startswith(part) or part.startswith(tag+" ") for tag in self.tags):
+                need(len(fragment)<1024,"模型响应中的标记不完整",502)
+                if not final:self.hold=fragment
+                tail=tail[:cut]
+        if not self.depth:output.append(tail)
+        return "".join(output)
+
+
+class PublicUpdate:
+    """Optional user-facing one-line announcement in ordinary content.
+
+    Only public, already filtered message.content reaches this parser. A model
+    may also skip the announcement and stream normal answer text immediately.
+    """
+    marker = "【进度】"
+
+    def __init__(self):
+        self.mode="start"
+        self.prefix=""
+
+    def feed(self,text,*,final=False):
+        if self.mode=="start":
+            text=self.prefix+text
+            self.prefix=""
+            stripped=text.lstrip()
+            if stripped.startswith(self.marker):
+                text=stripped[len(self.marker):]
+                self.mode="note"
+            elif not final and len(text)<80 and self.marker.startswith(stripped):
+                self.prefix=text
+                return
+            else:
+                self.mode="answer"
+        if self.mode=="note":
+            line,sep,text=text.partition("\n")
+            if line.rstrip("\r"):yield "progress",line.rstrip("\r")
+            if not sep:return
+            self.mode="answer"
+        if text:yield "text",text
+
+
+async def stream(provider, model, messages, tools=None, *, streaming=True):
+    """Yield text immediately. Validate every tool call before emitting any of them."""
+    base = admin.validate_base_url(provider.base_url, http_approval=provider.base_url)
+    headers = {"Accept": "text/event-stream, application/json" if streaming else "application/json",
+               "Accept-Encoding": "identity"}
+    if provider.key_cipher:
+        try:
+            key = config.decrypt(provider.key_cipher)
+        except Exception:
+            raise Rule("无法读取模型密钥，请管理员重新配置", 502) from None
+        need(key.isascii() and key.isprintable() and " " not in key, "请管理员核对密钥格式", 502)
+        headers["Authorization"] = "Bearer " + key
+    body = {"model": model, "messages": messages, "stream": streaming}
+    if tools:
+        body.update(tools=tools, tool_choice="auto")
+    allowed = {t["function"]["name"] for t in tools or []}
+    calls = {}
+    public=PublicText()
+    update=PublicUpdate()
+    complete = has_text = False
+    try:
+        deadline = asyncio.get_running_loop().time() + TOTAL_SECONDS
+        async with AsyncExitStack() as stack:
+            client = await stack.enter_async_context(httpx.AsyncClient(
+                timeout=httpx.Timeout(50, connect=10), trust_env=False, follow_redirects=False))
+            async with asyncio.timeout_at(deadline):
+                response = await stack.enter_async_context(client.stream(
+                    "POST", base + "/chat/completions", headers=headers, json=body))
+            try:
+                _status(response.status_code, streaming or bool(tools))
+            except Unsupported as exc:
+                # Only an explicit capability mismatch warrants a second metered call.
+                if exc.status in (400,422):
+                    sample = b""
+                    async for part in response.aiter_bytes():
+                        sample += part[:4096-len(sample)]
+                        if len(sample)>=4096:break
+                    message = sample.decode("utf-8","ignore").lower()
+                    if "reasoning_content" in message and any(t in message for t in ("required","must","missing","缺少","必须")):
+                        # Some models require retaining private provider reasoning to
+                        # continue tool messages. Re-answer from verified public facts.
+                        exc.option="messages"
+                    if any(h in message for h in ("unsupported","not support","does not allow","not available",
+                            "unrecognized","not permitted","unknown parameter","不支持","不可用")):
+                        if tools and any(h in message for h in ("tool","function","工具")):exc.option="tools"
+                        elif streaming and ("stream" in message or "流式" in message):exc.option="stream"
+                raise
+            async for frame in _frames(response, deadline):
+                if frame is _END:
+                    complete = True
+                    break
+                need(isinstance(frame, dict) and not frame.get("error"), "模型服务返回异常，请重试", 502)
+                choices = frame["choices"]
+                if choices == []:  # Usage-only frame.
+                    continue
+                choice = choices[0]
+                finish = choice.get("finish_reason")
+                if finish:
+                    need(finish in ("stop", "tool_calls"), "模型回复被截断或拦截，请调整问题后重试", 502)
+                    complete = True
+                message = choice.get("delta") or choice.get("message") or {}
+                # Only an explicit, display-ready progress channel is public.
+                # Never forward the provider's private reasoning fields.
+                progress=message.get("public_progress")
+                if isinstance(progress,str) and progress:
+                    yield "progress",progress
+                content = message.get("content")
+                if content:
+                    need(isinstance(content, str), "模型返回的文字格式有误", 502)
+                    visible=public.feed(content)
+                    if visible:
+                        for kind,part in update.feed(visible):
+                            has_text = has_text or (kind=="text" and bool(part.strip()))
+                            yield kind,part
+                if message.get("tool_calls"):
+                    _append_calls(calls, message["tool_calls"])
+        need(complete, "模型连接提前中断，请重试", 502)
+        tail=public.feed("",final=True)
+        for kind,part in update.feed(tail,final=True):
+            has_text=has_text or (kind=="text" and bool(part.strip()))
+            yield kind,part
+        need(has_text or calls, "模型未返回可用内容", 502,"EMPTY_COMPLETION")
+        for item in _complete_calls(calls, allowed):
+            yield item
+    except (httpx.TimeoutException, TimeoutError):
+        raise Rule("模型服务超时，请稍后重试", 504) from None
+    except (httpx.HTTPError, httpx.InvalidURL):
+        raise Rule("连接模型服务失败，请检查服务地址和证书", 502) from None
+    except (IndexError, KeyError, ValueError, TypeError, AttributeError, RecursionError):
+        raise Rule("响应不符合聊天接口格式，请核对模型配置", 502) from None

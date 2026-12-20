@@ -1,0 +1,149 @@
+"""Assistant grants are separate from the business tables. Settings are workspace scoped."""
+from sqlalchemy import select
+from . import permissions
+from .core import ROLES, need, only, require, trace, rights
+from .models import User
+
+BASE = [
+ ("entry","智能录单助手","合同、询盘与历史群报单","助手"),
+ ("chat","业务聊天","独立会话与历史消息","助手"),
+ ("query","聊天内查数","调用只读 MCP 工具","助手"),
+ ("library","技能库","查看、选择与自动加载技能","助手"),
+ ("skill_create","新增技能","新建或导入技能草稿","技能库管理"),
+ ("skill_delete","删除技能","普通成员仅可删除本人创建的技能","技能库管理"),
+ ("external","MCP 接入","外部令牌与工具调用","外部工具"),
+]
+BASE_KEYS={x[0] for x in BASE}
+TOOL_RIGHTS={
+    "find_subjects":"view_clients","list_inquiries":"view_inquiries","list_deals":"view_contracts",
+    "customer_followups":"view_clients","receivables":"view_orders","list_payments":"view_cash","get_payment":"view_cash",
+    "sales_summary":"report","inquiry_summary":"view_inquiries",
+    "list_orders":"view_orders","get_order":"view_orders",
+    "search_customers":"view_clients","deal_queue":"view_contracts","cash_summary":"view_cash",
+}
+TOOL_NAMES={
+    "find_subjects":"查询对象","list_inquiries":"询盘明细","list_deals":"成交明细",
+    "customer_followups":"跟进记录","receivables":"未收合同","list_payments":"回款明细","get_payment":"流水详情",
+    "sales_summary":"销售汇总","inquiry_summary":"询盘汇总","list_orders":"订单列表",
+    "get_order":"订单详情","search_customers":"客户搜索","deal_queue":"成交待办","cash_summary":"财务回款",
+}
+ENABLED={
+    "owner":BASE_KEYS|{"monthly","inquiry","deals","cash"},
+    "admin":{"chat","library","skill_create","skill_delete","external","entry","query"},
+    "sales":{"entry","chat","query","library","monthly","external"},
+    "leader":{"entry","chat","query","library","monthly","inquiry","deals","external"},
+    "ops":{"entry","chat","query","library","inquiry","deals","external"},
+    "finance":{"entry","chat","query","library","cash","external"},
+    "manager":{"entry","chat","query","library","monthly","inquiry","cash","deals","external"},
+}
+
+def settings(u):
+    return permissions.workspace(u).options.get("assistants",{})
+
+def configured(u,key):
+    data=settings(u)
+    role=data.get("roles",{}).get(u.role,{})
+    user=data.get("users",{}).get(u.id,{})
+    return user.get(key,role.get(key,key in ENABLED[u.role]))
+
+def allowed_tools(u):
+    grants=rights(u)
+    return {k for k,r in TOOL_RIGHTS.items() if r in grants}
+
+def flags(u,model=None):
+    """Independent capabilities. A hidden chat does not disable the user's external client."""
+    grants=rights(u)
+    out={key for key in BASE_KEYS if configured(u,key)}
+    if "draft" not in grants:out.discard("entry")
+    if "agent" not in grants:out.discard("external")
+    if model and model["mode"] in ("off","blocked"):out.difference_update({"entry","chat"})
+    if "library" not in out:out.difference_update({"skill_create","skill_delete"})
+    if "chat" not in out or not allowed_tools(u):out.discard("query")
+    return out
+
+def require_flag(u,key,model=None):
+    need(key in flags(u,model),"当前账号未获授权或功能已停用",403,"FORBIDDEN")
+
+def usable(u,skill,flags_,test=False):
+    if not {"chat","library"}<=flags_:return "需开启业务聊天与技能库"
+    if not test:
+        if skill['status']!="已发布":return "尚未发布"
+        if not configured(u,skill["id"]):return "尚未分配使用权"
+    if skill["tools"]:
+        if "query" not in flags_:return "聊天内查数未开放"
+        if not set(skill["tools"])<=allowed_tools(u):return "表权限不足"
+    return ""
+
+def editor(s,u,catalog):
+    require(u,"admin")
+    from .models import Policy,Provider
+    p=settings(u)
+    active=[k for k in catalog if k["status"]=="已发布"]
+    entries=BASE[:-1]+[(i['id'],i['name'],i['description'][:65],"业务技能") for i in active]+BASE[-1:]
+    features=[dict(id=k,title=t,help=h,group=g,action=k in ("skill_create","skill_delete")) for k,t,h,g in entries]
+    for feature in features:
+        if feature["group"]=="业务技能":
+            feature["needs_query"]=any(x["tools"] for x in active if x["id"]==feature["id"])
+    defaults={r:{k:k in ENABLED[r] for k,_,_,_ in entries} for r in ROLES}
+    roles={r:{k:p.get("roles",{}).get(r,{}).get(k,v) for k,v in values.items()} for r,values in defaults.items()}
+    limits={}
+    for r,levels in permissions.matrix(permissions.workspace(u)).items():
+        blocked={}
+        available=permissions.table_rights(r,levels)
+        if "draft" not in available:blocked["entry"]="需可编辑草稿和目标表"
+        if "agent" not in available:blocked["external"]="无接入权限"
+        tools={k for k,v in TOOL_RIGHTS.items() if v in available}
+        if not tools:blocked["query"]="表权限不足"
+        for skill in active:
+            if not set(skill["tools"])<=tools:blocked[skill["id"]]="表权限不足"
+        limits[r]=blocked
+    members=list(s.scalars(select(User)))
+    rules={(v.scope,v.scope_id):v for v in s.scalars(select(Policy))}
+    providers={v.id:v.enabled for v in s.scalars(select(Provider))}
+    users={};user_limits={}
+    for member in members:
+        rule=next((rules[key] for key in (("user",member.id),("department",member.department_id),("global","all"))
+                   if key in rules and rules[key].mode!="inherit"),None)
+        why={}
+        if rule and (rule.mode=="off" or (rule.provider_id and not providers.get(rule.provider_id))):
+            why={"entry":"模型已停用","chat":"模型已停用"}
+        if not member.enabled:why={k:"账号已停用" for k in roles[member.role]}
+        user_limits[member.id]=why
+        users[member.id]={k:v for k,v in p.get("users",{}).get(member.id,{}).items() if k in roles[member.role]}
+    return dict(version=p.get("version",0),features=features,defaults=defaults,roles=roles,users=users,
+                manageable=permissions.manageable(u),limits=limits,user_limits=user_limits)
+
+def save(s,u,d):
+    from .skills import catalog
+    require(u,"admin")
+    only(d,("version","roles","users"))
+    spec=editor(s,u,catalog(s))
+    need(type(d.get("version")) is int and d["version"]==spec["version"],"助手权限或技能已更新，请重新核对",409,"STALE_VERSION")
+    ws=permissions.workspace(u)
+    p=settings(u)
+    updated={**p,"version":spec["version"]+1}
+    titles={f["id"]:f["title"] for f in spec["features"]}
+    changes=0
+    for scope in ("roles","users"):
+        rows=d.get(scope,{})
+        need(isinstance(rows,dict),"授权列表格式有误")
+        result=dict(p.get(scope,{}))
+        for key,row in rows.items():
+            member=s.get(User,key) if scope=="users" else None
+            role=member.role if member else key if scope=="roles" else None
+            need(role in spec["manageable"],"不能修改此角色或成员",403,"FORBIDDEN")
+            need(isinstance(row,dict) and set(row)<=set(titles) and all(type(v) is bool for v in row.values()),"功能或权限有误")
+            if scope=="roles":need(set(row)==set(titles),"角色权限不完整，请刷新")
+            original=spec[scope][key]
+            for k,title in titles.items():
+                if original.get(k)==row.get(k):continue
+                label={True:"允许",False:"禁止",None:"跟随角色"}
+                name=member.name if member else ROLES[key]
+                trace(s,u,"修改助手权限",key+"."+k,f"{name} · {title} · {label[original.get(k)]} → {label[row.get(k)]}")
+                changes+=1
+            result[key]={k:v for k,v in result.get(key,{}).items() if k not in titles}|row
+            if not result[key]:result.pop(key)
+        updated[scope]=result
+    need(changes,"没有需要保存的更改")
+    ws.options={**ws.options,"assistants":updated}
+    return dict(version=updated["version"],message=f"已保存 {changes} 项助手权限")
