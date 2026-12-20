@@ -171,12 +171,22 @@ def store_job(job):
         return dict(ok=True,data=data,at=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"))
     except (ValueError,KeyError,TypeError):return fail("BAD_RESULT")
 
+def approved(raw):
+    import socket
+    with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as client:
+        client.settimeout(25)
+        client.connect(str(ROOT/"site"/"skill-socket"/"skills.sock"))
+        client.sendall(raw)
+        client.shutdown(socket.SHUT_WR)
+        return json.loads(client.makefile("rb").read(1048577))
+
 def dispatch(raw):
     if not raw or len(raw)>MAX_INPUT:return fail("SIZE_LIMIT")
     job=json.loads(raw)
     if not isinstance(job,dict):return fail("INVALID_JOB")
     action=job.get("action")
     if action=="python":return compute(job)
+    if action=="approved":return approved(raw)
     if action=="health":return dict(ok=True,version=1,cli=(SKILL/"cli.py").exists(),image=(ROOT/"image-id").exists())
     if action in (*ACTIONS,*EXTRA,"bind","status","disconnect"):return store_job(job)
     return fail("UNKNOWN_ACTION")
@@ -197,7 +207,7 @@ def main():
         else:raw=sys.stdin.buffer.read(MAX_INPUT+1)
         result=dispatch(raw)
         out=json.dumps(result,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode()
-        if len(out)>65535:out=b'{"ok":false,"error":"OUTPUT_LIMIT"}'
+        if len(out)>(1048576 if result.get("engine")=="accio-cli" else 65535):out=b'{"ok":false,"error":"OUTPUT_LIMIT"}'
     except Exception:
         out=b'{"ok":false,"error":"RUNNER_ERROR"}'
     if key:

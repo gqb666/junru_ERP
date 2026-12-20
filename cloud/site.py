@@ -3,6 +3,7 @@ Keep the checked-out release read-only inside the application container.
 """
 from pathlib import Path
 import json
+import shutil
 import os
 import re
 import secrets
@@ -16,6 +17,7 @@ ROOT=Path.home()/"junru-worker"
 SITE=ROOT/"site"
 REL=Path(__file__).resolve().parents[1]
 REV=REL.name
+OFFLINE="junru-trial-skills"
 DB="junru-trial-db";CALC="junru-trial-python";WEB="junru-trial-web"
 PORT=17321
 LABEL="junru.workspace=private-trial"
@@ -47,7 +49,7 @@ def provision():
     private=SITE/"private"
     private.mkdir(mode=0o700,exist_ok=True)
     secret=private/"provision"
-    for sub in ("state","socket"):
+    for sub in ("state","socket","skill-socket"):
         folder=SITE/sub
         folder.mkdir(exist_ok=True);folder.chmod(0o700)
     db=info(DB)
@@ -80,9 +82,31 @@ def start_sandbox():
         "--memory=200m","--memory-swap=200m","-v",f"{SITE}/socket:/srv/channel",
         "-v",f"{REL}/cloud/sandbox.py:/srv/sandbox.py:ro",BASE,"python","-IBS","/srv/sandbox.py",quiet=True)
 
+def start_offline(source):
+    docker("run","-d",*common(OFFLINE),"--network=none","--user",USER,"--read-only","--cap-drop=ALL",
+        "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=32m,mode=1777","--pids-limit=14","--cpus=.75",
+        "--memory=240m","--memory-swap=240m","--ulimit","fsize=8388608","--ulimit","nofile=64:64",
+        "-v",f"{SITE}/skill-socket:/srv/tasks","-v",f"{source}:/srv/approved:ro",
+        "-v",f"{ROOT}/packages/site311/openpyxl:/opt/excel/openpyxl:ro",
+        "-v",f"{ROOT}/packages/site311/et_xmlfile:/opt/excel/et_xmlfile:ro",
+        "-v",f"{REL}/cloud/native_manifest.py:/srv/native_manifest.py:ro",
+        "-v",f"{REL}/cloud/skill_jobs.py:/srv/skill_jobs.py:ro",BASE,"python","-IBS","/srv/skill_jobs.py",quiet=True)
+
+def update_worker():
+    # Leave a locally customized runner untouched.
+    target=ROOT/"runner.py"
+    current=SITE/"active-revision"
+    if target.exists() and current.is_file():
+        previous=SITE/"releases"/current.read_text().strip()/"cloud"/"runner.py"
+        if not previous.is_file() or previous.read_bytes()!=target.read_bytes():raise RuntimeError("Review worker changes before updating")
+    pending=ROOT/("runner-"+REV+".next")
+    shutil.copyfile(REL/"cloud"/"runner.py",pending)
+    pending.chmod(0o700)
+    os.replace(pending,target)
+
 def start_web():
     docker("run","-d",*common(WEB),*APP,"--network=host","--memory=1g","--pids-limit=150",
-        "-v",f"{SITE}/socket:/srv/channel:ro","-v",f"{ROOT}/bind:/opt/worker/bind",
+        "-v",f"{SITE}/socket:/srv/channel:ro","-v",f"{SITE}/skill-socket:/srv/tasks:ro","-v",f"{ROOT}/bind:/opt/worker/bind",
         "-v",f"{ROOT}/extras:/opt/worker/extras:ro","-v",f"{ROOT}/packages/vendor:/opt/worker/packages/vendor:ro",
         "-v",f"{ROOT}/{SKILL}:/opt/worker/{SKILL}:ro","-v",f"{REL}/cloud/runner.py:/opt/worker/runner.py:ro",
         BASE,"python","-B","-m","backend.app",quiet=True)
@@ -102,6 +126,9 @@ def main():
     os.umask(0o077)
     if not re.fullmatch("[a-f0-9]{40}",REV) or REL.parent!=SITE/"releases" or os.getuid()!=1000:
         raise RuntimeError("Run from a verified revision as the deployment user")
+    sys.path.insert(0,str(REL/"cloud"))
+    from install_native import install
+    offline_source=install(ROOT)
     provision()
     build_ui()
     old={}
@@ -109,24 +136,26 @@ def main():
         web=info(WEB)
         if not web:
             with socket.socket() as check:check.bind(("127.0.0.1",PORT))
-        for name in (WEB,CALC):
+        for name in (WEB,CALC,OFFLINE):
             previous=info(name)
             if previous:
                 backup=name+"-previous-"+secrets.token_hex(4)
                 docker("stop",name);docker("rename",name,backup)
                 old[name]=backup
         start_sandbox()
+        start_offline(offline_source)
         start_web()
         ready()
+        update_worker()
         (SITE/"active-revision").write_text(REV)
         print("LIVE",REV[:10],"127.0.0.1",PORT)
     except Exception:
-        for name in (WEB,CALC):
+        for name in (WEB,CALC,OFFLINE):
             existing=info(name)
             if existing and existing["Config"]["Labels"].get("junru.revision")==REV:
                 print(docker("logs","--tail","8",name,quiet=True))
                 docker("rm","--force",name)
-        for name in (CALC,WEB):
+        for name in (OFFLINE,CALC,WEB):
             if name in old:docker("rename",old[name],name);docker("start",name)
         raise
 if __name__=="__main__":main()

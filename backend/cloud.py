@@ -81,11 +81,11 @@ async def exchange(payload,profile):
                     await call("session_close",sessionId=sid)
 
 def server(payload,action):
-    if action=="python":
+    if action in ("python","approved"):
         with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as client:
-            client.settimeout(24);client.connect("/srv/channel/python.sock")
+            client.settimeout(25);client.connect("/srv/tasks/skills.sock" if action=="approved" else "/srv/channel/python.sock")
             client.sendall(payload);client.shutdown(socket.SHUT_WR)
-            return json.loads(client.makefile("rb").read(196609))
+            return json.loads(client.makefile("rb").read(1048577 if action=="approved" else 196609))
     result=subprocess.run([sys.executable,"-I","/opt/worker/runner.py"],input=payload,
              stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=23,env={"LANG":"C.UTF-8","PATH":"/usr/bin:/bin"})
     if result.returncode:raise unavailable()
@@ -110,6 +110,9 @@ def request(job):
     if code=="SHOP_AUTH_REQUIRED":raise Rule("该店铺尚未完成授权",409,"SHOP_AUTH_REQUIRED")
     if job["action"]=="python":
         reason={"TIMEOUT":"计算超过时限","OUTPUT_LIMIT":"计算输出超过限制","EXEC_FAILED":"代码执行失败，请核对脚本"}.get(code,"计算没有完成")
+        raise Rule(reason,422,"JOB_FAILED")
+    if job["action"]=="approved":
+        reason={"TIMEOUT":"技能运行超时，请缩小数据范围","SIZE_LIMIT":"请减少单次处理的数据量","SKILL_FAILED":"请核对技能输入和已安装的脚本版本"}.get(code,"云端技能未就绪，请联系管理员检查安装")
         raise Rule(reason,422,"JOB_FAILED")
     if code=="INVALID_AK":raise Rule("请检查 1688 授权密钥格式",422,"SHOP_FAILED")
     raise Rule("店铺服务未返回有效数据，请核对授权或稍后重试",422,"SHOP_FAILED")

@@ -7,6 +7,20 @@ from backend.auth import issue_ticket
 from backend.cloud import request
 from backend.app import BUILD
 
+def verify_offline():
+    import base64
+    rows=[dict(tool="自然样例",spend=12000,clicks=40,leads=2),dict(tool="=示例",spend=3000,clicks=0,leads=0)]
+    result=request(dict(action="approved",entry="ad",rows=rows,title="模拟数据",date_label="2027-09",
+                        total=dict(spend=15000,clicks=40,leads=2)))
+    assert result["network"] is False and result["engine"]=="accio-cli"
+    sheet=load_workbook(BytesIO(base64.b64decode(result["xlsx"]))).active
+    assert sheet["B4"].data_type=="s" and sheet["C5"].value=="=SUM(C3:C4)"
+    assert sheet["C3"].value==120 and sheet["G4"].value=='=IFERROR(F4/D4,"")'
+    people=[dict(id="p"+str(i),first=v,inquiry=True) for i,v in enumerate(("2027-09-03","2027-07-06","2027-09-04",None))]
+    result=request(dict(action="approved",entry="inquiry",date="2027-09-03",people=people))
+    assert result["network"] is False and result["groups"]==dict(p0="new",p1="returning",p2="late",p3="unmatched")
+    print("Verified isolated offline scripts: ad formulas, inquiry groups.")
+
 def verify():
     url="http://127.0.0.1:"+str(config.WEB_PORT)
     with httpx.Client(base_url=url,timeout=25,headers={"X-Junru":"workspace"},trust_env=False) as c:
@@ -26,6 +40,7 @@ def verify():
             r=c.post("/api/work/tool",json={"tool":"run_python","args":{"code":"print(sum(data))","data_json":"[12,18,22]"}})
             assert r.raise_for_status().json()["stdout"]=="52\n"
             print("Excel and isolated cloud Python passed.")
+            verify_offline()
             health=request({"action":"health"})
             assert health["cli"]
             print("1688 CLI installed. No live store query.")

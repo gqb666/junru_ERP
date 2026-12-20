@@ -90,6 +90,30 @@ def mock_provider(chat_only=False,roles=False):
             if body.get("model") != "demo-1":
                 return self.reply(400, {"error": "Incorrect model assignment"})
             question=next((msg["content"] for msg in reversed(body["messages"]) if msg["role"]=="user"),None)
+            if roles and question in ("把9月各投放工具的消耗画个柱状图，给我 Excel。","附件中要核对哪个月？"):
+                exposed={t["function"]["name"] for t in body.get("tools",[])}
+                results=[json.loads(m["content"]) for m in body["messages"] if m["role"]=="tool"]
+                msg={"role":"assistant","content":""}
+                def ask_tool(name,**payload):
+                    assert name in exposed
+                    msg["tool_calls"]=[dict(id="check_"+name,type="function",function={"name":name,"arguments":json.dumps(payload,ensure_ascii=False)})]
+                if question.startswith("附件"):
+                    if not results:ask_tool("read_file")
+                    else:
+                        assert results[-1]["data"]["text"]=="请核对八月广告计划。"
+                        msg["content"]="附件写的是 **八月**。"
+                elif not results:
+                    assert "read_file" not in exposed
+                    ask_tool("ad_cost_by_tool",month="2027-09")
+                elif len(results)==1:
+                    data=results[0]["data"]
+                    assert data["total"]==3 and sum(r[1] for r in data["rows"])==1335
+                    assert "全站推店" not in str(data)
+                    ask_tool("draw_chart",month="2027-09",dataset="ad_tools",x="投放工具",y="广告消耗",kind="bar",title="9 月投放工具消耗对比")
+                else:
+                    assert results[-1]["data"]["created"] and "file_id" not in results[-1]["data"]
+                    msg["content"]="9 月广告消耗 **1,335 元**。三个工具的消耗已放进同一张图，明细在工作簿里。"
+                return self.reply(200,{"choices":[{"message":msg,"finish_reason":"tool_calls" if "tool_calls" in msg else "stop"}]})
             if roles and question=="我能核对什么？":
                 exposed={t["function"]["name"] for t in body.get("tools",[])}
                 # Controlled response lists the actual tool set, so the browser can compare
