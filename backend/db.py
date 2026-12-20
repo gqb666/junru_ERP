@@ -13,6 +13,11 @@ def connect_mysql():
     import pymysql
     from .db_transport import tls_options
     cfg=config.mysql_config()
+    # Linux deployment has a dedicated MySQL server with networking disabled.
+    if os.getenv("JUNRU_CLOUD_SITE")=="1" and os.name=="posix" and cfg.get("unix_socket")=="/srv/mysql/mysqld.sock":
+        return pymysql.connect(unix_socket=cfg["unix_socket"],user=cfg["user"],password=cfg["password"],
+            database=cfg["database"],connect_timeout=8,read_timeout=22,write_timeout=15,local_infile=False,
+            charset="utf8mb4",autocommit=False,init_command="SET time_zone = '+00:00'")
     os.environ["JR_DB_SHA256"]=cfg.pop("fingerprint")
     opts=tls_options(cfg["host"], require_tls=True)
     conn=pymysql.connect(**cfg,**opts,connect_timeout=9,read_timeout=24,write_timeout=12,local_infile=False,

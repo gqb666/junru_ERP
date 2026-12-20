@@ -1,0 +1,131 @@
+"""Launch a private trial on an existing Docker host without public ingress.
+Keep the checked-out release read-only inside the application container.
+"""
+from pathlib import Path
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+import time
+import urllib.request
+import socket
+
+ROOT=Path.home()/"junru-worker"
+SITE=ROOT/"site"
+REL=Path(__file__).resolve().parents[1]
+REV=REL.name
+DB="junru-trial-db";CALC="junru-trial-python";WEB="junru-trial-web"
+PORT=17321
+LABEL="junru.workspace=private-trial"
+BASE="python:3.11-slim"
+SKILL="shop-77b2adddaa33c3c8b77f48962c9e1256f468228b"
+USER="1000:1000"
+SAFE=["--pull=never","--security-opt","no-new-privileges","--log-opt","max-size=5m","--log-opt","max-file=2"]
+APP=["--user",USER,"--read-only","--cap-drop=ALL","--tmpfs=/tmp:rw,noexec,nosuid,size=64m,mode=1777",
+     "-w","/srv/app","-e","PYTHONPATH=/opt/packages:/srv/app","-e","PYTHONDONTWRITEBYTECODE=1","-e","PYTHONUTF8=1",
+     "-e","JUNRU_CLOUD_SITE=1","-e","JUNRU_HOME=/state","-e",f"JUNRU_PORT={PORT}",
+     "-v",f"{ROOT}/packages/site311:/opt/packages:ro","-v",f"{REL}:/srv/app:ro","-v",f"{SITE}/state:/state",
+     "-v","junru-mysql-socket:/srv/mysql:ro"]
+def docker(*args,quiet=False,timeout=240):
+    proc=subprocess.run(["docker",*args],text=True,stdout=subprocess.PIPE if quiet else None,timeout=timeout)
+    if proc.returncode:raise RuntimeError("Docker operation failed: "+args[0])
+    return proc.stdout
+
+def info(name):
+    v=subprocess.run(["docker","container","inspect",name],capture_output=True,text=True)
+    if v.returncode:return None
+    data=json.loads(v.stdout)[0]
+    if (data["Config"]["Labels"] or {}).get("junru.workspace")!="private-trial":raise RuntimeError("unmanaged name collision")
+    return data
+
+def common(name):
+    return [*SAFE,"--name",name,"--label",LABEL,"--label","junru.revision="+REV,"--restart=unless-stopped"]
+
+def provision():
+    private=SITE/"private"
+    private.mkdir(mode=0o700,exist_ok=True)
+    secret=private/"provision"
+    for sub in ("state","socket"):
+        folder=SITE/sub
+        folder.mkdir(exist_ok=True);folder.chmod(0o700)
+    db=info(DB)
+    if not db:
+        if not secret.exists():
+            with secret.open("x") as f:f.write(secrets.token_urlsafe(42))
+        # The private directory is 0700. Only the MySQL and provisioning containers
+        # receive a read-only bind mount, including MySQL's non-root startup user.
+        secret.chmod(0o444)
+        docker("run","-d",*common(DB),"--network=none","--memory=900m","--pids-limit=240",
+               "-e","MYSQL_ROOT_PASSWORD_FILE=/run/provision","-v",f"{secret}:/run/provision:ro",
+               "-v","junru-mysql-volume:/var/lib/mysql","-v","junru-mysql-socket:/var/run/mysqld",
+               "mysql:8.4","--skip-networking","--mysqlx=OFF","--socket=/var/run/mysqld/mysqld.sock",
+               "--innodb-buffer-pool-size=128M",quiet=True)
+    elif not db["State"]["Running"]:docker("start",DB)
+    docker("run","--rm",*SAFE,*APP,"--network=none","-v",f"{secret}:/run/provision:ro",BASE,"python","cloud/bootstrap_db.py")
+
+def build_ui():
+    js=ROOT/"packages"/"js"
+    web=REL/"web"
+    if (web/"package-lock.json").read_bytes()!=(js/"package-lock.json").read_bytes():raise RuntimeError("refresh UI dependencies first")
+    docker("run","--rm",*SAFE,"--network=none","--user",USER,"--cap-drop=ALL","--memory=2g","--pids-limit=160",
+           "-e","HOME=/tmp","-v",f"{web}:/src","-v",f"{js}/node_modules:/src/node_modules","-w","/src",
+           "node:22-slim","npm","run","build")
+    if not (web/"dist"/"index.html").is_file():raise RuntimeError("UI build missing")
+
+def start_sandbox():
+    docker("run","-d",*common(CALC),"--network=none","--read-only","--cap-drop=ALL","--cap-add=SETUID",
+        "--cap-add=SETGID","--cap-add=CHOWN","--cap-add=DAC_OVERRIDE","--cap-add=KILL","--pids-limit=18","--cpus=.75",
+        "--memory=200m","--memory-swap=200m","-v",f"{SITE}/socket:/srv/channel",
+        "-v",f"{REL}/cloud/sandbox.py:/srv/sandbox.py:ro",BASE,"python","-IBS","/srv/sandbox.py",quiet=True)
+
+def start_web():
+    docker("run","-d",*common(WEB),*APP,"--network=host","--memory=1g","--pids-limit=150",
+        "-v",f"{SITE}/socket:/srv/channel:ro","-v",f"{ROOT}/bind:/opt/worker/bind",
+        "-v",f"{ROOT}/{SKILL}:/opt/worker/{SKILL}:ro","-v",f"{REL}/cloud/runner.py:/opt/worker/runner.py:ro",
+        BASE,"python","-B","-m","backend.app",quiet=True)
+
+def ready():
+    http=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    for i in range(55):
+        try:
+            with http.open(f"http://127.0.0.1:{PORT}/api/health",timeout=2) as response:
+                if json.load(response)["ok"]:break
+        except (OSError,ValueError):pass
+        time.sleep(.6)
+    else:raise RuntimeError("web failed to start")
+    docker("exec",WEB,"python","cloud/verify_site.py")
+
+def main():
+    os.umask(0o077)
+    if not re.fullmatch("[a-f0-9]{40}",REV) or REL.parent!=SITE/"releases" or os.getuid()!=1000:
+        raise RuntimeError("Run from a verified revision as the deployment user")
+    provision()
+    build_ui()
+    old={}
+    try:
+        web=info(WEB)
+        if not web:
+            with socket.socket() as check:check.bind(("127.0.0.1",PORT))
+        for name in (WEB,CALC):
+            previous=info(name)
+            if previous:
+                backup=name+"-previous-"+secrets.token_hex(4)
+                docker("stop",name);docker("rename",name,backup)
+                old[name]=backup
+        start_sandbox()
+        start_web()
+        ready()
+        (SITE/"active-revision").write_text(REV)
+        print("LIVE",REV[:10],"127.0.0.1",PORT)
+    except Exception:
+        for name in (WEB,CALC):
+            existing=info(name)
+            if existing and existing["Config"]["Labels"].get("junru.revision")==REV:
+                print(docker("logs","--tail","8",name,quiet=True))
+                docker("rm","--force",name)
+        for name in (CALC,WEB):
+            if name in old:docker("rename",old[name],name);docker("start",name)
+        raise
+if __name__=="__main__":main()
