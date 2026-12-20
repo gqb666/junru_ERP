@@ -83,6 +83,7 @@ def start_sandbox():
 def start_web():
     docker("run","-d",*common(WEB),*APP,"--network=host","--memory=1g","--pids-limit=150",
         "-v",f"{SITE}/socket:/srv/channel:ro","-v",f"{ROOT}/bind:/opt/worker/bind",
+        "-v",f"{ROOT}/extras:/opt/worker/extras:ro","-v",f"{ROOT}/packages/vendor:/opt/worker/packages/vendor:ro",
         "-v",f"{ROOT}/{SKILL}:/opt/worker/{SKILL}:ro","-v",f"{REL}/cloud/runner.py:/opt/worker/runner.py:ro",
         BASE,"python","-B","-m","backend.app",quiet=True)
 
