@@ -11,6 +11,8 @@ import sys
 import tempfile
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
+sys.path.insert(0,"/opt/excel")
+import workbook_review
 from native_manifest import ENTRIES,checked
 
 DIRECTORY=Path("/srv/approved")
@@ -20,7 +22,7 @@ sys.path.insert(0,'/opt/excel')
 sys.argv=sys.argv[1:]
 runpy.run_path(sys.argv[0],run_name='__main__')
 """
-MAX_IN=196608
+MAX_IN=7*1024*1024
 MAX_OUT=1048576
 
 def validate(condition):
@@ -94,7 +96,10 @@ def inquiries(job,cwd):
     validate(ids==set(grouped) and answer["target_date"]==day)
     return dict(groups=grouped)
 
-HANDLERS={"ad":advertising,"inquiry":inquiries}
+def check_workbook(job,cwd):
+    return workbook_review.review(job,cwd,command)
+
+HANDLERS={"ad":advertising,"inquiry":inquiries,"workbook":check_workbook}
 
 def handle(raw):
     if not raw or len(raw)>MAX_IN:return dict(ok=False,error="SIZE_LIMIT")
@@ -102,6 +107,7 @@ def handle(raw):
         job=json.loads(raw)
         key=job["entry"]
         validate(job["action"]=="approved" and key in HANDLERS)
+        if key!="workbook" and len(raw)>196608:return dict(ok=False,error="SIZE_LIMIT")
         with tempfile.TemporaryDirectory(prefix="job-") as tmp:
             data=HANDLERS[key](job,Path(tmp))
         return dict(ok=True,engine="accio-cli",entry=key,network=False,**data)
@@ -119,7 +125,7 @@ def main():
             conn,_=listener.accept()
             with conn:
                 try:
-                    conn.settimeout(18)
+                    conn.settimeout(32)
                     result=handle(conn.makefile("rb").read(MAX_IN+1))
                     data=json.dumps(result,ensure_ascii=False,allow_nan=False).encode("utf8")
                     conn.sendall(data if len(data)<=MAX_OUT else b'{"ok":false,"error":"OUTPUT_LIMIT"}')

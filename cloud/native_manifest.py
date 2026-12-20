@@ -3,6 +3,8 @@ from pathlib import Path
 import hashlib
 
 ENTRIES={
+    "workbook":("xlsx","scripts/verify_workbook.py",
+          "968f150f5c5643d2d0c74c86ef76146816d8f7cd097217617ffbb67d2b741e07"),
     "ad":("1688-ads-plan-monitor","scripts/make_monitor_xlsx.py",
           "916e36a5ddf28801c34132fd672d5868e267989358f3033de9458f334d6478f4"),
     "inquiry":("1688-daily-new-inquiry-customers","scripts/cross_check_new_customers.py",

@@ -11,6 +11,14 @@ import zipfile
 import time
 
 MANIFEST={
+    "1688-shop-health-check":{
+        "rev":"b8656dfbb6d957c822be6a0a6c21398f860b9e30",
+        "sha":"b34493c3825e70d1de8b6566e6a31c7b4562a592e3d8952748bfece9aa344fa9"
+    },
+    "1688-shop-crm-customer-filter":{
+        "rev":"2b73e71de4e77fd18014a9d95ae6f20b0e0e7cd8",
+        "sha":"ac968979dab4fe76898431fd66cc300986385a9dad5f225f996da8e5637ffffc"
+    },
     "1688-shop-daily-report": {
         "rev": "195fde7da32b1d3fdda36c60baf6c86b0f2b1a03",
         "sha": "9dd055e6b4d137f84b877c28a7b88ac1dbc4e89ef9e0921549c16ee050a821e0"

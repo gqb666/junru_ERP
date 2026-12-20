@@ -11,19 +11,15 @@ import sys
 import time
 
 ROOT=Path(__file__).resolve().parent
-SKILL=ROOT/"shop-77b2adddaa33c3c8b77f48962c9e1256f468228b"
-ACTIONS={"metrics":"get_core_metrics","traffic":"get_traffic_structure",
-         "rank":"get_transaction_ranking","customers":"get_customer_profile"}
-DAILY="1688-shop-daily-report-195fde7da32b1d3fdda36c60baf6c86b0f2b1a03"
-PRODUCTS="1688-product-analysis-461f8c4d486cf192cc4490cbf1daf6a572f7918e"
-TITLE="1688-item-title-optimizer-1c874abb85b83a30f1e5e4b0e27165ea9b077b1a"
-MARKETING="1688-marketing-0e31ca17402d23170f0083817ff1ae5378e4b4f5"
-DAILY_TASKS={"daily_ads":"get_ad_report","daily_trade":"get_trade_data","daily_traffic":"get_traffic_data",
-             "daily_reviews":"get_review_data","daily_users":"get_user_data"}
-PRODUCT_TASKS={"products":"get_item_overview","abnormal":"get_abnormal_offers","product":"get_offer_data","title":"optimize_title"}
-MARKET_TASKS={"activities":"1688_enroll_activity_query","opportunities":"1688_opp_recommend"}
-EXTRA=set(DAILY_TASKS)|set(PRODUCT_TASKS)|set(MARKET_TASKS)
+if (ROOT/"merchant.py").is_file():
+    sys.path.insert(0,str(ROOT))
+    import merchant
+else:
+    sys.path.insert(0,str(ROOT.parent))
+    from agent import merchant
+SKILL=ROOT/merchant.folder("metrics")
 MAX_INPUT=196608
+MAX_ARCHIVE=7*1024*1024
 MAX_OUTPUT=48000
 DOCKER="/usr/bin/docker"
 
@@ -87,49 +83,29 @@ def sanitize_report(data,depth=0):
     if depth>10:return None
     if isinstance(data,dict):
         return {k:sanitize_report(v,depth+1) for k,v in data.items() if isinstance(k,str) and len(k)<=128 and not re.search(
-            r"(?i)(?:token|secret|authorization|password|cookie|phone|mobile|address|email|login.?id|member.?id|buyer.?id|account.?id|access.?key|^ak$|姓名|手机号|电话|地址|账号|旺旺号)",k)}
+            r"(?i)(?:token|secret|authorization|password|cookie|phone|mobile|address|email|login.?id|member.?id|buyer.?id|account.?id|access.?key|^ak$|nick|buyer.?name|receiver|contact|dialogue|real.?name|^chat$|merchant.?id|order.?id|trade.?id|buyer.?login|评价内容|买家姓名|姓名|昵称|联系方式|手机号|电话|地址|账号|旺旺号)",k)}
     if isinstance(data,list):return [sanitize_report(v,depth+1) for v in data[:120]]
     if isinstance(data,str):
         if re.search(r"(?i)(?:https?://|[a-zA-Z0-9_-]{48,}|(?<![0-9])1[3-9][0-9]{9}(?![0-9])|@)",data):return None
         return data[:300]
     return data
 
-def extra_job(job,base,env):
+def execute_read(job,base,env):
     action=job["action"]
-    flags=[]
-    if action in DAILY_TASKS:
-        day=datetime.date.fromisoformat(job["date"])
-        tool=DAILY_TASKS[action]
-        folder=DAILY
-        flags=["--query_date",day.isoformat()]
-    elif action in PRODUCT_TASKS:
-        folder=TITLE if action=="title" else PRODUCTS
-        tool=PRODUCT_TASKS[action]
-        if action in ("product","title"):
-            item=job.get("item","")
-            if not re.fullmatch("[0-9]{1,23}",item):return fail("INVALID_PRODUCT")
-            flags=["--item_id" if action=="title" else "--offer_id",item]
-        if action=="abnormal":
-            if job.get("days") not in (7,30) or job.get("device") not in ("PC","ALL","WIRELESS"):return fail("INVALID_PERIOD")
-            flags=["--date_type","RECENT_"+str(job["days"]),"--device","APP" if job["device"]=="WIRELESS" else job["device"]]
-    else:
-        folder=MARKETING;tool=MARKET_TASKS[action]
-        keyword=job.get("keyword","")
-        if keyword:
-            if len(keyword)>50 or keyword.startswith("-"):return fail("INVALID_KEYWORD")
-            flags=["--keyword",keyword]
-        flags.extend(["--pageSize","10"])
-    cli=ROOT/"extras"/folder/"cli.py"
-    if not cli.exists():return fail("CLI_UNAVAILABLE")
-    if folder!=MARKETING:
+    spec=merchant.SPECS[action]
+    try:args=merchant.argv(job)
+    except (ValueError,TypeError,KeyError):return fail("INVALID_PERIOD")
+    cli=ROOT/merchant.folder(action)/"cli.py"
+    if not cli.is_file():return fail("CLI_UNAVAILABLE")
+    if spec.vendor not in (merchant.CORE,merchant.MARKET):
         os.environ.update(AGENT_WORK_ROOT=str(base),HOME=str(base),OPENCLAW_CONFIG_DIR=str(base))
         sys.path.insert(0,str(SKILL/"scripts"))
         from capabilities.configure.service import check_existing_config
         ok,ak,_=check_existing_config()
         if not ok:return fail("SHOP_AUTH_REQUIRED")
         env["ALI_1688_AK"]=ak
-        env["PYTHONPATH"]=str(ROOT/"packages"/"vendor")
-    return bounded([sys.executable,"-B",str(cli),tool,*flags],b"",19,env,base)
+    env["PYTHONPATH"]=str(ROOT/"packages"/"vendor")
+    return bounded([sys.executable,"-B",str(cli),*args],b"",19,env,base)
 
 def store_job(job):
     ref=job.get("store_key","")
@@ -152,13 +128,9 @@ def store_job(job):
         settings.unlink(missing_ok=True)
         return dict(ok=True,configured=False)
     if not settings.is_file():return fail("SHOP_AUTH_REQUIRED")
-    days=job.get("days",7);device=job.get("device","ALL")
-    if type(days)!=int or days not in (1,7,30) or device not in ("ALL","PC","WIRELESS"):return fail("INVALID_PERIOD")
-    if days==1 and job["action"]=="rank":return fail("INVALID_PERIOD")
     env={"HOME":str(base),"AGENT_WORK_ROOT":str(base),"OPENCLAW_CONFIG_DIR":str(base),
          "PATH":"/usr/bin:/bin","LANG":"C.UTF-8","PYTHONUTF8":"1","PYTHONDONTWRITEBYTECODE":"1"}
-    output=extra_job(job,base,env) if job["action"] in EXTRA else bounded([sys.executable,"-B",str(SKILL/"cli.py"),ACTIONS[job["action"]],"--device",device,
-                    "--date_type","RECENT_"+str(days)],b"",16,env,base)
+    output=execute_read(job,base,env)
     if isinstance(output,dict):return output
     try:
         result=json.loads(output)
@@ -167,28 +139,33 @@ def store_job(job):
         if isinstance(data,dict) and list(data)==["data"]:data=data["data"]
         if isinstance(data,list):data={"items":data}
         if not isinstance(data,dict):return fail("BAD_RESULT")
-        data=sanitize_report(data)
+        if job["action"]=="crm_inquiries":
+            count=data.get("recordCount")
+            if type(count) is not int or count<0:return fail("BAD_RESULT")
+            data={"当日咨询客户数":count,"口径":"按 CRM 最近咨询时间筛选，含老客，不等于有效新询盘"}
+        else:data=sanitize_report(data)
         return dict(ok=True,data=data,at=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"))
     except (ValueError,KeyError,TypeError):return fail("BAD_RESULT")
 
 def approved(raw):
     import socket
     with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as client:
-        client.settimeout(25)
+        client.settimeout(35)
         client.connect(str(ROOT/"site"/"skill-socket"/"skills.sock"))
         client.sendall(raw)
         client.shutdown(socket.SHUT_WR)
         return json.loads(client.makefile("rb").read(1048577))
 
 def dispatch(raw):
-    if not raw or len(raw)>MAX_INPUT:return fail("SIZE_LIMIT")
+    if not raw or len(raw)>MAX_ARCHIVE:return fail("SIZE_LIMIT")
     job=json.loads(raw)
     if not isinstance(job,dict):return fail("INVALID_JOB")
     action=job.get("action")
+    if len(raw)>MAX_INPUT and not (action=="approved" and job.get("entry")=="workbook"):return fail("SIZE_LIMIT")
     if action=="python":return compute(job)
     if action=="approved":return approved(raw)
     if action=="health":return dict(ok=True,version=1,cli=(SKILL/"cli.py").exists(),image=(ROOT/"image-id").exists())
-    if action in (*ACTIONS,*EXTRA,"bind","status","disconnect"):return store_job(job)
+    if action in (*merchant.SPECS,"bind","status","disconnect"):return store_job(job)
     return fail("UNKNOWN_ACTION")
 
 def main():
@@ -203,8 +180,8 @@ def main():
             if incoming.is_symlink() or not incoming.is_file():raise SystemExit(2)
             with incoming.open("rb") as f:
                 incoming.unlink()
-                raw=f.read(MAX_INPUT+1)
-        else:raw=sys.stdin.buffer.read(MAX_INPUT+1)
+                raw=f.read(MAX_ARCHIVE+1)
+        else:raw=sys.stdin.buffer.read(MAX_ARCHIVE+1)
         result=dispatch(raw)
         out=json.dumps(result,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode()
         if len(out)>(1048576 if result.get("engine")=="accio-cli" else 65535):out=b'{"ok":false,"error":"OUTPUT_LIMIT"}'

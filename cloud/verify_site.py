@@ -19,7 +19,20 @@ def verify_offline():
     people=[dict(id="p"+str(i),first=v,inquiry=True) for i,v in enumerate(("2027-09-03","2027-07-06","2027-09-04",None))]
     result=request(dict(action="approved",entry="inquiry",date="2027-09-03",people=people))
     assert result["network"] is False and result["groups"]==dict(p0="new",p1="returning",p2="late",p3="unmatched")
-    print("Verified isolated offline scripts: ad formulas, inquiry groups.")
+    from openpyxl import Workbook
+    doc=Workbook()
+    doc.active.title="汇总"
+    doc.active["B2"]="=明细!A1"
+    doc.active["B3"]="=旧版停!B2"
+    doc.active["B4"]="=缺失表!A2"
+    doc.active["B5"]="=#REF!"
+    doc.create_sheet("明细")["A1"]=20
+    doc.create_sheet("旧版停")["A1"]="=#REF!"
+    buf=BytesIO();doc.save(buf)
+    review=request(dict(action="approved",entry="workbook",xlsx=base64.b64encode(buf.getvalue()).decode()))["review"]
+    assert review["skipped"]==1 and review["formulas"]==4 and review["sheets"]==2
+    assert {x[2] for x in review["issues"]}>={"F_MISSING","F_REF","F_OFF"}
+    print("Verified offline scripts: ad formulas, inquiry groups, workbook review.")
 
 def verify():
     url="http://127.0.0.1:"+str(config.WEB_PORT)
