@@ -27,7 +27,8 @@
 .jr-plot{overflow-x:auto;overflow-y:hidden;max-width:100%;scrollbar-width:thin}
 .jr-plot svg{margin-top:10px}
 .jr-plot g{transition:opacity .16s;outline-offset:1px}
-.jr-plot text{fill:#567083;font-size:11px}
+.jr-plot text{fill:#567083;font-size:12px}
+.jr-plot .jr-plot-value{fill:#20574f;font-weight:600}
 .jr-plot g[role=img]{cursor:crosshair}
 .jr-donut-wrap{display:flex;align-items:center;justify-content:center;gap:24px;flex-wrap:wrap;margin-top:16px}
 .jr-donut{border-radius:50%;width:186px;aspect-ratio:1;display:grid;place-items:center}
@@ -50,6 +51,15 @@
  .jr-dialog .jr-fields{grid-template-columns:minmax(0,1fr)}
  .jr-export{padding:5px;gap:0}
  .jr-form-buttons{flex-wrap:wrap}
- .jr-dialog .jr-plot svg{min-width:390px!important}
+ .jr-plot text{font-size:11px}
  .jr-form-buttons .btn{min-height:36px}
 }
+.jr-guide-title{display:grid;min-width:150px;max-width:255px;gap:5px;white-space:normal;overflow-wrap:anywhere}
+.jr-guide-title small{color:#718398;font-size:11px}
+.jr-guide-summary{min-width:170px;max-width:490px;white-space:normal;line-height:1.65;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.jr-guide-preview{white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit}
+.jr-warnings{max-height:120px;overflow:auto;margin-top:12px;font-size:13px;color:#a95d25;line-height:1.85}
+.jr-checkrows{max-height:35vh;overflow:auto;font-size:13px;margin-top:14px}
+.jr-checkrows label{display:flex;align-items:center;gap:9px;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid var(--line)}
+.jr-checkrows label>span:first-of-type{flex:1}
+.jr-checkrows small{color:#566e81}

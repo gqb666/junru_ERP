@@ -29,10 +29,15 @@ FILES={"list_files":"文件列表","read_file":"读取文件","write_file":"保�
        "create_workbook":"制作 Excel","draw_chart":"绘制图表"}
 SHOP={"list_1688_stores":"已接入的 1688 店铺","shop_1688_metrics":"1688 核心指标","shop_1688_traffic":"1688 流量来源",
       "shop_1688_rank":"1688 行业排名","shop_1688_customers":"1688 客群分析"}
-EXTRA={**FILES,**SHOP,"run_python":"云端 Python 计算"}
+DAILY={"daily_ads":"广告日报","daily_trade":"交易日报","daily_traffic":"流量日报","daily_users":"用户日报","daily_reviews":"评价日报"}
+EXT_STORE={**DAILY,"abnormal":"异常商品分析","products":"商品概况","product":"商品指标","title":"商品标题建议",
+           "activities":"营销活动查询","opportunities":"商机推荐"}
+SHOP.update({"shop_1688_"+k:"1688 "+v for k,v in EXT_STORE.items()})
+GUIDES={"search_skills":"检索业务技能","load_skill":"读取技能指南"}
+EXTRA={**GUIDES,**FILES,**SHOP,"run_python":"云端 Python 计算"}
 WRITES={"write_file","create_workbook","draw_chart","run_python","create_inquiry_draft","create_slip_draft"}
 DRAFTS={"create_inquiry_draft":"起草线上询盘","create_slip_draft":"起草历史群报单"}
-SCOPES={"files":set(FILES),"compute":{"run_python"},"shop":set(SHOP),"intake":set(DRAFTS)}
+SCOPES={"playbooks":set(GUIDES),"files":set(FILES),"compute":{"run_python"},"shop":set(SHOP),"intake":set(DRAFTS)}
 TABS={"daily":"每日下单登记","inquiries":"运营询盘","cash":"财务回款","contracts":"已审合同","follows":"跟进明细"}
 TABS.update({v[0]:v[3] for v in REPORTS.values()})
 def register(add,obj,text,nullable,array,ident,day,month,money,num,limit):
@@ -85,10 +90,24 @@ def register(add,obj,text,nullable,array,ident,day,month,money,num,limit):
     add("list_1688_stores","查看授权店铺及配置状态，不读取密钥。",obj({}),obj(dict(total=num,items=array(obj(dict(store=text(64),status=text(30))),100))))
     for name,title in SHOP.items():
         if name.startswith("list"):continue
-        add(name,title+"，由云端 1688 CLI 实时查询。需明确选择已授权的店铺，不能用模拟数据替代。",
-            obj(dict(store=text(64),days={"type":"integer","enum":[7,30] if name.endswith("rank") else [1,7,30]},
-                     device=enum("ALL","PC","WIRELESS")),["days","device"]),
-            obj(dict(store=text(64),days=num,device=text(20),at=text(50),report_json=text(48000))))
+        key=name.removeprefix("shop_1688_")
+        params=dict(store=text(64));required=["store"]
+        if key in DAILY:
+            params["date"]=day;required.append("date")
+        elif key in ("title","product"):
+            params["item"]={"type":"string","pattern":"^[0-9]{1,23}$","description":"1688 商品数字 ID"};required.append("item")
+        elif key in ("activities","opportunities"):params["keyword"]=text(50)
+        elif key!="products":
+            params.update(days={"type":"integer","enum":[7,30] if key in ("rank","abnormal") else [1,7,30]},
+                         device=enum("ALL","PC","WIRELESS"))
+        add(name,title+"，通过云端 1688 CLI 只读查询。需选择已授权的店铺，不得将平台数据混作合同业绩。",
+            optional(params,required),obj(dict(store=text(64),days=num,device=text(20),at=text(50),report_json=text(48000),date=day),["date"]))
+    guide=dict(id=text(96),title=text(80),summary={"type":"string","maxLength":240},category=text(60),
+               mode=enum("guide","mapped","dependency","published"),tools=array(text(90),100))
+    add("search_skills","按关键词检索获准使用的企业技能和 Accio 工作流。dependency 表示依赖外部工具，不代表已经执行。",
+        optional(dict(query=text(80),**page)),obj(dict(total=num,items=array(obj(guide)))))
+    add("load_skill","加载已授权技能的步骤与可用工具，用于分析参考。不要执行原环境命令，权限与数据范围以本系统为准。",
+        obj(dict(id=text(96))),obj(guide|dict(guide={"type":"string","maxLength":8000})))
     request={**text(96),"pattern":"^[a-zA-Z0-9_-]{8,96}$"}
     receipt=obj(dict(draft_id=ident,status=text(32),replayed={"type":"boolean"}))
     add("create_inquiry_draft","起草运营的六字段询盘。仅生成待确认草稿，不会分配客户。",obj(dict(

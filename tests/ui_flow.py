@@ -237,6 +237,7 @@ def mock_provider(chat_only=False,roles=False):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--workbench",action="store_true",help="Exercise operations, private files, charts and Excel downloads")
     cli.add_argument("--roles",action="store_true",help="Exercise seven role profiles across a single order")
     cli.add_argument("--chat-only",action="store_true",help="Only run the isolated model chat flow")
     cli.add_argument("--screenshots", type=Path, help="Save JPEG previews to an empty directory")
@@ -334,8 +335,13 @@ def main():
                         trading.new_sale(s,s.get(User,"S01"),dict(number="ROLE-AUG-PENDING",signed_on="2027-08-22",
                             owner_id="S01",unit="模拟待审单位",name="模拟待审单位",channel="线下开发",
                             category="首购",amount="100.00",lines=[dict(product="管道",amount="100.00")]),"manual")
-                with mock_provider(args.chat_only,args.roles) as settings:
-                    if args.chat_only or args.roles:
+                if args.workbench:
+                    from backend.config import HOME
+                    catalog=[dict(id="ad-spend-planner",title="广告预算规划",summary="对照广告预算和实际投入",
+                        mode="mapped",category="广告营销",guide="核对当前店铺的投放消耗。",tools=["ad_monitor"])]
+                    (HOME/"playbooks.json").write_text(json.dumps(catalog,ensure_ascii=False),encoding="utf8")
+                with mock_provider(args.chat_only,args.roles or args.workbench) as settings:
+                    if args.chat_only or args.roles or args.workbench:
                         env["TEST_JUNRU_CHAT"]="yes"
                         with db.write() as (s,ws):
                             owner=s.get(User,"U0")
@@ -347,7 +353,7 @@ def main():
                     stdin = json.dumps({"ticket": auth.issue_ticket(), "testOperator":temporary,
                                         "secondId":rec["id"],"members":members,**settings}).encode("utf-8")
                     check = subprocess.run(
-                        ["node", str(ROOT / ("tests/ui_roles.cjs" if args.roles else "tests/ui_flow.cjs")), *output],
+                        ["node", str(ROOT / ("tests/ui_workbench.cjs" if args.workbench else "tests/ui_roles.cjs" if args.roles else "tests/ui_flow.cjs")), *output],
                         cwd=ROOT, env=env, input=stdin, timeout=480,
                     )
                     if check.returncode:

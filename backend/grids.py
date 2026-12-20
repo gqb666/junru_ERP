@@ -165,9 +165,10 @@ def business(s,u,keys,month,filters=None):
 def settings_table(s,u,key,view):
     from . import skills, ai_access, gateway
     if key=="staff":
+        dept=departments(s)
         return table(key,"~name:成员 role:角色 ~team:分组 dept:部门 state:状态",
             (dict(x,role=ROLES[x["role"]],dept=dept.get(x["department_id"]),state="启用" if x["enabled"] else "停用")
-             for dept in [departments(s)] for x in view["users"]))
+             for x in view["users"]))
     if key=="audit":
         users={x["id"]:x["name"] for x in view["users"]}
         return table(key,"at:时间 ~person:操作人 event:操作 ~detail:说明",

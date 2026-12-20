@@ -50,7 +50,7 @@ async function readReply(body:object,signal:AbortSignal,emit:(event:Update)=>voi
 }
 
 
-export function useConversation(){
+export function useConversation(startBlank=false){
  const {data:d,notice,can,chatMonth}=useApp()
  const {model}=d
  const [threads,setThreads]=useState<ChatThread[]>([]),[current,openThread]=useState('')
@@ -59,6 +59,7 @@ export function useConversation(){
  const controller=useRef<AbortController|null>(null),seq=useRef(0)
  const selected=threads.find(t=>t.id===current)
  const locked=busy||deleting||fetching
+ const freshEntry=useRef(startBlank)
  const storageKey='junru:chat:'+d.identity.id+':'+d.chat_scope
  function remember(id:string){
   try{if(id)sessionStorage.setItem(storageKey,id);else sessionStorage.removeItem(storageKey)}catch{}
@@ -71,6 +72,7 @@ export function useConversation(){
    if(request!==seq.current)return
    let last=''
    try{last=sessionStorage.getItem(storageKey)||''}catch{}
+   if(freshEntry.current){freshEntry.current=false;last='';remember('')}
    setThreads(records)
    openThread(records.some(t=>t.id===last)?last:'')
   }catch(e){if(request===seq.current)setError(asMsg(e))}

@@ -2,7 +2,7 @@ import {createContext,useContext} from 'react'
 
 export type Role='owner'|'admin'|'ops'|'sales'|'leader'|'finance'|'manager'
 export type Level='hidden'|'read'|'edit'
-export type Right='files'|'compute'|'shop'|'view_ads'|'edit_ads'|'view_online'|'edit_online'|'entry'|'chat'|'library'|'query'|'external'|'skill_create'|'skill_delete'|'no_pages'|'verify_contracts'|'view_orders'|'view_clients'|'view_slips'|'view_contracts'|'edit_contracts'|'view_approval'|'view_plan'|'view_goals'|'view_budgets'|'budget'|'view_drafts'|'slip'|'deals'|'order'|'customer'|'report'|'draft'|'view_inquiries'|'agent'|'inquiry'|'inquiry_review'|'receipt'|'view_cash'|'overview'|'approve'|'plan'|'admin'|'assign'
+export type Right='playbooks'|'files'|'compute'|'shop'|'view_ads'|'edit_ads'|'view_online'|'edit_online'|'entry'|'chat'|'library'|'query'|'external'|'skill_create'|'skill_delete'|'no_pages'|'verify_contracts'|'view_orders'|'view_clients'|'view_slips'|'view_contracts'|'edit_contracts'|'view_approval'|'view_plan'|'view_goals'|'view_budgets'|'budget'|'view_drafts'|'slip'|'deals'|'order'|'customer'|'report'|'draft'|'view_inquiries'|'agent'|'inquiry'|'inquiry_review'|'receipt'|'view_cash'|'overview'|'approve'|'plan'|'admin'|'assign'
 export type Route='ads'|'online'|'files'|'stores'|'chat'|'skills'|'assistant_access'|'empty'|'permissions'|'deals'|'sales'|'inquiries'|'clients'|'cash'|'approval'|'insights'|'drafts'|'agents'|'models'|'staff'|'audit'|'plans'
 export type DraftKind='order'|'inquiry'|'slip'
 export type AnyRow=Record<string,any>

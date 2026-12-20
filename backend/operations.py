@@ -30,11 +30,11 @@ def doc(row):
 def allowed(u,row):
     return u.role in ("owner","manager","admin") or row.actor_id==u.id
 
-def entries(s,u,start,end):
+def entries(s,u,start,end,*,conflicts=False):
     if "view_ads" not in rights(u):return []
     q=select(Draft).where(Draft.kind.in_([AD,PLAN]),Draft.origin=="marketing",Draft.status=="已登记",
                           Draft.model_name.between(start,end)).order_by(Draft.model_name,Draft.created_at,Draft.id)
-    if u.role not in ("owner","manager","admin"):q=q.filter_by(actor_id=u.id)
+    if not conflicts and u.role not in ("owner","manager","admin"):q=q.filter_by(actor_id=u.id)
     return [doc(row) for row in s.scalars(q)]
 
 def clean(d):
@@ -56,7 +56,7 @@ def clean(d):
             value[k]=None if d.get(k) in (None,"") else count(d[k],"目标或平台信息量")
         for k in PLAN_MONEY:
             value[k]=None if d.get(k) in (None,"") else cents(d[k],"费用")
-        need(any(value.get(k)!=None for k in ("target","phone_leads","wangwang_leads",*PLAN_MONEY)),"至少填写一项计划或费用")
+        need(any(value.get(k) is not None for k in ("target","phone_leads","wangwang_leads",*PLAN_MONEY)),"至少填写一项计划或费用")
         need(not value["platform_discount"] or value["platform_discount"]<=(value["platform_fee"] or 0),"平台减免不能大于基础费用")
     return value
 
@@ -71,11 +71,7 @@ def save(s,u,d):
         check_version(record,d.get("version"))
     month=value["month"]
     # Runs under the workspace write lock. Reject a repeated interval even for a new request id.
-    for x in entries(s,u,month,month):
-        if x["store"]!=value["store"] or x["kind"]!=value["kind"] or record and x["id"]==record.id:continue
-        if kind==PLAN:raise Rule("该店铺已有本月计划，请直接修改",409,"CONFLICT")
-        if norm(x["tool"]).casefold()==norm(value["tool"]).casefold() and value["start"]<=x["end"] and x["start"]<=value["end"]:
-            raise Rule("同店铺、同工具的投放日期重叠，请修改已有记录",409,"CONFLICT")
+    check_overlap(value,entries(s,u,month,month,conflicts=True),record.id if record else "")
     if record:record.version+=1
     else:
         record=Draft(id=uid(),actor_id=u.id,kind=kind,origin="marketing",status="已登记",request_key="marketing:"+uid())
@@ -241,3 +237,37 @@ def snapshot(s,u,view,month,store="",tool="",seller_id="",include="both"):
     if ads:out.update(ad_monitor=advertising(rows,month,store,tool),ad_tools=list(TOOLS),ad_stores=list(STORES))
     if metrics:out["online"]=online(view,rows,month,grants,store,seller_id)
     return out
+
+def save_batch(s,u,d):
+    require(u,"edit_ads")
+    only(d,("month","rows","confirmed"))
+    month=period(d.get("month"))
+    items=d.get("rows")
+    need(d.get("confirmed") is True and isinstance(items,list) and 0<len(items)<=400,"请核对后确认，每批最多 400 条")
+    validated=[]
+    for item in items:
+        need(isinstance(item,dict) and item.get("kind")=="ad" and "id" not in item,"批量只支持新增投放")
+        candidate=clean(item)
+        need(candidate["month"]==month,"投放记录与当前月份不符")
+        validated.append(candidate)
+    existing=entries(s,u,month,month,conflicts=True)
+    for item in validated:
+        check_overlap(item,existing)
+        existing.append(item)
+    for item in validated:
+        write_new(s,u,item)
+    trace(s,u,"批量导入广告",month,str(len(items))+" 条")
+    return dict(count=len(items),date=month+"-01",message="已导入 "+str(len(items))+" 条投放")
+
+def write_new(s,u,item):
+    record=Draft(id=uid(),actor_id=u.id,kind=AD,origin="marketing",status="已登记",request_key="marketing:"+uid(),
+                 model_name=item["month"],payload_enc=encrypt(config.serialize(item)),fingerprint=config.hash_body(item))
+    s.add(record)
+    return record
+
+def check_overlap(value,existing,skip=""):
+    for x in existing:
+        if x["store"]!=value["store"] or x["kind"]!=value["kind"] or (skip and x.get("id")==skip):continue
+        if value["kind"]=="plan":raise Rule("该店铺已有本月计划，请直接修改或联系负责人",409,"CONFLICT")
+        if norm(x["tool"]).casefold()==norm(value["tool"]).casefold() and value["start"]<=x["end"] and x["start"]<=value["end"]:
+            raise Rule(f'{value["store"]} {value["tool"]} {value["start"]} 的投放日期重叠，请修改已有记录',409,"CONFLICT")

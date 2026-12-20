@@ -18,6 +18,8 @@ from . import config,permissions,ai_access
 from .core import need,Rule,trace,require,txt,only,choice
 from .models import uid,now
 from .deals import STORES
+from agent.extended_schemas import EXT_STORE,DAILY
+from .core import datestr
 
 LOCK=threading.BoundedSemaphore(2)
 SHOP_NAMES=tuple(STORES["1688"])
@@ -145,12 +147,19 @@ def authorize(s,u,d):
 
 def query(u,action,args):
     ai_access.require_flag(u,"shop")
-    choice(action,("metrics","rank","traffic","customers"),"店铺分析类型")
+    choice(action,("metrics","rank","traffic","customers",*EXT_STORE),"店铺分析类型")
     name=choice(args.get("store"),SHOP_NAMES,"店铺")
     row=bindings(u).get(name)
     need(row,"请工作区负责人先绑定该 1688 店铺",409,"SHOP_AUTH_REQUIRED")
-    days=choice(args.get("days",7),(7,30) if action=="rank" else (1,7,30),"周期")
+    days=choice(args.get("days",7),(7,30) if action in ("rank","abnormal") else (1,7,30),"周期")
     device=choice(args.get("device","ALL"),("PC","ALL","WIRELESS"),"设备")
-    res=request(dict(action=action,store_key=row["key"],days=days,device=device))
+    more={}
+    if action in DAILY:more["date"]=datestr(args.get("date"))
+    if action in ("title","product"):
+        need(re.fullmatch("[0-9]{1,23}",str(args.get("item",""))),"请填写正确的商品 ID")
+        more["item"]=str(args["item"])
+    if action in ("activities","opportunities"):more["keyword"]=txt(args.get("keyword"),"关键词",50,False)
+    res=request(dict(action=action,store_key=row["key"],days=days,device=device,**more))
     need(isinstance(res.get("data"),dict) and res["data"],"未取得有效的店铺数据",422,"SHOP_FAILED")
-    return dict(store=name,days=days,device=device,at=res["at"],report_json=config.serialize(res["data"]))
+    return dict(store=name,days=1 if action in DAILY else days if action not in EXT_STORE or action=="abnormal" else 0,
+                device=device,at=res["at"],report_json=config.serialize(res["data"]),**({"date":more["date"]} if action in DAILY else {}))

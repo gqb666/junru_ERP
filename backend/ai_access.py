@@ -12,6 +12,7 @@ BASE = [
  ("library","技能库","查看、选择与自动加载技能","助手"),
  ("skill_create","新增技能","新建或导入技能草稿","技能库管理"),
  ("skill_delete","删除技能","普通成员仅可删除本人创建的技能","技能库管理"),
+ ("playbooks","扩展技能目录","按需检索和读取已安装的工作流参考","工作工具"),
  ("files","个人文件和图表","读取本人文件、制作工作簿与图表","工作工具"),
  ("compute","云端 Python","隔离执行，禁用网络，仅使用本次传入数据","工作工具"),
  ("shop","1688 店铺分析","读取授权店铺的经营数据，不自动投放","工作工具"),
@@ -47,7 +48,7 @@ ENABLED={
 
 for role in ("owner","sales","ops","leader","finance","manager"):ENABLED[role].add("files")
 for role in ("owner","ops","manager"):
-    ENABLED[role].update({"shop","marketing","shop_report"})
+    ENABLED[role].update({"shop","marketing","shop_report","playbooks"})
 ENABLED["owner"].add("compute")
 
 def settings(u):
@@ -62,6 +63,7 @@ def configured(u,key):
 def permitted(u,tool):
     key=TOOL_RIGHTS.get(tool)
     if key in ("details","manager"):return permissions.access(u)[key]!="hidden"
+    if key=="playbooks":return configured(u,"playbooks") and configured(u,"library")
     if key=="shop":return "view_online" in rights(u) and configured(u,"shop")
     if key in ("files","compute"):return configured(u,key)
     return key in rights(u)
@@ -69,6 +71,7 @@ def permitted(u,tool):
 def allowed_tools(u):
     grants=rights(u);levels=permissions.access(u)
     extra={k for k in ("files","compute","shop") if configured(u,k)}
+    if configured(u,"playbooks") and configured(u,"library"):extra.add("playbooks")
     if "view_online" not in grants:extra.discard("shop")
     extra.update(k for k in ("details","manager") if levels[k]!="hidden")
     return {k for k,r in TOOL_RIGHTS.items() if r in grants or r in extra}
@@ -81,7 +84,7 @@ def flags(u,model=None):
     if "draft" not in grants:out.discard("entry")
     if "agent" not in grants:out.discard("external")
     if model and model["mode"] in ("off","blocked"):out.difference_update({"entry","chat"})
-    if "library" not in out:out.difference_update({"skill_create","skill_delete"})
+    if "library" not in out:out.difference_update({"skill_create","skill_delete","playbooks"})
     if "chat" not in out or not allowed_tools(u):out.discard("query")
     return out
 

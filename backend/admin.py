@@ -178,7 +178,7 @@ def save_token(s,u,d):
             expires_at=int(time.time()+days*86400),auth_version=u.auth_version)
     from . import ai_access
     scopes=d.get("scopes",[])
-    need(isinstance(scopes,list) and all(isinstance(k,str) and k in ("files","shop","compute","intake") for k in scopes),"请核对附加授权")
+    need(isinstance(scopes,list) and all(isinstance(k,str) and k in ("files","shop","compute","intake","playbooks") for k in scopes),"请核对附加授权")
     for key in scopes:
         if key=="intake":
             need("draft" in rights(u) and rights(u).intersection({"inquiry","slip"}),"无权起草运营记录",403,"FORBIDDEN")
@@ -202,7 +202,7 @@ def revoke_token(s,u,d):
 # Business row identifiers, dates, amounts and workflow details follow the source table.
 AUDIT_SOURCE={
     name:table for table,names in {
-        "ads":"登记广告投放 更新平台计划 作废投放或计划",
+        "ads":"批量导入广告 登记广告投放 更新平台计划 作废投放或计划",
         "cash":"登记退款 登记到账 分配流水",
         "clients":"新增跟进 转派客户 线下客户建档",
         "inquiries":"登记询盘 复核询盘 更新询盘店铺",

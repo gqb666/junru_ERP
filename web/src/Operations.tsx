@@ -1,6 +1,6 @@
 import {useState,useRef,useEffect,type FormEvent,type ReactNode} from 'react'
 import {BarChart3,Check,Coins,MousePointerClick,Plus,Target,TrendingUp,Users,Wallet,X} from 'lucide-react'
-import {asMsg,cash,inputMoney,toCents,useApp,type AnyRow} from './domain'
+import {api,asMsg,cash,inputMoney,toCents,useApp,type AnyRow} from './domain'
 import {Btn,Empty,Field,FormError,IconBtn,Input,Metric,Money,Notice,PageTitle,Protected,Select,Table,Tabs,type Column} from './ui'
 import {Chart} from './WorkChart'
 
@@ -85,6 +85,7 @@ export function AdMonitor(){
  const {data,can}=useApp()
  const d=data.ad_monitor!
  const [tab,set]=useState('rows'),[form,open]=useState<AnyRow>()
+ const [importing,importSheet]=useState(false)
  const edit=can('edit_ads')
  const v=d.totals
  const rows=({rows:d.rows,stages:d.stages,tools:d.tools,plans:d.plans,stores:d.stores} as Record<string,AnyRow[]>)[tab]
@@ -97,7 +98,7 @@ export function AdMonitor(){
  if(editable)columns.push({title:'操作',render:r=><Btn className="sm" variant="link" onClick={e=>{e.stopPropagation();open(r)}}>修改</Btn>})
  return <>
   <PageTitle title="广告监测表" period>
-   {edit&&<><Btn onClick={()=>open({kind:'plan'})}>月度计划</Btn><Btn variant="primary" onClick={()=>open({kind:'ad'})}><Plus size={16}/>登记投放</Btn></>}
+   {edit&&<><Btn onClick={()=>importSheet(true)}>导入 Excel</Btn><Btn onClick={()=>open({kind:'plan'})}>月度计划</Btn><Btn variant="primary" onClick={()=>open({kind:'ad'})}><Plus size={16}/>登记投放</Btn></>}
   </PageTitle>
   <div className="metrics">
    <Metric title="广告消耗" value={v.spend} note="月度预算" stat={amount(v.budget)} icon={<Wallet size={16}/>} onClick={()=>set('plans')}/>
@@ -111,6 +112,7 @@ export function AdMonitor(){
      empty={<Empty title={tab==='plans'?'本月还没有费用计划':'本月还没有投放数据'} help={edit?'按店铺和投放工具登记，系统会计算各阶段的询盘成本。':'切换月份查看其他记录。'}/>}/>
   </section>
   <p className="jr-footnote">投放工具报告的询盘量单独统计。实际成本低于计划时，成本偏差为正。</p>
+  {importing&&<AdUpload close={()=>importSheet(false)}/>}
   {form&&<AdForm record={form} close={()=>open(undefined)}/>}
  </>
 }
@@ -166,4 +168,48 @@ export function OnlineAnalysis(){
     <div className="jr-form-buttons"><Btn onClick={()=>edit(undefined)}>取消</Btn><Btn variant="primary" onClick={save}><Check size={16}/>保存</Btn></div>
   </WorkDialog>}
  </>
+}
+
+type AdPreview={sheet:string;sheets:string[];rows:{row:number;record:AnyRow}[];warnings:{row:number;reason:string}[];skipped:number}
+function AdUpload({close}:{close:()=>void}){
+ const {data:d,submit}=useApp()
+ const [store,set]=useState(''),[file,choose]=useState<File>()
+ const [busy,wait]=useState(false),[result,preview]=useState<AdPreview>(),[err,fail]=useState('')
+ const [selected,select]=useState<number[]>([])
+ const chosen=result?.rows.filter(x=>selected.includes(x.row))||[]
+ async function read(sheet=''){
+  if(!file||!store||busy)return
+  wait(true);fail('')
+  try{
+   const f=new FormData();f.set('file',file)
+   const data=await api<AdPreview>('work/ad-preview?'+new URLSearchParams({store,month:d.month,sheet}),f)
+   preview(data);select(data.rows.map(r=>r.row))
+  }catch(e){fail(asMsg(e))}finally{wait(false)}
+ }
+ async function save(){
+  if(!result||!chosen.length||busy)return
+  wait(true);fail('')
+  try{await submit('ad_batch',{confirmed:true,month:d.month,rows:chosen.map(x=>x.record)});close()}
+  catch(e){fail(asMsg(e))}finally{wait(false)}
+ }
+ return <WorkDialog close={()=>{if(!busy)close()}} title={'导入投放明细 · '+d.month}>
+   <div className="jr-fields">
+    <Field label="店铺 / 来源"><Select items={d.ad_stores||[]} disabled={busy} value={store} placeholder="选择店铺" on={x=>{set(x);preview(undefined)}}/></Field>
+    <Field label="广告监测表"><input className="control" disabled={busy} type="file" accept=".xlsx" onChange={e=>{choose(e.target.files?.[0]);preview(undefined)}}/></Field>
+    {!!result&&result.sheets.length>1&&<Field label="在用工作表" wide><Select value={result.sheet} disabled={busy} on={s=>{if(s)void read(s)}} items={result.sheets} placeholder="请选择工作表"/></Field>}
+   </div>
+   <p className="jr-footnote">按日期、工具、消耗、点击次数、询盘量读取。合计行、隐藏页和名称以「停」结尾的表会跳过。</p>
+   {!!result?.sheet&&<>
+    <Notice kind={result.warnings.length?'warn':'ok'}>可导入 {result.rows.length} 条 · 需核对 {result.warnings.length} 条 · 已选消耗 {amount(chosen.reduce((n,x)=>n+toCents(x.record.spend),0))}</Notice>
+    {result.warnings.length>0&&<details className="jr-warnings"><summary>查看未导入原因</summary>{result.warnings.map(x=><p key={x.row}>第 {x.row} 行 · {x.reason}</p>)}</details>}
+    <div className="jr-checkrows">{result.rows.map(({record:r,row})=><label key={row}>
+     <input type="checkbox" checked={selected.includes(row)} onChange={e=>select(e.target.checked?[...selected,row]:selected.filter(y=>y!==row))}/>
+     <span>{r.start.slice(5)} 至 {r.end.slice(5)} · {r.tool}</span><span>¥{r.spend}</span><small>{r.clicks} 点击 · {r.leads} 询盘</small>
+    </label>)}</div>
+   </>}
+   <FormError value={err}/>
+   <div className="jr-form-buttons"><Btn onClick={close} disabled={busy}>取消</Btn>
+   {result?.sheet?<Btn variant="primary" busy={busy} disabled={!chosen.length} onClick={save}>确认导入 {chosen.length} 条</Btn>:
+   <Btn variant="primary" busy={busy} disabled={!file||!store} onClick={()=>void read()}>预览明细</Btn>}</div>
+  </WorkDialog>
 }

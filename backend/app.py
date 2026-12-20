@@ -43,7 +43,7 @@ async def protect(req:Request,call_next):
         elif req.headers.get('x-junru')!="workspace":return fail("缺少请求标识",403)
         size=req.headers.get("content-length","")
         if not size.isdigit() or len(size)>9 or int(size)>7300000:return fail("请求过大或缺少长度",413)
-        if path not in ('/api/assistant/read-file','/api/work/upload') and "application/json" not in req.headers.get("content-type",""):
+        if path not in ('/api/assistant/read-file','/api/work/upload','/api/work/ad-preview') and "application/json" not in req.headers.get("content-type",""):
             return fail("请求格式应为 JSON",415)
     if path.startswith("/api/") and req.headers.get("sec-fetch-site") in ('cross-site','same-site'):
         return fail("请返回本机工作区",403)
@@ -151,7 +151,7 @@ def state(req:Request,month:str='',owner:str='',team:str='',channel:str=''):
         return view
 
 COMMANDS={
-    'ad_save':operations.save,'ad_void':operations.void,
+    'ad_batch':operations.save_batch,'ad_save':operations.save,'ad_void':operations.void,
     'assistant_policy':ai_access.save,
     **{k:(lambda s,u,d,action=k:skills.mutate(s,u,d,action)) for k in skills.TRANSITIONS},
     'permissions':permissions.save,'table_note':permissions.save_note,
@@ -167,7 +167,7 @@ COMMANDS={
 
 # Recheck even on retries after an administrator changed the policy.
 COMMAND_RIGHTS={
-    'ad_save':'edit_ads','ad_void':'edit_ads',
+    'ad_batch':'edit_ads','ad_save':'edit_ads','ad_void':'edit_ads',
     'assistant_policy':'admin',
     'inquiry':'inquiry','inquiry_store':'inquiry_review','inquiry_review':'inquiry_review',
     'customer':'customer','follow':'customer','assign':'assign','order':'order','review':'approve',

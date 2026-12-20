@@ -164,3 +164,66 @@ def test_cloud_and_store_scope_checked(web,monkeypatch):
     web.use("F01")
     web.post("work/tool",dict(tool="run_python",args=dict(code="print(1)")),403)
     web.post("work/tool",dict(tool="shop_1688_metrics",args=dict(store=SHOP)),403)
+
+def test_wps_stage_import_previews_before_commit_and_omits_retired_sheet(web):
+    from openpyxl import Workbook
+    b=Workbook();b.active.title="广告九月停"
+    target=b.create_sheet("广告9月  ")
+    target.append(["8月投放监测表"])
+    target.append(["日期","工具","消耗","点击次数","点击成本","询盘量","询盘转化率","询盘成本"])
+    target.append(["9.1-9.7","全站推店",200,80,"=C3/D3","8 ","#REF!",None])
+    target.append([None,"首位展示",50,"30 ",None,2])
+    target.append([None,"总计",250,110,None,10])
+    target.append(["8.8-8.14","联营",8,20,None,4])
+    target.append(["9.8-9.14","联营","=C4",10,None,1])
+    empty=b.create_sheet("备份");empty.sheet_state="hidden"
+    buf=BytesIO();b.save(buf)
+    def preview():
+        reply=web.c.post("/api/work/ad-preview",params=dict(month=M,store=SHOP),files={"file":("ads.xlsx",buf.getvalue())})
+        assert reply.status_code==200,reply.text[:60]
+        return reply.json()
+    out=preview()
+    assert len(out["sheets"])==1 and len(out["rows"])==2 and len(out["warnings"])==2
+    assert not web.state()["ad_monitor"]["rows"]
+    rows=[r["record"] for r in out["rows"]]
+    assert rows[0]["spend"]=="200.00" and rows[1]["end"]=="2027-09-07"
+    web.cmd("ad_batch",month=M,confirmed=True,rows=rows+[rows[0]],expect=409)
+    assert not web.state()["ad_monitor"]["rows"]
+    web.cmd("ad_batch",month=M,confirmed=True,rows=rows)
+    assert web.state()["ad_monitor"]["totals"]["leads"]==10 and not preview()["rows"]
+
+def test_guide_library_permissions_and_merchant_flow(web,provider,monkeypatch):
+    from backend import playbooks
+    rows=[dict(id="ad-spend-planner",title="投放分析",summary="广告预算",category="投放",mode="mapped",tools=["ad_monitor"],guide="核对成本。"),
+          dict(id="external-report",title="依赖",summary="需要专用账号",category="经营",mode="dependency",tools=[],guide="整理材料")]
+    monkeypatch.setattr(playbooks,"index",lambda:{x["id"]:x for x in rows})
+    plain=issued(web)
+    agent(web,plain,"search_skills",403,query="投放")
+    t=issued(web,"playbooks","shop")
+    assert agent(web,t,"search_skills",query="预算")["total"]>=1
+    assert agent(web,t,"load_skill",id="ad-spend-planner")["guide"]=="核对成本。"
+    provider.reply(fn("ad_monitor",month=M));provider.reply("本月尚无投放记录。")
+    r=ask(web,"广告消耗",skill="guide:ad-spend-planner")
+    assert r["skill"]=="投放分析" and "核对成本。" in provider.requests[0]["messages"][0]["content"]
+    assert provider.tools(0)=={"ad_monitor","draw_chart","create_workbook","write_file"}
+    assert "agent" not in provider.facts()[0]["data"]
+    web.use("F01")
+    assert web.c.get("/api/work/playbooks").status_code==403
+    post(web,skill="guide:ad-spend-planner",status=403)
+
+def test_dates_and_read_only_official_commands(web,monkeypatch):
+    tok=issued(web,"shop")
+    secret=uid();jobs=[]
+    def request(job):
+        jobs.append(job)
+        if job["action"]=="bind":return dict(ok=True,configured=True)
+        return dict(ok=True,at="2026-12-19",data=dict(today=dict(spend=35,clicks=15,inquiries=4)))
+    monkeypatch.setattr(cloud,"request",request)
+    web.post("work/bind",dict(store=SHOP,ak=secret))
+    result=agent(web,tok,"shop_1688_daily_ads",date="2026-12-18",store=SHOP)
+    assert result["days"]==1 and result["date"]=="2026-12-18" and json.loads(result["report_json"])["today"]["spend"]==35
+    assert jobs[-1]["date"]=="2026-12-18"
+    agent(web,tok,"shop_1688_title",store=SHOP,item="123456")
+    assert jobs[-1]["item"]=="123456"
+    agent(web,tok,"shop_1688_product",422,store=SHOP,item="product name")
+    assert "1688_enroll_submit_item" not in TOOLS

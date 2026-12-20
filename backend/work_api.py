@@ -5,7 +5,7 @@ from . import auth,db,artifacts,config,excel,cloud,grids,worktools,ai_access,adm
 from .core import need,only,period,trace,require,txt,Rule,day
 from .models import Workspace
 from agent.toolkit import check
-from agent.extended_schemas import TABS
+from agent.extended_schemas import TABS,SHOP
 
 router=APIRouter(prefix="/api/work")
 
@@ -88,7 +88,7 @@ def work(req:Request,d:dict):
     only(d,("tool","args"))
     tool=d.get("tool");args=d.get("args")
     need(tool in ("write_file","draw_chart","create_workbook","run_python","shop_1688_metrics",
-                  "shop_1688_rank","shop_1688_traffic","shop_1688_customers"),"不支持的操作")
+                  *SHOP),"不支持的操作")
     try:check(tool,args)
     except ValueError:raise Rule("请检查输入项和表头格式") from None
     with db.Session.begin() as s:
@@ -105,3 +105,22 @@ def work(req:Request,d:dict):
 @router.post("/bind")
 def bind(req:Request,d:dict):
     with db.write() as (s,ws):return cloud.authorize(s,auth.current(req,s),d)
+
+@router.get("/playbooks")
+def playbook_list(req:Request):
+    from . import playbooks
+    with db.Session() as s:return playbooks.list_for(s,auth.current(req,s),limit=1000,include_native=False)
+
+@router.get("/playbooks/{name}")
+def playbook_view(req:Request,name:str):
+    from . import playbooks
+    with db.Session() as s:
+        row=playbooks.one(s,auth.current(req,s),name,False)
+        return row|dict(guide=playbooks.prompt(row))
+
+@router.post("/ad-preview")
+def ad_preview(req:Request,month:str,store:str,sheet:str="",file:UploadFile=File(...)):
+    from . import ad_import
+    with db.Session() as s:
+        u=auth.current(req,s);require(u,"edit_ads")
+        return ad_import.inspect(s,u,file.file.read(5242881),month,store,sheet)

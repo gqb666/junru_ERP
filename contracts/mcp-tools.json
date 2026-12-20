@@ -9728,7 +9728,7 @@
     },
     {
       "name": "shop_1688_metrics",
-      "description": "1688 核心指标，由云端 1688 CLI 实时查询。需明确选择已授权的店铺，不能用模拟数据替代。",
+      "description": "1688 核心指标，通过云端 1688 CLI 只读查询。需选择已授权的店铺，不得将平台数据混作合同业绩。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -9807,6 +9807,11 @@
                 "minLength": 1,
                 "maxLength": 48000,
                 "pattern": "\\S"
+              },
+              "date": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
               }
             },
             "required": [
@@ -9835,7 +9840,7 @@
     },
     {
       "name": "shop_1688_traffic",
-      "description": "1688 流量来源，由云端 1688 CLI 实时查询。需明确选择已授权的店铺，不能用模拟数据替代。",
+      "description": "1688 流量来源，通过云端 1688 CLI 只读查询。需选择已授权的店铺，不得将平台数据混作合同业绩。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -9914,6 +9919,11 @@
                 "minLength": 1,
                 "maxLength": 48000,
                 "pattern": "\\S"
+              },
+              "date": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
               }
             },
             "required": [
@@ -9942,7 +9952,7 @@
     },
     {
       "name": "shop_1688_rank",
-      "description": "1688 行业排名，由云端 1688 CLI 实时查询。需明确选择已授权的店铺，不能用模拟数据替代。",
+      "description": "1688 行业排名，通过云端 1688 CLI 只读查询。需选择已授权的店铺，不得将平台数据混作合同业绩。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -10020,6 +10030,11 @@
                 "minLength": 1,
                 "maxLength": 48000,
                 "pattern": "\\S"
+              },
+              "date": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
               }
             },
             "required": [
@@ -10048,7 +10063,7 @@
     },
     {
       "name": "shop_1688_customers",
-      "description": "1688 客群分析，由云端 1688 CLI 实时查询。需明确选择已授权的店铺，不能用模拟数据替代。",
+      "description": "1688 客群分析，通过云端 1688 CLI 只读查询。需选择已授权的店铺，不得将平台数据混作合同业绩。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -10127,6 +10142,11 @@
                 "minLength": 1,
                 "maxLength": 48000,
                 "pattern": "\\S"
+              },
+              "date": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
               }
             },
             "required": [
@@ -10151,6 +10171,1373 @@
         "destructiveHint": false,
         "idempotentHint": true,
         "openWorldHint": true
+      }
+    },
+    {
+      "name": "shop_1688_daily_ads",
+      "description": "1688 广告日报，通过云端 1688 CLI 只读查询。需选择已授权的店铺，不得将平台数据混作合同业绩。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+          }
+        },
+        "required": [
+          "store",
+          "date"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "trace_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "source": {
+            "enum": [
+              "demo",
+              "mysql-test",
+              "business-api"
+            ],
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "store": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "\\S"
+              },
+              "days": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "device": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 20,
+                "pattern": "\\S"
+              },
+              "at": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 50,
+                "pattern": "\\S"
+              },
+              "report_json": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 48000,
+                "pattern": "\\S"
+              },
+              "date": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+              }
+            },
+            "required": [
+              "store",
+              "days",
+              "device",
+              "at",
+              "report_json"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "trace_id",
+          "source",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "shop_1688_daily_trade",
+      "description": "1688 交易日报，通过云端 1688 CLI 只读查询。需选择已授权的店铺，不得将平台数据混作合同业绩。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+          }
+        },
+        "required": [
+          "store",
+          "date"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "trace_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "source": {
+            "enum": [
+              "demo",
+              "mysql-test",
+              "business-api"
+            ],
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "store": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "\\S"
+              },
+              "days": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "device": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 20,
+                "pattern": "\\S"
+              },
+              "at": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 50,
+                "pattern": "\\S"
+              },
+              "report_json": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 48000,
+                "pattern": "\\S"
+              },
+              "date": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+              }
+            },
+            "required": [
+              "store",
+              "days",
+              "device",
+              "at",
+              "report_json"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "trace_id",
+          "source",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "shop_1688_daily_traffic",
+      "description": "1688 流量日报，通过云端 1688 CLI 只读查询。需选择已授权的店铺，不得将平台数据混作合同业绩。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+          }
+        },
+        "required": [
+          "store",
+          "date"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "trace_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "source": {
+            "enum": [
+              "demo",
+              "mysql-test",
+              "business-api"
+            ],
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "store": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "\\S"
+              },
+              "days": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "device": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 20,
+                "pattern": "\\S"
+              },
+              "at": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 50,
+                "pattern": "\\S"
+              },
+              "report_json": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 48000,
+                "pattern": "\\S"
+              },
+              "date": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+              }
+            },
+            "required": [
+              "store",
+              "days",
+              "device",
+              "at",
+              "report_json"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "trace_id",
+          "source",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "shop_1688_daily_users",
+      "description": "1688 用户日报，通过云端 1688 CLI 只读查询。需选择已授权的店铺，不得将平台数据混作合同业绩。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+          }
+        },
+        "required": [
+          "store",
+          "date"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "trace_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "source": {
+            "enum": [
+              "demo",
+              "mysql-test",
+              "business-api"
+            ],
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "store": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "\\S"
+              },
+              "days": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "device": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 20,
+                "pattern": "\\S"
+              },
+              "at": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 50,
+                "pattern": "\\S"
+              },
+              "report_json": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 48000,
+                "pattern": "\\S"
+              },
+              "date": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+              }
+            },
+            "required": [
+              "store",
+              "days",
+              "device",
+              "at",
+              "report_json"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "trace_id",
+          "source",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "shop_1688_daily_reviews",
+      "description": "1688 评价日报，通过云端 1688 CLI 只读查询。需选择已授权的店铺，不得将平台数据混作合同业绩。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+          }
+        },
+        "required": [
+          "store",
+          "date"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "trace_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "source": {
+            "enum": [
+              "demo",
+              "mysql-test",
+              "business-api"
+            ],
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "store": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "\\S"
+              },
+              "days": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "device": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 20,
+                "pattern": "\\S"
+              },
+              "at": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 50,
+                "pattern": "\\S"
+              },
+              "report_json": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 48000,
+                "pattern": "\\S"
+              },
+              "date": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+              }
+            },
+            "required": [
+              "store",
+              "days",
+              "device",
+              "at",
+              "report_json"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "trace_id",
+          "source",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "shop_1688_abnormal",
+      "description": "1688 异常商品分析，通过云端 1688 CLI 只读查询。需选择已授权的店铺，不得将平台数据混作合同业绩。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "days": {
+            "type": "integer",
+            "enum": [
+              7,
+              30
+            ]
+          },
+          "device": {
+            "type": "string",
+            "enum": [
+              "ALL",
+              "PC",
+              "WIRELESS"
+            ]
+          }
+        },
+        "required": [
+          "store"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "trace_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "source": {
+            "enum": [
+              "demo",
+              "mysql-test",
+              "business-api"
+            ],
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "store": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "\\S"
+              },
+              "days": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "device": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 20,
+                "pattern": "\\S"
+              },
+              "at": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 50,
+                "pattern": "\\S"
+              },
+              "report_json": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 48000,
+                "pattern": "\\S"
+              },
+              "date": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+              }
+            },
+            "required": [
+              "store",
+              "days",
+              "device",
+              "at",
+              "report_json"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "trace_id",
+          "source",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "shop_1688_products",
+      "description": "1688 商品概况，通过云端 1688 CLI 只读查询。需选择已授权的店铺，不得将平台数据混作合同业绩。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          }
+        },
+        "required": [
+          "store"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "trace_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "source": {
+            "enum": [
+              "demo",
+              "mysql-test",
+              "business-api"
+            ],
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "store": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "\\S"
+              },
+              "days": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "device": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 20,
+                "pattern": "\\S"
+              },
+              "at": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 50,
+                "pattern": "\\S"
+              },
+              "report_json": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 48000,
+                "pattern": "\\S"
+              },
+              "date": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+              }
+            },
+            "required": [
+              "store",
+              "days",
+              "device",
+              "at",
+              "report_json"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "trace_id",
+          "source",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "shop_1688_product",
+      "description": "1688 商品指标，通过云端 1688 CLI 只读查询。需选择已授权的店铺，不得将平台数据混作合同业绩。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "item": {
+            "type": "string",
+            "pattern": "^[0-9]{1,23}$",
+            "description": "1688 商品数字 ID"
+          }
+        },
+        "required": [
+          "store",
+          "item"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "trace_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "source": {
+            "enum": [
+              "demo",
+              "mysql-test",
+              "business-api"
+            ],
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "store": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "\\S"
+              },
+              "days": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "device": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 20,
+                "pattern": "\\S"
+              },
+              "at": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 50,
+                "pattern": "\\S"
+              },
+              "report_json": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 48000,
+                "pattern": "\\S"
+              },
+              "date": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+              }
+            },
+            "required": [
+              "store",
+              "days",
+              "device",
+              "at",
+              "report_json"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "trace_id",
+          "source",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "shop_1688_title",
+      "description": "1688 商品标题建议，通过云端 1688 CLI 只读查询。需选择已授权的店铺，不得将平台数据混作合同业绩。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "item": {
+            "type": "string",
+            "pattern": "^[0-9]{1,23}$",
+            "description": "1688 商品数字 ID"
+          }
+        },
+        "required": [
+          "store",
+          "item"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "trace_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "source": {
+            "enum": [
+              "demo",
+              "mysql-test",
+              "business-api"
+            ],
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "store": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "\\S"
+              },
+              "days": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "device": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 20,
+                "pattern": "\\S"
+              },
+              "at": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 50,
+                "pattern": "\\S"
+              },
+              "report_json": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 48000,
+                "pattern": "\\S"
+              },
+              "date": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+              }
+            },
+            "required": [
+              "store",
+              "days",
+              "device",
+              "at",
+              "report_json"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "trace_id",
+          "source",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "shop_1688_activities",
+      "description": "1688 营销活动查询，通过云端 1688 CLI 只读查询。需选择已授权的店铺，不得将平台数据混作合同业绩。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "keyword": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 50,
+            "pattern": "\\S"
+          }
+        },
+        "required": [
+          "store"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "trace_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "source": {
+            "enum": [
+              "demo",
+              "mysql-test",
+              "business-api"
+            ],
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "store": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "\\S"
+              },
+              "days": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "device": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 20,
+                "pattern": "\\S"
+              },
+              "at": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 50,
+                "pattern": "\\S"
+              },
+              "report_json": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 48000,
+                "pattern": "\\S"
+              },
+              "date": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+              }
+            },
+            "required": [
+              "store",
+              "days",
+              "device",
+              "at",
+              "report_json"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "trace_id",
+          "source",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "shop_1688_opportunities",
+      "description": "1688 商机推荐，通过云端 1688 CLI 只读查询。需选择已授权的店铺，不得将平台数据混作合同业绩。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "keyword": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 50,
+            "pattern": "\\S"
+          }
+        },
+        "required": [
+          "store"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "trace_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "source": {
+            "enum": [
+              "demo",
+              "mysql-test",
+              "business-api"
+            ],
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "store": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "\\S"
+              },
+              "days": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "device": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 20,
+                "pattern": "\\S"
+              },
+              "at": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 50,
+                "pattern": "\\S"
+              },
+              "report_json": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 48000,
+                "pattern": "\\S"
+              },
+              "date": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+              }
+            },
+            "required": [
+              "store",
+              "days",
+              "device",
+              "at",
+              "report_json"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "trace_id",
+          "source",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "search_skills",
+      "description": "按关键词检索获准使用的企业技能和 Accio 工作流。dependency 表示依赖外部工具，不代表已经执行。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "\\S"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 10
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "trace_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "source": {
+            "enum": [
+              "demo",
+              "mysql-test",
+              "business-api"
+            ],
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 96,
+                      "pattern": "\\S"
+                    },
+                    "title": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80,
+                      "pattern": "\\S"
+                    },
+                    "summary": {
+                      "type": "string",
+                      "maxLength": 240
+                    },
+                    "category": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 60,
+                      "pattern": "\\S"
+                    },
+                    "mode": {
+                      "type": "string",
+                      "enum": [
+                        "guide",
+                        "mapped",
+                        "dependency",
+                        "published"
+                      ]
+                    },
+                    "tools": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 90,
+                        "pattern": "\\S"
+                      },
+                      "maxItems": 100
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "title",
+                    "summary",
+                    "category",
+                    "mode",
+                    "tools"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 50
+              }
+            },
+            "required": [
+              "total",
+              "items"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "trace_id",
+          "source",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "load_skill",
+      "description": "加载已授权技能的步骤与可用工具，用于分析参考。不要执行原环境命令，权限与数据范围以本系统为准。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 96,
+            "pattern": "\\S"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "trace_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "source": {
+            "enum": [
+              "demo",
+              "mysql-test",
+              "business-api"
+            ],
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 96,
+                "pattern": "\\S"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80,
+                "pattern": "\\S"
+              },
+              "summary": {
+                "type": "string",
+                "maxLength": 240
+              },
+              "category": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60,
+                "pattern": "\\S"
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "guide",
+                  "mapped",
+                  "dependency",
+                  "published"
+                ]
+              },
+              "tools": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 90,
+                  "pattern": "\\S"
+                },
+                "maxItems": 100
+              },
+              "guide": {
+                "type": "string",
+                "maxLength": 8000
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "summary",
+              "category",
+              "mode",
+              "tools",
+              "guide"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "trace_id",
+          "source",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
       }
     },
     {

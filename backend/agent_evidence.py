@@ -101,6 +101,9 @@ class Evidence:
 
     def record(self,tool,args,data,base):
         date=data.get("as_of") or data.get("end") or data.get("posted_on") or args.get("month") or base
+        if tool in ("load_skill","search_skills"):
+            self.sources.append(dict(title=TOOL_NAMES[tool],tool=tool,month=date[:7],route="skills"))
+            return data
         if tool in FILES:
             if tool=="read_file":
                 return {"text":data["text"],"total":data["total"],"more":data["more"],"offset":data["offset"]}

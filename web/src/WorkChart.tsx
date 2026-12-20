@@ -1,4 +1,4 @@
-import {useEffect,useState} from 'react'
+import {useEffect,useRef,useState} from 'react'
 import {ArrowDownToLine, FileSpreadsheet, FileText, X, Download} from 'lucide-react'
 import {api,useApp,asMsg,type ChartData,type AnyRow,type WorkProduct, noFilter} from './domain'
 import {IconBtn,Spin} from './ui'
@@ -40,10 +40,19 @@ export function Chart({chart}:{chart:ChartData}){
  const peak=Math.max(0,...points.map(p=>p.value))
  const base=Math.min(0,...points.map(p=>p.value))
  const range=peak-base||1
- const width=Math.max(490,points.length*52+90)
+ const plot=useRef<HTMLDivElement>(null)
+ const [room,measure]=useState(480)
+ useEffect(()=>{
+  const el=plot.current
+  if(!el)return
+  const observer=new ResizeObserver(results=>measure(Math.floor(results[0].contentRect.width)))
+  observer.observe(el)
+  return()=>observer.disconnect()
+ },[kind])
+ const width=Math.max(312,room,points.length*76+92)
  const step=(width-110)/Math.max(1,points.length)
  const x=(i:number)=>82+(i+.5)*step
- const y=(n:number)=>22+158*(peak-n)/range
+ const y=(n:number)=>22+154*(peak-n)/range
  const at=(i:number)=>({onMouseEnter:()=>focus(i),onFocus:()=>focus(i),onBlur:()=>focus(null),onClick:()=>focus(i),tabIndex:0,role:'img','aria-label':points[i].label+' '+chartValue(points[i].value,format)})
  const selected=highlight!=null?points[highlight]:undefined
  let from=0
@@ -53,9 +62,9 @@ export function Chart({chart}:{chart:ChartData}){
   {kind==='pie'?<div className="jr-donut-wrap">
     <div className="jr-donut" style={{background:'conic-gradient('+stops+')'}}><strong>{selected?number(selected.value/total*100)+'%':chartValue(total,format)}</strong></div>
     <div>{points.map((p,i)=><div className="jr-legend" key={i} {...at(i)}><i style={{background:palette[i%palette.length]}}/>{p.label}<b>{chartValue(p.value,format)}</b></div>)}</div>
-  </div>:<div className="jr-plot">
+  </div>:<div className="jr-plot" ref={plot}>
    <svg role="group" aria-label={chart.title} viewBox={'0 0 '+width+' 222'} style={{minWidth:width,display:'block'}} width="100%" height="230">
-    {Array.from({length:5},(_,i)=>{const val=peak-i*range/4;const pos=y(val)
+    {Array.from({length:peak===base?1:5},(_,i)=>{const val=peak-i*range/4;const pos=y(val)
       return <g key={i}><line x1={77} y1={pos} x2={width-13} y2={pos} stroke="#e3eaee" strokeDasharray="3 3"/><text x={68} y={pos+4} textAnchor="end">{Math.abs(val)>9999?number(val/10000)+'万':chartValue(val,format)}</text></g>})}
     <line x1={77} x2={width-13} y1={y(0)} y2={y(0)} stroke="#b9cbd0"/>
     {kind==='line'&&<polyline fill="none" stroke="#087f74" strokeWidth={2.8} strokeLinejoin="round" points={points.map((p,i)=>x(i)+','+y(p.value)).join(' ')}/>}
@@ -64,6 +73,7 @@ export function Chart({chart}:{chart:ChartData}){
       <rect x={x(i)-step/2} y={14} width={step} height={184} fill={i===highlight?'#0784770c':'transparent'}/>
       {kind==='line'?<circle cx={x(i)} cy={y(p.value)} r={i===highlight?5:3.7} stroke="white" strokeWidth="1.5" fill="#087f74"/>:
        <rect x={x(i)-bar/2} y={Math.min(y(0),y(p.value))} width={bar} rx={4} height={Math.max(1,Math.abs(y(p.value)-y(0)))} fill={i===highlight?'#00675d':p.value<0?'#c06849':'#229387'}/>}
+      {step>72&&<text x={x(i)} y={y(p.value)-9} textAnchor="middle" className="jr-plot-value">{Math.abs(p.value)>9999?number(p.value/10000)+'万':chartValue(p.value,format)}</text>}
       <text x={x(i)} y={203} textAnchor="middle">{p.label.length>Math.max(5,Math.floor(step/12))?p.label.slice(0,Math.max(4,Math.floor(step/12)-1))+'…':p.label}</text>
      </g>})}
    </svg>

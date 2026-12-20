@@ -30,11 +30,12 @@ function evaluate(policy:Policy,role:Role,member?:Staff){
  function barrier(f:Feature){
   if(!requested(f.id))return ''
   if(limit(f.id))return limit(f.id)
-  if(f.id==='skill_create'||f.id==='skill_delete')return requested('library')&&!limit('library')?'':'技能库未开启'
+  if(f.id==='skill_create'||f.id==='skill_delete'||f.id==='playbooks')return requested('library')&&!limit('library')?'':'技能库未开启'
   if(f.id==='query'||f.group==='业务技能'){
    if(!requested('chat')||limit('chat'))return '业务聊天未开启'
   }
   if(f.group==='业务技能'){
+   if(f.id==='shop_report'&&(!requested('shop')||limit('shop')))return '店铺分析未开启'
    if(!requested('library')||limit('library'))return '技能库未开启'
    if(f.needs_query!==false&&(!requested('query')||limit('query')))return '聊天查数未开启'
   }

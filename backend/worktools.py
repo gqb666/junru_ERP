@@ -72,6 +72,10 @@ def intake(s,u,token,tool,args):
 
 def run(s,u,tool,args):
     if tool in REPORTS:return report(s,u,tool,args)
+    if tool in ("search_skills","load_skill"):
+        from . import playbooks
+        if tool=="search_skills":return playbooks.list_for(s,u,args.get("query",""),args.get("offset",0),args.get("limit",10))
+        return playbooks.one(s,u,args["id"])
     if tool=="list_files":
         files=artifacts.listing(u);i=args.get("offset",0)
         return dict(items=[artifacts.public(x) for x in files[i:i+args.get("limit",10)]],total=len(files))

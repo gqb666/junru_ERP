@@ -57,7 +57,7 @@ function MakerDialog({what,close,refresh}:{what:Maker;close:()=>void;refresh:()=
     <div className="jr-fields">
      <Field label="数据表"><Select value={dataset} on={choose} items={d.work.datasets.map(k=>[k.id,k.title])}/></Field>
      <Field label="统计月份"><Input type="month" value={month} required on={selectMonth}/></Field>
-     {isChart&&<><Field label="分类"><Select value={x} on={pickX} items={source?.columns||[]}/></Field>
+     {isChart&&<><Field label="分类"><Select value={x} on={n=>{pickX(n);if(n===y)pickY(source?.columns.find((c,i)=>n!==c&&source.formats[i]!=='s')||'')}} items={source?.columns||[]}/></Field>
       <Field label="指标"><Select value={y} on={pickY} items={source?.columns.filter((c,i)=>c!==x&&source.formats[i]!=='s')||[]}/></Field>
       <Field label="图表类型"><Select value={format} items={kinds} on={change}/></Field></>}
      <Field label="标题" wide={!isChart}><Input value={title} on={name} placeholder="默认使用表名" maxLength={68}/></Field>
@@ -128,7 +128,7 @@ export function FileDesk(){
    <FormError value={err}/>
    <Table rows={rows} rowKey={r=>r.id} onRow={preview} columns={[
     {title:'文件名',sort:r=>r.name,render:r=><button className="jr-filename" onClick={()=>preview(r)}>{r.kind==='xlsx'?<FileSpreadsheet size={17}/>:<FileText size={17}/>}{r.name}</button>},
-    {title:'来源',render:r=>formats[r.source]||r.source},{title:'文件大小',sort:r=>r.size,render:r=>(r.size/1024).toFixed(1)+' KB'},
+    {title:'来源',render:r=>formats[r.source]||r.source},{title:'文件大小',sort:r=>r.size,render:r=>r.size<1024?r.size+' B':(r.size/1024).toFixed(1)+' KB'},
     {title:'保存时间',sort:r=>r.created,render:r=>when(r.created)},
     {title:'操作',render:r=><div className="actions" onClick={e=>e.stopPropagation()}><a href={'/api/work/files/'+r.id} className="btn link sm" download><ArrowDownToLine size={15}/>下载</a>
      <IconBtn label="删除文件" onClick={()=>confirm(r)}><Trash2 size={15}/></IconBtn></div>},
@@ -144,7 +144,11 @@ export function FileDesk(){
 }
 
 const actions:[string,string][]=[['metrics','经营指标'],['traffic','流量渠道'],['rank','行业排名'],['customers','客群结构']]
-const terms:Record<string,string>={visitor:'访客数',page_view:'浏览量',ad_impression:'广告展现',core_metrics:'经营指标',impression:'展现次数',click_cvr:'点击转化率',pay_cvr:'支付转化率',buyer_count:'支付买家',pay_amount:'支付金额',traffic:'流量',customer:'买家',industry_rank:'行业排名',industry_name:'行业名称',industry_total:'行业店铺总数',rank_percentile:'行业排名百分位',my_pay_amount:'本店支付额',benchmark:'行业标杆',trend:'趋势',year_on_year:'同比',week_on_week:'环比',vs_peer_avg:'较同行平均',vs_peer_good:'较同行优秀',value:'指标值',self:'本店',peer_avg:'同行平均',peer_good:'同行优秀',name:'名称',date:'日期'}
+const dailyActions:[string,string][]=[['daily_ads','广告日报'],['daily_trade','交易日报'],['daily_traffic','流量日报'],['daily_users','用户日报'],['daily_reviews','评价日报']]
+const productActions:[string,string][]=[['products','商品概况'],['abnormal','异常商品'],['product','单品分析'],['title','标题建议']]
+const marketActions:[string,string][]=[['activities','营销活动'],['opportunities','商机推荐']]
+const groups:Record<string,[string,string][] >={summary:actions,daily:dailyActions,product:productActions,market:marketActions}
+const terms:Record<string,string>={today:'当日',prevDay:'前日',changes:'变化',topPlans:'前三计划',spend:'广告消耗',exposure:'展现',clicks:'点击量',visitors:'广告访客',inquiries:'广告询盘',cpc:'点击成本',ctr:'点击率',deals:'成交数',deal_amount:'平台成交额',roi:'平台ROI',visitor:'访客数',page_view:'浏览量',ad_impression:'广告展现',core_metrics:'经营指标',impression:'展现次数',click_cvr:'点击转化率',pay_cvr:'支付转化率',buyer_count:'支付买家',pay_amount:'支付金额',traffic:'流量',customer:'买家',industry_rank:'行业排名',industry_name:'行业名称',industry_total:'行业店铺总数',rank_percentile:'行业排名百分位',my_pay_amount:'本店支付额',benchmark:'行业标杆',trend:'趋势',year_on_year:'同比',week_on_week:'环比',vs_peer_avg:'较同行平均',vs_peer_good:'较同行优秀',value:'指标值',self:'本店',peer_avg:'同行平均',peer_good:'同行优秀',name:'名称',date:'日期'}
 function compactReport(value:unknown,path:string[]=[]):{key:string;value:string|number}[]{
  if(value===null||path.length>10)return []
  if(typeof value!=='object')return [{key:path.join(' / '),value:typeof value==='number'?value:String(value)}]
@@ -154,6 +158,8 @@ export function StoreDesk(){
  const {data:d,refresh,notice,can}=useApp()
  const owner=d.identity.role==='owner'
  const [store,choose]=useState(d.work.stores[0]?.store||''),[tab,pick]=useState('metrics'),[days,period]=useState('7'),[device,setDevice]=useState('ALL')
+ const [group,section]=useState('summary'),[keyword,query]=useState(''),[date,onDate]=useState(d.today)
+ const daily=group==='daily',product=['product','title'].includes(tab),periodic=group==='summary'||tab==='abnormal'
  const [editing,edit]=useState(false),[key,setKey]=useState(''),[busy,wait]=useState(false),[err,fail]=useState('')
  const [revoking,revoke]=useState(false),[response,set]=useState<AnyRow>(),[file,save]=useState<WorkProduct>()
  const row=d.work.stores.find(x=>x.store===store)
@@ -169,12 +175,13 @@ export function StoreDesk(){
  }
  async function read(){
   reset();wait(true)
-  try{set(await toolCall('shop_1688_'+tab,{store,device,days:Number(days)}))}
+  const opts=daily?{date}:periodic?{device,days:Number(days)}:product?{item:keyword.trim()}:group==='market'&&keyword.trim()?{keyword:keyword.trim()}:{}
+  try{set(await toolCall('shop_1688_'+tab,{store,...opts}))}
   catch(e){fail(asMsg(e))}finally{wait(false)}
  }
  async function sheet(){
   wait(true)
-  try{save(await toolCall('create_workbook',{title:store+' '+actions.find(a=>a[0]===tab)?.[1]+' 近'+days+'天',
+  try{save(await toolCall('create_workbook',{title:store+' '+groups[group].find(a=>a[0]===tab)?.[1]+(periodic?' 近'+days+'天':daily?' '+date:''),
    columns:['指标','数值','设备','取数时间'],rows:entries.map(r=>[r.key,r.value,device,response?.at||''])}))}
   catch(e){fail(asMsg(e))}finally{wait(false)}
  }
@@ -183,14 +190,17 @@ export function StoreDesk(){
    {owner&&<Btn onClick={()=>{edit(true);revoke(false);fail('')}}><Store size={16}/>{ready?'管理授权':'绑定店铺'}</Btn>}
   </PageTitle>
   <section className="card">
-   <div className="tabbar"><Tabs value={tab} on={x=>{if(!busy){reset();pick(x);if(x==='rank'&&days==='1')period('7')}}} items={actions}/>
+   <div className="tabbar"><Tabs value={group} on={x=>{if(!busy){reset();section(x);pick(groups[x][0][0]);query('')}}} items={[[ 'summary','经营分析'],['daily','店铺日报'],['product','商品分析'],['market','营销商机']]}/>
     <StateTag>{d.work.cloud==='offline'?'云端未连接':d.work.cloud==='server'?'云端执行':'Netcatty'}</StateTag></div>
    <div className="table-tools">
     <div className="actions">
      <Select aria-label="店铺" disabled={busy} value={store} on={s=>{reset();choose(s)}} items={d.work.stores.map(i=>i.store)}/>
-     <Select aria-label="查询周期" disabled={busy} value={days} on={s=>{period(s);reset()}} items={(tab==='rank'?['7','30']:['1','7','30']).map(x=>[x,'近 '+x+' 天'])}/>
-     <Select aria-label="设备" disabled={busy} value={device} on={s=>{setDevice(s);reset()}} items={[[ 'ALL','全部设备'],['PC','电脑端'],['WIRELESS','移动端']]}/>
-     <Btn variant="primary" disabled={!ready||busy} onClick={read}><Search size={15}/>{busy?'处理中':'查询店铺'}</Btn>
+     <Select aria-label="分析项目" value={tab} disabled={busy} on={x=>{reset();pick(x);query('');if(['rank','abnormal'].includes(x)&&days==='1')period('7')}} items={groups[group]}/>
+     {daily&&<Input aria-label="查询日期" type="date" disabled={busy} value={date} max={d.today} on={x=>{reset();onDate(x)}}/>}
+     {(product||group==='market')&&<Input aria-label={product?'商品 ID':'关键词'} value={keyword} maxLength={product?23:50} placeholder={product?'输入商品 ID':'关键词，选填'} disabled={busy} on={x=>{reset();query(x)}}/>}
+     {periodic&&<><Select aria-label="查询周期" disabled={busy} value={days} on={s=>{period(s);reset()}} items={(['rank','abnormal'].includes(tab)?['7','30']:['1','7','30']).map(x=>[x,'近 '+x+' 天'])}/>
+     <Select aria-label="设备" disabled={busy} value={device} on={s=>{setDevice(s);reset()}} items={[[ 'ALL','全部设备'],['PC','电脑端'],['WIRELESS','移动端']]}/></>}
+     <Btn variant="primary" disabled={!ready||busy||(daily&&!date)||(product&&!/^[0-9]+$/.test(keyword.trim()))} onClick={read}><Search size={15}/>{busy?'处理中':'查询店铺'}</Btn>
     </div>
     {entries.length>0&&can('files')&&<Btn onClick={sheet} disabled={busy}>保存为 Excel</Btn>}
    </div>

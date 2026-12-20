@@ -5,7 +5,7 @@ import {
  ArrowDown,ArrowUp,Blocks,History,Info,Paperclip,PanelLeftClose,ShieldAlert,
  Square,SquarePen,X,
 } from 'lucide-react'
-import {type Skill,useApp} from './domain'
+import {api,type Skill,useApp} from './domain'
 import {Btn,IconBtn,Mark,Notice,Spin} from './ui'
 import {useConversation} from './useConversation'
 import {Answer} from './ChatTranscript'
@@ -42,14 +42,14 @@ function AboutChat(){
  </details>
 }
 
-function skillText(s:Skill){
+function skillText(s:Pick<Skill,'id'>){
  return ({monthly:'本月签约多少？距目标还差多少？',inquiry:'本月有效询盘和重复询盘各有多少？',
           cash:'本月到账多少？还有哪些款项未分配？',deals:'哪些已审合同还需要运营核对？'} as Record<string,string>)[s.id]||''
 }
 
 export function Chat(){
  const {data:d,can,tab,notice,go}=useApp()
- const chat=useConversation()
+ const chat=useConversation(tab.startsWith('guide:'))
  const {threads,current,selected,attempt,locked,busy}=chat
  const {model}=d
  const ready=model.mode==='remote'
@@ -102,7 +102,8 @@ export function Chat(){
  const empty=!messages.length&&!attempt
  const skills=can('library')?d.skills.filter(s=>s.usable):[]
  const trial=can('library')&&can('admin')&&tab.startsWith('test:')?d.skills.find(s=>s.id===tab.slice(5)&&s.can_manage&&['草稿','已停用'].includes(s.status)):undefined
- const skill=trial&&selection===tab?trial:skills.find(s=>s.id===selection)
+ const [guide,loadGuide]=useState<{id:string;name:string;description:string}>()
+ const skill=trial&&selection===tab?trial:guide?.id===selection?guide:skills.find(s=>s.id===selection)
  const slash=question.match(/^\/([^\s]*)$/)
  const options=slash?skills.filter(s=>[s.name,s.id].some(name=>name.toLowerCase().startsWith(slash[1].toLowerCase()))).slice(0,7):[]
  function focus(){window.requestAnimationFrame(()=>input.current?.focus())}
@@ -111,6 +112,16 @@ export function Chat(){
  }
  useEffect(()=>{
   if(tab==='daily')return
+  if(tab.startsWith('guide:')&&can('playbooks')){
+   let stale=false
+   const id=tab.slice(6)
+   api('work/playbooks/'+id).then(r=>{
+    if(stale)return
+    loadGuide({id:tab,name:r.title,description:r.mode==='dependency'?'仅参考工作方法，外部依赖未接入。':r.summary})
+    chat.select('');selectSkill(tab);focus()
+   }).catch(()=>{if(!stale)notice('无法读取该技能，请刷新确认权限',true)})
+   return()=>{stale=true}
+  }
   const picked=trial||skills.find(s=>s.id===tab)
   if(picked)useSkill(picked)
  },[tab])
@@ -163,7 +174,7 @@ export function Chat(){
    if(!text){useSkill(named);return}
    id=named.id
   }
-  const chosen=trial&&id===tab?trial:skills.find(s=>s.id===id)
+  const chosen=trial&&id===tab?trial:guide?.id===id?guide:skills.find(s=>s.id===id)
   if(id&&!chosen){notice('此技能已停用或未授权。',true);return}
   if(text.length>4000){notice('一次最多发送 4000 字，请分段提问。',true);return}
   follow.current=true;more(false);write('');selectSkill('');highlight(0)

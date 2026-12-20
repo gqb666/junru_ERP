@@ -36,6 +36,10 @@ def context(s,req):
 
 def chosen_skill(u,items,flags,key):
     if not key:return None
+    if key.startswith("guide:"):
+        from sqlalchemy.orm import object_session
+        from . import playbooks
+        return playbooks.chosen(object_session(u),u,key[6:])
     test=key.startswith("test:")
     name=key[5:] if test else key
     item=next((x for x in items if x["id"]==name),None)
@@ -237,13 +241,16 @@ def prepare(s,req,d):
     need(re.fullmatch("[-a-zA-Z0-9_]{8,96}",key),"请求号格式不正确")
     key="chat:"+key
     need(not s.scalar(select(Draft.id).filter_by(actor_id=u.id,request_key=key)),"这条消息已保存，请查看历史会话。",409)
-    selection=txt(d.get("skill"),"技能",80,False)
+    selection=txt(d.get("skill"),"技能",110,False)
     skill=chosen_skill(u,items,flags,selection)
     need(model["mode"]=="remote","尚未分配聊天模型，请联系管理员配置。",409,"MODEL_REQUIRED")
     policy=model_key(model)
     need(d.get("policy")==policy,"模型配置已更新，请刷新页面。",409,"STALE_VERSION")
     allowed=acl.allowed_tools(u) if "query" in flags else set()
-    if skill and not skill["builtin"]:allowed.intersection_update(skill["tools"])
+    if skill and not skill["builtin"]:
+        permitted=set(skill["tools"])
+        if selection.startswith("guide:"):permitted.update({"read_file","write_file","create_workbook","draw_chart"})
+        allowed.intersection_update(permitted)
     allowed.difference_update({"list_files","download_file"})
     file_id=d.get("file_id","")
     if file_id:
@@ -256,7 +263,7 @@ def prepare(s,req,d):
     if thread:
         docs=list(s.scalars(latest(u,thread,agent_flow.MEMORY_TURNS)))
         visible={doc.id:msg for doc,msg in visible_messages(s,u,docs,scope)}
-        need(docs and docs[0].id in visible ,"该会话不可用，请新建对话。",404)
+        need(docs and docs[0].id in visible,"该会话不可用，请新建对话。",404)
         last_id=docs[0].id
         last=visible[last_id]
         if "query" in flags and last.get("binding") in (None,policy):
@@ -359,6 +366,7 @@ def describe(plan,name,args):
 
 
 def outcome(name,d):
+    if name=="load_skill":return "已读取工作流参考"
     if name in FILES:return "已读取附件" if name=="read_file" else "已保存到我的文件"
     if name=="run_python":return "云端计算完成"
     if name in SHOP and name!="list_1688_stores":return "已取回该店铺的授权数据"
@@ -482,7 +490,7 @@ async def generate(turn):
             for item in pending:
                 name=item["name"];raw=item["arguments"]
                 title="查找业务对象" if name=="find_subjects" else "查询"+acl.TOOL_NAMES[name]
-                if name in FILES or name=="run_python":title=acl.TOOL_NAMES[name]
+                if name in EXTRA:title=acl.TOOL_NAMES[name]
                 args={};repair=False;subject=""
                 try:
                     args=await anyio.to_thread.run_sync(turn.resolve_sync,name,raw)

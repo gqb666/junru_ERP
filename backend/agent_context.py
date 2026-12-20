@@ -40,7 +40,7 @@ def tool_definitions(allowed):
             elif k in ("start","end"):props[k]=dict(type="string",description="YYYY-MM-DD")
             elif k=="limit":props[k]=dict(type="integer",minimum=1,maximum=PAGE)
             else:props[k]={a:b for a,b in v.items() if a in ("type","minimum","maximum","maxLength","description")}
-        if name!="find_subjects" and name not in EXTRA.keys()-{"create_workbook","draw_chart"}:
+        if name!="find_subjects" and (name not in EXTRA or name in ("create_workbook","draw_chart")):
             if any(k in src for k in FIELDS.values()):
                 props["subject"]=dict(type="string",description="用户提到的姓名或客户名。身份不确定时使用本字段，不要猜是销售还是客户。")
                 props["candidate"]=dict(type="integer",minimum=1,maximum=MAX_CHOICES,description="对方明确选择的上轮同名候选序号")
@@ -230,6 +230,10 @@ class ConversationScope:
         if "limit" in f:
             need(type(f["limit"]) is int and f["limit"]>0,"每页条数有误")
             f["limit"]=min(f["limit"],PAGE)
+        if "store" in f and isinstance(f["store"],str) and f["store"] in self.aliases:
+            store=self.aliases[f["store"]]
+            need(store["type"]=="店铺","请选择店铺")
+            f["store"]=store["label"]
         if "month" in props:
             when={k:v for k,v in f.items() if k in TEMPORAL}
             via_alias=any(isinstance(raw.get(k),str) and raw[k] in self.aliases for k in ("external_no","subject"))
@@ -304,7 +308,7 @@ class ConversationScope:
             need(mode!="new","更换对象时请填写新的名称。",422,"SCOPE_MISMATCH")
             need(not self.choices and not self.blocked,"请先确认上轮查询对象。",422,"SCOPE_MISMATCH")
             bound=self.targets
-        if not (name=="search_customers" and f.get("query")) and name not in EXTRA.keys()-{"create_workbook","draw_chart"}:
+        if not (name=="search_customers" and f.get("query")):
             self._mention_check(directory,bound,f)
         for kind,row in bound.items():
             live=directory.get(kind,row["id"])

@@ -1,3 +1,4 @@
+import {Playbooks} from './Playbooks'
 import {useEffect,useId,useRef,useState,type FormEvent} from 'react'
 import {ArchiveRestore,ArrowUpRight,Blocks,ChartColumn,Check,ClipboardCheck,Coins,FileText,FileUp,LockKeyhole,MessageSquareText,Pause,PencilLine,Play,Plus,ShieldCheck,Trash2,X} from 'lucide-react'
 import {ApiError,asMsg,fresh,isMatch,useApp,when,type Skill} from './domain'
@@ -63,6 +64,7 @@ export function Skills(){
  const {data:d,can,go}=useApp()
  const [q,search]=useState(''),[tab,setTab]=useState('all')
  const [action,setAction]=useState<Selection>()
+ const [expanded,browse]=useState(false)
  const create=can('skill_create'),remove=can('skill_delete'),admin=can('admin')
  const count=(stage?:string)=>d.skills.filter(s=>stage?s.status===stage:s.status!=='回收站').length
  const tabs:[string,React.ReactNode][]=[['all',<>全部技能 <small aria-hidden>{count()}</small></>]]
@@ -77,8 +79,10 @@ export function Skills(){
   setAction(undefined)
   if(next){search('');setTab(next)}
  }
+ if(expanded&&can('playbooks'))return <Playbooks back={()=>browse(false)}/>
  return <div className="skill-library">
   <PageTitle title="技能库">
+   {can('playbooks')&&<Btn onClick={()=>browse(true)}>Accio Work 技能</Btn>}
    {create&&<>
     <Btn data-action="import-skill" onClick={()=>setAction({mode:'import'})}><FileUp size={16}/>导入 SKILL.md</Btn>
     <Btn variant="primary" data-action="create-skill" onClick={()=>setAction({mode:'new'})}><Plus size={17}/>新增技能</Btn>
