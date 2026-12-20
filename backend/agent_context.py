@@ -7,6 +7,7 @@ ambiguous subject into a whole-company query or transmit internal record IDs.
 from dataclasses import dataclass, field
 import re
 from agent.toolkit import TOOLS,check
+from agent.extended_schemas import EXTRA,REPORTS,FILES,SHOP
 from .core import Rule,need,txt,ORDER_CHANNELS,day
 from .tool_scope import compact,interval
 
@@ -28,7 +29,10 @@ def tool_definitions(allowed):
         src=tool["inputSchema"]["properties"]
         props={}
         for k,v in src.items():
-            if k in HIDDEN:continue
+            if k in HIDDEN or k=="file_id":continue
+            if v.get("type")=="array":
+                props[k]=v
+                continue
             if "enum" in v:
                 props[k]=dict(type=v.get("type","string"),enum=v["enum"])
                 if v.get("description"):props[k]["description"]=v["description"]
@@ -36,7 +40,7 @@ def tool_definitions(allowed):
             elif k in ("start","end"):props[k]=dict(type="string",description="YYYY-MM-DD")
             elif k=="limit":props[k]=dict(type="integer",minimum=1,maximum=PAGE)
             else:props[k]={a:b for a,b in v.items() if a in ("type","minimum","maximum","maxLength","description")}
-        if name!="find_subjects":
+        if name!="find_subjects" and name not in EXTRA.keys()-{"create_workbook","draw_chart"}:
             if any(k in src for k in FIELDS.values()):
                 props["subject"]=dict(type="string",description="用户提到的姓名或客户名。身份不确定时使用本字段，不要猜是销售还是客户。")
                 props["candidate"]=dict(type="integer",minimum=1,maximum=MAX_CHOICES,description="对方明确选择的上轮同名候选序号")
@@ -48,6 +52,7 @@ def tool_definitions(allowed):
             description="可选。给用户看的简短操作提示，例如「核对签约日和回款」。只写本次操作，不含推理、姓名、金额或参数。")
         schema=dict(type="object",properties=props,additionalProperties=False)
         if name=="list_orders":schema["required"]=["date_basis"]
+        if name in EXTRA:schema["required"]=[k for k in tool["inputSchema"].get("required",[]) if k in props]
         out.append(dict(type="function",function=dict(name=name,description=tool["description"],parameters=schema)))
     return out
 
@@ -230,6 +235,7 @@ class ConversationScope:
             via_alias=any(isinstance(raw.get(k),str) and raw[k] in self.aliases for k in ("external_no","subject"))
             if not when and (name not in ("get_order","get_payment","search_customers") or name=="get_order" and via_alias):
                 when=(self.dates[-1] if self.dates else date_args(self.previous,self.month))
+                if "start" not in props and not raw.get("month") and when.get("end"):when={"month":when["end"][:7]}
                 if set(when)=={"end"} and name!="receivables":when={"month":when["end"][:7]}
                 f.update(when)
             if when:
@@ -241,6 +247,17 @@ class ConversationScope:
                          f"今天按北京时间 {today} 核对，start 与 end 均需为这一天，不传 month。",422,"CALENDAR_MISMATCH")
                 self._check_calendar(when)
                 if when not in self.dates:self.dates.append(when)
+        if name in EXTRA and not f.get("dataset"):
+            # User-created documents, computation and authorized shop queries never read the business ledger.
+            if name in SHOP and name!="list_1688_stores" and "store" not in f:
+                last=next((a.get("store") for n,a in reversed(self.calls or self.previous.get("calls",[])) if n in SHOP and a.get("store")),None)
+                if last:f["store"]=last
+            check(name,f)
+            return f
+        if name in REPORTS and "store" in props and not f.get("store") and mode=="continue" and not raw.get("seller"):
+            previous=self.calls or self.previous.get("calls",[])
+            if previous and previous[-1][0] in REPORTS and previous[-1][1].get("store"):
+                f["store"]=previous[-1][1]["store"]
         if name=="find_subjects":
             f["limit"]=PAGE
             need("query" in f and compact(f["query"]) in compact(self.text),"请使用用户提供的关键词")
@@ -287,7 +304,7 @@ class ConversationScope:
             need(mode!="new","更换对象时请填写新的名称。",422,"SCOPE_MISMATCH")
             need(not self.choices and not self.blocked,"请先确认上轮查询对象。",422,"SCOPE_MISMATCH")
             bound=self.targets
-        if not (name=="search_customers" and f.get("query")):
+        if not (name=="search_customers" and f.get("query")) and name not in EXTRA.keys()-{"create_workbook","draw_chart"}:
             self._mention_check(directory,bound,f)
         for kind,row in bound.items():
             live=directory.get(kind,row["id"])

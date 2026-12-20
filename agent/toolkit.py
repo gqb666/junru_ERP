@@ -98,6 +98,19 @@ sales_output=dict(month=month,start=day,end=day,approved_orders=num,pending_orde
 add("sales_summary","已审签约业绩及调整、已分配回款和期末未收。month 或 start/end 二选一。支持客户/销售/组/合同/渠道/产品/首复购筛选；产品条件按含该产品的整单筛选，group_by=product 按产品净额。by_person 查看个人目标和差额。",
     sales_input,obj(sales_output,("people","group_by","group_total","groups")))
 
+if __package__:
+    from . import extended_schemas as extra
+else:
+    import extended_schemas as extra
+extra.register(add,obj,text,nullable,array,ident,day,month,money,num,limit)
+for name in extra.WRITES:
+    TOOLS[name]["annotations"].update(readOnlyHint=False,idempotentHint=name in extra.DRAFTS)
+for name in set(extra.SHOP)|{"run_python"}:
+    TOOLS[name]["annotations"]["openWorldHint"]=True
+ERR.update({"CLOUD_UNAVAILABLE":"云端执行器暂不可用，请检查云端连接。",
+            "SHOP_AUTH_REQUIRED":"请管理员先绑定店铺并完成授权。",
+            "SHOP_FAILED":"店铺服务未返回有效结果，请核对授权和查询周期。",
+            "JOB_FAILED":"云端计算未完成，请核对脚本或缩小输入范围。"})
 def check(tool,values,output=False,*,catalog=None):
     registry=TOOLS if catalog is None else catalog
     if tool not in registry:
@@ -105,7 +118,8 @@ def check(tool,values,output=False,*,catalog=None):
     kind="outputSchema" if output else "inputSchema"
     valid=Draft202012Validator(registry[tool][kind],format_checker=FormatChecker()).is_valid(values)
     if not output and valid:
-        valid=not any(isinstance(x,str) and (x!=x.strip() or not x.isprintable()) for x in values.values())
+        valid=not any(isinstance(x,str) and ((key in ("code","data_json","content") and "\x00" in x)
+            or (key not in ("code","data_json","content") and (x!=x.strip() or not x.isprintable()))) for key,x in values.items())
         valid=valid and all(type(values.get(k,0)) is int for k in ("offset","limit"))
     if not valid:
         raise ValueError("BAD_RESPONSE" if output else "INVALID_ARGUMENT")
@@ -131,8 +145,8 @@ def write_contracts():
     ops["/agent/catalog"]={"post":{"operationId":"agent_catalog","summary":"按当前账号及令牌列出可用工具",
         "requestBody":{"required":True,"content":content(obj({}))},
         "responses":{"200":{"description":"允许的工具名称","content":content(obj(dict(
-            tools=array({"type":"string","enum":list(TOOLS)}))))}},"x-read-only":True}}
-    spec={"openapi":"3.1.0","info":{"version":"1.5.0","title":"君如协同智能体工具网关"},
+            tools=array({"type":"string","enum":list(TOOLS)},256))))}},"x-read-only":True}}
+    spec={"openapi":"3.1.0","info":{"version":"2.0.0","title":"君如协同智能体工具网关"},
         "servers":[{"url":"/api/v1"}],"security":[{"AgentGrant":[]}],
         "components":{"securitySchemes":{"AgentGrant":{"type":"http","scheme":"bearer"}}},"paths":ops}
     for file,value in (("agent-openapi.json",spec),("mcp-tools.json",{"tools":list(TOOLS.values())})):

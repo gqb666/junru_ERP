@@ -117,11 +117,11 @@ function ToolCatalog(){
  const rows=catalog.filter(t=>[t.title,t.id,t.description,...t.fields.flatMap(f=>[f,queryField[f]])]
   .some(v=>v?.toLowerCase().includes(q.trim().toLowerCase())))
  return <section className="card spaced mcp-directory">
-  <div className="card-heading"><h3>可用工具 · {catalog.filter(t=>!t.draft).length} 项业务查询</h3>
+  <div className="card-heading"><h3>可用工具 · {catalog.length} 项</h3>
    <Find value={q} on={search} placeholder="查工具或条件"/>
   </div>
   {rows.map(t=><details key={t.id}>
-   <summary><ChevronRight size={15}/><b>{t.title}</b><code>{t.id}</code><small>{t.draft?'需起草令牌':'只读'}</small></summary>
+   <summary><ChevronRight size={15}/><b>{t.title}</b><code>{t.id}</code><small>{t.mode||(t.draft?'需起草令牌':'只读')}</small></summary>
    <div className="mcp-parameters">
     <p>{t.description}</p>
     <div>{t.fields.map(f=><span key={f}>{queryField[f]||f} <code>{f}</code></span>)}</div>
@@ -144,7 +144,7 @@ export function Access(){
  <section className="card"><div className="card-heading"><h3>我的接入令牌</h3><span>仅继承本人权限</span></div>
  {d.tokens.length?<Table rows={d.tokens} rowKey={r=>r.id} columns={[
  {title:'名称',render:t=><Pair head={t.label} sub={'创建于 '+when(t.created_at)}/>},
- {title:'权限',render:t=>t.allow_draft&&can('order')&&can('draft')?'查询和起草订单':'仅查询'},
+ {title:'权限',render:t=>[t.allow_draft&&can('order')&&can('draft')?'查询和起草订单':'查询',...(t.scopes||[]).map(k=>({files:'文件',shop:'店铺',intake:'运营草稿',compute:'云端计算'} as Record<string,string>)[k])].join(' · ')},
  {title:'有效期至',render:t=>when(t.expires_at*1000)},
  {title:'状态',render:t=><StateTag>{!t.enabled?'已撤销':t.expires_at*1000<Date.now()?'已过期':'已启用'}</StateTag>},
  {title:'操作',render:t=>t.enabled&&t.expires_at*1000>Date.now()?pending===t.id?<div className="inline"><Btn variant="danger" className="sm" busy={busy} onClick={()=>revoke(t.id)}>确认撤销</Btn><Btn variant="ghost" onClick={()=>set('')}>取消</Btn></div>:<Btn variant="link" onClick={()=>set(t.id)}>撤销</Btn>:'—'}]}/>:

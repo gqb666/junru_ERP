@@ -2,8 +2,8 @@ import {createContext,useContext} from 'react'
 
 export type Role='owner'|'admin'|'ops'|'sales'|'leader'|'finance'|'manager'
 export type Level='hidden'|'read'|'edit'
-export type Right='entry'|'chat'|'library'|'query'|'external'|'skill_create'|'skill_delete'|'no_pages'|'verify_contracts'|'view_orders'|'view_clients'|'view_slips'|'view_contracts'|'edit_contracts'|'view_approval'|'view_plan'|'view_goals'|'view_budgets'|'budget'|'view_drafts'|'slip'|'deals'|'order'|'customer'|'report'|'draft'|'view_inquiries'|'agent'|'inquiry'|'inquiry_review'|'receipt'|'view_cash'|'overview'|'approve'|'plan'|'admin'|'assign'
-export type Route='chat'|'skills'|'assistant_access'|'empty'|'permissions'|'deals'|'sales'|'inquiries'|'clients'|'cash'|'approval'|'insights'|'drafts'|'agents'|'models'|'staff'|'audit'|'plans'
+export type Right='files'|'compute'|'shop'|'view_ads'|'edit_ads'|'view_online'|'edit_online'|'entry'|'chat'|'library'|'query'|'external'|'skill_create'|'skill_delete'|'no_pages'|'verify_contracts'|'view_orders'|'view_clients'|'view_slips'|'view_contracts'|'edit_contracts'|'view_approval'|'view_plan'|'view_goals'|'view_budgets'|'budget'|'view_drafts'|'slip'|'deals'|'order'|'customer'|'report'|'draft'|'view_inquiries'|'agent'|'inquiry'|'inquiry_review'|'receipt'|'view_cash'|'overview'|'approve'|'plan'|'admin'|'assign'
+export type Route='ads'|'online'|'files'|'stores'|'chat'|'skills'|'assistant_access'|'empty'|'permissions'|'deals'|'sales'|'inquiries'|'clients'|'cash'|'approval'|'insights'|'drafts'|'agents'|'models'|'staff'|'audit'|'plans'
 export type DraftKind='order'|'inquiry'|'slip'
 export type AnyRow=Record<string,any>
 export type Change=(d:AnyRow)=>void
@@ -51,12 +51,19 @@ export interface Filter{owner:string;team:string;channel:string}
 export const noFilter:Filter={owner:'',team:'',channel:''}
 export interface Slip{ id:string;actor_id:string;version:number;origin:string;created_at:string;team:string;row:AnyRow;amount:number;gross:number|null;status:string;order_id?:string }
 export interface ChatStep {id:string;title:string;status:'running'|'done'|'error';detail?:string;tool?:string;duration_ms?:number;model_step?:boolean;caption?:string;summary?:string;reply_ms?:number}
-export interface ChatSource {title:string;tool:string;month:string;period?:string;route?:Route;tab?:string;id?:string;kind?:'order'|'client'|'deal'|'receipt'|'inquiry'}
+export interface ChatSource {title:string;file_id?:string;file_kind?:string;tool:string;month:string;period?:string;route?:Route;tab?:string;id?:string;kind?:'order'|'client'|'deal'|'receipt'|'inquiry'}
 export interface ChatThread {id:string;title:string;updated_at:string;messages:{renderKey?:string;question:string;answer:string;retryable?:boolean;skill:string;sources:ChatSource[];model?:string;month?:string;steps?:ChatStep[]}[]}
 export interface Skill {id:string;name:string;description:string;content?:string;tools:string[];status:'草稿'|'已发布'|'已停用'|'回收站';version:number;builtin:boolean;author:string;can_delete:boolean;can_edit:boolean;can_manage:boolean;usable:boolean;reason?:string;updated_at?:string}
+export interface OutputFile{id:string;name:string;source:string;created:string;size:number;kind:string}
+export interface ChartData{title:string;kind:'line'|'bar'|'pie';x:string;y:string;format:string;points:{label:string;value:number}[]}
+export interface WorkProduct{file_id:string;name:string;kind:string;size:number}
 export interface Snapshot{
+ work:{cloud:'server'|'netcatty'|'offline';stores:{store:string;updated:string;status:string}[];datasets:{id:string;title:string}[]}
+ ad_tools?:string[];ad_stores?:string[]
+ ad_monitor?:{totals:AnyRow;plans:AnyRow[];stores:AnyRow[];tools:AnyRow[];stages:AnyRow[];rows:AnyRow[]}
+ online?:{totals:AnyRow;stores:AnyRow[];sellers:AnyRow[];weeks:AnyRow[];trend:AnyRow[];comparisons:AnyRow[];sources:{inquiries:boolean;ads:boolean;contracts:boolean}}
  assistant_policy?:{version:number;features:{id:string;title:string;help:string;group:string;action:boolean;needs_query?:boolean}[];defaults:Record<Role,Record<string,boolean>>;roles:Record<Role,Record<string,boolean>>;users:Record<string,Record<string,boolean>>;manageable:Role[];limits:Record<Role,Record<string,string>>;user_limits:Record<string,Record<string,string>>}
- mcp_catalog?:{id:string;title:string;description:string;fields:string[];draft:boolean}[]
+ mcp_catalog?:{id:string;title:string;description:string;fields:string[];draft:boolean;mode?:string}[]
  assistant_rights:Right[];skills:Skill[];skill_tools:{id:string;title:string}[];chat_scope:string
  access:Record<string,Level>
  permissions?:{version:number,tables:{id:string,title:string,group:string,help?:string}[],defaults:Record<Role,Record<string,Level>>,roles:Record<Role,Record<string,Level>>,manageable:Role[]}
@@ -77,7 +84,7 @@ export interface Snapshot{
  details:(Stats&{customer_id:string;owner_id:string;team:string;bucket?:string})[]
  providers:Provider[];rules:Policy[];audit:{id:string;event:string;actor_id:string;at:string;target:string;detail:string}[]
  usage:{user_id:string;rule_id:string;calls:number;date:string}[]
- tokens:{id:string;enabled:boolean;label:string;expires_at:number;allow_draft:boolean;created_at:string}[]
+ tokens:{id:string;enabled:boolean;label:string;expires_at:number;scopes?:string[];allow_draft:boolean;created_at:string}[]
 }
 export type PanelKind='slip'|'deal'|'order'|'inquiry'|'client'|'receipt'|'newOrder'|'newInquiry'|'newClient'|'newReceipt'|'follow'|'assign'|'reviewInquiry'|'budget'|'change'|'goal'|'provider'|'policy'|'user'|'department'|'token'|'password'|'numbers'|'palette'|'guide'
 export interface Panel{kind:PanelKind;id?:string;payload?:AnyRow;key?:string}

@@ -2,7 +2,7 @@ import {useEffect,useLayoutEffect,useRef,useState} from 'react'
 import Sender,{type SenderRef} from '@ant-design/x/es/sender'
 import Welcome from '@ant-design/x/es/welcome'
 import {
- ArrowDown,ArrowUp,Blocks,History,Info,PanelLeftClose,ShieldAlert,
+ ArrowDown,ArrowUp,Blocks,History,Info,Paperclip,PanelLeftClose,ShieldAlert,
  Square,SquarePen,X,
 } from 'lucide-react'
 import {type Skill,useApp} from './domain'
@@ -12,6 +12,8 @@ import {Answer} from './ChatTranscript'
 import './chat.css'
 
 import {ChatHistory} from './ChatHistory'
+import {ExportButton} from './WorkChart'
+import {uploadFile} from './WorkDesk'
 import {ChatWelcome} from './ChatWelcome'
 
 const overlayWidth='(max-width: 1080px)'
@@ -84,6 +86,16 @@ export function Chat(){
  const [question,write]=useState(''),[selection,selectSkill]=useState('')
  const [below,more]=useState(false)
  const [menuIndex,highlight]=useState(0)
+ const [attachment,attach]=useState<{file_id:string;name:string}>()
+ const [uploading,loading]=useState(false)
+ const uploader=useRef<HTMLInputElement>(null)
+ async function addFile(file?:File){
+  if(!file||locked||uploading)return
+  loading(true)
+  try{attach(await uploadFile(file));focus()}
+  catch(e){notice(e instanceof Error?e.message:'上传失败',true)}
+  finally{loading(false)}
+ }
  const input=useRef<SenderRef>(null),feed=useRef<HTMLDivElement>(null)
  const follow=useRef(true),historyButton=useRef<HTMLButtonElement>(null)
  const messages=selected?.messages||[]
@@ -133,14 +145,15 @@ export function Chat(){
   if(feed.current)feed.current.scrollTo({top:feed.current.scrollHeight,behavior:'smooth'})
  }
  function switchThread(id:string){
-  if(locked)return
+  if(locked||uploading)return
+  attach(undefined)
   chat.select(id);write('');selectSkill('')
   if(!id)restartWelcome(n=>n+1)
   if(small)setDrawerOpen(false)
   follow.current=true;more(false);focus()
  }
- function send(value=question,choice=selection){
-  if(!ready||locked||!value.trim())return
+ function send(value=question,choice=selection,fileId=attachment?.file_id){
+  if(!ready||locked||uploading||!value.trim())return
   let text=value.trim(),id=choice
   if(text.startsWith('/')){
    const command=text.slice(1)
@@ -154,7 +167,8 @@ export function Chat(){
   if(id&&!chosen){notice('此技能已停用或未授权。',true);return}
   if(text.length>4000){notice('一次最多发送 4000 字，请分段提问。',true);return}
   follow.current=true;more(false);write('');selectSkill('');highlight(0)
-  void chat.send(text,id,chosen?.name)
+  void chat.send(text,id,chosen?.name,fileId)
+  attach(undefined)
   focus()
  }
  if(!can('chat'))return null
@@ -170,6 +184,7 @@ export function Chat(){
   <div className="chat-title">
    <div className="chat-heading"><h1>业务聊天</h1>{ready&&<AboutChat/>}</div>
    <div className="chat-actions">
+    {!!current&&!!messages.length&&<ExportButton thread={current}/>}
     <button type="button" ref={historyButton} className="chat-toolbtn" aria-label={historyAction} title={historyAction} aria-expanded={historyOpen} aria-controls="chat-history-panel"
      onClick={()=>setHistoryOpen(!historyOpen)}>
      {historyOpen&&!small?<><PanelLeftClose size={17}/><span>隐藏侧边栏</span></>:<><History size={18}/><span>历史</span></>}
@@ -196,7 +211,7 @@ export function Chat(){
       </section>:<>
        {(attempt?[...messages,attempt]:messages).map((m,index)=><Answer key={m.renderKey||current+'-'+index}
         message={m} attempt={m===attempt?attempt:undefined} locked={locked}
-        retry={m===attempt?()=>send(m.question,attempt.selection):
+        retry={m===attempt?()=>send(m.question,attempt.selection,attempt.fileId):
          m.retryable&&ready&&index===messages.length-1&&!attempt?()=>send(m.question,''):undefined}/>)}
       </>}
      </div>
@@ -210,7 +225,10 @@ export function Chat(){
      </div>}
      {skill&&<button className="chat-skill-pill" type="button" aria-label="移除技能" onClick={()=>{selectSkill('');if(question===skillText(skill))write('');focus()}}>
        <Blocks size={14}/>{selection.startsWith('test:')?'试跑 · ':''}{skill.name}<X size={13}/></button>}
-     <Sender ref={input} className="chat-compose" aria-label="输入问题" value={question} onChange={s=>{write(s);highlight(0)}}
+     {attachment&&<button className="chat-skill-pill jr-attach" type="button" title="发送后，模型可读取本次附件。点击移除" onClick={()=>attach(undefined)}>
+      <Paperclip size={14}/><span>{attachment.name}</span> · 发送后供模型读取<X size={13}/></button>}
+     <input type="file" hidden ref={uploader} onChange={e=>{void addFile(e.target.files?.[0]);e.target.value=''}} accept=".xlsx,.pdf,.csv,.txt,.md,.tsv,.json"/>
+     <Sender prefix={can('files')&&can('query')?<IconBtn label="添加附件" disabled={locked||uploading} onClick={()=>uploader.current?.click()}>{uploading?<Spin/>:<Paperclip size={17}/>}</IconBtn>:undefined} ref={input} className="chat-compose" aria-label="输入问题" value={question} onChange={s=>{write(s);highlight(0)}}
       autoSize={{minRows:1,maxRows:6}} placeholder={skill?'使用「'+skill.name+'」提问':empty?'输入问题…':'继续追问…'}
       submitType="enter" loading={busy} onSubmit={v=>send(v)} onCancel={chat.stop}
       onKeyDown={e=>{
@@ -228,7 +246,7 @@ export function Chat(){
        if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();useSkill(options[menuIndex]||options[0]);return false}
       }}
       suffix={busy?<button type="button" className="chat-send" aria-label="停止生成" title="停止生成" onClick={chat.stop}><Square size={14} fill="currentColor"/></button>:
-       <button type="button" className="chat-send" aria-label="发送" title="发送" disabled={locked||!question.trim()} onClick={()=>send()}><ArrowUp size={20} strokeWidth={2.3}/></button>}
+       <button type="button" className="chat-send" aria-label="发送" title="发送" disabled={locked||uploading||!question.trim()} onClick={()=>send()}><ArrowUp size={20} strokeWidth={2.3}/></button>}
      />
     </div>:!empty&&<div className="chat-wrap chat-bottom"><Notice>当前账号尚未分配聊天模型。</Notice></div>}
    </div>

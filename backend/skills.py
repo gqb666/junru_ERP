@@ -8,6 +8,8 @@ from .models import Draft,User,uid,now
 
 KIND="assistant_skill"
 BUILTINS=[
+    ("marketing","广告投放复盘","店铺与工具消耗、询盘成本和进度","先看 ad_monitor，再对比 ad_cost_by_tool。广告询盘与去重后的有效询盘分开说明。分母为零不计算成本。","ad_monitor"),
+    ("shop_report","1688 店铺经营","访客、流量渠道、行业排名和客户结构","先查 list_1688_stores。使用获授权的店铺和相同时间范围核对指标，无授权不要编造数字。只读分析，不调整广告。","shop_1688_metrics"),
     ("monthly","销售月报","已审签约、目标达成和上月对比","销售额按签约月，实际回款按到账月。优先给出目标差额，未设置目标时不计算达成率。","sales_summary"),
     ("inquiry","询盘质量","有效、重复、待核与无效询盘","线上询盘按获取月统计，重复不计有效，线下不计入线上询盘。","inquiry_summary"),
     ("deals","成交待办","查询待核对和待选择询盘的已审合同","待选询盘属于待核对的子集。请到成交表确认，聊天中不修改关联。","deal_queue"),
@@ -46,6 +48,12 @@ def scope(u,flags,items):
     """Invalidate prior responses on role, data scope or effective capability changes."""
     active=[(x["id"],x["version"],x["status"]) for x in items if not acl.usable(u,x,flags)]
     return config.sign("chat-scope",config.serialize([u.id,u.team,u.department_id,u.role,permissions.access(u),sorted(flags),sorted(active)]))
+
+def legacy_scope(u,flags,items):
+    old_levels={k:v for k,v in permissions.access(u).items() if k not in ("ads","online")}
+    old_flags=flags-{"files","compute","shop","playbooks"}
+    active=[(x["id"],x["version"],x["status"]) for x in items if x["id"] not in ("marketing","shop_report") and not acl.usable(u,x,old_flags)]
+    return config.sign("chat-scope",config.serialize([u.id,u.team,u.department_id,u.role,old_levels,sorted(old_flags),active]))
 
 def snapshot(s,u,info):
     flags=acl.flags(u,info)

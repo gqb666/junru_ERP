@@ -73,7 +73,9 @@ def test_remote_always_first_and_only_one_answer(web,provider):
     for step in res["steps"]:
         statuses=[e["step"]["status"] for e in res["events"] if e["type"]=="step" and e["step"]["id"]==step["id"]]
         assert statuses==["running","done"] and step["duration_ms"]>0
-    assert "create_order_draft" not in provider.tools() and len(provider.tools())==14
+    from agent.extended_schemas import REPORTS,SHOP
+    assert not ({"create_order_draft","create_inquiry_draft","create_slip_draft","download_file","read_file","list_files"}&provider.tools())
+    assert set(REPORTS)|set(SHOP)|{"create_workbook","draw_chart","write_file","run_python"}<=provider.tools()
     assert web.state()["model"]["used"]==2
     with db.Session() as s:
         saved=s.scalar(select(Draft).where(Draft.kind=="chat_turn"))
@@ -144,7 +146,7 @@ def test_tool_permission_and_stream_guard(web,provider,monkeypatch):
     web.use("F01")
     provider.reply(fn("list_orders"))
     res=post(web,"查订单")
-    assert res[-1]["type"]=="error" and provider.tools()=={"cash_summary","list_payments","get_payment"}
+    assert res[-1]["type"]=="error" and provider.tools()=={"cash_summary","list_payments","get_payment","list_allocations","write_file","create_workbook","draw_chart"}
     from backend import ai_access
     async def revoke(*a,**kw):
         with db.write() as(s,w):

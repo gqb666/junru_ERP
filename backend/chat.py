@@ -10,6 +10,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from mcp.shared.memory import create_connected_server_and_client_session
 from agent import server
+from agent.extended_schemas import REPORTS,FILES,SHOP,EXTRA
 from agent.toolkit import TOOLS, check, wrap
 from . import admin,ai_access as acl,auth,config,db,gateway,skills
 from .core import Rule,get,need,only,period,trace,txt,in_team,day
@@ -30,6 +31,7 @@ def context(s,req):
     flags=acl.flags(u,model)
     need("chat" in flags,"业务聊天未开放或已停用",403,"FORBIDDEN")
     items=skills.catalog(s) if "library" in flags else []
+    s.info["legacy_chat_scope"]=skills.legacy_scope(u,flags,items)
     return u,model,flags,items,skills.scope(u,flags,items)
 
 def chosen_skill(u,items,flags,key):
@@ -48,7 +50,7 @@ def visible_messages(s,u,docs,scope):
     messages=[]
     keys={}
     for doc in docs:
-        if not doc or doc.kind!=KIND or doc.actor_id!=u.id or doc.fingerprint!=scope:continue
+        if not doc or doc.kind!=KIND or doc.actor_id!=u.id or doc.fingerprint not in (scope,s.info.get("legacy_chat_scope")):continue
         msg=json.loads(config.decrypt(doc.payload_enc))
         # Older builds could save a provider command as the answer. Keep the
         # original record, but never render or forward the broken response.
@@ -87,7 +89,7 @@ def readable(s,u,doc,scope):
 def history(s,req):
     u,_,_,_,scope=context(s,req)
     out={}
-    q=select(Draft).filter_by(actor_id=u.id,kind=KIND,fingerprint=scope).order_by(Draft.created_at.desc(),Draft.id.desc()).limit(150)
+    q=select(Draft).filter_by(actor_id=u.id,kind=KIND).where(Draft.fingerprint.in_([scope,s.info.get("legacy_chat_scope")])).order_by(Draft.created_at.desc(),Draft.id.desc()).limit(150)
     for item,msg in visible_messages(s,u,s.scalars(q),scope):
         record=out.setdefault(item.model_name,dict(id=item.model_name,title="",updated_at=item.created_at,messages=[]))
         record["messages"].insert(0,{k:msg[k] for k in ("question","answer","sources","skill","steps","model","month","retryable") if k in msg})
@@ -138,6 +140,7 @@ class Turn:
     transport:str="native"
     streaming:bool=True
     directory:Any=None
+    file_id:str=""
 
     def verify(self,s):
         u,model,flags,items,scope=context(s,self.req)
@@ -151,6 +154,11 @@ class Turn:
 
     def resolve_sync(self,name,raw):
         need(name in self.allowed and name in acl.TOOL_RIGHTS,"当前账号或技能不能使用此工具。",403,"FORBIDDEN")
+        if name=="read_file":
+            need(self.file_id and not set(raw)-{"length","offset"},"请先附上本轮要读取的文件",403,"FORBIDDEN")
+            args=dict(raw,file_id=self.file_id)
+            check(name,args)
+            return args
         if self.directory is None:
             with db.Session() as s:
                 u=self.verify(s)
@@ -221,7 +229,7 @@ def model_key(model):
 def prepare(s,req,d):
     need(not any(k in d for k in ("target","clear_target","consent","deep")),
          "聊天已更新。请刷新页面，使用已分配的模型。",409,"STALE_VERSION")
-    only(d,("text","skill","month","key","policy","thread_id"))
+    only(d,("text","skill","month","key","policy","thread_id","file_id"))
     u,model,flags,items,scope=context(s,req)
     text=txt(d.get("text"),"问题",4000)
     base=period(d.get("month"))
@@ -236,12 +244,19 @@ def prepare(s,req,d):
     need(d.get("policy")==policy,"模型配置已更新，请刷新页面。",409,"STALE_VERSION")
     allowed=acl.allowed_tools(u) if "query" in flags else set()
     if skill and not skill["builtin"]:allowed.intersection_update(skill["tools"])
+    allowed.difference_update({"list_files","download_file"})
+    file_id=d.get("file_id","")
+    if file_id:
+        from . import artifacts
+        need("read_file" in allowed,"此技能或账号未开启文件读取",403,"FORBIDDEN")
+        artifacts.read(u,file_id,True)
+    else:allowed.discard("read_file")
     thread=txt(d.get("thread_id"),"会话编号",48,False)
     previous={};last_id="";memory=[];aliases={}
     if thread:
         docs=list(s.scalars(latest(u,thread,agent_flow.MEMORY_TURNS)))
         visible={doc.id:msg for doc,msg in visible_messages(s,u,docs,scope)}
-        need(docs and docs[0].id in visible,"该会话不可用，请新建对话。",404)
+        need(docs and docs[0].id in visible ,"该会话不可用，请新建对话。",404)
         last_id=docs[0].id
         last=visible[last_id]
         if "query" in flags and last.get("binding") in (None,policy):
@@ -261,13 +276,13 @@ def prepare(s,req,d):
     trial=bool(s.get(Workspace,"main").options.get("trial",True))
     evidence=Evidence(aliases)
     return Turn(req,u.id,scope,text,base,previous,thread,last_id,key,policy,selection,skill,allowed,
-        ConversationScope(text,base,previous,aliases=evidence.values),evidence,memory,ROLES[u.role],trial,model["model"])
+        ConversationScope(text,base,previous,aliases=evidence.values),evidence,memory,ROLES[u.role],trial,model["model"],file_id=file_id)
 
 
 async def query_one(turn,name,args):
     # Leave the MCP cancellation scope before emitting anything to the browser.
-    async with create_connected_server_and_client_session(server.build(turn,True,turn.allowed),
-                   read_timeout_seconds=timedelta(seconds=30)) as client:
+    async with create_connected_server_and_client_session(server.build(turn,False,turn.allowed),
+                   read_timeout_seconds=timedelta(seconds=75)) as client:
         result=await client.call_tool(name,args)
     if result.isError:
         err=json.loads(result.content[0].text)
@@ -326,6 +341,7 @@ class Timeline:
 
 
 def describe(plan,name,args):
+    if name in EXTRA:return args.get("store") or ("隔离容器" if name=="run_python" else "授权工作区")
     pieces=[]
     if plan.target:pieces.append(plan.target["label"])
     when=args.get("month") or (args["start"]+" 至 "+args["end"] if "start" in args and args["start"]!=args["end"] else args.get("end",""))
@@ -343,6 +359,9 @@ def describe(plan,name,args):
 
 
 def outcome(name,d):
+    if name in FILES:return "已读取附件" if name=="read_file" else "已保存到我的文件"
+    if name=="run_python":return "云端计算完成"
+    if name in SHOP and name!="list_1688_stores":return "已取回该店铺的授权数据"
     if name=="sales_summary":return "已审 "+str(d["approved_orders"])+" 笔，销售净额 "+d["net_sales"]+" 元"
     if name=="list_orders":
         result=f'{d["total"]} 笔订单，已审 {d["approved_count"]} 笔，待审 {d["pending_count"]} 笔，退回 {d["rejected_count"]} 笔'
@@ -463,6 +482,7 @@ async def generate(turn):
             for item in pending:
                 name=item["name"];raw=item["arguments"]
                 title="查找业务对象" if name=="find_subjects" else "查询"+acl.TOOL_NAMES[name]
+                if name in FILES or name=="run_python":title=acl.TOOL_NAMES[name]
                 args={};repair=False;subject=""
                 try:
                     args=await anyio.to_thread.run_sync(turn.resolve_sync,name,raw)
@@ -485,9 +505,10 @@ async def generate(turn):
                         if state.choices:delivered["candidates"]=evidence.candidates(state.choices)
                         if state.blocked:allow=False
                     executed.append(name)
-                    state.calls.append((name,args))
+                    remembered={k:v for k,v in args.items() if k in ("store","days","device","dataset","month")} if name in EXTRA else args
+                    state.calls.append((name,remembered))
                     result=dict(tool=name,success=True,data=delivered)
-                    if state.target:
+                    if state.target and name not in EXTRA:
                         result["scope"]=KINDS[state.target["kind"]]
                         subject=" · ".join(evidence.tag(KINDS[k],r["label"],r["id"]) for k,r in state.targets.items())
                     summary=outcome(name,data)

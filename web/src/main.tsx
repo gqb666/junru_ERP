@@ -12,6 +12,9 @@ import {AssistantAccess} from './AssistantAccess'
 import {Permissions} from './Permissions'
 import {Deals} from './Deals'
 import {Sales,Approval,Plans} from './Sales'
+import {AdMonitor,OnlineAnalysis} from './Operations'
+import {FileDesk,StoreDesk} from './WorkDesk'
+import './workdesk.css'
 import {Inquiries,Clients,Cash,Drafts} from './Business'
 import {Models,Members,Audit,Access} from './Settings'
 import {PanelHost} from './Panels'
@@ -26,6 +29,7 @@ const entry=initial.get('launch')
 const setupProvider=new URLSearchParams(location.search).get('setup')==='provider'
 if(entry)history.replaceState(null,'',location.pathname+location.search+(setupProvider?'#models':initial.get('page')==='deals'?'#deals':initial.get('page')==='chat'?'#chat':''))
 const shows:Record<Route,React.ComponentType>={
+ ads:AdMonitor,online:OnlineAnalysis,files:FileDesk,stores:StoreDesk,
  chat:Chat,skills:Skills,assistant_access:AssistantAccess,empty:()=> <section className="card" style={{padding:28}}>当前账号暂无可用页面，请联系管理员。</section>,
  permissions:Permissions,deals:Deals,sales:Sales,insights:Sales,plans:Plans,approval:Approval,clients:Clients,cash:Cash,inquiries:Inquiries,
  drafts:Drafts,models:Models,agents:Access,staff:Members,audit:Audit,
@@ -98,7 +102,7 @@ function App(){
    const d=last.current
    if(!d||!pages.some(p=>p.id===r&&d.rights.includes(p.right)))return
    if(r==='chat'){
-     startChatIn(['sales','inquiries','deals','cash','approval','insights','plans'].includes(route)?d.month:'')
+     startChatIn(['sales','inquiries','deals','cash','approval','insights','plans','ads','online'].includes(route)?d.month:'')
    }
    setStack([]);setAI(false);setRoute(r);setTab(tab||(r==='insights'?'manager':'daily'))
    history.replaceState(null,'','#'+r)

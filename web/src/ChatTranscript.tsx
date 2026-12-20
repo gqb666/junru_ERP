@@ -4,6 +4,7 @@ import type {Root,Element,ElementContent} from 'hast'
 import remarkGfm from 'remark-gfm'
 import Bubble from '@ant-design/x/es/bubble/Bubble'
 import {ArrowUpRight,ChevronDown,Copy,FilePenLine,RotateCcw,Table2} from 'lucide-react'
+import {FileCard} from './WorkChart'
 import {copy,noFilter,useApp,type ChatSource} from './domain'
 import {Btn,Mark,Notice} from './ui'
 import {pages} from './Shell'
@@ -74,7 +75,8 @@ export function Answer({message:m,attempt,locked,retry}:{message:Message;attempt
  const {can,assistant,notice}=useApp()
  const fresh=useRef(!!attempt)
  const streaming=!!attempt&&!attempt.stopped&&!attempt.error
- const sources=can('query')?m.sources:[]
+ const sources=can('query')?m.sources.filter(s=>!s.file_id):[]
+ const products=can('files')&&can('query')?m.sources.filter(s=>s.file_id):[]
  async function copyText(){
   try{await copy(m.answer);notice('已复制')}catch{notice('复制失败，请选中回复手动复制',true)}
  }
@@ -89,6 +91,7 @@ export function Answer({message:m,attempt,locked,retry}:{message:Message;attempt
     {(streaming||!!steps.length)&&<AgentSteps steps={steps} live={streaming&&!answering} answering={answering}
       startedAt={attempt?.startedAt} replyMs={attempt?.replyMs} stopped={!!attempt?.stopped} error={!!attempt?.error}/>}
     {m.answer&&<MessageBody text={m.answer} streaming={streaming}/>}
+    {products.map(s=><FileCard key={s.file_id} item={{file_id:s.file_id!,name:s.title,kind:s.file_kind||'txt',size:0}}/>)}
     {attempt?.error&&<Notice kind="error">{attempt.error}</Notice>}
     {attempt?.stopped&&<small>已停止生成</small>}
     {!streaming&&<div className="chat-meta">

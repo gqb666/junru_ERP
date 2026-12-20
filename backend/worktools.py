@@ -1,0 +1,99 @@
+"""Business projections and private work products. No model-authored paths or shell commands."""
+import base64,json,math
+from agent.extended_schemas import REPORTS,FILES,SHOP,TABS,DRAFTS
+from . import artifacts,grids,excel,tool_scope,operations,cloud,config
+from .core import need,period,txt,day,Rule,require,datestr,normalize_phone,choice,rights
+from .models import Workspace
+
+def filters(s,u,args,base):
+    f={}
+    if any(k in args for k in ("seller","seller_id","customer","customer_id","external_no","order_id")):
+        d,_=tool_scope.snapshot(s,u,base)
+        resolved=tool_scope.Directory(u,d).resolve(args)
+        if resolved.get("seller_id"):f["owner"]=resolved["seller_id"]
+        for key in ("customer_id","order_id"):
+            if key in resolved:f[key]=resolved[key]
+    for k in ("store","tool","status"):
+        if k in args:f[k]=args[k]
+    return f
+
+def dataset(s,u,key,month,args):
+    need(key in TABS,"未找到该报表")
+    f=filters(s,u,args,month)
+    if "owner" in f:need(key in ("daily","approval","manager","details","budgets","plans","contracts","online_seller","slips","clients","inquiries","changes","products"),"所选报表不支持按销售筛选，请更换报表")
+    if "customer_id" in f:need(key in ("daily","clients","follows","approval","changes","contracts","budgets","details","products"),"所选报表不支持按客户筛选")
+    if "store" in f:need(grids.BASE.get(key,key) in ("ads","online"),"只有投放和线上分析报表支持店铺筛选")
+    return grids.business(s,u,[key],month,f)[0]
+
+def report(s,u,tool,args):
+    key=REPORTS[tool][0]
+    m=period(args.get("month"))
+    t=dataset(s,u,key,m,args)
+    offset=args.get("offset",0);limit=args.get("limit",10)
+    return dict(month=m,title=t.title,columns=t.columns,formats=t.formats,total=len(t.rows),offset=offset,rows=t.rows[offset:offset+limit])
+
+def product(s,u,args,draw=False):
+    base=period(args.get("month") or day()[:7])
+    trial=bool(s.get(Workspace,"main").options.get("trial",True))
+    key=args.get("dataset")
+    if key:
+        t=dataset(s,u,key,base,args)
+    else:
+        need(not any(k in args for k in ("seller","seller_id","customer","customer_id","store")),"自定义表格不能附带业务筛选")
+        t=excel.custom(args.get("columns"),args.get("rows"),args.get("title") or "数据表")
+    title=txt(args.get("title") or t.title,"文件名",80)
+    chart=None
+    if draw:chart=excel.chart_data(t,args.get("kind","bar"),args.get("x"),args.get("y"),title)
+    name=title.removesuffix(".xlsx")+".xlsx"
+    raw=excel.workbook([t],base,trial,chart)
+    return artifacts.public(artifacts.save(u,name,raw,"chart" if draw else "workbook",chart))
+
+def intake(s,u,token,tool,args):
+    from . import assistant,slips,shops,trading
+    kind="inquiry" if tool=="create_inquiry_draft" else "slip"
+    require(u,kind);require(u,"draft")
+    request=config.sign("request",token.id+":"+args["request_id"])
+    key="mcp:"+request
+    fp=config.hash_body([kind,args])
+    existing=assistant.draft_exists(s,u,key,fp)
+    if existing:return dict(draft_id=existing.id,status=existing.status,replayed=True)
+    item={k:v for k,v in args.items() if k!="request_id"}
+    if kind=="inquiry":
+        datestr(item["date"]);choice(item["platform"],shops.PLATFORMS,"平台")
+        normalize_phone(item.setdefault("phone",""))
+        trading.salesman(s,u,item["owner_id"],item["team"])
+    else:
+        datestr(item["placed_on"])
+        if item.get("owner_id"):trading.salesman(s,u,item["owner_id"])
+        item={k:item.get(k,"") for k in slips.FIELDS}
+    raw=dict(records=[item],grant=token.id,warnings=[["外部智能体起草，确认前请核对原始材料"]])
+    row=assistant.put_draft(s,u,kind,"mcp","外部智能体",raw,key,fp)
+    return dict(draft_id=row.id,status=row.status,replayed=False)
+
+def run(s,u,tool,args):
+    if tool in REPORTS:return report(s,u,tool,args)
+    if tool=="list_files":
+        files=artifacts.listing(u);i=args.get("offset",0)
+        return dict(items=[artifacts.public(x) for x in files[i:i+args.get("limit",10)]],total=len(files))
+    if tool=="read_file":return artifacts.as_text(u,args["file_id"],args.get("offset",0),args.get("length",8000))
+    if tool=="download_file":
+        meta,blob=artifacts.read(u,args["file_id"])
+        offset=args.get("offset",0)
+        need(offset<len(blob),"下载偏移量超出文件大小")
+        part=blob[offset:offset+196608]
+        return dict(name=meta["name"],offset=offset,total=len(blob),base64=base64.b64encode(part).decode(),more=offset+len(part)<len(blob))
+    if tool=="write_file":return artifacts.public(artifacts.write_text(u,args["name"],args["content"]))
+    if tool in ("create_workbook","draw_chart"):return product(s,u,args,tool=="draw_chart")
+    if tool=="run_python":
+        try:
+            data=json.loads(args.get("data_json","null"))
+            json.dumps(data,allow_nan=False)
+        except (ValueError,RecursionError):raise Rule("请使用有效的输入 JSON") from None
+        result=cloud.request(dict(action="python",code=args["code"],data=data))
+        return dict(stdout=result["stdout"],engine=result["engine"])
+    if tool=="list_1688_stores":
+        rows=[dict(store=r["store"],status=r["status"]) for r in cloud.visible_stores(u)]
+        return dict(total=len(rows),items=rows)
+    if tool in SHOP:
+        return cloud.query(u,tool.removeprefix("shop_1688_"),args)
+    raise Rule("不支持该工具",404,"NOT_FOUND")

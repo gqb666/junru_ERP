@@ -1,0 +1,99 @@
+"""Names and JSON contracts shared by server, embedded chat and published MCP."""
+# Tool -> report, table right, UI route, title
+REPORTS={
+ "list_customer_accounts":("clients","view_clients","clients","客户档案"),
+ "list_approvals":("approval","view_approval","approval","订单审核队列"),
+ "list_adjustments":("changes","view_orders","sales","合同调整"),
+ "list_deal_slips":("slips","view_slips","deals","历史群报单"),
+ "list_allocations":("allocations","view_cash","cash","回款分配"),
+ "sales_targets":("plans","view_goals","plans","销售目标"),
+ "customer_budgets":("budgets","view_budgets","plans","客户预算"),
+ "sales_details":("details","details","sales","汇总明细表"),
+ "manager_summary":("manager","manager","sales","艾总汇总表"),
+ "business_trend":("insights","overview","insights","经营趋势"),
+ "channel_analysis":("channels","overview","insights","渠道业绩"),
+ "product_analysis":("products","view_orders","sales","产品销售"),
+ "list_drafts":("drafts","view_drafts","drafts","我的录入草稿"),
+ "list_ad_spend":("ads","view_ads","ads","广告投放明细"),
+ "ad_cost_by_tool":("ad_tools","view_ads","ads","广告工具对比"),
+ "ad_stages":("ad_stages","view_ads","ads","阶段询盘和成本"),
+ "ad_targets":("ad_plan","view_ads","ads","店铺费用与计划"),
+ "ad_monitor":("ad_stores","view_ads","ads","广告消耗和目标完成率"),
+ "online_store_roi":("online","view_online","online","店铺线上投入产出"),
+ "online_seller_conversion":("online_seller","view_online","online","线上销售转化"),
+ "online_weekly":("online_week","view_online","online","线上周转化"),
+ "online_trend":("online_trend","view_online","online","线上同期趋势"),
+ "online_compare":("online_compare","view_online","online","线上同比与环比"),
+}
+FILES={"list_files":"文件列表","read_file":"读取文件","write_file":"保存文本文件","download_file":"下载文件分段",
+       "create_workbook":"制作 Excel","draw_chart":"绘制图表"}
+SHOP={"list_1688_stores":"已接入的 1688 店铺","shop_1688_metrics":"1688 核心指标","shop_1688_traffic":"1688 流量来源",
+      "shop_1688_rank":"1688 行业排名","shop_1688_customers":"1688 客群分析"}
+EXTRA={**FILES,**SHOP,"run_python":"云端 Python 计算"}
+WRITES={"write_file","create_workbook","draw_chart","run_python","create_inquiry_draft","create_slip_draft"}
+DRAFTS={"create_inquiry_draft":"起草线上询盘","create_slip_draft":"起草历史群报单"}
+SCOPES={"files":set(FILES),"compute":{"run_python"},"shop":set(SHOP),"intake":set(DRAFTS)}
+TABS={"daily":"每日下单登记","inquiries":"运营询盘","cash":"财务回款","contracts":"已审合同","follows":"跟进明细"}
+TABS.update({v[0]:v[3] for v in REPORTS.values()})
+def register(add,obj,text,nullable,array,ident,day,month,money,num,limit):
+    def enum(*items):return dict(type="string",enum=list(items))
+    scalar={"type":["string","number","null"],"maxLength":32767}
+    fields=array(text(80),80)
+    cells=array(array(scalar,80),50)
+    page=dict(limit=limit,offset={**num,"maximum":1000000})
+    cellout=obj(dict(month=month,title=text(100),columns=fields,rows=cells,total=num,offset=num,
+                     formats=array(enum("s","¥","%","#"),80)))
+    def optional(props,required=()):
+        return obj(props,[x for x in props if x not in required])
+    for name,(tab,grant,route,title) in REPORTS.items():
+        params=dict(month=month,**page)
+        tips=""
+        if route in ("ads","online"):params.update(store=text(64))
+        if tab in ("ads","ad_tools","ad_stages"):params.update(tool=text(60))
+        if tab=="approval":params.update(status=enum("已审核","待审核","已退回"))
+        if tab in ("clients","approval","slips","plans","budgets","details","manager","online_seller"):
+            params.update(seller=text(60),seller_id=ident)
+        if tab in ("clients","approval","budgets","details"):params.update(customer=text(140),customer_id=ident)
+        if tab=="approval":params.update(order_id=ident,external_no=text())
+        if tab=="online":tips="首购与总ROI按预估毛利除以减免后总投入，缺少费用或毛利时返回空值。"
+        if route=="ads":tips="广告询盘是投放工具报告量，区别于去重后的有效询盘。"
+        if tab=="clients":tips="客户档案为当前状态，不限获取月。"
+        if tab=="drafts":tips="仅列本人草稿状态，不包含草稿正文。"
+        if tab=="slips":tips="历史群报单不重复计入业绩。"
+        add(name,"查看"+title+"，金额元，百分比为小数。"+tips,optional(params,["month"]),cellout)
+    meta=obj(dict(file_id=ident,name=text(110),kind=text(10),size=num))
+    add("list_files","列出本账号当前权限范围内的个人文件。",optional(page),obj(dict(total=num,items=array(meta))))
+    add("read_file","按文件编号读取文本或工作簿内容，跳过隐藏与已停工作表。",optional(dict(file_id=ident,offset=num,length={**num,"minimum":1,"maximum":12000}),["file_id"]),
+        obj(dict(name=text(110),text={"type":"string","maxLength":12000},offset=num,total=num,more={"type":"boolean"})))
+    add("download_file","分段下载本人文件，按字节 offset 读取 base64 内容。",obj(dict(file_id=ident,offset=num),["offset"]),
+        obj(dict(name=text(110),base64=text(270000),offset=num,total=num,more={"type":"boolean"})))
+    add("write_file","新建个人 txt、md、csv、tsv 或 json 文件。同名文件也保留独立副本，不能指定路径。",obj(dict(name=text(105),content=text(64000))),meta)
+    datasets=enum(*TABS)
+    datasets["description"]="按表名取授权数据。"+"、".join(k+"="+v for k,v in TABS.items())
+    custom=dict(columns=array(text(64),40),rows=array(array({"type":["string","number","null"],"maxLength":4000},40),2000))
+    data=dict(month=month,title=text(74),dataset=datasets,**custom,store=text(64),seller=text(60),seller_id=ident,customer=text(140),customer_id=ident)
+    for name in ("create_workbook","draw_chart"):
+        params=dict(**data)
+        if name=="draw_chart":params.update(kind=enum("bar","line","pie"),x=text(64),y=text(64))
+        inp=optional(params)
+        inp["oneOf"]=[{"required":["dataset"],"not":{"anyOf":[{"required":["columns"]},{"required":["rows"]}]}},
+                      {"required":["columns","rows"],"not":{"required":["dataset"]}}]
+        add(name,("生成可下载的原生 Excel 工作簿" if name=="create_workbook" else "生成可交互图表及带原生图表的 Excel，x、y 使用中文列标题")+
+            "。可传 dataset 或 columns 与等宽 rows。只保存到本人文件区。",inp,meta)
+    add("run_python","仅在用户请求计算或运行脚本时使用。云端隔离 Python 3 标准库，输入 data 是解析后的 data_json，用 print 输出。无网络、无系统文件访问。",
+        obj(dict(code=text(12000),data_json=text(64000)),["data_json"]),obj(dict(stdout={"type":"string","maxLength":48000},engine=text(40))))
+    add("list_1688_stores","查看授权店铺及配置状态，不读取密钥。",obj({}),obj(dict(total=num,items=array(obj(dict(store=text(64),status=text(30))),100))))
+    for name,title in SHOP.items():
+        if name.startswith("list"):continue
+        add(name,title+"，由云端 1688 CLI 实时查询。需明确选择已授权的店铺，不能用模拟数据替代。",
+            obj(dict(store=text(64),days={"type":"integer","enum":[7,30] if name.endswith("rank") else [1,7,30]},
+                     device=enum("ALL","PC","WIRELESS")),["days","device"]),
+            obj(dict(store=text(64),days=num,device=text(20),at=text(50),report_json=text(48000))))
+    request={**text(96),"pattern":"^[a-zA-Z0-9_-]{8,96}$"}
+    receipt=obj(dict(draft_id=ident,status=text(32),replayed={"type":"boolean"}))
+    add("create_inquiry_draft","起草运营的六字段询盘。仅生成待确认草稿，不会分配客户。",obj(dict(
+        request_id=request,date=day,account=text(128),platform=text(64),team=text(48),owner_id=ident,phone=text(38)),["phone"]),receipt)
+    add("create_slip_draft","按历史群报单起草成交记录，人工核对后才能写入。不用于登记销售订单。",optional(dict(
+        request_id=request,placed_on=day,lead_on=day,channel=text(60),category=enum("首购","复购","待核"),store=text(64),product=text(120),
+        address=text(200),amount=money,rate=text(15),client_type=text(80),name=text(140),number=text(100),owner_id=ident,note=text(300)),
+        ["request_id","placed_on","name","amount","product"]),receipt)

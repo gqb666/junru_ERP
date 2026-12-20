@@ -9,12 +9,12 @@ from fastapi.responses import JSONResponse,FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.exceptions import RequestValidationError
 from sqlalchemy.exc import SQLAlchemyError,IntegrityError,OperationalError
-from . import admin,assistant,auth,config,db,extract,finance,gateway,reports,trading,deals,slips,shops,permissions,matching,ai_access,skills,chat
+from . import operations,admin,assistant,auth,config,db,extract,finance,gateway,reports,trading,deals,slips,shops,permissions,matching,ai_access,skills,chat
 from .core import *
 from .models import *
 
 log=logging.getLogger("junru")
-BUILD="2.9.3"
+BUILD="3.0.0"
 PUBLIC=config.ROOT/'web'/'dist'
 HOST="127.0.0.1:"+str(config.WEB_PORT)
 UI_ORIGIN="http://"+HOST
@@ -43,7 +43,7 @@ async def protect(req:Request,call_next):
         elif req.headers.get('x-junru')!="workspace":return fail("缺少请求标识",403)
         size=req.headers.get("content-length","")
         if not size.isdigit() or len(size)>9 or int(size)>7300000:return fail("请求过大或缺少长度",413)
-        if path!='/api/assistant/read-file' and "application/json" not in req.headers.get("content-type",""):
+        if path not in ('/api/assistant/read-file','/api/work/upload') and "application/json" not in req.headers.get("content-type",""):
             return fail("请求格式应为 JSON",415)
     if path.startswith("/api/") and req.headers.get("sec-fetch-site") in ('cross-site','same-site'):
         return fail("请返回本机工作区",403)
@@ -139,6 +139,8 @@ def state(req:Request,month:str='',owner:str='',team:str='',channel:str=''):
         grants=rights(u)
         if "admin" in grants:view["permissions"]=permissions.editor(u)
         view.update(skills.snapshot(s,u,info))
+        view.update(operations.snapshot(s,u,view,chosen))
+        view["work"]=work_api.runtime(u)
         if "agent" in grants:view["mcp_catalog"]=gateway.capabilities(u)
         view.update(access=access(u),notes=permissions.notes(u,chosen),identity=reports.attrs(u,'id username name role department_id team')|dict(has_password=bool(u.pw_hash)),
             roles=ROLES,rights=sorted(grants),products=PRODUCTS,platforms=CHANNELS,order_channels=ORDER_CHANNELS,
@@ -149,6 +151,7 @@ def state(req:Request,month:str='',owner:str='',team:str='',channel:str=''):
         return view
 
 COMMANDS={
+    'ad_save':operations.save,'ad_void':operations.void,
     'assistant_policy':ai_access.save,
     **{k:(lambda s,u,d,action=k:skills.mutate(s,u,d,action)) for k in skills.TRANSITIONS},
     'permissions':permissions.save,'table_note':permissions.save_note,
@@ -164,6 +167,7 @@ COMMANDS={
 
 # Recheck even on retries after an administrator changed the policy.
 COMMAND_RIGHTS={
+    'ad_save':'edit_ads','ad_void':'edit_ads',
     'assistant_policy':'admin',
     'inquiry':'inquiry','inquiry_store':'inquiry_review','inquiry_review':'inquiry_review',
     'customer':'customer','follow':'customer','assign':'assign','order':'order','review':'approve',
@@ -264,6 +268,9 @@ def test_connection(req:Request,d:dict):
         current.verified_at=now();current.version+=1
         trace(s,user,"测试模型连接",p.id,model)
     return dict(message=f"{model} 已连通 · {took} ms")
+
+from . import work_api
+app.include_router(work_api.router)
 
 if PUBLIC.is_dir():app.mount("/",StaticFiles(directory=PUBLIC,html=True),name="web")
 

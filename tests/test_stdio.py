@@ -38,13 +38,15 @@ async def probe(token):
         async with ClientSession(*streams)as client:
             await client.initialize()
             tools=await client.list_tools()
-            assert {t.name for t in tools.tools}=={"sales_summary","inquiry_summary","list_orders","search_customers",
+            from agent.extended_schemas import REPORTS
+            assert {t.name for t in tools.tools}==set(REPORTS)|{"sales_summary","inquiry_summary","list_orders","search_customers",
                 "get_order","get_order_draft","create_order_draft","cash_summary","deal_queue",
                 "list_payments","get_payment","receivables","list_inquiries","list_deals","customer_followups","find_subjects"}
             async def call(name,**params):
                 response=await client.call_tool(name,params)
                 assert not response.isError,name
                 return response.structuredContent["data"]
+            assert (await call('ad_monitor',month='2027-09'))['title']=='店铺投放'
             assert (await call('sales_summary',month="2027-09"))['net_sales']=='486000.00'
             assert (await call('inquiry_summary',month="2027-09"))['effective']==5
             orders=await call('list_orders',month="2027-09")

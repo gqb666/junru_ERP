@@ -1,5 +1,6 @@
 """Assistant grants are separate from the business tables. Settings are workspace scoped."""
 from sqlalchemy import select
+from agent.extended_schemas import REPORTS,EXTRA,SCOPES
 from . import permissions
 from .core import ROLES, need, only, require, trace, rights
 from .models import User
@@ -11,6 +12,9 @@ BASE = [
  ("library","技能库","查看、选择与自动加载技能","助手"),
  ("skill_create","新增技能","新建或导入技能草稿","技能库管理"),
  ("skill_delete","删除技能","普通成员仅可删除本人创建的技能","技能库管理"),
+ ("files","个人文件和图表","读取本人文件、制作工作簿与图表","工作工具"),
+ ("compute","云端 Python","隔离执行，禁用网络，仅使用本次传入数据","工作工具"),
+ ("shop","1688 店铺分析","读取授权店铺的经营数据，不自动投放","工作工具"),
  ("external","MCP 接入","外部令牌与工具调用","外部工具"),
 ]
 BASE_KEYS={x[0] for x in BASE}
@@ -27,6 +31,10 @@ TOOL_NAMES={
     "sales_summary":"销售汇总","inquiry_summary":"询盘汇总","list_orders":"订单列表",
     "get_order":"订单详情","search_customers":"客户搜索","deal_queue":"成交待办","cash_summary":"财务回款",
 }
+TOOL_RIGHTS.update({k:v[1] for k,v in REPORTS.items()})
+TOOL_NAMES.update({k:v[3] for k,v in REPORTS.items()})
+TOOL_NAMES.update(EXTRA)
+TOOL_RIGHTS.update({k:flag for flag,tools in SCOPES.items() for k in tools if k in EXTRA})
 ENABLED={
     "owner":BASE_KEYS|{"monthly","inquiry","deals","cash"},
     "admin":{"chat","library","skill_create","skill_delete","external","entry","query"},
@@ -37,6 +45,11 @@ ENABLED={
     "manager":{"entry","chat","query","library","monthly","inquiry","cash","deals","external"},
 }
 
+for role in ("owner","sales","ops","leader","finance","manager"):ENABLED[role].add("files")
+for role in ("owner","ops","manager"):
+    ENABLED[role].update({"shop","marketing","shop_report"})
+ENABLED["owner"].add("compute")
+
 def settings(u):
     return permissions.workspace(u).options.get("assistants",{})
 
@@ -46,14 +59,25 @@ def configured(u,key):
     user=data.get("users",{}).get(u.id,{})
     return user.get(key,role.get(key,key in ENABLED[u.role]))
 
+def permitted(u,tool):
+    key=TOOL_RIGHTS.get(tool)
+    if key in ("details","manager"):return permissions.access(u)[key]!="hidden"
+    if key=="shop":return "view_online" in rights(u) and configured(u,"shop")
+    if key in ("files","compute"):return configured(u,key)
+    return key in rights(u)
+
 def allowed_tools(u):
-    grants=rights(u)
-    return {k for k,r in TOOL_RIGHTS.items() if r in grants}
+    grants=rights(u);levels=permissions.access(u)
+    extra={k for k in ("files","compute","shop") if configured(u,k)}
+    if "view_online" not in grants:extra.discard("shop")
+    extra.update(k for k in ("details","manager") if levels[k]!="hidden")
+    return {k for k,r in TOOL_RIGHTS.items() if r in grants or r in extra}
 
 def flags(u,model=None):
     """Independent capabilities. A hidden chat does not disable the user's external client."""
     grants=rights(u)
     out={key for key in BASE_KEYS if configured(u,key)}
+    if "view_online" not in grants:out.discard("shop")
     if "draft" not in grants:out.discard("entry")
     if "agent" not in grants:out.discard("external")
     if model and model["mode"] in ("off","blocked"):out.difference_update({"entry","chat"})
@@ -92,6 +116,10 @@ def editor(s,u,catalog):
         available=permissions.table_rights(r,levels)
         if "draft" not in available:blocked["entry"]="需可编辑草稿和目标表"
         if "agent" not in available:blocked["external"]="无接入权限"
+        available.update({"files","compute"})
+        if "view_online" in available:available.add("shop")
+        else:blocked["shop"]="需开放线上数据分析表"
+        available.update(k for k in ("details","manager") if levels[k]!="hidden")
         tools={k for k,v in TOOL_RIGHTS.items() if v in available}
         if not tools:blocked["query"]="表权限不足"
         for skill in active:

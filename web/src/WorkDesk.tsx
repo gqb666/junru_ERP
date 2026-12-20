@@ -1,0 +1,215 @@
+import {useEffect,useRef,useState,type FormEvent} from 'react'
+import {ArrowDownToLine,ChartColumn,ChevronRight,FilePlus2,FileSpreadsheet,FileText,Plus,Search,Store,Terminal,Trash2,Upload} from 'lucide-react'
+import {api,asMsg,when,useApp,type AnyRow,type OutputFile,type ChartData,type WorkProduct} from './domain'
+import {Btn,Empty,Field,Find,FormError,IconBtn,Input,Notice,PageTitle,Select,Spin,StateTag,Table,Tabs} from './ui'
+import {Chart,FileCard} from './WorkChart'
+import {WorkDialog} from './Operations'
+
+type Maker='draw_chart'|'create_workbook'|'write_file'|'run_python'
+const names={draw_chart:'绘制图表',create_workbook:'制作 Excel',write_file:'新建文件',run_python:'云端计算'}
+const formats:Record<string,string>={chart:'图表',workbook:'工作簿',uploaded:'上传',assistant:'创建'}
+const kinds:[string,string][]=[['bar','柱状图'],['line','折线图'],['pie','饼图']]
+const toolCall=<T=AnyRow,>(tool:string,args:AnyRow)=>api<T>('work/tool',{tool,args})
+export async function uploadFile(file:File){
+ const form=new FormData()
+ form.set('file',file)
+ return api<WorkProduct>('work/upload',form)
+}
+const accept='.xlsx,.txt,.md,.tsv,.csv,.pdf,.json'
+function MakerDialog({what,close,refresh}:{what:Maker;close:()=>void;refresh:()=>void}){
+ const {data:d}=useApp(),isChart=what==='draw_chart'
+ const [dataset,choose]=useState(d.work.datasets[0]?.id||''),[title,name]=useState('')
+ const [month,selectMonth]=useState(d.month),[format,change]=useState('bar')
+ const [source,set]=useState<{columns:string[];formats:string[];total:number}>()
+ const [x,pickX]=useState(''),[y,pickY]=useState(''),[busy,wait]=useState(false)
+ const [result,save]=useState<WorkProduct>(),[err,fail]=useState(''),[text,write]=useState(''),[out,show]=useState('')
+ useEffect(()=>{
+  if(what==='write_file'||what==='run_python'||!dataset||!month)return
+  let stale=false
+  set(undefined);fail('')
+  api<{columns:string[];formats:string[];total:number}>('work/columns',{dataset,month}).then(t=>{
+   if(stale)return
+   set(t);pickX(t.columns[0]||'');pickY(t.columns.find((c,i)=>t.formats[i]!=='s'&&i>0)||'')
+  }).catch(e=>{if(!stale)fail(asMsg(e))})
+  return()=>{stale=true}
+ },[dataset,month,what])
+ async function submit(e:FormEvent){
+  e.preventDefault()
+  if(busy)return
+  wait(true);fail('');show('');save(undefined)
+  try{
+   if(what==='run_python'){
+    const r=await toolCall(what,{code:text});show(r.stdout||'计算已完成，没有文本输出。')
+   }else{
+    const args=what==='write_file'?{name:title,content:text}:{dataset,month,...(title.trim()?{title:title.trim()}:{}),...(isChart?{x,y,kind:format}:{})}
+    const item=await toolCall<WorkProduct>(what,args);save(item);refresh()
+   }
+  }catch(e){fail(asMsg(e))}finally{wait(false)}
+ }
+ return <WorkDialog title={names[what]} close={()=>{if(!busy)close()}}>
+  <form onSubmit={submit}>
+   {what==='run_python'?<><Field label="Python 3 标准库" wide><textarea className="jr-textarea jr-code control" value={text} required placeholder="print(sum([3, 5, 8]))" maxLength={12000} onChange={e=>write(e.target.value)}/></Field>
+    <p className="jr-footnote">在公司云主机的无网络容器执行，结果以 print 输出。不要填写密钥。</p>
+    {out&&<pre className="jr-content">{out}</pre>}</>:what==='write_file'?<div className="jr-fields">
+    <Field label="文件名" wide><Input value={title} required on={name} placeholder="例如 月度复盘.md"/></Field>
+    <Field label="正文" wide><textarea className="jr-textarea control" required maxLength={64000} value={text} onChange={e=>write(e.target.value)}/></Field>
+   </div>:<>
+    <div className="jr-fields">
+     <Field label="数据表"><Select value={dataset} on={choose} items={d.work.datasets.map(k=>[k.id,k.title])}/></Field>
+     <Field label="统计月份"><Input type="month" value={month} required on={selectMonth}/></Field>
+     {isChart&&<><Field label="分类"><Select value={x} on={pickX} items={source?.columns||[]}/></Field>
+      <Field label="指标"><Select value={y} on={pickY} items={source?.columns.filter((c,i)=>c!==x&&source.formats[i]!=='s')||[]}/></Field>
+      <Field label="图表类型"><Select value={format} items={kinds} on={change}/></Field></>}
+     <Field label="标题" wide={!isChart}><Input value={title} on={name} placeholder="默认使用表名" maxLength={68}/></Field>
+    </div>
+    {source&&<p className="jr-footnote">当前可见 {source.total} 行数据。{isChart?'图表与数据一起保存在 Excel 中。':'仅导出有权查看的数据。'}</p>}
+   </>}
+   <FormError value={err}/>
+   {result&&<FileCard item={result}/>}
+   <div className="jr-form-buttons"><Btn type="button" onClick={close} disabled={busy}>{result||out?'完成':'取消'}</Btn>
+   <Btn type="submit" variant="primary" busy={busy} disabled={isChart&&(!y||x===y||!source?.total)}>{what==='run_python'?'运行':what==='write_file'?'保存文件':'生成'}</Btn></div>
+  </form>
+ </WorkDialog>
+}
+function Preview({item,close,remove}:{item:OutputFile;close:()=>void;remove:()=>void}){
+ const [v,set]=useState<{chart?:ChartData;text:string;more:boolean}>(),[err,fail]=useState('')
+ const [offset,page]=useState(0)
+ useEffect(()=>{
+  let stale=false
+  api<any>('work/files/'+item.id+'/preview?offset='+offset).then(d=>{if(!stale)set(d)}).catch(e=>{if(!stale)fail(asMsg(e))})
+  return()=>{stale=true}
+ },[item.id,offset])
+ return <WorkDialog title={item.name} close={close}>
+  {v?<>{v.chart&&<Chart chart={v.chart}/>}<pre className="jr-content">{v.text||'暂无可预览内容'}</pre></>:!err&&<Spin/>}
+  <FormError value={err}/>
+  <div className="jr-form-buttons">
+   <Btn variant="ghost" onClick={remove}><Trash2 size={15}/>删除</Btn>
+   {offset>0&&<Btn onClick={()=>page(offset-8000)}>上一页</Btn>}
+   {v?.more&&<Btn onClick={()=>page(offset+8000)}>下一页</Btn>}
+   <a download href={'/api/work/files/'+item.id} className="btn primary">下载</a>
+  </div>
+ </WorkDialog>
+}
+export function FileDesk(){
+ const {can,data:d,notice}=useApp()
+ const [items,set]=useState<OutputFile[]>([]),[err,fail]=useState(''),[loading,wait]=useState(true)
+ const [form,open]=useState<Maker>(),[peek,preview]=useState<OutputFile>(),[removing,confirm]=useState<OutputFile>()
+ const [filter,search]=useState('')
+ const input=useRef<HTMLInputElement>(null)
+ async function list(){
+  fail('')
+  try{set((await api('work/files')).items)}catch(e){fail(asMsg(e))}finally{wait(false)}
+ }
+ useEffect(()=>{void list()},[d.revision])
+ async function add(f?:File){
+  if(!f)return
+  wait(true)
+  try{await uploadFile(f);await list();notice('文件已保存到个人空间')}catch(e){fail(asMsg(e))}finally{wait(false)}
+ }
+ async function del(){
+  try{await api('work/remove',{id:removing?.id});await list();notice('文件已删除')}catch(e){fail(asMsg(e))}finally{confirm(undefined)}
+ }
+ const rows=items.filter(f=>f.name.toLowerCase().includes(filter.trim().toLowerCase()))
+ return <>
+  <PageTitle title="我的文件" sub="仅本人可见">
+   {can('compute')&&<Btn onClick={()=>open('run_python')}><Terminal size={16}/>云端计算</Btn>}
+   <Btn onClick={()=>open('write_file')}><FilePlus2 size={16}/>新建文件</Btn>
+   <Btn onClick={()=>input.current?.click()}><Upload size={16}/>上传</Btn>
+   <input hidden type="file" accept={accept} ref={input} onChange={e=>{void add(e.target.files?.[0]);e.target.value=''}}/>
+  </PageTitle>
+  <section className="card">
+   <div className="table-tools">
+    <Find value={filter} on={search} placeholder="搜索文件"/>
+    {d.work.datasets.length>0&&<div className="actions">
+     <Btn onClick={()=>open('draw_chart')}><ChartColumn size={16}/>绘制图表</Btn>
+     <Btn variant="primary" onClick={()=>open('create_workbook')}><FileSpreadsheet size={16}/>制作 Excel</Btn>
+    </div>}
+   </div>
+   <FormError value={err}/>
+   <Table rows={rows} rowKey={r=>r.id} onRow={preview} columns={[
+    {title:'文件名',sort:r=>r.name,render:r=><button className="jr-filename" onClick={()=>preview(r)}>{r.kind==='xlsx'?<FileSpreadsheet size={17}/>:<FileText size={17}/>}{r.name}</button>},
+    {title:'来源',render:r=>formats[r.source]||r.source},{title:'文件大小',sort:r=>r.size,render:r=>(r.size/1024).toFixed(1)+' KB'},
+    {title:'保存时间',sort:r=>r.created,render:r=>when(r.created)},
+    {title:'操作',render:r=><div className="actions" onClick={e=>e.stopPropagation()}><a href={'/api/work/files/'+r.id} className="btn link sm" download><ArrowDownToLine size={15}/>下载</a>
+     <IconBtn label="删除文件" onClick={()=>confirm(r)}><Trash2 size={15}/></IconBtn></div>},
+   ]} empty={loading?<Spin/>:<Empty title={filter?'没有匹配的文件':'暂无文件'} help="聊天生成的图表、工作簿和文档会保存在这里。"/>}/>
+  </section>
+  {form&&<MakerDialog what={form} close={()=>open(undefined)} refresh={()=>void list()}/>}
+  {peek&&<Preview item={peek} close={()=>preview(undefined)} remove={()=>{confirm(peek);preview(undefined)}}/>}
+  {removing&&<WorkDialog title="删除文件" close={()=>confirm(undefined)}>
+    <p>确认删除「{removing.name}」？聊天中的下载链接也将失效。</p>
+    <div className="jr-form-buttons"><Btn onClick={()=>confirm(undefined)}>取消</Btn><Btn variant="danger" onClick={del}>确认删除</Btn></div>
+  </WorkDialog>}
+ </>
+}
+
+const actions:[string,string][]=[['metrics','经营指标'],['traffic','流量渠道'],['rank','行业排名'],['customers','客群结构']]
+const terms:Record<string,string>={visitor:'访客数',page_view:'浏览量',ad_impression:'广告展现',core_metrics:'经营指标',impression:'展现次数',click_cvr:'点击转化率',pay_cvr:'支付转化率',buyer_count:'支付买家',pay_amount:'支付金额',traffic:'流量',customer:'买家',industry_rank:'行业排名',industry_name:'行业名称',industry_total:'行业店铺总数',rank_percentile:'行业排名百分位',my_pay_amount:'本店支付额',benchmark:'行业标杆',trend:'趋势',year_on_year:'同比',week_on_week:'环比',vs_peer_avg:'较同行平均',vs_peer_good:'较同行优秀',value:'指标值',self:'本店',peer_avg:'同行平均',peer_good:'同行优秀',name:'名称',date:'日期'}
+function compactReport(value:unknown,path:string[]=[]):{key:string;value:string|number}[]{
+ if(value===null||path.length>10)return []
+ if(typeof value!=='object')return [{key:path.join(' / '),value:typeof value==='number'?value:String(value)}]
+ return Object.entries(value).flatMap(([k,v])=>compactReport(v,[...path,terms[k]||k]))
+}
+export function StoreDesk(){
+ const {data:d,refresh,notice,can}=useApp()
+ const owner=d.identity.role==='owner'
+ const [store,choose]=useState(d.work.stores[0]?.store||''),[tab,pick]=useState('metrics'),[days,period]=useState('7'),[device,setDevice]=useState('ALL')
+ const [editing,edit]=useState(false),[key,setKey]=useState(''),[busy,wait]=useState(false),[err,fail]=useState('')
+ const [revoking,revoke]=useState(false),[response,set]=useState<AnyRow>(),[file,save]=useState<WorkProduct>()
+ const row=d.work.stores.find(x=>x.store===store)
+ const entries=response?compactReport(JSON.parse(response.report_json)):[]
+ const ready=!!row?.updated
+ const reset=()=>{set(undefined);fail('');save(undefined)}
+ async function bind(e:FormEvent){
+  e.preventDefault();wait(true);fail('')
+  try{
+   const res=await api('work/bind',{store,updated:row?.updated,...(revoking?{remove:true}:{ak:key.trim()})})
+   setKey('');edit(false);await refresh();reset();notice(res.message)
+  }catch(e){fail(asMsg(e))}finally{wait(false)}
+ }
+ async function read(){
+  reset();wait(true)
+  try{set(await toolCall('shop_1688_'+tab,{store,device,days:Number(days)}))}
+  catch(e){fail(asMsg(e))}finally{wait(false)}
+ }
+ async function sheet(){
+  wait(true)
+  try{save(await toolCall('create_workbook',{title:store+' '+actions.find(a=>a[0]===tab)?.[1]+' 近'+days+'天',
+   columns:['指标','数值','设备','取数时间'],rows:entries.map(r=>[r.key,r.value,device,response?.at||''])}))}
+  catch(e){fail(asMsg(e))}finally{wait(false)}
+ }
+ return <>
+  <PageTitle title="1688 店铺" sub="店铺实查">
+   {owner&&<Btn onClick={()=>{edit(true);revoke(false);fail('')}}><Store size={16}/>{ready?'管理授权':'绑定店铺'}</Btn>}
+  </PageTitle>
+  <section className="card">
+   <div className="tabbar"><Tabs value={tab} on={x=>{if(!busy){reset();pick(x);if(x==='rank'&&days==='1')period('7')}}} items={actions}/>
+    <StateTag>{d.work.cloud==='offline'?'云端未连接':d.work.cloud==='server'?'云端执行':'Netcatty'}</StateTag></div>
+   <div className="table-tools">
+    <div className="actions">
+     <Select aria-label="店铺" disabled={busy} value={store} on={s=>{reset();choose(s)}} items={d.work.stores.map(i=>i.store)}/>
+     <Select aria-label="查询周期" disabled={busy} value={days} on={s=>{period(s);reset()}} items={(tab==='rank'?['7','30']:['1','7','30']).map(x=>[x,'近 '+x+' 天'])}/>
+     <Select aria-label="设备" disabled={busy} value={device} on={s=>{setDevice(s);reset()}} items={[[ 'ALL','全部设备'],['PC','电脑端'],['WIRELESS','移动端']]}/>
+     <Btn variant="primary" disabled={!ready||busy} onClick={read}><Search size={15}/>{busy?'处理中':'查询店铺'}</Btn>
+    </div>
+    {entries.length>0&&can('files')&&<Btn onClick={sheet} disabled={busy}>保存为 Excel</Btn>}
+   </div>
+   {!editing&&<FormError value={err}/>}
+   {entries.length>0?<><div className="jr-footnote">店铺接口返回 · {when(response?.at)}</div>
+    <Table rows={entries} rowKey={r=>r.key} columns={[{title:'指标',render:r=>r.key},{title:'店铺返回值',render:r=>r.value}]}/></>:
+     <Empty title={ready?'选择要核对的周期':store+' 尚未授权'} help={ready?'按选定的店铺与统计周期获取 1688 实际数据。':owner?'使用店铺专用 AK 完成绑定。每个店铺的授权独立保存。':'请工作区负责人绑定店铺。'}/>}
+   {file&&<FileCard item={file}/>}
+  </section>
+  <p className="jr-footnote">仅查询经营数据。实查结果与模拟台账分开显示，不会自动调整投放或联系买家。</p>
+  {editing&&<WorkDialog title={store+' · 1688 授权'} close={()=>{if(!busy){edit(false);setKey('');fail('')}}}>
+   <form onSubmit={bind}>
+    {revoking?<Notice kind="warn">确认解除本店授权？其他店铺不受影响。</Notice>:<>
+     <Field label="1688 Skill Hub 店铺 AK" required wide><Input type="password" autoComplete="off" required value={key} on={setKey} placeholder="粘贴当前店铺的授权密钥"/></Field>
+     <p className="jr-footnote">请在 <a target="_blank" rel="noreferrer" href="https://clawhub.1688.com/">1688 技能库</a> 登录对应账号后获取。保存后密钥不回显。</p></>}
+    <FormError value={err}/>
+    <div className="jr-form-buttons">{ready&&<Btn type="button" variant="ghost" onClick={()=>revoke(!revoking)}>{revoking?'返回':'解除授权'}</Btn>}
+    <Btn type="submit" variant={revoking?'danger':'primary'} busy={busy}>{revoking?'确认解除':'保存授权'}</Btn></div>
+   </form>
+  </WorkDialog>}
+ </>
+}

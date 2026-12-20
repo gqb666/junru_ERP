@@ -113,14 +113,15 @@ def test_catalog_reflects_token_scope_and_revocation(web):
         return resp.json().get("tools",[])
     owner=web.post("agent/token",dict(label="只读",days=1,allow_draft=False))
     visible=available(owner["token"])
-    assert set(visible)=={t["id"] for t in web.state()["mcp_catalog"] if not t["draft"]}
-    assert len(visible)==14 and "create_order_draft" not in visible
+    assert set(visible)=={t["id"] for t in web.state()["mcp_catalog"] if t["mode"]=="业务查询"}
+    from agent.extended_schemas import REPORTS
+    assert len(visible)==14+len(REPORTS) and "create_order_draft" not in visible
     web.cmd("revoke_token",id=owner["id"])
     assert not available(owner["token"],401)
     web.use("F01")
     cash=web.post("agent/token",dict(label="财务",days=1,allow_draft=False))
-    assert set(available(cash["token"]))=={"list_payments","cash_summary","get_payment"}
-    assert set(available(cash["token"]))=={t["id"] for t in web.state()["mcp_catalog"]}
+    assert set(available(cash["token"]))=={"list_payments","cash_summary","get_payment","list_allocations"}
+    assert set(available(cash["token"]))=={t["id"] for t in web.state()["mcp_catalog"] if t["mode"]=="业务查询"}
     agent(web,cash["token"],"list_orders",403,month=PERIOD)
 
 

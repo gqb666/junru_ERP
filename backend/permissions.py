@@ -4,6 +4,8 @@ from .models import Workspace, now
 
 TABLES = [
     ("inquiries","运营询盘","客户与询盘","登记、核对询盘和店铺"),
+    ("ads","广告监测表","运营分析","按店铺登记投放、阶段数据和月度费用计划"),
+    ("online","营销二部线上数据分析表","运营分析","按权限汇总询盘、成交与投放，编辑权限可写复盘备注"),
     ("clients","客户跟进","客户与询盘","建档、接收和跟进客户"),
     ("daily","每日下单登记","销售台账","登记订单、修改退回的订单"),
     ("details","汇总明细表","销售台账","可编辑月度备注，金额自动汇总"),
@@ -19,7 +21,7 @@ TABLES = [
 ]
 KEYS={r[0] for r in TABLES}
 LEVELS={"hidden":"不可见","read":"只读","edit":"可编辑"}
-SUMMARY=("details","manager","insights")
+SUMMARY=("details","manager","insights","online")
 KINDS={"order":"daily","inquiry":"inquiries","slip":"slips"}
 def row(edit="",read=""):
     return {k:"edit" if k in edit.split() else "read" if k in read.split() else "hidden" for k in KEYS}
@@ -27,10 +29,10 @@ def row(edit="",read=""):
 DEFAULTS={
     "owner":{k:"edit" for k in KEYS},
     "admin":row(),
-    "manager":row("plans","daily details manager inquiries slips contracts cash insights budgets"),
+    "manager":row("plans","daily details manager inquiries slips contracts cash insights budgets ads online"),
     "leader":row("daily clients inquiries approval plans budgets drafts contracts","details manager slips"),
     "sales":row("daily clients budgets drafts contracts","details manager inquiries slips plans"),
-    "ops":row("inquiries slips drafts contracts"),
+    "ops":row("inquiries slips drafts contracts ads online"),
     "finance":row("cash"),
 }
 
@@ -54,6 +56,8 @@ def access(u):
 ACTIONS={
     "inquiries":("view_inquiries","inquiry inquiry_review"),
     "clients":("view_clients","customer"),
+    "ads":("view_ads","edit_ads"),
+    "online":("view_online","edit_online"),
     "daily":("view_orders report","order"),
     "details":("report",""),
     "manager":("report",""),
@@ -114,7 +118,7 @@ def save(s,u,d):
 
 def note_key(u,month,table):
     # Do not share an individual's commentary with unrelated sellers.
-    scope="team:"+u.team if u.role=="leader" else "user:"+u.id if u.role=="sales" else "workspace"
+    scope="team:"+u.team if u.role=="leader" else "user:"+u.id if u.role in ("sales","ops") else "workspace"
     return f"{table}/{month}/{scope}"
 
 def notes(u,month):

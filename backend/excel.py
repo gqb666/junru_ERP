@@ -1,0 +1,114 @@
+"""XLSX serialization for authorized tables. No formula, macro or URL supplied by users is executable."""
+from io import BytesIO
+import math
+import re
+import unicodedata
+from openpyxl import Workbook
+from openpyxl.chart import BarChart, LineChart, PieChart, Reference
+from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.dimensions import ColumnDimension
+from openpyxl.worksheet.page import PageMargins
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+from .core import need
+from .grids import Table
+
+MIME="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+CHARTS={"bar":BarChart,"line":LineChart,"pie":PieChart}
+FORMATS={"¥":'#,##0.00;[Red](#,##0.00);0.00',"#":'#,##0.####',"％":'0.00%',"%":'0.00%'}
+PRESETS={"ad_tools":("bar","投放工具","广告消耗"),"online_trend":("line","月份","成交金额"),
+         "insights":("line","月份","签约净额"),"products":("bar","产品","签约净额"),
+         "manager":("bar","销售","签约净额"),"plans":("bar","销售","销售目标"),
+         "channels":("bar","渠道","签约净额"),"online":("bar","店铺","成交金额")}
+
+def custom(columns,rows,title):
+    need(isinstance(columns,list) and 1<=len(columns)<=40 and len(set(columns))==len(columns)
+         and all(isinstance(c,str) and c.strip() and len(c)<=64 for c in columns),"请提供不重复的表头")
+    need(isinstance(rows,list) and len(rows)<=2000 and all(isinstance(r,list) and len(r)==len(columns) for r in rows),
+         "每行数据应与表头等长，最多 2000 行")
+    numeric=lambda v: type(v) in (int,float) and abs(v)<1e15 and math.isfinite(v)
+    need(all(v is None or numeric(v) or isinstance(v,str) and len(v)<=4000 for row in rows for v in row),
+         "仅支持文本和有限数字，长编号请传为文本")
+    fmts=["#" if any(numeric(r[i]) for r in rows) and all(r[i] is None or numeric(r[i]) for r in rows) else "s"
+          for i in range(len(columns))]
+    return Table("custom",title,columns,rows,fmts,[""]*len(columns))
+
+def chart_data(t,kind="bar",x="",y="",title=""):
+    need(kind in CHARTS and t.rows,"没有可用于绘图的数据")
+    x=x or t.columns[0]
+    numbers=[col for col,form in zip(t.columns,t.formats) if form!="s" and col!=x]
+    y=y or (numbers[0] if numbers else "")
+    need(x in t.columns and y in numbers,"请选择表内的分类列和数值列")
+    ix=t.columns.index(x);iy=t.columns.index(y)
+    points=[dict(label=str(row[ix])[:100],value=row[iy]) for row in t.rows if row[ix]!=None and row[iy]!=None]
+    need(points and len(points)<= (16 if kind=="pie" else 120),"没有有效数值或分类太多，请先汇总")
+    if kind=="pie":need(all(p["value"]>=0 for p in points) and sum(p["value"] for p in points)>0,"饼图需要非负数值且合计大于零")
+    return dict(title=(title or t.title+" · "+y)[:90],kind=kind,x=x,y=y,format=t.formats[iy],points=points)
+
+def put(cell,value):
+    if isinstance(value,str):
+        cell.value=ILLEGAL_CHARACTERS_RE.sub("",value)[:32767]
+        cell.data_type="s"
+    else:cell.value=value
+
+def width(s):
+    return sum(2 if unicodedata.east_asian_width(c) in ("F","W") else 1 for c in str(s or ""))
+
+def workbook(tables,month,trial=True,chart=None):
+    need(tables and len(tables)<=30 and sum(len(t.rows)*len(t.columns) for t in tables)<=650000,
+         "导出内容过多，请缩小统计范围")
+    book=Workbook();book.remove(book.active)
+    book.properties.creator="君如协同"
+    band=PatternFill("solid",fgColor="F1F7F8")
+    teal=PatternFill("solid",fgColor="087E74")
+    navy=PatternFill("solid",fgColor="143348")
+    head=Font(name="微软雅黑",bold=True,color="FFFFFF",size=11)
+    for t in tables:
+        title=re.sub(r"[\\/?*\[\]:]"," ",t.title).strip(" '")[:31] or "数据"
+        ws=book.create_sheet(title)
+        ws.sheet_view.showGridLines=False;ws.freeze_panes="B4" if len(t.columns)>1 else "A4"
+        end=get_column_letter(len(t.columns))
+        ws.merge_cells("A1:"+end+"1");ws.merge_cells("A2:"+end+"2")
+        for row in [1,2]:
+            for cell in ws[row]:cell.fill=navy if row==1 else band
+        put(ws["A1"],t.title)
+        ws["A1"].font=Font(name="微软雅黑",bold=True,color="FFFFFF",size=15)
+        ws.row_dimensions[1].height=34;ws.row_dimensions[2].height=23;ws.row_dimensions[3].height=27
+        period="全量可见" if t.key in ("clients","drafts","files","models","staff","skills","agents","permissions","assistant_access","stores") else month
+        put(ws["A2"],("模拟数据  ·  " if trial else "")+f"{period}  ·  {len(t.rows)} 行  ·  金额单位元")
+        ws["A2"].font=Font(name="微软雅黑",color="456375",size=10)
+        for j,label in enumerate(t.columns,1):
+            h=ws.cell(3,j);put(h,label);h.fill=teal;h.font=head
+            h.alignment=Alignment(vertical="center")
+            w=max([width(label)+5,14]+[min(width(r[j-1])+3,48) for r in t.rows[:250]])
+            ws.column_dimensions[get_column_letter(j)].width=max(w,30 if j==1 and len(t.columns)<=3 else 14)
+        for i,row in enumerate(t.rows,4):
+            maxlines=1
+            for j,(fmt,val) in enumerate(zip(t.formats,row),1):
+                c=ws.cell(i,j);put(c,val)
+                if i%2==0:c.fill=band
+                if fmt in FORMATS:c.number_format=FORMATS[fmt] if fmt!='#' or val is not None and val!=int(val) else "#,##0"
+                elif isinstance(val,str):
+                    c.alignment=Alignment(wrap_text=True,vertical="center")
+                    maxlines=max(maxlines,min(15,val.count("\n")+1+width(val)//int(ws.column_dimensions[get_column_letter(j)].width)))
+            ws.row_dimensions[i].height=maxlines*17+5
+        ws.auto_filter.ref="A3:"+end+str(3+len(t.rows))
+        ws.print_title_rows="1:3";ws.sheet_properties.pageSetUpPr.fitToPage=True
+        ws.page_setup.orientation="landscape";ws.page_setup.fitToWidth=1;ws.page_setup.fitToHeight=0
+        ws.page_margins=PageMargins(left=.3,right=.3,top=.45,bottom=.45)
+        preset=PRESETS.get(t.key)
+        if chart and len(tables)==1:preset=(chart["kind"],chart["x"],chart["y"])
+        if preset and t.rows and len(t.rows)<=120 and all(k in t.columns for k in preset[1:]):
+            kind,x,y=preset;ix=t.columns.index(x)+1;iy=t.columns.index(y)+1
+            if any(r[iy-1]!=None for r in t.rows):
+                graph=CHARTS[kind]();graph.title=chart["title"] if chart else y
+                if kind=="bar":graph.type="col"
+                graph.style=10;graph.height=8.3;graph.width=16
+                graph.add_data(Reference(ws,min_col=iy,min_row=3,max_row=3+len(t.rows)),titles_from_data=True)
+                graph.set_categories(Reference(ws,min_col=ix,min_row=4,max_row=3+len(t.rows)))
+                if kind!="pie":
+                    graph.legend=None
+                    graph.series[0].graphicalProperties.solidFill="087E74"
+                    graph.series[0].graphicalProperties.line.solidFill="087E74"
+                ws.add_chart(graph,"A"+str(len(t.rows)+6))
+    buf=BytesIO();book.save(buf);return buf.getvalue()

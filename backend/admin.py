@@ -176,6 +176,16 @@ def save_token(s,u,d):
     value="jr2_"+secrets.token_urlsafe(40)
     t=Token(id=uid(),token_tag=sign("mcp",value),user_id=u.id,label=title,allow_draft=allow,
             expires_at=int(time.time()+days*86400),auth_version=u.auth_version)
+    from . import ai_access
+    scopes=d.get("scopes",[])
+    need(isinstance(scopes,list) and all(isinstance(k,str) and k in ("files","shop","compute","intake") for k in scopes),"请核对附加授权")
+    for key in scopes:
+        if key=="intake":
+            need("draft" in rights(u) and rights(u).intersection({"inquiry","slip"}),"无权起草运营记录",403,"FORBIDDEN")
+        else:ai_access.require_flag(u,key)
+    if scopes:
+        ws=s.get(Workspace,"main")
+        ws.options={**ws.options,"token_grants":{**ws.options.get("token_grants",{}),t.id:sorted(set(scopes))}}
     s.add(t)
     trace(s,u,'创建 MCP 令牌',t.id,"读及草稿" if allow else "只读")
     return dict(id=t.id,token=value,message="已创建令牌，请立即保存")
@@ -192,6 +202,7 @@ def revoke_token(s,u,d):
 # Business row identifiers, dates, amounts and workflow details follow the source table.
 AUDIT_SOURCE={
     name:table for table,names in {
+        "ads":"登记广告投放 更新平台计划 作废投放或计划",
         "cash":"登记退款 登记到账 分配流水",
         "clients":"新增跟进 转派客户 线下客户建档",
         "inquiries":"登记询盘 复核询盘 更新询盘店铺",
@@ -221,6 +232,6 @@ def settings(s,u):
                 item.update(target="",detail="")
             result["audit"].append(item)
     if 'agent' in rights(u):
-        result["tokens"]=[attrs(t,"id label allow_draft created_at expires_at enabled")for t in s.scalars(
+        result["tokens"]=[attrs(t,"id label allow_draft created_at expires_at enabled")|dict(scopes=s.get(Workspace,"main").options.get("token_grants",{}).get(t.id,[])) for t in s.scalars(
             select(Token).where(Token.user_id==u.id,Token.auth_version==u.auth_version).order_by(Token.created_at.desc()))]
     return result

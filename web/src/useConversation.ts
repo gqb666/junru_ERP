@@ -2,7 +2,7 @@ import {useCallback,useEffect,useRef,useState} from 'react'
 import {api,asMsg,fresh,useApp,type ChatSource,type ChatStep,type ChatThread} from './domain'
 
 export type Message=ChatThread['messages'][number]
-export type Attempt=Message&{error:string;stopped:boolean;selection:string;startedAt:number;replyMs?:number}
+export type Attempt=Message&{error:string;stopped:boolean;selection:string;fileId?:string;startedAt:number;replyMs?:number}
 type Update=
  | {type:'step';step:ChatStep}
  | {type:'progress';id:string;text:string}
@@ -94,14 +94,14 @@ export function useConversation(){
    notice('已删除会话')
   }catch(e){notice(asMsg(e),true)}finally{remove(false)}
  }
- async function send(value:string,selection='',skill=''){
+ async function send(value:string,selection='',skill='',fileId?:string){
   if(locked||controller.current||!can('chat')||!value.trim()||model.mode!=='remote')return
   const ac=new AbortController()
   controller.current=ac
   seq.current++;load(false)
-  const turn:Attempt={question:value,selection,skill,month:chatMonth,model:model.model,answer:'',sources:[],error:'',stopped:false,
+  const turn:Attempt={question:value,fileId,selection,skill,month:chatMonth,model:model.model,answer:'',sources:[],error:'',stopped:false,
     steps:[],startedAt:performance.now(),renderKey:fresh()}
-  const request={text:value,month:chatMonth,skill:selection,policy:[model.id,model.version,model.provider_version],
+  const request={text:value,file_id:fileId,month:chatMonth,skill:selection,policy:[model.id,model.version,model.provider_version],
     thread_id:current,key:fresh()}
   setAttempt({...turn});run(true)
   let frame=0,timeout=0,expired=false,finished=false

@@ -1,6 +1,7 @@
 import {ReactNode,useState,useEffect,useRef} from 'react'
 import {motion,AnimatePresence} from 'motion/react'
-import {MessagesSquare,Blocks,Shield,BookOpen,BriefcaseBusiness,ChartColumn,Check,ChevronDown,ChevronRight,ClipboardCheck,Coins,Command,Database,FileClock,Files,FolderOpen,History,KeyRound,Layers,LogOut,Menu,MessageSquareText,Network,PanelLeft,Plug,Plus,RefreshCw,Search,ShieldCheck,Settings2,SlidersHorizontal,Table2,Target,UserRoundCog,Users,Wallet,X,type LucideIcon} from 'lucide-react'
+import {ExportButton} from './WorkChart'
+import {Megaphone,ChartNoAxesCombined,Store,FolderClosed,MessagesSquare,Blocks,Shield,BookOpen,BriefcaseBusiness,ChartColumn,Check,ChevronDown,ChevronRight,ClipboardCheck,Coins,Command,Database,FileClock,Files,FolderOpen,History,KeyRound,Layers,LogOut,Menu,MessageSquareText,Network,PanelLeft,Plug,Plus,RefreshCw,Search,ShieldCheck,Settings2,SlidersHorizontal,Table2,Target,UserRoundCog,Users,Wallet,X,type LucideIcon} from 'lucide-react'
 import {Route,Right,useApp,Snapshot,Panel,isMatch,Staff,asMsg,api,cash} from './domain'
 import {Btn,IconBtn,AssistantMark,Mark,useAway,Find,Empty,StateTag,Input,Field,FormError,Spin,Notice} from './ui'
 
@@ -12,12 +13,17 @@ export const collections:{id:string;title:string;icon:LucideIcon;pages:Page[]}[]
   {id:'sales',title:'销售台账',icon:Table2,right:'report'},
   {id:'deals',title:'成交表',icon:FileClock,right:'deals'},
   {id:'cash',title:'财务回款',icon:Wallet,right:'view_cash'}]},
+ {id:'marketing',title:'运营分析',icon:ChartNoAxesCombined,pages:[
+  {id:'ads',title:'广告监测表',icon:Megaphone,right:'view_ads'},
+  {id:'online',title:'线上数据分析',icon:ChartNoAxesCombined,right:'view_online'},
+  {id:'stores',title:'1688 店铺',icon:Store,right:'shop'}]},
  {id:'management',title:'团队管理',icon:Layers,pages:[
   {id:'approval',title:'订单审核',icon:ClipboardCheck,right:'view_approval'},
   {id:'plans',title:'目标与预算',icon:Target,right:'view_plan'},
   {id:'insights',title:'经营总览',icon:ChartColumn,right:'overview'}]},
  {id:'agent',title:'智能体',icon:Network,pages:[
   {id:'chat',title:'业务聊天',icon:MessagesSquare,right:'chat'},
+  {id:'files',title:'我的文件',icon:FolderClosed,right:'files'},
   {id:'skills',title:'技能库',icon:Blocks,right:'library'},
   {id:'drafts',title:'录入草稿',icon:Files,right:'view_drafts'},
   {id:'agents',title:'MCP 接入',icon:Plug,right:'external'}]},
@@ -38,7 +44,7 @@ export function firstPage(d:Snapshot):Route{
 function Sidebar({close}:{close:()=>void}){
  const {data:d,route,go,can,busy}=useApp()
  const active=collections.find(g=>g.pages.some(x=>x.id===route))?.id||'sales'
- const [expanded,set]=useState<string[]>(Array.from(new Set(['sales','management',active])))
+ const [expanded,set]=useState<string[]>(Array.from(new Set(['sales','management',...(d.identity.role==='ops'?['marketing']:[]),active])))
  useEffect(()=>{set(prev=>Array.from(new Set([...prev,active])))},[active,route])
  const counts:Partial<Record<Route,number>>={
    deals:d.identity.role==='ops'&&can('verify_contracts')?d.contract_orders.filter(o=>o.signed_on.startsWith(d.month)&&!o.deal?.match?.verified).length:0,
@@ -108,6 +114,7 @@ export function Shell({children,online,aiOpen}:{children:ReactNode;online:boolea
       <div className="tools">
        <button type="button" title="搜索与快速跳转" aria-label="全局搜索" className="global-search" onClick={()=>show('palette')}><Search size={15}/><span>搜索</span> <kbd>Ctrl K</kbd></button>
        <span className={'status-dot'+(!online?' offline':'')} title={online?(d.storage==='mysql-test'?'服务器 MySQL · 仅模拟数据':'本地 SQLite · 模拟数据'):'连接暂时中断，请刷新'}><i/>{!online?'连接中断':d.storage==='mysql-test'?'测试库':'本地演示'}</span>
+       {route!=='empty'&&route!=='chat'&&<ExportButton/>}
        <IconBtn label="刷新数据" onClick={()=>void refresh()} disabled={busy}><RefreshCw size={15} className={busy?'spin':''}/></IconBtn>
        {can('entry')&&<Btn className={'ai-trigger'+(aiOpen?' pressed':'')} aria-label="打开智能录单助手" onClick={()=>assistant()}><AssistantMark size={18}/><span>智能录单助手</span></Btn>}
        <Profile/>

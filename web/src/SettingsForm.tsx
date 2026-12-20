@@ -26,7 +26,7 @@ function seed({data:d,can}:Store,p:Panel):AnyRow{
   return {id,version:u?.version,username:u?.username||'',name:u?.name||'',role:u?.role||'sales',department_id:u?.department_id||'sales',
    team:u?.team||'一组',password:'',enabled:u?.enabled??true}
  }
- if(p.kind==='token')return {label:'',days:7,allow_draft:false}
+ if(p.kind==='token')return {label:'',days:7,allow_draft:false,scopes:[]}
  return {password:'',current:'',again:''}
 }
 function endpoint(value:string):string{
@@ -213,6 +213,11 @@ export function SettingsForm({panel:p}:{panel:Panel}){
    <Field label="接入名称" wide required><Input {...prop('label')} placeholder="例如 销售查询助手"/></Field>
    <Field label="令牌有效期" wide><Select value={String(v.days)} on={n=>patch({days:Number(n)})} items={[['1','24 小时'],['7','7 天'],['30','30 天']]}/></Field>
    {can('order')&&can('draft')&&<label className="checkbox wide"><input {...check('allow_draft')}/>允许起草订单，仍需本人确认</label>}
+   {Object.entries({intake:'起草询盘和历史群报单，仍需本人确认',files:'读写个人文件、制作图表和 Excel',shop:'读取已授权的 1688 店铺数据',compute:'在云端隔离环境执行 Python'}).map(([key,title])=>{
+    const allowed=key==='intake'?can('draft')&&(can('inquiry')||can('slip')):can(key as 'shop'|'compute'|'files')
+    const selected:string[]=v.scopes||[]
+    return allowed&&<label className="checkbox wide" key={key}><input type="checkbox" checked={selected.includes(key)} onChange={e=>patch({scopes:e.target.checked?[...selected,key]:selected.filter(k=>k!==key)})}/>{title}</label>
+   })}
   </div><Notice>默认只读。密钥创建后仅显示一次，不提供数据库登录信息。</Notice></>}
  </Body></form>
 }

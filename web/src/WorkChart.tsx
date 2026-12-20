@@ -1,0 +1,86 @@
+import {useEffect,useState} from 'react'
+import {ArrowDownToLine, FileSpreadsheet, FileText, X, Download} from 'lucide-react'
+import {api,useApp,asMsg,type ChartData,type AnyRow,type WorkProduct, noFilter} from './domain'
+import {IconBtn,Spin} from './ui'
+
+export function ExportButton({thread}:{thread?:string}){
+ const {data,route,filter,notice}=useApp()
+ const [loading,setLoading]=useState(false)
+ async function save(){
+  if(loading)return
+  setLoading(true)
+  try{
+   const f=route==='sales'||route==='insights'?filter:noFilter
+   const res=await fetch('/api/work/export',{method:'POST',headers:{'X-Junru':'workspace','Content-Type':'application/json'},
+    cache:'no-store',credentials:'same-origin',body:JSON.stringify({module:route,month:data.month,...f,thread_id:thread})})
+   if(!res.ok){const err=await res.json().catch(()=>({}));throw new Error(err.error||'导出未完成，请刷新重试')}
+   const blob=await res.blob()
+   const link=document.createElement('a')
+   const match=res.headers.get('Content-Disposition')?.match(/UTF-8''([^;]+)/i)
+   link.download=match?decodeURIComponent(match[1]):data.month+'.xlsx'
+   link.href=URL.createObjectURL(blob)
+   document.body.append(link);link.click();link.remove()
+   window.setTimeout(()=>URL.revokeObjectURL(link.href),30000)
+   notice('已生成 '+link.download)
+  }catch(e){notice(asMsg(e),true)}finally{setLoading(false)}
+ }
+ return <button type="button" className={'jr-export'+(thread?' compact-export':'')} aria-label="导出 Excel" disabled={loading}
+  title={thread?'导出本次会话':'导出本模块所有已授权表，按业务期间和全局筛选统计'} onClick={save}>
+  {loading?<Spin/>:<ArrowDownToLine size={16}/>}<span>{loading?'正在导出':'导出 Excel'}</span></button>
+}
+const palette=['#087f74','#4575bd','#cc872e','#805daf','#40a2b1','#b55d63','#647689','#75a453']
+const number=(n:number)=>n.toLocaleString('zh-CN',{maximumFractionDigits:2})
+export function chartValue(x:number,f:string){
+ return f==='%'?number(x*100)+'%':f==='¥'?'¥'+number(x):number(x)
+}
+export function Chart({chart}:{chart:ChartData}){
+ const {kind,points,format}=chart
+ const [highlight,focus]=useState<number|null>(null)
+ const total=points.reduce((n,p)=>n+p.value,0)
+ const peak=Math.max(0,...points.map(p=>p.value))
+ const base=Math.min(0,...points.map(p=>p.value))
+ const range=peak-base||1
+ const width=Math.max(490,points.length*52+90)
+ const step=(width-110)/Math.max(1,points.length)
+ const x=(i:number)=>82+(i+.5)*step
+ const y=(n:number)=>22+158*(peak-n)/range
+ const at=(i:number)=>({onMouseEnter:()=>focus(i),onFocus:()=>focus(i),onBlur:()=>focus(null),onClick:()=>focus(i),tabIndex:0,role:'img','aria-label':points[i].label+' '+chartValue(points[i].value,format)})
+ const selected=highlight!=null?points[highlight]:undefined
+ let from=0
+ const stops=points.map((p,i)=>{const a=from;from+=p.value/total*100;return palette[i%palette.length]+' '+a+'% '+from+'%'}).join(',')
+ return <div className="jr-chart" onMouseLeave={()=>focus(null)}>
+  <div className="jr-chart-head"><b>{chart.title}</b><span>{selected?selected.label+' · '+chartValue(selected.value,format):chart.y}</span></div>
+  {kind==='pie'?<div className="jr-donut-wrap">
+    <div className="jr-donut" style={{background:'conic-gradient('+stops+')'}}><strong>{selected?number(selected.value/total*100)+'%':chartValue(total,format)}</strong></div>
+    <div>{points.map((p,i)=><div className="jr-legend" key={i} {...at(i)}><i style={{background:palette[i%palette.length]}}/>{p.label}<b>{chartValue(p.value,format)}</b></div>)}</div>
+  </div>:<div className="jr-plot">
+   <svg role="group" aria-label={chart.title} viewBox={'0 0 '+width+' 222'} style={{minWidth:width,display:'block'}} width="100%" height="230">
+    {Array.from({length:5},(_,i)=>{const val=peak-i*range/4;const pos=y(val)
+      return <g key={i}><line x1={77} y1={pos} x2={width-13} y2={pos} stroke="#e3eaee" strokeDasharray="3 3"/><text x={68} y={pos+4} textAnchor="end">{Math.abs(val)>9999?number(val/10000)+'万':chartValue(val,format)}</text></g>})}
+    <line x1={77} x2={width-13} y1={y(0)} y2={y(0)} stroke="#b9cbd0"/>
+    {kind==='line'&&<polyline fill="none" stroke="#087f74" strokeWidth={2.8} strokeLinejoin="round" points={points.map((p,i)=>x(i)+','+y(p.value)).join(' ')}/>}
+    {points.map((p,i)=>{const bar=Math.min(step*.58,56)
+     return <g key={i} {...at(i)}><title>{p.label} · {chartValue(p.value,format)}</title>
+      <rect x={x(i)-step/2} y={14} width={step} height={184} fill={i===highlight?'#0784770c':'transparent'}/>
+      {kind==='line'?<circle cx={x(i)} cy={y(p.value)} r={i===highlight?5:3.7} stroke="white" strokeWidth="1.5" fill="#087f74"/>:
+       <rect x={x(i)-bar/2} y={Math.min(y(0),y(p.value))} width={bar} rx={4} height={Math.max(1,Math.abs(y(p.value)-y(0)))} fill={i===highlight?'#00675d':p.value<0?'#c06849':'#229387'}/>}
+      <text x={x(i)} y={203} textAnchor="middle">{p.label.length>Math.max(5,Math.floor(step/12))?p.label.slice(0,Math.max(4,Math.floor(step/12)-1))+'…':p.label}</text>
+     </g>})}
+   </svg>
+  </div>}
+ </div>
+}
+
+export function FileCard({item}:{item:WorkProduct}){
+ const [chart,set]=useState<ChartData>(),[missing,fail]=useState(false)
+ useEffect(()=>{
+  let stale=false
+  if(item.kind==='xlsx')void api<AnyRow>('work/files/'+item.file_id+'/preview').then(v=>{if(!stale)set(v.chart)}).catch(()=>{if(!stale)fail(true)})
+  return()=>{stale=true}
+ },[item.file_id,item.kind])
+ return <div className="jr-product">
+  {chart&&<Chart chart={chart}/>}
+  {missing?<small>文件已移除或权限已变更</small>:<a className="jr-download" href={'/api/work/files/'+item.file_id} download={item.name}>
+   {item.kind==='xlsx'?<FileSpreadsheet size={21}/>:<FileText size={19}/>}<span>{item.name}</span><Download size={16}/></a>}
+ </div>
+}

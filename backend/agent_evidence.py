@@ -3,6 +3,7 @@
 from __future__ import annotations
 import re
 from .ai_access import TOOL_NAMES
+from agent.extended_schemas import REPORTS,FILES,SHOP
 
 ROUTES={
     "list_orders":"sales","get_order":"sales","sales_summary":"sales","receivables":"sales",
@@ -100,6 +101,31 @@ class Evidence:
 
     def record(self,tool,args,data,base):
         date=data.get("as_of") or data.get("end") or data.get("posted_on") or args.get("month") or base
+        if tool in FILES:
+            if tool=="read_file":
+                return {"text":data["text"],"total":data["total"],"more":data["more"],"offset":data["offset"]}
+            self.sources.append(dict(title=data["name"],file_id=data["file_id"],file_kind=data["kind"],tool=tool,month=date[:7]))
+            return dict(created=True,kind=data["kind"],size=data["size"])
+        if tool=="run_python":
+            self.sources.append(dict(title="云端计算",tool=tool,month=date[:7],route="files"))
+            return dict(stdout=data["stdout"][:6000],truncated=len(data["stdout"])>6000)
+        if tool in SHOP:
+            self.sources.append(dict(title=TOOL_NAMES[tool],tool=tool,month=date[:7],route="stores"))
+            if tool=="list_1688_stores":return data
+            return {**data,"report_json":data["report_json"][:8500],"truncated":len(data["report_json"])>8500}
+        if tool in REPORTS:
+            from .grids import private_role
+            route=REPORTS[tool][2]
+            self.sources.append(dict(title=TOOL_NAMES[tool],tool=tool,month=date[:7],route=route))
+            rows=[]
+            for row in data["rows"][:10]:
+                values=[]
+                for col,x in zip(data["columns"],row):
+                    kind=private_role(col)
+                    if kind and x:values.append(self.tag(kind,x) if kind!="省略" else None)
+                    else:values.append(x)
+                rows.append(values)
+            return {**data,"rows":rows}
         route=ROUTES[tool]
         def register(kind,key,label,dt):
             if not key:return

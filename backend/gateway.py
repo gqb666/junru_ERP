@@ -3,7 +3,8 @@ import time,json
 from datetime import datetime
 from sqlalchemy import select
 from agent.toolkit import TOOLS,WRITE,check,wrap
-from . import db
+from . import db,permissions
+from agent.extended_schemas import SCOPES,EXTRA,REPORTS,DRAFTS
 from .core import *
 from .models import *
 from . import ai_access, reports, tool_scope, sales_tools, order_tools, funnel_tools
@@ -23,10 +24,18 @@ def auth(s,value):
 def state(d):
     return {"已确认":"ADOPTED","待确认":"DRAFT","已放弃":"REJECTED"}.get(d.status,"EXPIRED")
 
-def catalog_for(u,draft=False):
+def scopes(u,token):
+    return set(permissions.workspace(u).options.get("token_grants",{}).get(token.id,[]))
+
+def catalog_for(u,draft=False,extensions=()):
     grants=rights(u)
     if "agent" not in grants:return []
     allowed=ai_access.allowed_tools(u)
+    for flag,tools in SCOPES.items():
+        if flag not in extensions:allowed.difference_update(tools)
+    if "intake" in extensions and "draft" in grants:
+        if "inquiry" in grants:allowed.add("create_inquiry_draft")
+        if "slip" in grants:allowed.add("create_slip_draft")
     if draft and {"order","draft"}<=grants:allowed.add(WRITE)
     if draft and {"view_orders","view_drafts"}<=grants:allowed.add("get_order_draft")
     return [name for name in TOOLS if name in allowed]
@@ -35,16 +44,23 @@ def catalog_for(u,draft=False):
 def catalog(value):
     with db.Session() as s:
         token,u=auth(s,value)
-        return dict(tools=catalog_for(u,token.allow_draft))
+        return dict(tools=catalog_for(u,token.allow_draft,scopes(u,token)))
 
 
 def capabilities(u):
-    names=ai_access.TOOL_NAMES | {WRITE:"起草订单","get_order_draft":"查看本令牌的草稿"}
+    names=ai_access.TOOL_NAMES | DRAFTS | {WRITE:"起草订单","get_order_draft":"查看本令牌的草稿"}
     return [dict(id=k,title=names[k],description=TOOLS[k]["description"],fields=list(TOOLS[k]["inputSchema"]["properties"]),
-                 draft=k in (WRITE,"get_order_draft")) for k in catalog_for(u,True)]
+                 draft=k in (WRITE,"get_order_draft",*DRAFTS),mode=next(({"files":"个人文件","compute":"云端计算","shop":"1688 店铺","intake":"运营草稿"}[f] for f,v in SCOPES.items() if k in v),"订单草稿" if k in (WRITE,"get_order_draft") else "业务查询")) for k in catalog_for(u,True,SCOPES)]
 
 
 def handle(s,token,u,tool,args):
+    if token is not None:
+        if tool=="get_order_draft" and not token.allow_draft:raise Rule("找不到草稿",404,"NOT_FOUND")
+        need(tool in catalog_for(u,token.allow_draft,scopes(u,token)),"此令牌未获该工具权限",403,"FORBIDDEN")
+    if tool in DRAFTS:
+        from .worktools import intake
+        need(token is not None,"仅限授权草稿令牌",403,"FORBIDDEN")
+        return intake(s,u,token,tool,args)
     if tool in (WRITE,'get_order_draft'):
         if tool=='get_order_draft':
             require(u,'view_orders')
@@ -73,7 +89,10 @@ def handle(s,token,u,tool,args):
         d=put_draft(s,u,'order','mcp','外部智能体',raw,key,fp)
         return dict(draft_id=d.id,status=state(d),replayed=False)
     need(tool in ai_access.TOOL_RIGHTS,"不支持该工具",404,"NOT_FOUND")
-    require(u,ai_access.TOOL_RIGHTS[tool])
+    need(ai_access.permitted(u,tool),"无权使用该工具",403,"FORBIDDEN")
+    if tool in REPORTS or tool in EXTRA:
+        from . import worktools
+        return worktools.run(s,u,tool,args)
     if "end" in args and "start" not in args:
         need(tool in ("get_order","receivables"),"请同时提供起止日期")
     start,end=tool_scope.interval(args)
@@ -93,6 +112,19 @@ def run(value,tool,args,request_id):
     try:check(tool,args)
     except ValueError:raise Rule("工具参数有误")from None
     request_id=request_id if re.fullmatch('[a-zA-Z0-9_-]{8,48}',request_id) else uid()
+    if tool in EXTRA or tool in REPORTS:
+        # No external tool, file read or calculation holds the workspace write lock.
+        with db.Session() as s:
+            token,u=auth(s,value)
+            stamp=(u.id,u.role,u.team,access(u))
+            data=handle(s,token,u,tool,args)
+        with db.Session.begin() as s:
+            token,u=auth(s,value)
+            need(stamp==(u.id,u.role,u.team,access(u)) and tool in catalog_for(u,token.allow_draft,scopes(u,token)),
+                 "授权已经变更",403,"FORBIDDEN")
+            trace(s,u,"MCP · "+tool,token.id,"",request_id)
+            try:return wrap(tool,"mysql-test" if db.use_mysql() else "demo",data,request_id)
+            except ValueError:raise Rule("返回值未通过格式校验",503,"BAD_RESPONSE")from None
     with db.write() as (s,ws):
         token,u=auth(s,value)
         data=handle(s,token,u,tool,args)
