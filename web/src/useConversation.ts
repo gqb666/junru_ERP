@@ -1,4 +1,4 @@
-import {useCallback,useEffect,useRef,useState} from 'react'
+import {createContext,createElement,useCallback,useContext,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
 import {api,asMsg,fresh,useApp,type ChatSource,type ChatStep,type ChatThread} from './domain'
 
 export type Message=ChatThread['messages'][number]
@@ -50,59 +50,80 @@ async function readReply(base:string,body:object,signal:AbortSignal,emit:(event:
 }
 
 
-export function useConversation(startBlank=false){
- const {data:d,notice,can,chatMonth,route}=useApp()
- const shop=route==='agent1688'
+function useChannel(shop:boolean){
+ const {data:d,notice,can,chatMonth,route,tab}=useApp()
+ const enabled=can(shop?'shop_chat':'chat')
+ const active=enabled&&route===(shop?'agent1688':'chat')
  const base=shop?'chat/1688/':'chat/'
  const {model}=d
  const [threads,setThreads]=useState<ChatThread[]>([]),[current,openThread]=useState('')
- const [error,setError]=useState(''),[fetching,load]=useState(true),[deleting,remove]=useState(false)
+ const [error,setError]=useState(''),[loading,load]=useState<'entry'|'refresh'|''>('entry'),[deleting,remove]=useState(false)
  const [attempt,setAttempt]=useState<Attempt>(),[busy,run]=useState(false)
  const controller=useRef<AbortController|null>(null),seq=useRef(0)
  const selected=threads.find(t=>t.id===current)
- const locked=busy||deleting||fetching
- const freshEntry=useRef(startBlank)
+ const fetching=!!loading,locked=busy||deleting||fetching
  const storageKey=(shop?'junru:1688:':'junru:chat:')+d.identity.id+':'+(shop?d.shop_chat_scope:d.chat_scope)
+ const binding=JSON.stringify([storageKey,enabled,model.mode,model.id,model.version,model.provider_version,model.model])
+ const lastId=useRef('')
  function remember(id:string){
+  lastId.current=id
   try{if(id)sessionStorage.setItem(storageKey,id);else sessionStorage.removeItem(storageKey)}catch{}
  }
- const history=useCallback(async()=>{
+ const history=useCallback(async(blank=false)=>{
+  if(controller.current)return
   const request=++seq.current
-  load(true);setError('')
+  setError('')
   try{
    const {threads:records}=await api<{threads:ChatThread[]}>(base+'history')
    if(request!==seq.current)return
-   let last=''
+   let last=lastId.current
    try{last=sessionStorage.getItem(storageKey)||''}catch{}
-   if(freshEntry.current){freshEntry.current=false;last='';remember('')}
+   if(blank){last='';remember('');setAttempt(undefined)}
    setThreads(records)
    openThread(records.some(t=>t.id===last)?last:'')
   }catch(e){if(request===seq.current)setError(asMsg(e))}
-  finally{if(request===seq.current)load(false)}
- },[storageKey])
- useEffect(()=>{
-  void history()
+  finally{if(request===seq.current)load('')}
+ },[base,storageKey])
+ // The stream belongs to the signed-in user and channel, not the visible page.
+ // A change of scope or model invalidates both requests and displayed data.
+ useLayoutEffect(()=>{
+  lastId.current=''
+  setThreads([]);openThread('');setAttempt(undefined);setError('')
+  run(false);remove(false);load('entry')
   return()=>{seq.current++;controller.current?.abort();controller.current=null}
- },[history])
+ },[binding])
+ // Recheck saved history on entry. Never overwrite a live or interrupted turn
+ // with the server's list, which only includes completed replies.
+ useLayoutEffect(()=>{
+  if(active&&loading)void history(loading==='entry'&&tab.startsWith('guide:'))
+ },[active,binding,history,loading])
+ const retain=busy||deleting||!!attempt
+ useLayoutEffect(()=>{
+  if(active||retain)return
+  seq.current++
+  setThreads(rows=>rows.length?[]:rows);openThread('');load('entry')
+ },[active,retain])
  function select(id:string){
   if(locked)return
   openThread(id);remember(id);setAttempt(undefined)
  }
  async function deleteThread(id:string){
   if(locked)return
+  const request=++seq.current
   remove(true)
   try{
    await api(base+'delete',{id})
+   if(request!==seq.current)return
    setThreads(rows=>rows.filter(t=>t.id!==id))
    if(id===current)select('')
    notice('已删除会话')
-  }catch(e){notice(asMsg(e),true)}finally{remove(false)}
+  }catch(e){if(request===seq.current)notice(asMsg(e),true)}finally{if(request===seq.current)remove(false)}
  }
  async function send(value:string,selection='',skill='',fileId?:string){
-  if(locked||controller.current||!can(shop?'shop_chat':'chat')||!value.trim()||model.mode!=='remote')return
+  if(!active||locked||controller.current||!value.trim()||model.mode!=='remote')return
   const ac=new AbortController()
   controller.current=ac
-  seq.current++;load(false)
+  seq.current++
   const turn:Attempt={question:value,fileId,selection,skill,month:chatMonth,model:model.model,answer:'',sources:[],error:'',stopped:false,
     steps:[],startedAt:performance.now(),renderKey:fresh()}
   const request={text:value,file_id:fileId,month:chatMonth,skill:selection,policy:[model.id,model.version,model.provider_version],
@@ -156,5 +177,18 @@ export function useConversation(startBlank=false){
    }
   }
  }
- return {threads,current,error,fetching,locked,selected,attempt,busy,select,history,deleteThread,send,stop:()=>controller.current?.abort()}
+ return {threads,current,error,fetching,locked,selected,attempt,busy,select,history:()=>load('refresh'),deleteThread,send,stop:()=>controller.current?.abort()}
+}
+
+const Conversation=createContext<ReturnType<typeof useChannel>|null>(null)
+export function ConversationProvider({children}:{children:ReactNode}){
+ const {route}=useApp()
+ const business=useChannel(false),shop=useChannel(true)
+ const value=route==='agent1688'?shop:route==='chat'?business:null
+ return createElement(Conversation.Provider,{value},children)
+}
+export function useConversation(){
+ const value=useContext(Conversation)
+ if(!value)throw new Error('当前页面没有可用的会话')
+ return value
 }

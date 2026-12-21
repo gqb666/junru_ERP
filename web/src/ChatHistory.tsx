@@ -13,8 +13,8 @@ export function ChatHistory({items,active,sendingTitle,select,remove,loading,err
  loading:boolean;error:string;request:()=>void;close:()=>void;locked:boolean;open:boolean;small:boolean
 }){
  const [pending,confirm]=useState(''), [filter,search]=useState('')
- // The server assigns an ID on completion. Keep this row out of saved history.
- const visible=sendingTitle?[{id:'',title:sendingTitle,updated_at:new Date().toISOString()},...items]:items
+ // Pin the active thread once. A new thread receives its ID on completion.
+ const visible=sendingTitle?[{id:active,title:sendingTitle,updated_at:new Date().toISOString()},...items.filter(t=>t.id!==active)]:items
  const rows=visible.filter(t=>t.title.toLowerCase().includes(filter.trim().toLowerCase()))
  const panel=useRef<HTMLElement>(null)
  const today=when(Date.now()).slice(0,10)
@@ -55,16 +55,17 @@ export function ChatHistory({items,active,sendingTitle,select,remove,loading,err
      </div>:
      rows.map((item,i)=>{
       const stamp=when(item.updated_at),group=groupName(stamp,today)
+      const running=!!sendingTitle&&active===item.id
       const start=i===0||group!==groupName(when(rows[i-1].updated_at),today)
       return <div key={item.id}>
        {start&&<h4 className="chat-history-day">{group}</h4>}
        <div className={'chat-history-item'+(active===item.id?' current':'')}>
-        <button type="button" className="chat-thread" aria-current={item.id===active} disabled={locked}
+        <button type="button" className="chat-thread" aria-current={item.id===active} aria-busy={running} disabled={locked}
          title={item.title+' · '+stamp} onClick={()=>{confirm('');select(item.id)}}>
          <MessageSquare size={15}/><strong>{item.title}</strong>
         </button>
-        {item.id?<IconBtn label="删除会话" disabled={locked} onClick={()=>confirm(item.id)}><Trash2 size={14}/></IconBtn>:
-         <span className="icon-btn" aria-hidden="true" style={{visibility:'hidden'}}/>}
+        {running?<span className="chat-thread-spinner" role="status" aria-label="正在生成"/>:
+         <IconBtn label="删除会话" disabled={locked} onClick={()=>confirm(item.id)}><Trash2 size={14}/></IconBtn>}
         {item.id&&pending===item.id&&<div className="chat-confirm"><Btn className="sm" variant="ghost" disabled={locked} onClick={()=>confirm('')}>取消</Btn>
          <Btn className="sm" variant="danger" disabled={locked} onClick={async()=>{await remove(item.id);confirm('')}}>确认删除</Btn></div>}
        </div>

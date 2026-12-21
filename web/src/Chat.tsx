@@ -51,7 +51,7 @@ function skillText(s:Pick<Skill,'id'>){
 export function Chat(){
  const {data:d,can,tab,notice,go,route}=useApp()
  const shop=route==='agent1688'
- const chat=useConversation(tab.startsWith('guide:'))
+ const chat=useConversation()
  const {threads,current,selected,attempt,locked,busy}=chat
  const {model}=d
  const ready=model.mode==='remote'
@@ -231,7 +231,7 @@ export function Chat(){
  }
  return <section className={'chat-page'+(historyOpen?' history-open':'')}>
   {historyOpen&&small&&<button type="button" className="chat-shade" tabIndex={-1} aria-label="关闭历史会话" onClick={closeHistory}/>}
-  <ChatHistory items={threads} active={current} sendingTitle={!current&&busy?attempt?.question.slice(0,60):undefined} select={switchThread} remove={chat.deleteThread} loading={chat.fetching} error={chat.error}
+  <ChatHistory items={threads} active={current} sendingTitle={busy?selected?.title||attempt?.question.slice(0,60):undefined} select={switchThread} remove={chat.deleteThread} loading={chat.fetching} error={chat.error}
    request={()=>void chat.history()} close={closeHistory} locked={locked} open={historyOpen} small={small}/>
   <div className="chat-stage" inert={small&&historyOpen}>
   <div className="chat-title">

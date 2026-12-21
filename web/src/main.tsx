@@ -4,6 +4,7 @@ import {MotionConfig,AnimatePresence,motion} from 'motion/react'
 import {AlertCircle,CheckCircle2,X} from 'lucide-react'
 import {api,ApiError,asMsg,AssistantIntent,Context,Filter,fresh,matchOrder,noFilter,Panel,Route,Snapshot,Store} from './domain'
 import {Login,Shell,pages,firstPage} from './Shell'
+import {ConversationProvider} from './useConversation'
 import {IconBtn,Mark,Spin,Btn} from './ui'
 const ChatPage=lazy(()=>import('./Chat').then(m=>({default:m.Chat})))
 function Chat(){return <Suspense fallback={<div className="pad"><Spin/></div>}><ChatPage/></Suspense>}
@@ -207,9 +208,9 @@ function App(){
  const Page=shows[route]
  const scope=JSON.stringify([me.id,me.role,me.team,data.access,data.rights])
  const chatKey=(route==='chat'||route==='agent1688')?route+scope+(route==='agent1688'?data.shop_chat_scope:data.chat_scope)+JSON.stringify([data.model.id,data.model.version,data.model.provider_version]):scope
- return <Context.Provider value={store}><Shell online={online} aiOpen={aiOpen}>
+ return <Context.Provider value={store}><ConversationProvider><Shell online={online} aiOpen={aiOpen}>
  {newVersion&&<div className="ui-update" role="status">页面有更新，请先保存正在编辑的内容。<Btn variant="link" onClick={()=>location.reload()}>刷新到新版</Btn></div>}
- <Page key={chatKey}/></Shell>
+ <Page key={chatKey}/></Shell></ConversationProvider>
  {(data.rights.includes('entry')||(data.rights.includes('view_drafts')&&!!assistantIntent.draft))&&<Assistant key={scope+data.chat_scope} open={aiOpen} intent={assistantIntent} hide={()=>setAI(false)}/>}
  <PanelHost key={scope} stack={stack}/>
  <AnimatePresence>{toast&&<motion.div key="toast" className={'toast'+(toast.error?' bad':'')} role="status" initial={{y:16,opacity:0}} animate={{y:0,opacity:1}} exit={{y:8,opacity:0}}>{toast.error?<AlertCircle size={18}/>:<CheckCircle2 size={18}/>}<span>{toast.msg}</span><IconBtn label="关闭提示" onClick={()=>setToast(undefined)}><X size={15}/></IconBtn></motion.div>}</AnimatePresence>

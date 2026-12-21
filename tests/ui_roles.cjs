@@ -1,7 +1,7 @@
 // Runs only in tests/ui_flow.py's temporary SQLite profile. Every business write is a UI action.
 const {chromium}=require('playwright')
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict')
-const {members}=JSON.parse(fs.readFileSync(0,'utf8'))
+const {members,baseUrl,apiKey}=JSON.parse(fs.readFileSync(0,'utf8'))
 const origin='http://127.0.0.1:17366',output=process.argv[2]
 assert(process.env.JUNRU_SQLITE==='sample'&&process.env.JUNRU_PORT==='17366')
 const account='模拟云岚工程',order='ROLE-2709-010',payment='FLOW-2709-010'
@@ -149,6 +149,123 @@ async function checkShopDiagnosis(chat,input,save){
  assert.match(await reply.innerText(),/21 条广告询盘/)
  await save('三店诊断回复')
 }
+async function checkBackgroundChat(chat,input,save){
+ phase='生成中切换台账与智能体'
+ const rail=chat.getByRole('navigation'),title='核对三店的广告询盘'
+ const partial=chat.getByText(/三店投放数据已查到/).last()
+ const current=chat.locator('.chat-thread[aria-current=true]')
+ const ring=chat.locator('.chat-thread-spinner')
+ const send=async question=>{
+   await input.fill(question)
+   await input.press('Enter')
+   await show(btn('停止生成',chat))
+ }
+ const resume=async()=>{
+   assert.equal(new URL(baseUrl).hostname,'127.0.0.1')
+   const resp=await chat.context().request.get(baseUrl+'/resume-chat',{headers:{Authorization:'Bearer '+apiKey}})
+   assert.equal(resp.status(),200)
+ }
+ const running=async label=>{
+   await show(ring)
+   assert.equal(await ring.count(),1)
+   assert.equal(await chat.locator('.chat-thread').filter({hasText:label}).count(),1)
+   assert.equal(await current.locator('strong').textContent(),label)
+   assert.equal(await current.locator('svg').count(),1)
+   assert(await ring.evaluate(el=>{
+     const row=el.closest('.chat-history-item'),button=row.querySelector('.chat-thread[aria-busy=true]')
+     const rect=el.getBoundingClientRect(),box=row.getBoundingClientRect()
+     const action=row.closest('.chat-history-list').querySelector('[aria-label="删除会话"]').getBoundingClientRect()
+     const x=rect.left+rect.width/2,y=rect.top+rect.height/2
+     return button&&button.querySelector('strong').getBoundingClientRect().right<x-8&&
+       Math.abs(action.left+action.width/2-x)<1&&Math.abs(box.top+box.height/2-y)<1&&
+       !row.querySelector('[aria-label="删除会话"]')&&el.getAnimations().some(a=>a.playState==='running')
+   }),'the rotating ring should occupy the right-hand action slot')
+ }
+ await click('新对话',chat)
+ await send(title)
+ await show(partial)
+ await click('销售台账',rail)
+ await show(chat.getByRole('heading',{name:'销售台账',exact:true}))
+ assert.equal(await chat.locator('.chat-turn').count(),0)
+ await Promise.all([chat.waitForResponse(r=>r.url().includes('/api/state?')),click('刷新数据',chat)])
+ await click('1688 智能体',rail)
+ await show(partial)
+ await running(title)
+ await save('1688切表后继续生成')
+ await resume()
+ await show(chat.getByText(/三店共 21 条广告询盘/))
+ await ring.waitFor({state:'detached'})
+ await send('哪家店值得先跟进？')
+ await show(chat.locator('.chat-turn').nth(1).getByText(/三店投放数据已查到/))
+ await running(title)
+ await chat.setViewportSize(mobile)
+ await click('历史会话',chat)
+ await running(title)
+ await save('手机追问进行中')
+ await click('收起历史',chat)
+ await chat.setViewportSize(desktop)
+ await click('业务聊天',rail)
+ await show(chat.locator('.chat-markdown'))
+ assert.equal(await ring.count(),0)
+ assert.equal(await partial.count(),0)
+ await resume()
+ // Check the persisted turn while the other module is still visible. The SSE
+ // reader closes on the done event and can precede HTTP connection teardown.
+ await chat.waitForFunction(async title=>{
+   const response=await fetch('/api/chat/1688/history')
+   const data=await response.json()
+   return data.threads.some(t=>t.title===title&&t.messages.length===2)
+ },title,{polling:200})
+ await click('1688 智能体',rail)
+ const verify=async()=>{
+   await show(chat.getByText(/建议先联系智洁的买家/))
+   assert.equal(await chat.locator('.chat-turn').count(),2)
+   assert.equal(await ring.count(),0)
+   assert.equal(await current.locator('strong').textContent(),title)
+   assert.equal(await chat.locator('.chat-history-item.current [aria-label="删除会话"]').count(),1)
+   assert.equal(await chat.locator('.chat-thread').filter({hasText:title}).count(),1)
+ }
+ await verify()
+ await chat.reload()
+ await verify()
+ await save('1688后台完成后历史')
+ await click('业务聊天',rail)
+ await click('新对话',chat)
+ await send('核对本月待收款')
+ await show(chat.getByText(/正在核对待收款/))
+ await click('1688 智能体',rail)
+ await verify()
+ await click('业务聊天',rail)
+ await running('核对本月待收款')
+ await resume()
+ await show(chat.getByText(/已核对内部台账/))
+ await ring.waitFor({state:'detached'})
+ // Simulate the next workspace snapshot revoking access during a background turn.
+ await click('1688 智能体',rail)
+ await verify()
+ await click('新对话',chat)
+ await chat.evaluate(()=>{
+   const original=window.fetch
+   window.fetch=(url,options)=>{
+     if(url==='/api/chat/1688/stream')window.testSignal=options.signal
+     return original(url,options)
+   }
+ })
+ await send(title)
+ await show(partial)
+ await click('销售台账',rail)
+ await chat.route('**/api/state?*',async route=>{
+   const response=await route.fetch(),json=await response.json()
+   json.assistant_rights=json.assistant_rights.filter(flag=>flag!=='shop_chat')
+   delete json.shop_chat_scope
+   await route.fulfill({response,json})
+ },{times:1})
+ await click('刷新数据',chat)
+ await chat.waitForFunction(()=>window.testSignal.aborted)
+ await hidden('1688 智能体',rail)
+ await resume()
+ console.log('OK  streaming across navigation, follow-up, background save, history reload, chat isolation, access revocation')
+}
 async function shot(title){
  if(!output)return
  if(output&&!await page.locator('dialog[open]').count()){
@@ -286,6 +403,7 @@ async function run(){
         await checkComparison(chat,input,save)
         await checkShopExport(chat,input,save)
         await checkShopDiagnosis(chat,input,save)
+        await checkBackgroundChat(chat,input,save)
        }else if(key==='B01'){
         await chat.setViewportSize(mobile)
         await save('管理层1688智能体')

@@ -83,9 +83,10 @@ const AgentSteps=memo(function AgentSteps({steps,live,answering,stopped,error,st
  const rows=steps.filter((s,i)=>!(s.model_step&&!s.caption&&s.status==='done'&&
    s.detail?.startsWith('模型选择 · ')&&steps[i+1]?.tool))
  const elapsed=replyMs??steps.find(s=>s.reply_ms!==undefined)?.reply_ms??steps.reduce((n,s)=>n+(s.duration_ms||0),0)
- const heading=live?'思考中':stopped?'已停止':failed?'查看执行记录':'已完成'
+ const replying=answering&&startedAt!==undefined&&!stopped&&!error
+ const heading=live?'思考中':stopped?'已停止':failed?'查看执行记录':replying?'正在回复':'已完成'
  const summary=tools?tools+' 次查询':''
- return <div className={'agent-steps'+(live?' is-live':'')+(failed?' has-error':'')} data-phase={live?'processing':stopped?'stopped':failed?'failed':'complete'}>
+ return <div className={'agent-steps'+(live?' is-live':'')+(failed?' has-error':'')} data-phase={live?'processing':stopped?'stopped':failed?'failed':replying?'replying':'complete'}>
   <button type="button" className="agent-toggle" aria-expanded={open} aria-controls={id} title={open?'收起执行过程':'查看执行过程'}
    onClick={()=>setManual({live,open:!open})}>
    {failed&&!live&&<CircleAlert size={14}/>}

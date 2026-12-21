@@ -75,6 +75,7 @@ def ad_comparison(data):
 def mock_provider(chat_only=False,roles=False):
     api_key = "demo-" + secrets.token_hex(16)
     calls = []
+    resume_chat = threading.Event()
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -95,6 +96,11 @@ def mock_provider(chat_only=False,roles=False):
             return False
 
         def do_GET(self):
+            if roles and self.path == "/v1/resume-chat":
+                if self.require_key():
+                    resume_chat.set()
+                    self.reply(200, {"ok": True})
+                return
             if self.path != "/v1/models":
                 return self.reply(404, {})
             if self.require_key():
@@ -217,7 +223,8 @@ def mock_provider(chat_only=False,roles=False):
             q3="上个月呢？"
             annual="云川环保科技2027年全年回款了多少？"
             entry_question="林晓今天的录单信息"
-            if isinstance(question,str) and question in (q1,q2,q3,annual,entry_question,"演示中途停止"):
+            background=roles and question in ("核对三店的广告询盘","哪家店值得先跟进？","核对本月待收款")
+            if isinstance(question,str) and (background or question in (q1,q2,q3,annual,entry_question,"演示中途停止")):
                 messages=body["messages"]
                 facts=[json.loads(m["content"]) for m in messages if m["role"]=="tool"]
                 payload=json.dumps(facts,ensure_ascii=False)
@@ -234,7 +241,21 @@ def mock_provider(chat_only=False,roles=False):
                     assert any(t["function"]["name"]==name for t in body.get("tools",[]))
                     return dict(index=idx,function=dict(name=name,arguments=json.dumps(args,ensure_ascii=False)))
                 try:
-                    if question=="演示中途停止":
+                    if background:
+                        if question!="核对本月待收款" and not facts:
+                            chunk(dict(tool_calls=[request("shop_1688_ad_compare",dict(start="2026-12-19",end="2026-12-19"))]),"tool_calls")
+                        else:
+                            resume_chat.clear()
+                            if question=="核对本月待收款":
+                                intro,answer="正在核对待收款。","已核对内部台账。"
+                            else:
+                                assert facts[0]["success"]
+                                intro="三店投放数据已查到，正在核对询盘。"
+                                answer="建议先联系智洁的买家。" if question.startswith("哪家") else "三店共 21 条广告询盘，未跨店去重。"
+                            chunk(dict(content=intro))
+                            assert resume_chat.wait(25)
+                            chunk(dict(content=answer),"stop")
+                    elif question=="演示中途停止":
                         assert not any(q1 in m["content"] for m in messages)
                         calls.append("cancel")
                         chunk(dict(content="这条回复可以中途停止。"))
