@@ -1,5 +1,5 @@
-"""Build a local read-only playbook index from installed SKILL.md files.
-Reads no account settings or credentials. Never imports scripts, binaries or code blocks.
+"""Build a local read-only playbook index from installed Accio Work packages.
+Only public tool names are matched in support files. Never run or redistribute scripts.
 The private data file lives outside the repository and is not a software distribution.
 """
 import argparse
@@ -114,6 +114,58 @@ def references(raw,known):
     return sorted(set(re.findall(r"(?<![A-Za-z0-9_])([A-Za-z0-9][A-Za-z0-9_-]{5,127})(?![A-Za-z0-9_])",raw)) &
                   {x for x in known if "_" in x or "-" in x})[:120]
 
+# Supporting files are treated as untrusted text. Retain matching catalog
+# identifiers only. Never import modules, follow links or copy their content.
+REFERENCE_ROOTS={"references","reference","scripts","subskills","capabilities","templates","workflow","adapters","assets"}
+REFERENCE_TYPES={".md",".py",".js",".mjs",".ts",".json",".yml",".yaml",".sh"}
+REFERENCE_FILE=512*1024
+REFERENCE_TOTAL=8*1024*1024
+REFERENCE_COUNT=320
+
+def reference_candidate(parts):
+    if not parts or len(parts)>10 or (len(parts)>1 and parts[0] not in REFERENCE_ROOTS):return False
+    if any(not x or x.startswith(".") or x.lower() in ("node_modules","test","tests","__pycache__","examples","testdata","vendor") for x in parts):return False
+    leaf=parts[-1].lower()
+    if leaf in ("skill.md","package.json","package-lock.json","config.json","settings.json","credentials.json"):return False
+    if re.search(r"secret|cookie|token|password|credential|\.min\.js$|\.bundle\.js$",leaf):return False
+    return Path(leaf).suffix in REFERENCE_TYPES
+
+def reference_names(body,known,files):
+    names=references(body,known)
+    if not known or len(names)>=120:return names
+    approved={x for x in known if "_" in x or "-" in x}
+    found=set()
+    for raw in files:
+        if b"\x00" in raw:continue
+        found.update(references(raw.decode("utf8","ignore"),approved))
+        if len(found-set(names))+len(names)>=120:break
+    return (names+sorted(found-set(names)))[:120]
+
+def local_references(folder):
+    base=folder.resolve(strict=True)
+    budget=REFERENCE_TOTAL
+    count=0
+    # Bound traversal and reject junctions on Windows as well as symlinks.
+    def linked(path):
+        return path.is_symlink() or bool(getattr(path.stat(follow_symlinks=False),"st_file_attributes",0)&0x400)
+    visits=0
+    for directory,dirs,files in os.walk(base,followlinks=False):
+        parent=Path(directory)
+        parts=parent.relative_to(base).parts
+        visits+=1
+        if visits>1000:return
+        dirs[:]=sorted(d for d in dirs if reference_candidate((*parts,d,"doc.md")) and not linked(parent/d))
+        for leaf in sorted(files):
+            if count>=REFERENCE_COUNT or budget<=0:return
+            if not reference_candidate((*parts,leaf)):continue
+            path=parent/leaf
+            if linked(path) or not path.is_file() or not path.resolve().is_relative_to(base):continue
+            size=path.stat().st_size
+            if not 0<size<=min(REFERENCE_FILE,budget):continue
+            with path.open("rb") as f:raw=f.read(size+1)
+            count+=1;budget-=size
+            if len(raw)==size:yield raw
+
 def collect(root,app,known=()):
     picked={};seen=0
     inputs=[]
@@ -137,9 +189,10 @@ def collect(root,app,known=()):
         scripts=(path.parent/"scripts").is_dir() or (path.parent/"cli.py").is_file()
         item=describe(name,raw,scripts)
         item["origin"]="installed"
-        item["references"]=references(raw,known)
         item["version"]=version[0].rstrip("/").lstrip("_") if version else "local"
-        picked[name]=key,item
+        picked[name]=key,item,path.parent,raw
+    for _,item,folder,raw in picked.values():
+        item["references"]=reference_names(raw,known,local_references(folder))
     return seen,[picked[k][1] for k in sorted(picked)]
 
 def main():

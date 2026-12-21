@@ -17,11 +17,12 @@ import httpx
 
 from . import commerce,config
 from .core import need,Rule
-from scripts.import_accio import describe,NAME,references
+from scripts.import_accio import (describe,NAME,reference_names,reference_candidate,
+    REFERENCE_COUNT,REFERENCE_FILE,REFERENCE_TOTAL)
 
 VERSION=re.compile(r"\d{1,5}\.\d{1,5}\.\d{1,5}")
 LIMIT=24*1024*1024
-FORMAT=2
+FORMAT=3
 LOCK=threading.Lock()
 STATE=threading.RLock()
 ACTIVE={}
@@ -50,6 +51,21 @@ def official_path(name,version):
         raise ValueError("Invalid skill archive")
     return f"https://skill.accio.com/skills/phoenix/official/{version}/{name}.zip"
 
+def supplementary(z,entries,main):
+    """Inspect only bounded text from this skill's own directory, without extracting it."""
+    base=PurePosixPath(main.filename).parent
+    budget=REFERENCE_TOTAL
+    count=0
+    for info in sorted(entries,key=lambda f:f.filename):
+        if count>=REFERENCE_COUNT or budget<=0:break
+        path=PurePosixPath(info.filename)
+        if info.is_dir() or not path.is_relative_to(base) or not reference_candidate(path.relative_to(base).parts):continue
+        if not 0<info.file_size<=min(REFERENCE_FILE,budget):continue
+        count+=1;budget-=info.file_size
+        with z.open(info) as f:raw=f.read(info.file_size+1)
+        if len(raw)!=info.file_size:raise ValueError("Skill source length mismatch")
+        yield raw
+
 def read_package(blob,name,version,known=()):
     official_path(name,version)
     if len(blob)>LIMIT:raise ValueError("Oversize skill")
@@ -66,11 +82,12 @@ def read_package(blob,name,version,known=()):
             if path.suffix.lower() in (".py",".js",".mjs",".sh",".exe",".ps1") or "scripts" in path.parts:executable=True
         if len(matches)!=1 or not 0<matches[0].file_size<=900000:raise ValueError("Unexpected skill document")
         with z.open(matches[0]) as f:raw=f.read(900001)
-    if len(raw)>900000:raise ValueError("Oversize handbook")
-    body=raw.decode("utf-8-sig").strip()
-    if not body:raise ValueError("Empty handbook")
+        if len(raw)>900000:raise ValueError("Oversize handbook")
+        body=raw.decode("utf-8-sig").strip()
+        if not body:raise ValueError("Empty handbook")
+        refs=reference_names(body,known,supplementary(z,entries,matches[0]))
     item=describe(name,body,executable)
-    return item|dict(version=version,origin="official",digest=hashlib.sha256(blob).hexdigest(),references=references(body,known))
+    return item|dict(version=version,origin="official",digest=hashlib.sha256(blob).hexdigest(),references=refs)
 
 def download(client,name,version,known=()):
     url=official_path(name,version)
@@ -113,7 +130,10 @@ def sync(authorize=None):
               and previous.get("format")==FORMAT and i.get("origin")=="official" and i.get("manual")}
         from . import merchant_tools
         catalog=merchant_tools.catalog(refresh=True)
-        methods={n:{"mode":t["mode"],"scoped":t["scoped"]} for n,t in catalog.items() if t["mode"] in ("read","review")}
+        methods={n:dict(mode=t["mode"],scoped=t["scoped"],title=merchant_tools.safe_text(t.get("description"),160))
+                 for n,t in catalog.items() if t["mode"] in ("read","review")}
+        # Re-check references if the provider adds a tool to an unchanged package.
+        if methods.keys()-previous.get("methods",{}).keys():kept.clear()
         count=len(kept)
         change(total=len(wanted),completed=count,phase="downloading")
         failures=[]

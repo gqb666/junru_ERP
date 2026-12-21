@@ -61,6 +61,7 @@ def test_sync_routes_and_paging_cannot_elevate_access(web,library):
     assert page["cloud"]==1 and page["can_sync"] and page["sync"]["phase"]=="ready"
     data=web.c.get("/api/work/playbooks/synthetic-skill").raise_for_status().json()
     assert len(data["manual"])>6400 and data["provider_tools"]==["get_traffic_structure"]
+    assert data["method_details"]==[dict(name="get_traffic_structure",mode="read",scoped=True,title="")]
     tok=issued(web,"playbooks","shop","accio")
     a=agent(web,tok,"load_skill",id="synthetic-skill")
     b=agent(web,tok,"load_skill",id="synthetic-skill",offset=len(a["guide"]))
@@ -87,3 +88,57 @@ def test_dynamic_names_require_merchant_even_without_numeric_prefix(web):
     alias=next(iter(values))
     assert "store" in descriptor(alias,values[alias]).inputSchema["required"]
     assert next(iter(prepare(items,access-{"read_accio_tool"}))).startswith("accio_info_")
+
+def test_support_files_reference_names_only_and_stay_within_package(tmp_path):
+    from scripts import import_accio as reader
+    name="store-helper"
+    folder=tmp_path/"accounts"/"demo"/"skills"/name
+    files={"SKILL.md":"# 商品维护\n先查 get_traffic_structure。",
+           "references/offer.md":"登记 item_draft_prepare",
+           "scripts/flow.js":"submit('1688_publish_product_draft_save'); throw new Error('not for index')",
+           "scripts/nested/offer.py":"raise RuntimeError('offer_owner_query')",
+           "scripts/tests/mock.py":"fake_test_only",
+           "scripts/token.json":"credential_value",
+           "references/.hidden.md":"hidden_doc_only",
+           "scripts/demo.ps1":"unapproved_file",
+           "scripts/packages.bin":"executable_binary",
+           "assets/demo.md":"never_accept_unknown",
+           "scripts/large.py":"too_large_script"+" "*(reader.REFERENCE_FILE+1)}
+    known={"get_traffic_structure","item_draft_prepare","1688_publish_product_draft_save","offer_owner_query",
+           "fake_test_only","credential_value","hidden_doc_only","unapproved_file","executable_binary","too_large_script","another_skill"}
+    buf=io.BytesIO()
+    with zipfile.ZipFile(buf,"w",compression=zipfile.ZIP_DEFLATED) as z:
+        for path,val in files.items():
+            item=folder/path
+            item.parent.mkdir(parents=True,exist_ok=True)
+            item.write_text(val,encoding="utf8")
+            z.writestr(name+"/"+path,val)
+        z.writestr("unrelated/scripts/other.py","another_skill")
+    seen,items=reader.collect(tmp_path,None,known)
+    assert seen==len(items)==1
+    remote=lib.read_package(buf.getvalue(),name,"1.0.0",known)
+    for row in [*items,remote]:
+        assert set(row["references"])=={"get_traffic_structure","item_draft_prepare","1688_publish_product_draft_save","offer_owner_query"}
+        assert "not for index" not in str(row) and "RuntimeError" not in str(row)
+    assert reader.collect(tmp_path,None)[1][0]["references"]==[]
+
+def test_method_permission_summary_filters_before_display():
+    directory={"get_ad_channel_detail":dict(mode="read",scoped=True),
+               "1688_publish_product_draft_save":dict(mode="review",scoped=True),
+               "other_service":dict(mode="review",scoped=False)}
+    guide={"references":[*directory,"method_no_longer_available"]}
+    grants={"read_accio_tool","request_accio_action","shop_1688_ad_channel"}
+    assert playbooks.visible_methods(guide,directory,grants,{"shop"})==list(directory)
+    assert playbooks.visible_methods(guide,directory,grants,set())==["other_service"]
+    assert playbooks.visible_methods(guide,directory,grants-{"request_accio_action"},{"shop"})==["get_ad_channel_detail"]
+    assert playbooks.visible_methods(guide,directory,grants-{"shop_1688_ad_channel"},{"shop"})==list(directory)[1:]
+    assert playbooks.visible_methods(guide,directory,set(),{"shop"})==[]
+
+def test_reference_members_changed_during_same_version_sync(library,monkeypatch):
+    assert lib.sync()["changed"]==1
+    monkeypatch.setattr(mt,"catalog",lambda refresh:{"get_traffic_structure":dict(mode="read",scoped=True,description="核对来源"),
+                                                     "next_approved_action":dict(mode="review",scoped=True)})
+    assert lib.sync()["changed"]==1
+    assert lib.sync()["changed"]==0
+    assert playbooks.method_details(["get_traffic_structure","gone"])==[
+        dict(name="get_traffic_structure",mode="read",scoped=True,title="核对来源")]

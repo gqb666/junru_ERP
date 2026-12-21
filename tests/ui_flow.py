@@ -405,6 +405,12 @@ def main():
                            category="1688",mode="mapped",guide="核对投放明细。",tools=["ad_monitor"]),
                         dict(id="1688-daily-new-inquiry-customers",title="每日新增询盘核对",summary="复核新客和历史复询",
                            category="1688",mode="mapped",guide="仅核对，不改台账。",tools=["list_inquiries"])])
+                    if args.workbench:
+                        methods={"get_traffic_structure":dict(mode="read",scoped=True,title="查询商品访客来源"),
+                                 "1688_publish_product_draft_save":dict(mode="review",scoped=True,title="将商品保存到店铺草稿")}
+                        catalog.append(dict(id="1688-ai-product-publish",title="模拟发品",summary="准备商品信息和草稿",
+                                            category="1688",mode="dependency",guide="先核对商品。",tools=[],references=list(methods)))
+                        (HOME/"accio-official.json").write_text(json.dumps(dict(methods=methods,items=[]),ensure_ascii=False),encoding="utf8")
                     (HOME/"playbooks.json").write_text(json.dumps(catalog,ensure_ascii=False),encoding="utf8")
                 with mock_provider(args.chat_only,args.roles or args.workbench) as settings:
                     if args.chat_only or args.roles or args.workbench:

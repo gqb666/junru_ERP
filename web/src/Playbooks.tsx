@@ -10,7 +10,30 @@ type Progress={phase:string;total?:number;completed?:number;changed?:number;chec
 type Catalog={items:Guide[];installed:number;cloud:number;overlap:number;can_sync:boolean;sources:Record<string,{version:string;origin:string;scripts:boolean}>;sync:Progress}
 type Mode='guide'|'mapped'|'dependency'
 const modes:Record<Mode|'program',string>={program:'可直接运行',guide:'文字方法',mapped:'已对接部分工具',dependency:'需外部环境'}
-type Guide={id:string;title:string;summary:string;category:string;guide?:string;manual?:string;shortened?:boolean;provider_tools?:string[];mode:Mode;tools:string[]}
+type Method={name:string;title:string;mode:'read'|'review';scoped:boolean}
+function ProviderMethods({rows}:{rows:Method[]}){
+ const [term,filter]=useState('')
+ const visible=rows.filter(x=>isMatch(term,x.name,x.title))
+ const groups=[['read','直接查询'],['review','需负责人确认']] as const
+ return <details className="jr-instructions">
+   <summary>关联的 Accio 工具 · {rows.length} 项</summary>
+   <div className="jr-guide-methods">
+    {rows.length>8&&<Find value={term} on={filter} placeholder="搜索工具名称或用途"/>}
+    {groups.map(([mode,title])=>{
+      const methods=visible.filter(x=>x.mode===mode)
+      return methods.length>0&&<section key={mode}>
+       <h4>{title}<span>{methods.length}</span></h4>
+       {methods.map(x=><div key={x.name} className="jr-method-row">
+        <div>{x.title&&x.title!==x.name&&<p>{x.title}</p>}<code>{x.name}</code></div>
+        {x.scoped&&<small>按店铺</small>}
+       </div>)}
+      </section>
+    })}
+    {!visible.length&&<Empty title="没有匹配的工具"/>}
+   </div>
+ </details>
+}
+type Guide={method_details?:Method[];id:string;title:string;summary:string;category:string;guide?:string;manual?:string;shortened?:boolean;provider_tools?:string[];mode:Mode;tools:string[]}
 const kind=(item:Guide)=>hasProgram(item.tools)?'program':item.mode
 export function Playbooks({back}:{back:()=>void}){
  const {data,can,go,submit,notice}=useApp()
@@ -89,14 +112,17 @@ export function Playbooks({back}:{back:()=>void}){
   </section>:!err&&<Spin/>}
   {selected&&<WorkDialog title={selected.title} close={()=>{open(undefined);fail('')}}>
    {selected.tools.includes('accio_workbook_check')?<WorkbookCheck/>:hasProgram(selected.tools)?<NativeTask tools={selected.tools}/>:<>
-    <p className="jr-footnote">{selected.id} · {modes[selected.mode]}</p>
-    {selected.mode!=='guide'&&<Notice>{selected.mode==='mapped'?'已对接的工具按你的表权限提供数据。其他平台操作仍需原有授权。':'可参考操作方法。外部应用、账号或专用脚本未接入，当前不会自动执行。'}</Notice>}
-    {selected.tools.length>0&&<div className="skill-tool-tags">{selected.tools.map(k=><span key={k}>{tools.get(k)||k}</span>)}</div>}
+    <p className="jr-method-summary">{selected.summary}</p>
+    {selected.mode==='dependency'&&<Notice>这项技能需要其他应用或账号。你可以先在聊天中准备资料、核对步骤。</Notice>}
+    {selected.method_details?.some(m=>m.mode==='review')&&<Notice>{selected.id==='1688-ai-product-publish'?'保存草稿和正式上架要分别确认。':'涉及外部平台的操作，需由负责人逐次确认。'}</Notice>}
+    {selected.tools.length>0&&<details className="jr-instructions"><summary>可用的业务工具 · {selected.tools.length} 项</summary>
+     <div className="skill-tool-tags">{selected.tools.map(k=><span key={k}>{tools.get(k)||k}</span>)}</div>
+    </details>}
    </>}
-   {!!selected.provider_tools?.length&&<details className="jr-instructions"><summary>关联的 Accio 工具 · {selected.provider_tools.length} 项</summary><div className="skill-tool-tags">{selected.provider_tools.map(t=><span key={t}>{t}</span>)}</div></details>}
-    <details className="jr-instructions" open={!hasProgram(selected.tools)}>
-    <summary>查看使用说明</summary>
-    <pre className="jr-content jr-guide-preview">{selected.guide}</pre>
+   {!!selected.method_details?.length&&<ProviderMethods rows={selected.method_details}/>}
+   <details className="jr-instructions">
+    <summary>{selected.shortened?'使用说明（节选）':'使用说明'}</summary>
+    <pre className="jr-content jr-guide-preview">{selected.manual||selected.summary}</pre>
    </details>
    <FormError value={err}/>
    <div className="jr-form-buttons">

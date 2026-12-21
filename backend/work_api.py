@@ -151,7 +151,8 @@ def playbook_view(req:Request,name:str):
     with db.Session() as s:
         row=playbooks.one(s,auth.current(req,s),name,False)
         record=playbooks.index()[name]
-        return row|dict(guide=playbooks.prompt(row),manual=record.get("manual",row["guide"]),shortened=record.get("shortened",False))
+        return row|dict(guide=playbooks.prompt(row),manual=record.get("manual",row["guide"]),shortened=record.get("shortened",False),
+                        method_details=playbooks.method_details(row.get("provider_tools",[])))
 
 @router.post("/ad-preview")
 def ad_preview(req:Request,month:str,store:str,sheet:str="",file:UploadFile=File(...)):

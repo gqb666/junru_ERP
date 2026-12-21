@@ -2,29 +2,30 @@
 from functools import lru_cache
 from agent.extended_schemas import NATIVE_GUIDES
 from agent import merchant
-import hashlib
 import json
 import re
 from . import ai_access,skills,config
 from .core import need,Rule
 
 SHOP_LINKS={
- "1688-ads-plan-monitor":("ad_compare","ad_solutions","ad_plans","ad_trend","ad_items","ad_keywords","ad_audience","ad_regions","ad_channel","channel_traffic"),
+ "1688-ads-plan-monitor":("ad_compare","ad_matrix","ad_solutions","ad_plans","ad_records","ad_waste","ad_trend",
+                           "ad_items","ad_keywords","ad_audience","ad_regions","ad_channel","channel_traffic","channel_compare"),
+ "1688-ai-product-publish":("products","product_search","product","diagnosis"),
  "1688-daily-new-inquiry-customers":("daily_trade","daily_users"),
  "1688-fulfillment":("fulfillment",),
  "1688-inquiry-evaluate":("daily_trade","daily_users","channel_traffic"),
  "1688-product-keyword-research":("product_search","ad_keywords","search_channel"),
  "1688-shop-compete-analysis":("benchmark","metrics","rank"),
  "1688-shop-crm-customer-filter":("customers","regions"),
- "1688-shop-business-analysis":("benchmark","traffic_trend","trade_index","regions","ad_compare"),
- "1688-shop-freedom-query-data":("traffic_overview","channel_traffic","source_compare","ad_plans","ad_keywords","ad_items","ad_audience","trade_index"),
+ "1688-shop-business-analysis":("benchmark","traffic_trend","trade_index","regions","ad_compare","ad_matrix","source_compare","channel_compare"),
+ "1688-shop-freedom-query-data":("traffic_overview","channel_traffic","source_compare","channel_compare","ad_compare","ad_matrix","ad_plans","ad_keywords","ad_items","ad_audience","trade_index"),
  "1688-shop-business-plans":("trade_index","registered","top_new"),
  "1688-product-trending-plan":("top_paid","top_visitors","top_new","top_repeat"),
  "1688-product-analysis":("product","items","abnormal","products","ad_items"),
  "1688-shop-health-check":("traffic","search_channel","ad_channel","product_status","compliance","fulfillment","feedback"),
  "1688-shop-daily-report":("daily_trade","daily_users","daily_traffic","ad_trend"),
  "1688-item-title-optimizer":("product","diagnosis","search_channel"),
- "multi-platform-ads-analysis":("ad_compare","ad_plans","ad_items","ad_keywords"),
+ "multi-platform-ads-analysis":("ad_compare","ad_matrix","ad_plans","ad_items","ad_keywords","ad_waste"),
  "multi-platform-store-analysis":("source_compare","ad_compare","metrics"),
  "review-summarizer":("feedback",),
 }
@@ -97,6 +98,27 @@ def methods():
     st=p.stat()
     return _catalog(p,st.st_mtime_ns,st.st_size)
 
+def visible_methods(row,directory,visible,flags):
+    """Link only platform actions this user can actually request or query."""
+    refs=[]
+    for n in row.get("references",[]):
+        item=directory.get(n)
+        if not item or item.get("mode") not in ("read","review"):continue
+        if item["scoped"] and "shop" not in flags:continue
+        if item["mode"]=="read":
+            if "read_accio_tool" not in visible:continue
+            action=merchant.ALIAS.get(n)
+            if action and "shop_1688_"+action not in visible:continue
+        elif "request_accio_action" not in visible:continue
+        refs.append(n)
+    return refs
+
+def method_details(names):
+    # Only display this sanitized catalog text in the browser. It cannot select a route.
+    directory=methods()
+    return [dict(name=n,mode=directory[n]["mode"],scoped=directory[n]["scoped"],
+                 title=directory[n].get("title","")) for n in names if n in directory]
+
 def current(s,u,include_native=True):
     ai_access.require_flag(u,"playbooks")
     ai_access.require_flag(u,"library")
@@ -105,7 +127,7 @@ def current(s,u,include_native=True):
     directory=methods() if "accio" in flags and "query" in flags else {}
     for row in index().values():
         native=[k for k in NATIVE_GUIDES.get(row["id"],[]) if k in visible]
-        refs=[n for n in row.get("references",[]) if n in directory and (not directory[n]["scoped"] or "shop" in flags)]
+        refs=visible_methods(row,directory,visible,flags)
         extra=[]
         if refs:
             extra=["describe_accio_tool"]
@@ -154,6 +176,8 @@ def prompt(row):
     if "shop_1688_ad_plans" in row["tools"]:
         note+=" 店铺实际投放优先按指定店铺和日期读取 Accio 的方案、计划和商品。按需下钻关键词和人群。平台归因与本地台账必须分别呈现。"
     if row.get("provider_tools"):
+        if row["id"]=="1688-ai-product-publish":
+            note+=" 先核对目标店铺、商品、图片和规格。写草稿与正式上架分开确认，生成文案不能视为已上架。"
         note+=" 可用的 Accio 工具有 "+"、".join(row["provider_tools"][:32])+"。按需求用 describe_accio_tool 核对参数和权限。任何外部操作都必须由用户主动提出并由负责人单次确认。"
     manual=full_text(row["id"])
     if len(manual)>len(row["guide"]):note+=" 可用 load_skill 分段读取工作流详细说明，只读取本次任务需要的部分。"
@@ -162,5 +186,6 @@ def prompt(row):
 def chosen(s,u,name):
     row=one(s,u,name,False)
     body=prompt(row)
-    return dict(id="guide:"+name,name=row["title"][:50],content=body,version=hashlib.sha256(body.encode()).hexdigest(),
+    version=config.hash_body([body,row["tools"],row.get("provider_tools",[])])
+    return dict(id="guide:"+name,name=row["title"][:50],content=body,version=version,
                 tools=row["tools"],provider_tools=row.get("provider_tools",[]),builtin=False,status="已发布")
