@@ -105,8 +105,9 @@ def advertising(s,u,args):
     return saved(u,"广告监测_"+(store or "可见店铺")+"_"+month,blob,note)
 
 def ledger(s,u,day,store):
+    from .store_sources import variants
     if store:need(store in shops.variants("1688"),"请选择 1688 店铺")
-    query=select(Inquiry).where(Inquiry.date==day,Inquiry.platform.in_([store] if store else shops.variants("1688")))
+    query=select(Inquiry).where(Inquiry.date==day,Inquiry.platform.in_(variants(store) if store else shops.variants("1688")))
     today=[i for i in s.scalars(query.order_by(Inquiry.created_at,Inquiry.id)) if visible_inquiry(u,i)]
     need(today,"当日没有可见的 1688 询盘")
     ids={i.first_id for i in today if i.status=="重复" and i.first_id}

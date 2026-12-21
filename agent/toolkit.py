@@ -105,9 +105,11 @@ else:
 extra.register(add,obj,text,nullable,array,ident,day,month,money,num,limit)
 for name in extra.WRITES:
     TOOLS[name]["annotations"].update(readOnlyHint=False,idempotentHint=name in extra.DRAFTS)
-for name in set(extra.SHOP)|{"run_python"}:
+for name in set(extra.COMMERCE)|set(extra.SHOP)|{"run_python"}:
     TOOLS[name]["annotations"]["openWorldHint"]=True
-ERR.update({"CLOUD_UNAVAILABLE":"云端执行器暂不可用，请检查云端连接。",
+ERR.update({"CONNECTOR_LOGIN_REQUIRED":"请管理员在平台连接页重新授权 Accio。","CONNECTOR_PENDING":"请等待授权完成。","CONNECTOR_TIMEOUT":"平台响应超时，请先核对结果。",
+            "CONNECTOR_CONFIG":"当前环境尚未连接 Accio。","CONNECTOR_STALE":"授权已变更，请重新核对。","CONNECTOR_PROVIDER_FAILED":"账号未获该能力或服务未完成请求。",
+            "CLOUD_UNAVAILABLE":"云端执行器暂不可用，请检查云端连接。",
             "SHOP_AUTH_REQUIRED":"请管理员先绑定店铺并完成授权。",
             "SHOP_FAILED":"店铺服务未返回有效结果，请核对授权和查询周期。",
             "JOB_FAILED":"云端计算未完成，请核对脚本或缩小输入范围。"})
@@ -146,7 +148,7 @@ def write_contracts():
         "requestBody":{"required":True,"content":content(obj({}))},
         "responses":{"200":{"description":"允许的工具名称","content":content(obj(dict(
             tools=array({"type":"string","enum":list(TOOLS)},256))))}},"x-read-only":True}}
-    spec={"openapi":"3.1.0","info":{"version":"2.0.0","title":"君如协同智能体工具网关"},
+    spec={"openapi":"3.1.0","info":{"version":"3.1.0","title":"君如协同智能体工具网关"},
         "servers":[{"url":"/api/v1"}],"security":[{"AgentGrant":[]}],
         "components":{"securitySchemes":{"AgentGrant":{"type":"http","scheme":"bearer"}}},"paths":ops}
     for file,value in (("agent-openapi.json",spec),("mcp-tools.json",{"tools":list(TOOLS.values())})):

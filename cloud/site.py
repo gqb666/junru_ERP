@@ -18,6 +18,8 @@ SITE=ROOT/"site"
 REL=Path(__file__).resolve().parents[1]
 REV=REL.name
 OFFLINE="junru-trial-skills"
+CONNECT="junru-trial-connector"
+BRIDGE=SITE/"connector"
 DB="junru-trial-db";CALC="junru-trial-python";WEB="junru-trial-web"
 PORT=17321
 LABEL="junru.workspace=private-trial"
@@ -116,8 +118,28 @@ def update_worker():
     pending.chmod(0o700)
     os.replace(pending,target)
 
+def start_connector():
+    """Only the interface container sees the provider account. No host or database mounts."""
+    if not (BRIDGE/"client"/"approved.sha256").is_file():return
+    docker("run","-d",*common(CONNECT),"--user",USER,"--read-only","--cap-drop=ALL",
+        "--network=bridge","--pids-limit=80","--memory=430m","--cpus=1.25",
+        "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777",
+        "-v",f"{BRIDGE}/client:/opt/connector:ro","-v",f"{BRIDGE}/ipc:/ipc","-v",f"{BRIDGE}/identity:/identity",
+        "-v",f"{REL}/cloud/connector_bridge.py:/broker.py:ro",BASE,"python","-IBS","/broker.py",quiet=True)
+    for _ in range(50):
+        try:
+            with socket.socket(socket.AF_UNIX) as sock:
+                sock.settimeout(2)
+                sock.connect(str(BRIDGE/"ipc"/"provider.sock"))
+                sock.sendall(b'{"op":"status"}\n')
+                if json.loads(sock.makefile("rb").readline(500))["data"]["available"]:
+                    print("Isolated connector ready")
+                    return
+        except (OSError,ValueError,KeyError):time.sleep(.1)
+    raise RuntimeError("Isolated connector did not start")
+
 def start_web():
-    docker("run","-d",*common(WEB),*APP,"--network=host","--memory=1g","--pids-limit=150",
+    docker("run","-d",*common(WEB),*APP,"-v",f"{BRIDGE}/ipc:/srv/connect:ro","--network=host","--memory=1g","--pids-limit=150",
         "-v",f"{SITE}/socket:/srv/channel:ro","-v",f"{SITE}/skill-socket:/srv/tasks:ro","-v",f"{ROOT}/bind:/opt/worker/bind",
         "-v",f"{ROOT}/extras:/opt/worker/extras:ro","-v",f"{ROOT}/packages/vendor:/opt/worker/packages/vendor:ro",
         "-v",f"{REL}/agent/merchant.py:/opt/worker/merchant.py:ro",
@@ -145,12 +167,13 @@ def main():
     verify_shops()
     provision()
     build_ui()
+    (BRIDGE/"ipc").mkdir(parents=True,mode=0o700,exist_ok=True)
     old={}
     try:
         web=info(WEB)
         if not web:
             with socket.socket() as check:check.bind(("127.0.0.1",PORT))
-        for name in (WEB,CALC,OFFLINE):
+        for name in (WEB,CALC,OFFLINE,CONNECT):
             previous=info(name)
             if previous:
                 backup=name+"-previous-"+secrets.token_hex(4)
@@ -158,18 +181,19 @@ def main():
                 old[name]=backup
         start_sandbox()
         start_offline(offline_source)
+        start_connector()
         start_web()
         ready()
         update_worker()
         (SITE/"active-revision").write_text(REV)
         print("LIVE",REV[:10],"127.0.0.1",PORT)
     except Exception:
-        for name in (WEB,CALC,OFFLINE):
+        for name in (WEB,CALC,OFFLINE,CONNECT):
             existing=info(name)
             if existing and existing["Config"]["Labels"].get("junru.revision")==REV:
                 print(docker("logs","--tail","8",name,quiet=True))
                 docker("rm","--force",name)
-        for name in (OFFLINE,CALC,WEB):
+        for name in (CONNECT,OFFLINE,CALC,WEB):
             if name in old:docker("rename",old[name],name);docker("start",name)
         raise
 if __name__=="__main__":main()

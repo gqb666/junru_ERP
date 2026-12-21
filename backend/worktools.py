@@ -23,6 +23,9 @@ def dataset(s,u,key,month,args):
     if "owner" in f:need(key in ("daily","approval","manager","details","budgets","plans","contracts","online_seller","slips","clients","inquiries","changes","products"),"所选报表不支持按销售筛选，请更换报表")
     if "customer_id" in f:need(key in ("daily","clients","follows","approval","changes","contracts","budgets","details","products"),"所选报表不支持按客户筛选")
     if "store" in f:need(grids.BASE.get(key,key) in ("ads","online"),"只有投放和线上分析报表支持店铺筛选")
+    if f.get("store") in operations.PROGRAMS:
+        need(key in ("ad_sources","online_sources","ads","ad_stages","ad_tools"),
+             "君如联营已停用，历史数据请按来源查询。全店数据请选择 1688君如。")
     return grids.business(s,u,[key],month,f)[0]
 
 def report(s,u,tool,args):
@@ -63,6 +66,7 @@ def intake(s,u,token,tool,args):
         normalize_phone(item.setdefault("phone",""))
         trading.salesman(s,u,item["owner_id"],item["team"])
     else:
+        need(not shops.retired(item.get("store")),"联营已停用，请选择在用店铺。")
         datestr(item["placed_on"])
         if item.get("owner_id"):trading.salesman(s,u,item["owner_id"])
         item={k:item.get(k,"") for k in slips.FIELDS}
@@ -99,7 +103,8 @@ def run(s,u,tool,args):
         result=cloud.request(dict(action="python",code=args["code"],data=data))
         return dict(stdout=result["stdout"],engine=result["engine"])
     if tool=="list_1688_stores":
-        rows=[dict(store=r["store"],status=r["status"]) for r in cloud.visible_stores(u)]
+        rows=[dict(store=r["store"],status=("Accio 商品概况及交易、流量、买家日报" if r.get("shared") else
+            "已配置店铺 AK" if r["updated"] else "未向智能体开放")) for r in cloud.visible_stores(u)]
         return dict(total=len(rows),items=rows)
     if tool in SHOP:
         return cloud.query(u,tool.removeprefix("shop_1688_"),args)

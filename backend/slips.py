@@ -99,6 +99,7 @@ def register(s,u,d,origin='manual'):
     else:
         doc=Draft(id=uid(),kind=REGISTERED,actor_id=u.id,origin=origin,model_name='',
                   status='已登记',request_key='slip:'+uid())
+    need(not shops.retired(row["store"]) or changed and row["store"]==before.get("store"),"联营已停用，请选择在用店铺。")
     for other in listed(s):
         if other.id==doc.id:continue
         item=json.loads(decrypt(other.payload_enc))

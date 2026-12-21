@@ -14,7 +14,7 @@ from .core import *
 from .models import *
 
 log=logging.getLogger("junru")
-BUILD="3.0.3"
+BUILD="3.1.0"
 PUBLIC=config.ROOT/'web'/'dist'
 HOST="127.0.0.1:"+str(config.WEB_PORT)
 UI_ORIGIN="http://"+HOST
@@ -32,6 +32,9 @@ def fail(message,status=400,code="INVALID_ARGUMENT",trace=None):
 
 @app.middleware("http")
 async def protect(req:Request,call_next):
+    if req.url.path=="/auth/callback" and req.method=="GET":
+        from starlette.concurrency import run_in_threadpool
+        return await run_in_threadpool(commerce_api.callback,req)
     if req.headers.get('host')!=HOST:return fail("请通过本机工作区入口访问",403)
     path=req.url.path
     if req.method not in ("GET","HEAD"):
@@ -269,8 +272,9 @@ def test_connection(req:Request,d:dict):
         trace(s,user,"测试模型连接",p.id,model)
     return dict(message=f"{model} 已连通 · {took} ms")
 
-from . import work_api
+from . import work_api,commerce_api
 app.include_router(work_api.router)
+app.include_router(commerce_api.router)
 
 if PUBLIC.is_dir():app.mount("/",StaticFiles(directory=PUBLIC,html=True),name="web")
 

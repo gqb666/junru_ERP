@@ -18,9 +18,10 @@ ROLE_CHECKS=[
      ("分配收款","角色-财务回款"),("月末余额","角色-财务跨月余额"),("手机","角色-财务手机")]),
  ("B01","管理层","按签约月看销售，按到账月看回款。使用同一笔订单在两个时间点核对。",[
      ("9 月签约","角色-管理层九月"),("10 月回款","角色-管理层十月")]),
- ("A01","系统管理员","配置模型、成员与权限。默认没有业务数据的查看权限。",[("配置页面","角色-系统管理员")]),
+ ("A01","系统管理员","配置模型、平台连接、成员与权限。默认没有业务数据的查看权限。",[("配置页面","角色-系统管理员")]),
  ("U0","工作区负责人","复核整个流程，查看费用、缺失数据和跨月经营结果。",[
-     ("结果复核","角色-负责人复核"),("跨月调减","跨月产品调减"),("补录清单","线上数据待补清单"),("手机清单","手机待补清单"),
+     ("平台连接","三家店铺授权"),("手机授权","手机店铺授权"),("工具目录","外部工具目录"),("实查页面","店铺实查样例"),("手机实查","移动实查样例"),
+     ("历史投放","君如联营投放"),("历史转化","君如联营转化"),("结果复核","角色-负责人复核"),("跨月调减","跨月产品调减"),("补录清单","线上数据待补清单"),("手机清单","手机待补清单"),
      ("广告监测","广告监测表"),("工具对比","广告工具对比"),("月度趋势","线上月度趋势"),("图表与 Excel","聊天出图和工作簿")]),
 ]
 
@@ -53,7 +54,7 @@ def main():
                     source=(opts.roles if name.startswith("角色-") else opts.workbench)/(name+".jpg")
                     if not source.is_file():raise ValueError("Missing fixture "+name)
                     shutil.copyfile(source,images/source.name)
-                    photos.append([text,name,"手机" in name or "跨月余额" in name])
+                    photos.append([text,name,"手机" in name or "移动" in name or "跨月余额" in name])
                 entries.append(dict(id=u.role,name=label,note=notes,tools=caps,base=len(gateway.catalog_for(u)),shots=photos))
         data=json.dumps(dict(version=app.BUILD,roles=entries,tools=tools),ensure_ascii=False,separators=(",",":")).replace("<","\\u003c")
         source=Path(__file__).with_name("acceptance_view.html").read_text(encoding="utf8")

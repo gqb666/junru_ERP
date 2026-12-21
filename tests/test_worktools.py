@@ -77,7 +77,8 @@ def test_sheets_native_formats_and_scope(web):
             assert tab.freeze_panes and tab.auto_filter.ref
             assert all(c.data_type!="f" for row in tab for c in row)
         if module=="ads":
-            assert len(book.sheetnames)==5 and book.worksheets[0]["E4"].value==480
+            assert len(book.sheetnames)==6 and book.worksheets[0]["E4"].value==480
+            assert book["广告来源明细"]["C4"].value==480
             assert book.worksheets[0]["K4"].value=="=1+1" and book.worksheets[2]._charts
     web.use("F01")
     for table in ("online","details","daily","permissions","inquiries","models","staff"):

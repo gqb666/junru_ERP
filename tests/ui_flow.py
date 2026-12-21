@@ -376,10 +376,14 @@ def main():
                             owner_id="S01",unit="模拟待审单位",name="模拟待审单位",channel="线下开发",
                             category="首购",amount="100.00",lines=[dict(product="管道",amount="100.00")]),"manual")
                 if args.workbench:
+                    from commerce_fixture import Sample
+                    Sample().install()
                     from backend.config import HOME
-                    from backend import finance
+                    from backend import finance,operations
                     from backend.models import Sale
                     with db.write() as (s,ws):
+                        operations.write_new(s,s.get(User,"U0"),dict(kind="ad",store="1688君如联营",month="2027-09",
+                            start="2027-09-01",end="2027-09-07",tool="联营",spend=13500,clicks=62,leads=3,note="已停用历史样例"))
                         contract=s.get(Sale,"O09")
                         finance.change_sale(s,s.get(User,"U0"),dict(id=contract.id,version=contract.version,direction="减少",
                             effective_on="2027-10-01",amount="1065.43",reason="模拟调整"))

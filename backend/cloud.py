@@ -18,11 +18,12 @@ from . import config,permissions,ai_access
 from .core import need,Rule,trace,require,txt,only,choice
 from .models import uid,now
 from .deals import STORES
+from .store_sources import PROGRAMS
 from agent import merchant
 from .core import datestr
 
 LOCK=threading.BoundedSemaphore(2)
-SHOP_NAMES=tuple(STORES["1688"])
+SHOP_NAMES=tuple(k for k in STORES["1688"] if k not in PROGRAMS)
 PROFILE="netcatty.protected"
 
 def mode():
@@ -124,8 +125,15 @@ def bindings(u):return permissions.workspace(u).options.get("shop_bindings",{})
 def visible_stores(u):
     ai_access.require_flag(u,"shop")
     configured=bindings(u)
-    return [dict(store=k,status="已配置，待实查" if k in configured else "待授权",
-                 updated=configured.get(k,{}).get("updated","")) for k in SHOP_NAMES]
+    from . import commerce
+    rows=[]
+    for k in SHOP_NAMES:
+        link=commerce.authorized(k,private=u.role=="owner")
+        state="已配置，待实查" if k in configured else "待授权"
+        if link:state="授权待核对" if link.get("stale") else "Accio 已授权" if link["shared"] else "仅负责人可预览"
+        rows.append(dict(store=k,status=state,updated=configured.get(k,{}).get("updated",""),
+                         connected=bool(link and not link.get("stale")),shared=bool(link and link["shared"] and not link.get("stale"))))
+    return rows
 
 def authorize(s,u,d):
     require(u,"admin");ai_access.require_flag(u,"shop")
@@ -153,7 +161,13 @@ def authorize(s,u,d):
 def query(u,action,args):
     ai_access.require_flag(u,"shop")
     choice(action,merchant.SPECS,"店铺分析类型")
+    need(args.get("store") not in PROGRAMS,"君如联营已停用。历史明细请查投放来源。全店经营数据请选择 1688君如。")
     name=choice(args.get("store"),SHOP_NAMES,"店铺")
+    from . import commerce,merchant_tools
+    if action in merchant_tools.DIRECT and commerce.authorized(name):
+        value=merchant_tools.read(merchant_tools.DIRECT[action],name,{"query_date":args.get("date")} if action!="products" else {})
+        return dict(store=name,days=1 if action!="products" else 0,device="ALL",at=value["at"],report_json=value["report_json"],
+                    **({"date":args["date"]} if action!="products" else {}))
     row=bindings(u).get(name)
     need(row,"请工作区负责人先绑定该 1688 店铺",409,"SHOP_AUTH_REQUIRED")
     fields=merchant.options(action)

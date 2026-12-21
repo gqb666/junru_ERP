@@ -9,6 +9,8 @@ from .core import (ROLES, rights, need, Rule, access, txt, period, CST, require)
 from . import reports, operations, admin, assistant, slips, permissions
 
 TITLES={
+    "connections":"平台连接",
+    "ad_sources":"广告来源明细","online_sources":"线上来源明细",
     "inquiries":"运营询盘","clients":"客户跟进","follows":"跟进明细","daily":"每日下单登记","details":"汇总明细表",
     "manager":"艾总汇总表","contracts":"已审合同","slips":"销售群报单","approval":"订单审核",
     "cash":"财务回款","cash_balance":"待分配余额核对","cash_pool":"跨月待分配","allocations":"合同分配","changes":"合同调整","plans":"销售目标","budgets":"客户预算",
@@ -22,9 +24,9 @@ BASE={"follows":"clients","allocations":"cash","cash_balance":"cash","cash_pool"
       **{t:"ads" for t in TITLES if t.startswith("ad_")},**{t:"online" for t in TITLES if t.startswith("online_")}}
 BUNDLES={"sales":["daily","products","changes","details","manager"],"clients":["clients","follows"],
          "deals":["contracts","slips"],"cash":["cash","allocations","cash_balance","cash_pool"],"plans":["plans","budgets"],
-         "insights":["insights","channels"],"ads":["ads","ad_stages","ad_tools","ad_stores","ad_plan"],
-         "online":["online","online_seller","online_week","online_trend","online_compare","online_gaps"]}
-ADMIN={"models","permissions","staff","assistant_access","audit"}
+         "insights":["insights","channels"],"ads":["ads","ad_stages","ad_tools","ad_stores","ad_plan","ad_sources"],
+         "online":["online","online_seller","online_week","online_trend","online_compare","online_gaps","online_sources"]}
+ADMIN={"connections","models","permissions","staff","assistant_access","audit"}
 FEATURE={"skills":"library","chat":"chat","agents":"external","files":"files","stores":"shop"}
 MONEY="¥"
 @dataclass
@@ -157,9 +159,10 @@ def business(s,u,keys,month,filters=None):
         if key=="drafts":
             return make("created_at:创建时间 kind:类型 #count:条数 origin:来源 status:状态",assistant.pending(s,u))
         if BASE.get(key,key)=="ads":
-            name,spec={"ads":("rows","start:开始日期 end:结束日期 ~store:店铺 ~tool:工具 "+AD_FIELDS+" ~note:备注"),
+            name,spec={"ads":("rows","start:开始日期 end:结束日期 ~store:投放来源 ~tool:工具 "+AD_FIELDS+" ~note:备注"),
              "ad_plan":("plans","month:月份 ~store:店铺 #target:目标询盘 ¥budget:预算广告费 ¥unit_goal:计划询盘成本 ¥platform_fee:平台基础费 "+AD_META+" ~note:备注"),
-             "ad_stages":("stages","start:开始日期 end:结束日期 ~store:店铺 "+AD_FIELDS),
+             "ad_sources":("breakdown","~store:店铺 ~source:投放来源 "+AD_FIELDS),
+             "ad_stages":("stages","start:开始日期 end:结束日期 ~store:投放来源 "+AD_FIELDS),
              "ad_tools":("tools","~tool:投放工具 "+AD_FIELDS),
              "ad_stores":("stores","~store:店铺 "+AD_FIELDS+" "+AD_PLAN)}[key]
             return make(spec,op["ad_monitor"][name])
@@ -167,12 +170,16 @@ def business(s,u,keys,month,filters=None):
             report=op["online"];src=report["sources"]
             if key=="online_gaps":return make("~store:店铺 issue:待补项 effect:影响 next:建议操作",report["gaps"])
             name,first={"online":("stores","~label:店铺"),"online_seller":("sellers","~label:销售"),
+                        "online_sources":("breakdown","~store:店铺 ~label:投放来源"),
                         "online_week":("weeks","label:周次"),"online_trend":("trend","label:月份"),
                         "online_compare":("comparisons","label:对比 base_month:基期")}[key]
             spec=[INQUIRY] if src["inquiries"] else []
             if src["contracts"]:spec.append(DEALS)
             if src["contracts"] and src["inquiries"]:spec.append("#converted:同月成交人数 %customer_rate:同月询盘转化率 %conversion:首购单数与有效询盘比 %order_rate:总单数与有效询盘比")
-            if src["ads"] and name not in ("sellers","weeks"):
+            if src["ads"] and name=="breakdown":
+                spec.append("¥spend:广告消耗")
+                if src["inquiries"]:spec.append("¥effective_cost:有效询盘成本")
+            if src["ads"] and name not in ("sellers","weeks","breakdown"):
                 spec.append(COSTS)
                 if src["inquiries"]:spec.append("¥effective_cost:有效询盘成本")
                 if src["contracts"]:spec.append("#new_roi:首购ROI #roi:总ROI #store_roi:未减免平台ROI")
@@ -217,6 +224,16 @@ def settings_table(s,u,key,view):
     if key=="files":
         from .artifacts import listing
         return table(key,"~name:文件名 kind:格式 #size:字节 created:创建时间",listing(u))
+    if key=="connections":
+        from . import commerce
+        info=commerce.public_status()
+        def detail(row):
+            b=row.get("binding")
+            state="未绑定" if not b else "需核对" if b.get("stale") or info["expired"] else "已绑定"
+            return dict(store=row["store"],status=state,
+                        access=("已授权角色" if b.get("shared") else "负责人预览") if state=="已绑定" else "",
+                        updated=b["updated"] if b else "")
+        return table(key,"~store:店铺 status:状态 access:权限范围 updated:变更时间",map(detail,info["shops"]))
     if key=="stores":
         from .cloud import visible_stores
         return table(key,"~store:店铺 status:授权状态 updated:更新时间",visible_stores(u))
@@ -253,5 +270,5 @@ def export_tables(s,u,request,d):
 
 def private_role(label):
     if label in ("备注","审核说明","说明","调整原因","联系电话（脱敏）","跟进记录","项目地址","客户类别"):return "省略"
-    return {"销售":"销售","跟进人员":"销售","客户":"客户","合同号":"合同","单号":"合同","店铺":"店铺","分组":"分组",
+    return {"销售":"销售","跟进人员":"销售","客户":"客户","合同号":"合同","单号":"合同","店铺":"店铺","投放来源":"店铺","分组":"分组",
             "付款人":"付款方","流水号":"流水","用户ID":"账号","工具":"广告工具","投放工具":"广告工具","采购产品":"产品"}.get(label)

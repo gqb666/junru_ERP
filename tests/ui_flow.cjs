@@ -521,10 +521,10 @@ async function run() {
     await waitForShop("")
 
     phase = "preserve manually specified shop"
-    await shop.fill("1688君如联营")
+    await shop.fill("1688智洁")
     await company.fill("云川环保科技")
     await page.waitForTimeout(600) // Allow any erroneous 250 ms debounced lookup to finish.
-    assert.equal(await shop.inputValue(), "1688君如联营")
+    assert.equal(await shop.inputValue(), "1688智洁")
     await click("取消", slipPanel)
     await slipPanel.waitFor({state: "hidden"})
     assert.deepEqual(failures, [])

@@ -21,7 +21,8 @@ def test_monthly_sales_only_once(web):
     web.cmd('deal',id='O11',version=1,extra={},expect=422)
     web.cmd('deal',id='O09',version=1,extra={'lead_on':'2027-09-09'},expect=422)
     web.cmd('deal',id='O09',version=1,extra={'store':'百度搜索'},expect=422)
-    info=dict(won_on='2027-10-01',store='1688君如联营',client_type='终端-公司采购',address='示范园区',rate='18%',period_label='线上新增')
+    web.cmd('deal',id='O09',version=1,extra={'store':'1688君如联营'},expect=422)
+    info=dict(won_on='2027-10-01',store='1688君如',client_type='终端-公司采购',address='示范园区',rate='18%',period_label='线上新增')
     web.cmd('deal',id='O09',version=1,extra=info)
     o=get_order(web,'O09')
     assert o["deal"]["estimated_gross"]==2304000
@@ -70,7 +71,8 @@ def test_legacy_table_preview_keeps_dates_and_contract_note(web,scripted_model):
     draft=scripted_model('2027年1月销售成交客户信息统计表\n'+header+'\n'+row,'order',output)
     r=draft['records'][0]
     assert r['category']=='首购' and r['channel']=='1688'
-    assert r['deal']['store']=='1688君如联营'
+    assert r['deal']['store']=='1688君如'
+    assert '联营已停用' in str(draft['warnings'])
     assert r['signed_on']=='' and r['deal']['won_on']=='2027-09-03' and r['deal']['lead_on']=='2027-08-01'
     assert r['amount']=='12000.01'
     web.confirm(draft,expect=422)

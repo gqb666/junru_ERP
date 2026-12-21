@@ -84,18 +84,19 @@ const delivery='¥spend:消耗 #clicks:点击次数 ¥cpc:点击成本 #leads:�
 export function AdMonitor(){
  const {data,can}=useApp()
  const d=data.ad_monitor!
- const [tab,set]=useState('rows'),[form,open]=useState<AnyRow>()
+ const [requested,set]=useState('rows'),[form,open]=useState<AnyRow>()
+ const tab=requested==='breakdown'&&!d.has_archive?'rows':requested
  const [importing,importSheet]=useState(false)
  const edit=can('edit_ads')
  const v=d.totals
- const rows=({rows:d.rows,stages:d.stages,tools:d.tools,plans:d.plans,stores:d.stores} as Record<string,AnyRow[]>)[tab]
+ const rows=({rows:d.rows,stages:d.stages,tools:d.tools,plans:d.plans,stores:d.stores,breakdown:d.breakdown} as Record<string,AnyRow[]>)[tab]
  const common=tab==='rows'||tab==='stages'
  const columns:Column<AnyRow>[]=common?[{title:'投放期间',render:r=>r.start===r.end?r.start:r.start+' 至 '+r.end,sort:r=>r.start},
- ...cols('store:店铺 '+(tab==='rows'?'tool:投放工具 ':'')+delivery+(tab==='rows'?' note:备注':''))]:
+ ...cols('store:投放来源 '+(tab==='rows'?'tool:投放工具 ':'')+delivery+(tab==='rows'?' note:备注':''))]:
  tab==='plans'?cols('store:店铺 #target:目标询盘量 ¥budget:广告预算 ¥unit_goal:计划成本 ¥platform_fee:平台基础费 ¥ad_discount:广告减免 ¥platform_discount:平台减免 #phone_leads:电话分配 #wangwang_leads:旺旺询盘 note:备注'):
- tab==='tools'?cols('tool:投放工具 '+delivery):cols('store:店铺 '+delivery+' #target:目标询盘 %completion:完成率 ¥budget:广告预算 %variance:预算偏差率 ¥unit_goal:计划成本 ¥cost_gap:成本偏差')
+ tab==='breakdown'?cols('store:店铺 source:投放来源 '+delivery):tab==='tools'?cols('tool:投放工具 '+delivery):cols('store:店铺 '+delivery+' #target:目标询盘 %completion:完成率 ¥budget:广告预算 %variance:预算偏差率 ¥unit_goal:计划成本 ¥cost_gap:成本偏差')
  const editable=edit&&['rows','plans'].includes(tab)
- if(editable)columns.push({title:'操作',render:r=><Btn className="sm" variant="link" onClick={e=>{e.stopPropagation();open(r)}}>修改</Btn>})
+ if(editable)columns.push({title:'操作',render:r=>r.store==='1688君如联营'?<span className="muted">历史记录</span>:<Btn className="sm" variant="link" onClick={e=>{e.stopPropagation();open(r)}}>修改</Btn>})
  return <>
   <PageTitle title="广告监测表" period>
    {edit&&<><Btn onClick={()=>importSheet(true)}>导入 Excel</Btn><Btn onClick={()=>open({kind:'plan'})}>月度计划</Btn><Btn variant="primary" onClick={()=>open({kind:'ad'})}><Plus size={16}/>登记投放</Btn></>}
@@ -106,9 +107,10 @@ export function AdMonitor(){
    <Metric title="询盘成本" value={v.lead_cost} theme="amber" note="询盘转化率" stat={percent(v.ctr)} icon={<MousePointerClick size={16}/>} onClick={()=>set('tools')}/>
   </div>
   <section className="card">
-   <div className="tabbar"><Tabs value={tab} on={set} items={[['rows','投放明细'],['stages','阶段汇总'],['tools','工具对比'],['stores','店铺进度'],['plans','费用计划']]}/><Protected/></div>
+   <div className="tabbar"><Tabs value={tab} on={set} items={[['rows','投放明细'],['stages','阶段汇总'],['tools','工具对比'],['stores','店铺进度'],...(d.has_archive?[['breakdown','历史来源'] as [string,string]]:[]),['plans','费用计划']]}/><Protected/></div>
    {tab==='tools'&&rows.length>0&&<Chart chart={{title:'广告消耗对比',x:'工具',y:'消耗金额',kind:'bar',format:'¥',points:rows.map(x=>({label:x.tool,value:x.spend/100}))}}/>}
-   <Table rows={rows} rowKey={x=>x.id||[x.store,x.tool,x.start,x.end].join('/')} id={'ads-'+tab} columns={columns} onRow={editable?x=>open(x):undefined}
+   {tab==='breakdown'&&<p className="jr-footnote">联营已停用。本月历史消耗已计入君如全店。</p>}
+   <Table rows={rows} rowKey={x=>x.id||[x.store,x.source,x.tool,x.start,x.end].join('/')} id={'ads-'+tab} columns={columns} onRow={editable?x=>{if(x.store!=='1688君如联营')open(x)}:undefined}
      empty={<Empty title={tab==='plans'?'本月还没有费用计划':'本月还没有投放数据'} help={edit?'按店铺和投放工具登记，系统会计算各阶段的询盘成本。':'切换月份查看其他记录。'}/>}/>
   </section>
   <p className="jr-footnote">投放工具报告的询盘量单独统计。实际成本低于计划时，成本偏差为正。</p>
@@ -117,7 +119,7 @@ export function AdMonitor(){
  </>
 }
 
-const views:Record<string,string>={stores:'店铺',sellers:'销售',weeks:'周次',trend:'月份',comparisons:'对比'}
+const views:Record<string,string>={stores:'店铺',breakdown:'投放来源',sellers:'销售',weeks:'周次',trend:'月份',comparisons:'对比'}
 function OnlineGaps(){
  const {data,can,show}=useApp()
  const [form,open]=useState<AnyRow>()
@@ -157,7 +159,8 @@ function OnlineGaps(){
 export function OnlineAnalysis(){
  const {data,can,submit,notice}=useApp()
  const d=data.online!
- const [tab,set]=useState('stores')
+ const [requested,set]=useState('stores')
+ const tab=requested==='breakdown'&&!d.has_archive?'stores':requested
  const [key,choose]=useState('')
  const [note,edit]=useState<{value:string;version:number;month:string}>()
  const stats=d.totals,s=d.sources
@@ -165,16 +168,20 @@ export function OnlineAnalysis(){
  const labels:Record<string,string>={}
  const col=(k:string,name:string,format='')=>{labels[k]=name;return format+k+':'+name}
  const fields:string[]=[]
- const byStore=tab!=='sellers'&&tab!=='weeks'
+ const byStore=tab!=='sellers'&&tab!=='weeks'&&tab!=='breakdown'
  if(s.inquiries)fields.push(col('effective','有效询盘','#'),col('inquiries','总询盘','#'),col('duplicates','重复','#'),col('invalid','无效','#'),col('phone_rate','留电率','%'))
  if(s.contracts)fields.push(col('orders','成交单数','#'),col('first','首购','#'),col('repeat','复购','#'),col('sales','成交金额','¥'),col('new_sales','首购金额','¥'),col('profit','预估毛利','¥'))
  if(s.inquiries&&s.contracts)fields.push(col('converted','同月成交人数','#'),col('customer_rate','同月询盘转化率','%'),col('conversion','首购单数/有效询盘','%'),col('order_rate','总单数/有效询盘','%'))
+ if(s.ads&&tab==='breakdown'){
+  fields.push(col('spend','广告费','¥'))
+  if(s.inquiries)fields.push(col('effective_cost','有效询盘成本','¥'))
+ }
  if(s.ads&&byStore)fields.push(col('target','目标询盘','#'),col('platform_count','平台信息量','#'),col('progress','完成率','%'),col('spend','广告费','¥'),col('budget_gap','预算偏差率','%'),col('platform_fee','平台基础费','¥'),col('net_cost','减免后总费用','¥'),col('ad_cost','平台广告询盘成本','¥'),col('full_cost','含平台费成本','¥'))
  if(s.contracts&&s.ads&&byStore)fields.push(col('new_roi','首购ROI','*'),col('roi','总ROI','*'),col('store_roi','减免前平台ROI','*'))
  const metric=labels[key]?key:s.contracts?'sales':s.inquiries?'effective':'spend'
  const fmt=tab==='comparisons'?'%':fields.find(f=>f.slice(1).startsWith(metric+':'))?.[0]||'#'
  const points=groups.filter(g=>g.has_data!==false&&g[metric]!=null).map(g=>({label:g.label,value:g[metric]/(fmt==='¥'?100:1)}))
- const columns=cols('label:'+views[tab]+(tab==='comparisons'?' base_month:基期':'')+' '+fields.map(k=>tab==='comparisons'?'%'+k.slice(1):k).join(' '))
+ const columns=cols((tab==='breakdown'?'store:店铺 ':'')+'label:'+views[tab]+(tab==='comparisons'?' base_month:基期':'')+' '+fields.map(k=>tab==='comparisons'?'%'+k.slice(1):k).join(' '))
  const current=data.notes.online
  async function save(){
   if(!note)return
@@ -193,8 +200,9 @@ export function OnlineAnalysis(){
   <OnlineGaps/>
   {current?.text&&<div className="jr-recap">{current.text}</div>}
   <section className="card">
-   <div className="tabbar"><Tabs value={tab} on={set} items={[['stores','店铺分析'],['sellers','销售转化'],['weeks','周转化'],['trend','月度趋势'],['comparisons','同比与环比']]}/>
+   <div className="tabbar"><Tabs value={tab} on={set} items={[['stores','店铺分析'],...(d.has_archive?[['breakdown','历史来源'] as [string,string]]:[]),['sellers','销售转化'],['weeks','周转化'],['trend','月度趋势'],['comparisons','同比与环比']]}/>
     {fields.length>0&&<Select aria-label="图表指标" value={metric} on={choose} items={Object.entries(labels)}/>}</div>
+   {tab==='breakdown'&&<p className="jr-footnote">联营已停用。本月历史成交和费用已计入君如全店，平台基础费仅计一次。</p>}
    {points.length>0&&<Chart chart={{title:views[tab]+' · '+labels[metric],kind:tab==='trend'||tab==='weeks'?'line':'bar',x:views[tab],y:labels[metric],format:fmt,points}}/>}
    <Table rows={groups.map(g=>g.has_data===false?{label:g.label}:g)} columns={columns} rowKey={g=>g.label} id={'online-'+tab} empty={<Empty title="本月没有可见记录" help="切换月份，或检查询盘、已审合同和广告的查看权限。"/>}/>
   </section>
@@ -243,7 +251,7 @@ function AdUpload({close}:{close:()=>void}){
     {result.warnings.length>0&&<details className="jr-warnings"><summary>查看未导入原因</summary>{result.warnings.map(x=><p key={x.row}>第 {x.row} 行 · {x.reason}</p>)}</details>}
     <div className="jr-checkrows">{result.rows.map(({record:r,row})=><label key={row}>
      <input type="checkbox" checked={selected.includes(row)} onChange={e=>select(e.target.checked?[...selected,row]:selected.filter(y=>y!==row))}/>
-     <span>{r.start.slice(5)} 至 {r.end.slice(5)} · {r.tool}</span><span>¥{r.spend}</span><small>{r.clicks} 点击 · {r.leads} 询盘</small>
+     <span>{r.start.slice(5)} 至 {r.end.slice(5)} · {r.store} · {r.tool}</span><span>¥{r.spend}</span><small>{r.clicks} 点击 · {r.leads} 询盘</small>
     </label>)}</div>
    </>}
    <FormError value={err}/>

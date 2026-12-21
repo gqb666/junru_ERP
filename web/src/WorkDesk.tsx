@@ -181,7 +181,69 @@ function compactReport(value:unknown,path:string[]=[]):{key:string;value:string|
  return Object.entries(value).flatMap(([k,v])=>compactReport(v,[...path,terms[k]||k]))
 }
 export function StoreDesk(){
- const {data:d,refresh,notice,can}=useApp()
+ const {data,can,go}=useApp()
+ const linked=data.work.stores.filter(s=>s.connected)
+ const [section,change]=useState(linked.length?'client':'ak')
+ const source=linked.length?section:'ak'
+ return <>
+  {linked.length>0&&<div className="jr-live-source card">
+    <Tabs value={source} on={change} items={[[ 'client','Accio 实查'],['ak','1688 技能库']]}/>
+    {can('admin')&&<Btn variant="link" onClick={()=>go('connections')}>管理平台连接 <ChevronRight size={15}/></Btn>}
+  </div>}
+  {source==='client'?<LiveStore stores={linked.map(i=>i.store)}/>:<KeyStore hasClient={!!linked.length}/>}
+ </>
+}
+function LiveStore({stores}:{stores:string[]}){
+ const {data,can}=useApp()
+ const [selection,choose]=useState(stores[0]),[action,change]=useState('products')
+ const store=stores.includes(selection)?selection:stores[0]
+ const [date,setDate]=useState(new Date(Date.parse(data.today)-86400000).toISOString().slice(0,10))
+ const [report,show]=useState<AnyRow>(),[busy,setBusy]=useState(''),[error,fail]=useState('')
+ const daily=action!=='products'
+ const value=report?.store===store?report:undefined
+ const rows=value?compactReport(JSON.parse(value.report_json)):[]
+ const reset=()=>{show(undefined);fail('')}
+ const query=async()=>{
+   reset();setBusy('read')
+   try{show(await api('commerce/preview',{store,action,...(daily?{date}:{})}))}
+   catch(e){fail(asMsg(e))}finally{setBusy('')}
+ }
+ const download=async()=>{
+   if(!value)return
+   setBusy('download');fail('')
+   try{
+    const res=await fetch('/api/commerce/export',{method:'POST',headers:{'X-Junru':'workspace','Content-Type':'application/json'},credentials:'same-origin',cache:'no-store',body:JSON.stringify(value)})
+    if(!res.ok)throw new Error((await res.json()).error||'导出失败，请重新查询')
+    const link=document.createElement('a')
+    link.download=store+'_'+(daily?date:'商品概况')+'.xlsx'
+    link.href=URL.createObjectURL(await res.blob())
+    link.click();window.setTimeout(()=>URL.revokeObjectURL(link.href),30000)
+   }catch(e){fail(asMsg(e))}finally{setBusy('')}
+ }
+ return <>
+  <PageTitle title="1688 店铺" sub="平台实查"/>
+  <section className="card jr-store-panel">
+   <div className="tabbar"><h3>商家数据</h3><StateTag tone="green">Accio 已连接</StateTag></div>
+   <div className="table-tools">
+    <div className="actions">
+     <Select aria-label="店铺" disabled={!!busy} value={store} items={stores} on={x=>{reset();choose(x)}}/>
+     <Select aria-label="分析项目" disabled={!!busy} value={action} on={x=>{reset();change(x)}} items={[[ 'products','商品概况'],['daily_trade','交易日报'],['daily_traffic','流量日报'],['daily_users','买家日报']]}/>
+     {daily&&<Input type="date" aria-label="统计日期" value={date} max={data.today} disabled={!!busy} on={x=>{reset();setDate(x)}}/>}
+     <Btn variant="primary" onClick={()=>void query()} busy={busy==='read'} disabled={!!busy||daily&&!date}><Search size={15}/>查询店铺</Btn>
+    </div>
+    {value&&can('files')&&<Btn onClick={()=>void download()} busy={busy==='download'} disabled={!!busy}><FileSpreadsheet size={15}/>导出本次结果</Btn>}
+   </div>
+   {error?<FormError value={error}/>:busy==='read'?<div className="jr-fetch"><Spin/>正在核对商家身份并读取数据</div>:value?
+    <><div className="jr-live-data">{rows.map(r=><div key={r.key}><small>{r.key}</small><b>{typeof r.value==='number'?r.value.toLocaleString('zh-CN',{maximumFractionDigits:6}):r.value}</b></div>)}</div>
+     <p className="jr-footnote">{store} · {daily?date:'商品概况'} · {when(value.at)} 读取</p></>:
+    <Empty title={store} help="点击「查询店铺」读取平台指标。查询结果与模拟台账分开。"/>}
+  </section>
+  <p className="jr-footnote">平台支付金额和合同签约额分别统计。商品概况按平台返回的统计周期展示。</p>
+ </>
+}
+
+function KeyStore({hasClient}:{hasClient:boolean}){
+ const {data:d,refresh,notice,can,go}=useApp()
  const owner=d.identity.role==='owner'
  const [store,choose]=useState(d.work.stores[0]?.store||''),[tab,pick]=useState('metrics'),[days,period]=useState('7'),[device,setDevice]=useState('ALL')
  const [group,section]=useState('经营分析'),[keyword,query]=useState(''),[date,onDate]=useState(d.today)
@@ -224,6 +286,7 @@ export function StoreDesk(){
  }
  return <>
   <PageTitle title="1688 店铺" sub="店铺实查">
+   {!hasClient&&can('admin')&&<Btn variant="soft" onClick={()=>go('connections')}>连接 Accio</Btn>}
    {owner&&<Btn onClick={()=>{edit(true);revoke(false);fail('')}}><Store size={16}/>{ready?'管理授权':'绑定店铺'}</Btn>}
   </PageTitle>
   <section className="card jr-store-panel">
@@ -245,7 +308,7 @@ export function StoreDesk(){
    {!editing&&<FormError value={err}/>}
    {entries.length>0?<><div className="jr-footnote">店铺接口返回 · {when(response?.at)}</div>
     <Table rows={entries} rowKey={r=>r.key} columns={[{title:'指标',render:r=>r.key},{title:'店铺返回值',render:r=>r.value}]}/></>:
-     <Empty title={ready?'查看'+current.title:store+' 尚未授权'} help={ready?'选择查询条件后，点击「查询店铺」。':owner?'使用店铺专用 AK 完成绑定。每个店铺的授权独立保存。':'请工作区负责人绑定店铺。'}/>}
+     <Empty title={ready?'查看'+current.title:store+' 尚未授权'} help={ready?'选择查询条件后，点击「查询店铺」。':owner?'可以连接 Accio，也可以使用店铺专用 AK 绑定。':'请工作区负责人绑定店铺。'}/>}
    {file&&<FileCard item={file}/>}
   </section>
   <p className="jr-footnote">仅查询经营数据。实查结果与模拟台账分开显示，不会自动调整投放或联系买家。</p>

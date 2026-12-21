@@ -16,7 +16,8 @@ from .grids import Table
 MIME="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 CHARTS={"bar":BarChart,"line":LineChart,"pie":PieChart}
 FORMATS={"¥":'#,##0.00;[Red](#,##0.00);0.00',"#":'#,##0.####',"％":'0.00%',"%":'0.00%'}
-PRESETS={"ad_tools":("bar","投放工具","广告消耗"),"online_trend":("line","月份","成交金额"),
+PRESETS={"ad_sources":("bar","投放来源","广告消耗"),"online_sources":("bar","投放来源","成交金额"),
+         "ad_tools":("bar","投放工具","广告消耗"),"online_trend":("line","月份","成交金额"),
          "insights":("line","月份","当月业绩"),"products":("bar","产品","当月业绩"),
          "manager":("bar","销售","当月业绩"),"plans":("bar","销售","销售目标"),
          "channels":("bar","渠道","当月业绩"),"online":("bar","店铺","成交金额")}
@@ -74,7 +75,7 @@ def workbook(tables,month,trial=True,chart=None):
         put(ws["A1"],t.title)
         ws["A1"].font=Font(name="微软雅黑",bold=True,color="FFFFFF",size=15)
         ws.row_dimensions[1].height=34;ws.row_dimensions[2].height=23;ws.row_dimensions[3].height=27
-        period="全量可见" if t.key in ("clients","drafts","files","models","staff","skills","agents","permissions","assistant_access","stores") else month
+        period="全量可见" if t.key in ("clients","drafts","files","connections","models","staff","skills","agents","permissions","assistant_access","stores") else month
         unit="  ·  金额单位元" if "¥" in t.formats else ""
         put(ws["A2"],("模拟数据  ·  " if trial else "")+f"{period}  ·  {len(t.rows)} 行"+unit)
         ws["A2"].font=Font(name="微软雅黑",color="456375",size=10)

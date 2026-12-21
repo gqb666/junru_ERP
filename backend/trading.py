@@ -248,7 +248,7 @@ def new_sale(s,u,d,origin):
     if 'edit_contracts' not in rights(u):
         need(not d.get("deal"),"无权填写成交资料",403,"FORBIDDEN")
         extra=unpack(sale.note)[1] if d.get("edit_id") else {}
-    else:extra=clean_extra(d.get('deal',{}),channel,lead_date)
+    else:extra=clean_extra(d.get('deal',{}),channel,lead_date,unpack(sale.note)[1].get('store') if d.get('edit_id') else None)
     sale.amount=net;sale.discount=disc;sale.note=pack(txt(d.get('note'),'备注',1000,False),extra)
     sale.status="待审核";sale.reviewed_at=None;sale.reviewed_by=None
     # Editing a returned fixture must not turn its initialization timestamp

@@ -63,7 +63,7 @@ def inspect(s,u,data,month,store,sheet=""):
                     if index<=12 and ("投放工具" in words or "工具" in words) and ("消耗" in words or "广告消耗" in words):
                         def find(*choices):
                             return next((words.index(k) for k in choices if k in words),-1)
-                        columns=dict(start=find("开始日期","日期"),end=find("结束日期"),store=find("店铺"),tool=find("投放工具","工具"),
+                        columns=dict(start=find("开始日期","日期"),end=find("结束日期"),store=find("投放来源","店铺"),tool=find("投放工具","工具"),
                                      spend=find("消耗","广告消耗"),clicks=find("点击次数","点击量"),leads=find("广告询盘量","询盘量"))
                         need(all(columns[k]>=0 for k in ("start","tool","spend","clicks","leads")),"缺少日期、工具、消耗、点击次数或询盘量")
                     continue
@@ -75,16 +75,17 @@ def inspect(s,u,data,month,store,sheet=""):
                 try:
                     start,end=span(raw,month)
                     if col("end"):end=span(col("end"),month)[1]
-                    if col("store"):need(norm(col("store"))==store,"店铺不符")
+                    source=norm(col("store")) if col("store") else store
                     need(tool and not tool.startswith(("=","#")),"请核对工具名称")
                     need(all(col(k) is not None and not str(col(k)).startswith(("=","#")) for k in ("spend","clicks","leads")),
                          "原始数值缺失或是公式，请核对实际值")
-                    item=dict(kind="ad",start=start,end=end,store=store,tool=tool,spend=str(col("spend")).strip(),
+                    item=dict(kind="ad",start=start,end=end,store=source,tool=tool,spend=str(col("spend")).strip(),
                               clicks=integer(col("clicks")),leads=integer(col("leads")))
                     checked=operations.clean(item)
+                    need(operations.matches(checked["store"],store),"店铺不符")
                     operations.check_overlap(checked,existing)
                     existing.append(checked)
-                    accepted.append({"row":index,"record":item|dict(spend=money(checked["spend"]))})
+                    accepted.append({"row":index,"record":item|dict(store=checked["store"],tool=checked["tool"],spend=money(checked["spend"]))})
                 except Rule as e:warnings.append(dict(row=index,reason=e.message))
             need(columns,"未识别出广告监测表头，请使用原表或本系统导出的投放明细")
             need(len(accepted)<=400,"每批最多 400 条投放，请拆分后导入")

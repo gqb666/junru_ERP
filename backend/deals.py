@@ -11,11 +11,12 @@ from decimal import Decimal,ROUND_HALF_UP
 from .config import serialize,encrypt,decrypt
 from .core import Rule,choice,txt,datestr,get,only,check_version,require,need,in_team,trace,rights
 from .models import Sale,Inquiry,now
+from .store_sources import retired
 
 MAGIC="JR.SALE.EXTRA/1:"
 FIELDS={'won_on':'成交日','lead_on':'信息获取日','store':'店铺或来源细分','client_type':'客户类别',
         'address':'项目地址','rate':'预估利润率','period_label':'时间点'}
-STORES={'1688':['1688君如','1688君如联营','1688君梦','1688智洁'],
+STORES={'1688':['1688君如','1688君梦','1688智洁'],
         '百度':['百度搜索','珍岛百度','珍岛百家号'],'抖音':['蓝V抖音','抖音','珍岛抖音'],
         '小红书':['小红书','珍岛小红书'],'微信推广':['视频号','珍岛微信视频号'],
         '线下开发':['RCC瑞达恒','行业展会协会','自己开发','公司资源','转介绍','设计院','上下游配套'],
@@ -29,7 +30,7 @@ def pack(text,extra):
     if not extra and not text.startswith(MAGIC):return text
     return MAGIC+encrypt(serialize({'text':text,'extra':extra}))
 
-def clean_extra(values,channel,lead=None):
+def clean_extra(values,channel,lead=None,previous_store=None):
     only(values,FIELDS)
     obj={}
     for key,raw in values.items():
@@ -42,6 +43,7 @@ def clean_extra(values,channel,lead=None):
             need(re.fullmatch(r'-?\d{1,3}(\.\d{1,4})?',val) and -100<=Decimal(val)<=100,
                  '预估利润率须在 -100% 至 100% 之间，最多四位小数')
         if key=='store':
+            need(not retired(val) or val==previous_store,'联营已停用，请核对在用店铺。')
             need(channel!='待定','请先明确主渠道，再补充店铺或来源细分')
             need(not any(val in names and family!=channel for family,names in STORES.items()),"来源细分与主渠道不匹配")
         obj[key]=val
@@ -65,7 +67,7 @@ def save(s,u,d):
     flow=old.get("flow")
     form=contract(o)
     match,lead=History(s).project(form,s.get(Customer,o.customer_id),dict(old),u,rights(u))
-    info=clean_extra(d.get('extra',{}),form["channel"],lead)
+    info=clean_extra(d.get('extra',{}),form["channel"],lead,old.get("store"))
     check=old.get('review',{})
     changed=info!={k:v for k,v in old.items()if k in FIELDS}
     if 'category' in d and d['category']!=o.category:

@@ -2,8 +2,8 @@ import {createContext,useContext} from 'react'
 
 export type Role='owner'|'admin'|'ops'|'sales'|'leader'|'finance'|'manager'
 export type Level='hidden'|'read'|'edit'
-export type Right='playbooks'|'files'|'compute'|'shop'|'view_ads'|'edit_ads'|'view_online'|'edit_online'|'entry'|'chat'|'library'|'query'|'external'|'skill_create'|'skill_delete'|'no_pages'|'verify_contracts'|'view_orders'|'view_clients'|'view_slips'|'view_contracts'|'edit_contracts'|'view_approval'|'view_plan'|'view_goals'|'view_budgets'|'budget'|'view_drafts'|'slip'|'deals'|'order'|'customer'|'report'|'draft'|'view_inquiries'|'agent'|'inquiry'|'inquiry_review'|'receipt'|'view_cash'|'overview'|'approve'|'plan'|'admin'|'assign'
-export type Route='ads'|'online'|'files'|'stores'|'chat'|'skills'|'assistant_access'|'empty'|'permissions'|'deals'|'sales'|'inquiries'|'clients'|'cash'|'approval'|'insights'|'drafts'|'agents'|'models'|'staff'|'audit'|'plans'
+export type Right='accio'|'playbooks'|'files'|'compute'|'shop'|'view_ads'|'edit_ads'|'view_online'|'edit_online'|'entry'|'chat'|'library'|'query'|'external'|'skill_create'|'skill_delete'|'no_pages'|'verify_contracts'|'view_orders'|'view_clients'|'view_slips'|'view_contracts'|'edit_contracts'|'view_approval'|'view_plan'|'view_goals'|'view_budgets'|'budget'|'view_drafts'|'slip'|'deals'|'order'|'customer'|'report'|'draft'|'view_inquiries'|'agent'|'inquiry'|'inquiry_review'|'receipt'|'view_cash'|'overview'|'approve'|'plan'|'admin'|'assign'
+export type Route='connections'|'ads'|'online'|'files'|'stores'|'chat'|'skills'|'assistant_access'|'empty'|'permissions'|'deals'|'sales'|'inquiries'|'clients'|'cash'|'approval'|'insights'|'drafts'|'agents'|'models'|'staff'|'audit'|'plans'
 export type DraftKind='order'|'inquiry'|'slip'
 export type AnyRow=Record<string,any>
 export type Change=(d:AnyRow)=>void
@@ -58,11 +58,11 @@ export interface OutputFile{id:string;name:string;source:string;created:string;s
 export interface ChartData{title:string;kind:'line'|'bar'|'pie';x:string;y:string;format:string;points:{label:string;value:number}[]}
 export interface WorkProduct{file_id:string;name:string;kind:string;size:number}
 export interface Snapshot{
- work:{store_actions:{id:string;group:string;title:string;days:number[];date:boolean;device:boolean;item:boolean;keyword:boolean;required:boolean}[];cloud:'server'|'netcatty'|'offline';stores:{store:string;updated:string;status:string}[];datasets:{id:string;title:string}[]}
+ work:{store_actions:{id:string;group:string;title:string;days:number[];date:boolean;device:boolean;item:boolean;keyword:boolean;required:boolean}[];cloud:'server'|'netcatty'|'offline';stores:{store:string;updated:string;status:string;connected?:boolean;shared?:boolean}[];datasets:{id:string;title:string}[]}
  cash_balance?:{month:string;opening:number;movement:number;closing:number;closing_count:number;current:number;current_count:number}
  ad_tools?:string[];ad_stores?:string[]
- ad_monitor?:{totals:AnyRow;plans:AnyRow[];stores:AnyRow[];tools:AnyRow[];stages:AnyRow[];rows:AnyRow[]}
- online?:{gaps:{store:string;code:string;issue:string;effect:string;next:string}[];totals:AnyRow;stores:AnyRow[];sellers:AnyRow[];weeks:AnyRow[];trend:AnyRow[];comparisons:AnyRow[];sources:{inquiries:boolean;ads:boolean;contracts:boolean}}
+ ad_monitor?:{has_archive:boolean;breakdown:AnyRow[];totals:AnyRow;plans:AnyRow[];stores:AnyRow[];tools:AnyRow[];stages:AnyRow[];rows:AnyRow[]}
+ online?:{has_archive:boolean;breakdown:AnyRow[];gaps:{store:string;code:string;issue:string;effect:string;next:string}[];totals:AnyRow;stores:AnyRow[];sellers:AnyRow[];weeks:AnyRow[];trend:AnyRow[];comparisons:AnyRow[];sources:{inquiries:boolean;ads:boolean;contracts:boolean}}
  assistant_policy?:{version:number;features:{id:string;title:string;help:string;group:string;action:boolean;needs_query?:boolean}[];defaults:Record<Role,Record<string,boolean>>;roles:Record<Role,Record<string,boolean>>;users:Record<string,Record<string,boolean>>;manageable:Role[];limits:Record<Role,Record<string,string>>;user_limits:Record<string,Record<string,string>>}
  mcp_catalog?:{id:string;title:string;description:string;fields:string[];required?:string[];category?:string;draft:boolean;mode?:string}[]
  assistant_rights:Right[];skills:Skill[];skill_tools:{id:string;title:string}[];chat_scope:string
@@ -110,7 +110,7 @@ export async function api<T=AnyRow>(url:string,d?:AnyRow|FormData):Promise<T>{
   const form=d instanceof FormData
   response=await fetch('/api/'+url,{method:d?'POST':'GET',cache:'no-store',credentials:'same-origin',
    headers:{'X-Junru':'workspace',...(!form&&d?{'Content-Type':'application/json'}:{})},body:form?d:d?JSON.stringify(d):undefined,signal:AbortSignal.timeout(85000)})
- }catch{throw new ApiError('暂时无法连接本机服务，请保留输入并重新连接',0)}
+ }catch{throw new ApiError('暂时无法连接君如协同，请保留输入并重试',0)}
  const body=await response.json().catch(()=>({error:'服务响应异常'}))
  if(!response.ok){
   if((response.status===401||response.status===428)&&!url.startsWith('session/'))window.dispatchEvent(new CustomEvent('auth-reset',{detail:response.status}))

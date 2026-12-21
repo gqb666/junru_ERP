@@ -42,6 +42,11 @@ def to_draft(s,u,raw,kind,month,staff,notes):
     else:person=None
     if who and not person:notes.append("跟进人未匹配或有重名，请选择")
     owner=person.id if person else ""
+    from .store_sources import retired,PRIMARY
+    if retired(val(raw,"store",64)) or retired(val(raw,"platform")):
+        raw={**raw,"store":PRIMARY}
+        if kind=="inquiry":raw["platform"]=PRIMARY
+        notes.append("联营已停用，已带出君如店，请核对后再确认。")
     if kind=='slip':
         from .slips import from_model,preview
         row=from_model(raw,month)

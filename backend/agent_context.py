@@ -254,7 +254,7 @@ class ConversationScope:
         if name in EXTRA and not f.get("dataset"):
             # The selected tool performs its own table and file permission checks.
             if "store" in props and "store" not in f and mode=="continue":
-                last=next((a.get("store") for n,a in reversed(self.calls or self.previous.get("calls",[])) if (n in SHOP or n in REPORTS or n.startswith("accio_")) and a.get("store")),None)
+                last=next((a.get("store") for n,a in reversed(self.calls or self.previous.get("calls",[])) if (n in SHOP or n in REPORTS or n=="read_accio_tool" or n.startswith("accio_")) and a.get("store")),None)
                 if last:f["store"]=last
             check(name,f)
             return f

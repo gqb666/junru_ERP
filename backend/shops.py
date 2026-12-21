@@ -5,12 +5,15 @@ from sqlalchemy import select
 from .core import (CHANNELS, ORDER_CHANNELS, check_version, choice, datestr, get,
                    need, norm, only, require, trace, txt, rights, visible_inquiry)
 from .deals import STORES
+from .store_sources import PROGRAMS,parent,retired
 from .models import Customer, Inquiry, User
 
 # Use the original six-column intake format. A platform value is either the channel
 # or a specifically selected shop from the same catalogue. Sales always use the channel.
 FAMILY = {shop:channel for channel in CHANNELS for shop in STORES.get(channel,[]) if shop not in CHANNELS}
 PLATFORMS = (*CHANNELS,*FAMILY)
+# Old source keys remain searchable for deduplication, never offered for new entries.
+FAMILY.update({k:"1688" for k in PROGRAMS})
 LINK_FIELDS = ('store_inquiry_id','store_origin')
 INPUTS = ('name','channel','lead_on','placed_on','owner_id','lead_account')
 
@@ -33,6 +36,7 @@ def change(s,u,d):
     check_version(i,d.get('version'))
     source=base(i.platform)
     shop=txt(d.get('store'),'询盘店铺',64,False)
+    need(not retired(shop) or shop==i.platform,"联营已停用，请核对在用店铺。")
     need(not shop or FAMILY.get(shop)==source,"店铺与原询盘的获取平台不一致")
     before=i.platform
     i.platform=shop or source
@@ -92,7 +96,7 @@ def candidates(s,u,d):
         # require an operator's deliberate choice and never compete with a verified name.
         provisional=not (same or account)
         if provisional and not (lead and lead==i.date and channel in CHANNELS):continue
-        store=detail(i.platform)
+        store=parent(detail(i.platform))
         if not store:
             if not provisional:
                 missing.append(dict(id=i.id,platform=base(i.platform),date=i.date,seller=i.seller))

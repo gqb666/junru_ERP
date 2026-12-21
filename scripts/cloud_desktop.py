@@ -72,6 +72,7 @@ async def connect(client,profile):
 async def main():
     p=argparse.ArgumentParser()
     p.add_argument("--check",action="store_true")
+    p.add_argument("--connections",action="store_true")
     args=p.parse_args()
     profile=config.read_secret(config.HOME/cloud.PROFILE)
     async with httpx.AsyncClient(trust_env=False,base_url=ORIGIN,headers={"X-Junru":"workspace"},timeout=15) as client:
@@ -85,7 +86,7 @@ async def main():
                 print("Private site verified",len(state["mcp_catalog"]),"tools",n,"playbooks",state["model"]["mode"])
             finally:await client.post("/api/session/logout",json={})
         else:
-            if not webbrowser.open(ORIGIN+"/#launch="+ticket):raise RuntimeError("浏览器未打开")
+            if not webbrowser.open(ORIGIN+"/#launch="+ticket+("&page=connections" if args.connections else "")):raise RuntimeError("浏览器未打开")
             print("已打开君如云端试用版。")
 if __name__=="__main__":
     try:asyncio.run(main())

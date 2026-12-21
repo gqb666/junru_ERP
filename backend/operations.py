@@ -4,14 +4,15 @@ from decimal import Decimal, ROUND_HALF_UP
 import json
 from sqlalchemy import select
 from . import config, reports, shops
+from .store_sources import canonical_ad, parent, PROGRAMS, matches, retired, label as source_label
 from .models import Draft, now, uid
 from .core import (Rule, CHANNELS, datestr, period, require, rights, txt, only, need,
                    cents, ratio, check_version, trace, norm, get, decrypt, encrypt)
 
 AD="ad_period"
 PLAN="ad_plan"
-TOOLS=("全站推店","首位展示","SKA-竞争抢夺","SKA-店铺新客","SKA-个性化解决方案","搜索展播","SKA-跨境9.2","联营","其他")
-STORES=tuple(dict.fromkeys(list(shops.FAMILY)+list(CHANNELS)))
+TOOLS=("全站推店","首位展示","SKA-竞争抢夺","SKA-店铺新客","SKA-个性化解决方案","搜索展播","SKA-跨境9.2","其他")
+STORES=tuple(k for k in dict.fromkeys(list(shops.FAMILY)+list(CHANNELS)) if k not in PROGRAMS)
 COUNTS=("clicks","leads","target","phone_leads","wangwang_leads")
 PLAN_MONEY=("budget","unit_goal","platform_fee","ad_discount","platform_discount")
 
@@ -21,6 +22,7 @@ def count(n,label):
 
 def store_name(raw):
     value=txt(raw,"店铺",64)
+    need(not retired(value),"联营已停用，历史记录仅供查询。")
     need(value in STORES,"请从线上店铺或平台中选择")
     return value
 
@@ -35,7 +37,7 @@ def entries(s,u,start,end,*,conflicts=False):
     q=select(Draft).where(Draft.kind.in_([AD,PLAN]),Draft.origin=="marketing",Draft.status=="已登记",
                           Draft.model_name.between(start,end)).order_by(Draft.model_name,Draft.created_at,Draft.id)
     if not conflicts and u.role not in ("owner","manager","admin"):q=q.filter_by(actor_id=u.id)
-    return [doc(row) for row in s.scalars(q)]
+    return [canonical_ad(doc(row)) for row in s.scalars(q)]
 
 def clean(d):
     need(d.get("kind") in ("ad","plan"),"请选择投放记录或月度计划")
@@ -58,6 +60,7 @@ def clean(d):
             value[k]=None if d.get(k) in (None,"") else cents(d[k],"费用")
         need(any(value.get(k) is not None for k in ("target","phone_leads","wangwang_leads",*PLAN_MONEY)),"至少填写一项计划或费用")
         need(not value["platform_discount"] or value["platform_discount"]<=(value["platform_fee"] or 0),"平台减免不能大于基础费用")
+    need(not retired(value.get("tool")),"联营已停用，历史投放仅供查询。")
     return value
 
 def save(s,u,d):
@@ -69,6 +72,7 @@ def save(s,u,d):
         record=get(s,Draft,d["id"])
         need(record.kind==kind and record.origin=="marketing" and record.status=="已登记" and allowed(u,record),"不可修改该记录",403,"FORBIDDEN")
         check_version(record,d.get("version"))
+        need(not retired(canonical_ad(doc(record))["store"]),"历史联营记录仅供查询。")
     month=value["month"]
     # Runs under the workspace write lock. Reject a repeated interval even for a new request id.
     check_overlap(value,entries(s,u,month,month,conflicts=True),record.id if record else "")
@@ -88,6 +92,7 @@ def void(s,u,d):
     row=get(s,Draft,d.get("id"))
     need(row.kind in (AD,PLAN) and row.origin=="marketing" and row.status=="已登记" and allowed(u,row),"无权操作",403,"FORBIDDEN")
     check_version(row,d.get("version"))
+    need(not retired(canonical_ad(doc(row))["store"]),"历史联营记录仅供查询。")
     row.status="已作废";row.version+=1
     trace(s,u,"作废投放或计划",row.id,row.model_name)
     return dict(message="记录已作废，已从统计中移除")
@@ -105,14 +110,15 @@ def basic(rows):
     return dict(spend=spend,clicks=clicks,leads=leads,cpc=unit(spend,clicks),lead_cost=unit(spend,leads),ctr=fraction(leads,clicks))
 
 def advertising(records,month,store="",tool=""):
-    chosen=[r for r in records if r["month"]==month and (not store or store==r["store"])]
+    candidates=(canonical_ad(raw) for raw in records if raw["month"]==month)
+    chosen=[r for r in candidates if matches(r["store"],store)]
     ads=[x for x in chosen if x["kind"]=="ad" and (not tool or tool==x["tool"])]
     plans=[x for x in chosen if x["kind"]=="plan" and not tool]
     def project(rows,ps):
         stats=basic(rows)
-        missing={r["store"] for r in rows}-{p["store"] for p in ps}
+        missing={parent(r["store"]) for r in rows}-{p["store"] for p in ps}
         def total(k):
-            return sum(p[k] for p in ps) if ps and not missing and all(p.get(k)!=None for p in ps) else None
+            return sum(p[k] for p in ps) if ps and not missing and all(p["store"] not in PROGRAMS and p.get(k)!=None for p in ps) else None
         target=total("target");budget=total("budget")
         cost=stats["lead_cost"];goal=total("unit_goal") if len(ps)==1 else None
         return stats|dict(target=target,completion=fraction(stats["leads"],target),budget=budget,unit_goal=goal,
@@ -121,10 +127,13 @@ def advertising(records,month,store="",tool=""):
     groups=defaultdict(list)
     for row in ads:groups[row["store"],row["start"],row["end"]].append(row)
     stages=[dict(store=k[0],start=k[1],end=k[2],**basic(v)) for k,v in sorted(groups.items(),key=lambda pair:pair[0][1:])]
-    shops_=[dict(store=key,**project([x for x in ads if x["store"]==key],[p for p in plans if p["store"]==key]))
-            for key in sorted({x["store"] for x in ads+plans})]
+    shops_=[dict(store=key,**project([x for x in ads if parent(x["store"])==key],[p for p in plans if parent(p["store"])==key]))
+            for key in sorted({parent(x["store"]) for x in ads+plans})]
+    historic=any(x["store"] in PROGRAMS for x in chosen)
+    sources=[dict(store=parent(key),source=source_label(key) if historic else key,**basic([x for x in ads if x["store"]==key]))
+             for key in sorted({x["store"] for x in ads})]
     tools=[dict(tool=key,**basic([x for x in ads if x["tool"]==key])) for key in sorted({x["tool"] for x in ads})]
-    return dict(month=month,totals=project(ads,plans),plans=plans,stores=shops_,stages=stages,tools=tools,
+    return dict(month=month,totals=project(ads,plans),plans=plans,stores=shops_,breakdown=sources,has_archive=historic,stages=stages,tools=tools,
                 rows=[x|basic([x]) for x in sorted(ads,key=lambda t:(t["start"],t["store"],t["tool"]))])
 
 def week(when):
@@ -149,7 +158,7 @@ def online(view,records,month,grants,store="",seller_id=""):
                 and order["signed_on"]>=lead["date"] and order["signed_on"][:7]==lead["date"][:7]):
                 converted.add(lead["id"])
     def add(key,person,dt,kind,obj):
-        if (not store or key==store) and (not seller_id or person==seller_id):
+        if matches(key,store) and (not seller_id or person==seller_id):
             facts[dt[:7]].append((key,person,dt,kind,obj))
     for i in view["inquiries"] if can_i else []:
         add(i["store"] or i["platform"],i["owner_id"],i["date"],"lead",i)
@@ -159,6 +168,7 @@ def online(view,records,month,grants,store="",seller_id=""):
         add(key,o["owner_id"],o["signed_on"],"contract",o)
         for adj in o["changes"]:add(key,o["owner_id"],adj["effective_on"],"change",(o,adj["amount"]))
     for x in records if can_a else []:
+        x=canonical_ad(x)
         add(x["store"],"",x.get("end") or x["month"]+"-01",x["kind"],x)
 
     def summary(rows,costs=True):
@@ -200,12 +210,12 @@ def online(view,records,month,grants,store="",seller_id=""):
                        conversion=fraction(first_count,effective),order_rate=fraction(len(signed),effective))
         if costs and can_a:
             ads=grouped["ad"];ps=grouped["plan"]
-            seen={key for key,*_ in rows}
+            seen={parent(key) for key,*_ in rows}
             planned_stores={plan["store"] for plan in ps}
             spend_by_store=defaultdict(int)
-            for record in ads:spend_by_store[record["store"]]+=record["spend"]
+            for record in ads:spend_by_store[parent(record["store"])]+=record["spend"]
             has_ads=bool(ads) and seen<=set(spend_by_store)
-            has_plan=bool(ps) and seen<=planned_stores
+            has_plan=bool(ps) and seen<=planned_stores and not planned_stores.intersection(PROGRAMS)
             def total(k):
                 return sum(p[k] for p in ps) if has_plan and all(p.get(k) is not None for p in ps) else None
             planned=total("budget");target=total("target");base=total("platform_fee")
@@ -228,18 +238,32 @@ def online(view,records,month,grants,store="",seller_id=""):
                                    store_roi=fraction(out["profit"],spend+base) if covered else None)
             if can_i:out["effective_cost"]=unit(spend,effective) if has_ads else None
         return out
+    historic=any(row[0] in PROGRAMS for row in facts[month])
     def blocks(mode):
         groups=defaultdict(list)
         for row in facts[month]:
             key,p,dt,t,_=row
-            if mode!="store" and t in ("ad","plan"):continue
-            groups[{"store":key,"seller":p,"week":week(dt)}[mode]].append(row)
+            if mode not in ("store","source") and t in ("ad","plan"):continue
+            if mode=="source" and t=="plan":continue
+            groups[{"store":parent(key),"source":key,"seller":p,"week":week(dt)}[mode]].append(row)
+        if mode=="source":
+            out=[]
+            for k,items in sorted(groups.items()):
+                row=dict(label=source_label(k) if historic else k,store=parent(k),**summary(items,False))
+                if can_a:
+                    spend=[o["spend"] for *_,kind,o in items if kind=="ad"]
+                    row["spend"]=sum(spend) if spend else None
+                    if can_i:row["effective_cost"]=unit(row["spend"],row["effective"])
+                out.append(row)
+            return out
         return [dict(label=staff.get(k,"未分配") if mode=="seller" else k,**summary(rows,mode=="store")) for k,rows in sorted(groups.items())]
     stores=blocks("store")
     gaps=[]
     def gap(code,issue,effect,next_step):
         gaps.append(dict(store=key,code=code,issue=issue,effect=effect,next=next_step))
     plans={x["store"]:x for _,_,_,kind,x in facts[month] if kind=="plan"}
+    for key in set(plans).intersection(PROGRAMS):
+        gap("legacy_plan","广告方案下有单独计划","全店费用和 ROI","请核对历史重复费用，确认前不算投入产出比")
     detailed_channels={shops.base(item["label"]) for item in stores if item["label"] in shops.FAMILY}
     for item in stores:
         key=item["label"]
@@ -269,7 +293,7 @@ def online(view,records,month,grants,store="",seller_id=""):
         comparisons.append(dict(label=label,base_month=prev["label"],**{
             k:fraction(v-prev[k],abs(prev[k])) if v is not None and prev.get(k) and prev["has_data"] and current["has_data"] else None
             for k,v in current.items() if k not in ("label","has_data")}))
-    return dict(month=month,stores=stores,gaps=gaps,sellers=blocks("seller"),weeks=blocks("week"),
+    return dict(month=month,stores=stores,breakdown=blocks("source"),has_archive=historic,gaps=gaps,sellers=blocks("seller"),weeks=blocks("week"),
                 trend=history,comparisons=comparisons,totals=summary(facts[month]),sources=dict(inquiries=can_i,contracts=can_c,ads=can_a))
 
 def snapshot(s,u,view,month,store="",tool="",seller_id="",include="both"):
@@ -312,7 +336,9 @@ def write_new(s,u,item):
     return record
 
 def check_overlap(value,existing,skip=""):
+    value=canonical_ad(value)
     for x in existing:
+        x=canonical_ad(x)
         if x["store"]!=value["store"] or x["kind"]!=value["kind"] or (skip and x.get("id")==skip):continue
         if value["kind"]=="plan":raise Rule("该店铺已有本月计划，请直接修改或联系负责人",409,"CONFLICT")
         if norm(x["tool"]).casefold()==norm(value["tool"]).casefold() and value["start"]<=x["end"] and x["start"]<=value["end"]:

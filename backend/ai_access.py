@@ -15,6 +15,7 @@ BASE = [
  ("playbooks","扩展技能目录","检索技能，按表和个人文件权限运行已审核的云端技能","工作工具"),
  ("files","个人文件和图表","读取本人文件、制作工作簿与图表","工作工具"),
  ("compute","云端 Python","隔离执行，禁用网络，仅使用本次传入数据","工作工具"),
+ ("accio","Accio 工具目录","检索平台工具。读店铺还需店铺权限，业务操作逐次由负责人确认","工作工具"),
  ("shop","1688 店铺分析","读取授权店铺的经营数据，不自动投放","工作工具"),
  ("external","MCP 接入","外部令牌与工具调用","外部工具"),
 ]
@@ -67,17 +68,19 @@ def permitted(u,tool):
         return (all(configured(u,k) for k in ("playbooks","library","files"))
                 and (NATIVE_RIGHTS[tool] is None or NATIVE_RIGHTS[tool] in rights(u)))
     if key=="playbooks":return configured(u,"playbooks") and configured(u,"library")
+    if key=="accio":return configured(u,key) and (tool!="read_accio_tool" or ("view_online" in rights(u) and configured(u,"shop")))
     if key=="shop":return "view_online" in rights(u) and configured(u,"shop")
     if key in ("files","compute"):return configured(u,key)
     return key in rights(u)
 
 def allowed_tools(u):
     grants=rights(u);levels=permissions.access(u)
-    extra={k for k in ("files","compute","shop") if configured(u,k)}
+    extra={k for k in ("files","compute","shop","accio") if configured(u,k)}
     if configured(u,"playbooks") and configured(u,"library"):extra.add("playbooks")
     if "view_online" not in grants:extra.discard("shop")
     extra.update(k for k in ("details","manager") if levels[k]!="hidden")
     result={k for k,r in TOOL_RIGHTS.items() if r in grants or r in extra}
+    if "shop" not in extra:result.discard("read_accio_tool")
     if {"files","playbooks"}<=extra:
         result.update(k for k,r in NATIVE_RIGHTS.items() if r is None or r in grants)
     return result
@@ -125,7 +128,7 @@ def editor(s,u,catalog):
         available=permissions.table_rights(r,levels)
         if "draft" not in available:blocked["entry"]="需可编辑草稿和目标表"
         if "agent" not in available:blocked["external"]="无接入权限"
-        available.update({"files","compute","playbooks"})
+        available.update({"files","compute","playbooks","accio"})
         if "view_online" in available:available.add("shop")
         else:blocked["shop"]="需开放线上数据分析表"
         available.update(k for k in ("details","manager") if levels[k]!="hidden")

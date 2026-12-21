@@ -3,7 +3,7 @@
 from __future__ import annotations
 import re
 from .ai_access import TOOL_NAMES
-from agent.extended_schemas import REPORTS,FILES,SHOP,NATIVE
+from agent.extended_schemas import REPORTS,FILES,SHOP,NATIVE,COMMERCE
 
 ROUTES={
     "list_orders":"sales","get_order":"sales","sales_summary":"sales","receivables":"sales",
@@ -115,6 +115,13 @@ class Evidence:
         if tool=="run_python":
             self.sources.append(dict(title="云端计算",tool=tool,month=date[:7],route="files"))
             return dict(stdout=data["stdout"][:6000],truncated=len(data["stdout"])>6000)
+        if tool in COMMERCE:
+            self.sources.append(dict(title=TOOL_NAMES[tool],tool=tool,month=date[:7],route="stores" if tool=="read_accio_tool" else "agents"))
+            if tool=="search_accio_tools":
+                return {**data,"items":[dict(name=t["name"],description=t["description"][:110],mode=t["mode"]) for t in data["items"][:12]]}
+            if tool=="describe_accio_tool":return {**data,"schema_json":data["schema_json"][:5500]}
+            if tool=="read_accio_tool":return {**data,"report_json":data["report_json"][:8000]}
+            return data
         if tool in SHOP:
             self.sources.append(dict(title=TOOL_NAMES[tool],tool=tool,month=date[:7],route="stores"))
             if tool=="list_1688_stores":return data

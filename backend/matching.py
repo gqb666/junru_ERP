@@ -84,7 +84,7 @@ class History:
             reason=("同一客户" if i.customer_id==o["customer_id"] else
                     "联系电话一致" if c and i.phone_tag and c.phone_tag==i.phone_tag else "名称或账号一致")
             candidates.append(dict(id=i.id,date=i.date,account=i.account,platform=shops.base(i.platform),
-                    store=shops.detail(i.platform),status=i.status,seller=self.sellers[i.owner_id],reason=reason))
+                    store=shops.parent(shops.detail(i.platform)),status=i.status,seller=self.sellers[i.owner_id],reason=reason))
         # Also bind invisible candidates. Losing access or a second inquiry arriving
         # must invalidate a previously displayed unique suggestion.
         stamp=[(i.id,i.version,i.date,i.platform,root(i),self.rows[root(i)].version) for i in options.values()]
@@ -102,7 +102,7 @@ class History:
         o["inquiry_id"]=root(selected) if selected else None
         if selected and match["selected_id"]:
             extra.pop("lead_on",None)
-            if shops.detail(selected.platform):extra.setdefault("store",shops.detail(selected.platform))
+            if shops.detail(selected.platform):extra.setdefault("store",shops.parent(shops.detail(selected.platform)))
             return match,selected.date
         return match,None
 
@@ -155,10 +155,10 @@ def verify(s,u,d):
     if selected and not hidden:
         values.pop("lead_on",None)
         if selected.id!=match["selected_id"]:values.pop("store",None)
-        if shops.detail(selected.platform):values.setdefault("store",shops.detail(selected.platform))
+        if shops.detail(selected.platform):values.setdefault("store",shops.parent(shops.detail(selected.platform)))
     if not selected and channel!=o.channel:values.pop("store",None)
     values.update(patch)
-    info=deals.clean_extra(values,channel,selected.date if selected and not hidden else None)
+    info=deals.clean_extra(values,channel,selected.date if selected and not hidden else None,prior.get("store"))
     category=choice(d.get("category",o.category),("首购","复购","待核"),"购买类型")
     old_review=prior.get("review")
     if old_review:

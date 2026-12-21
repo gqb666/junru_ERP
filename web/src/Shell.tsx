@@ -28,6 +28,7 @@ export const collections:{id:string;title:string;icon:LucideIcon;pages:Page[]}[]
   {id:'drafts',title:'录入草稿',icon:Files,right:'view_drafts'},
   {id:'agents',title:'MCP 接入',icon:Plug,right:'external'}]},
  {id:'admin',title:'系统设置',icon:Settings2,pages:[
+  {id:'connections',title:'平台连接',icon:Plug,right:'admin'},
   {id:'models',title:'模型配置',icon:SlidersHorizontal,right:'admin'},
   {id:'staff',title:'部门与成员',icon:UserRoundCog,right:'admin'},
   {id:'permissions',title:'角色权限',icon:ShieldCheck,right:'admin'},
@@ -46,6 +47,19 @@ function Sidebar({close}:{close:()=>void}){
  const active=collections.find(g=>g.pages.some(x=>x.id===route))?.id||'sales'
  const [expanded,set]=useState<string[]>(Array.from(new Set(['sales','management',...(d.identity.role==='ops'?['marketing']:[]),active])))
  useEffect(()=>{set(prev=>Array.from(new Set([...prev,active])))},[active,route])
+ const nav=useRef<HTMLElement>(null)
+ useEffect(()=>{
+   const timer=window.setTimeout(()=>{
+     const host=nav.current,item=host?.querySelector<HTMLElement>('[aria-current="page"]')
+     if(!host||!item)return
+     const outer=host.getBoundingClientRect(),inner=item.getBoundingClientRect()
+     if(inner.bottom>outer.bottom-8||inner.top<outer.top+8){
+       host.scrollTo({top:host.scrollTop+inner.top-outer.top-(outer.height-inner.height)/2,
+         behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})
+     }
+   },225)
+   return()=>clearTimeout(timer)
+ },[route])
  const counts:Partial<Record<Route,number>>={
    deals:d.identity.role==='ops'&&can('verify_contracts')?d.contract_orders.filter(o=>o.signed_on.startsWith(d.month)&&!o.deal?.match?.verified).length:0,
    approval:d.review_orders.filter(o=>o.status==='待审核').length,
@@ -54,7 +68,7 @@ function Sidebar({close}:{close:()=>void}){
  }
  return <aside className="sidebar">
   <div className="brand"><Mark size={37}/>君如协同<IconBtn className="mobile-show" label="收起导航" onClick={close}><X size={20}/></IconBtn></div>
-  <nav aria-label="工作区导航">{collections.map(g=>{
+  <nav ref={nav} aria-label="工作区导航">{collections.map(g=>{
    const entries=g.pages.filter(p=>can(p.right))
    if(!entries.length)return null
    const open=expanded.includes(g.id)

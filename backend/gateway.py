@@ -4,7 +4,7 @@ from datetime import datetime
 from sqlalchemy import select
 from agent.toolkit import TOOLS,WRITE,check,wrap
 from . import db,permissions
-from agent.extended_schemas import SCOPES,EXTRA,REPORTS,DRAFTS,ATTACHED
+from agent.extended_schemas import SCOPES,EXTRA,REPORTS,DRAFTS,ATTACHED,COMMERCE,SHOP
 from .core import *
 from .models import *
 from . import ai_access, reports, tool_scope, sales_tools, order_tools, funnel_tools
@@ -33,6 +33,7 @@ def catalog_for(u,draft=False,extensions=()):
     allowed=ai_access.allowed_tools(u)
     for flag,tools in SCOPES.items():
         if flag not in extensions:allowed.difference_update(tools)
+    if "shop" not in extensions:allowed.discard("read_accio_tool")
     if "files" not in extensions:allowed.difference_update(ATTACHED)
     if "intake" in extensions and "draft" in grants:
         if "inquiry" in grants:allowed.add("create_inquiry_draft")
@@ -50,6 +51,7 @@ def catalog(value):
 
 def tool_category(name):
     from agent.merchant import SPECS
+    if name in COMMERCE:return "Accio · 工具目录"
     if name.startswith("shop_1688_"):return "1688 · "+SPECS[name[10:]].group
     if name in REPORTS:
         return {"clients":"客户跟进","approval":"订单审核","sales":"销售台账","deals":"成交表","cash":"财务回款",
@@ -66,7 +68,7 @@ def capabilities(u):
     names=ai_access.TOOL_NAMES | DRAFTS | {WRITE:"起草订单","get_order_draft":"查看本令牌的草稿"}
     return [dict(id=k,title=names[k],description=TOOLS[k]["description"],category=tool_category(k),required=TOOLS[k]["inputSchema"].get("required",[]),
                  fields=list(TOOLS[k]["inputSchema"]["properties"]),
-                 draft=k in (WRITE,"get_order_draft",*DRAFTS),mode=next(({"native":"云端技能","playbooks":"技能检索","files":"个人文件","compute":"云端计算","shop":"1688 店铺","intake":"运营草稿"}[f] for f,v in SCOPES.items() if k in v),"订单草稿" if k in (WRITE,"get_order_draft") else "业务查询")) for k in catalog_for(u,True,SCOPES)]
+                 draft=k in (WRITE,"get_order_draft",*DRAFTS),mode=next(({"accio":"Accio 连接","native":"云端技能","playbooks":"技能检索","files":"个人文件","compute":"云端计算","shop":"1688 店铺","intake":"运营草稿"}[f] for f,v in SCOPES.items() if k in v),"订单草稿" if k in (WRITE,"get_order_draft") else "业务查询")) for k in catalog_for(u,True,SCOPES)]
 
 
 def handle(s,token,u,tool,args):
@@ -106,6 +108,12 @@ def handle(s,token,u,tool,args):
         return dict(draft_id=d.id,status=state(d),replayed=False)
     need(tool in ai_access.TOOL_RIGHTS,"不支持该工具",404,"NOT_FOUND")
     need(ai_access.permitted(u,tool),"无权使用该工具",403,"FORBIDDEN")
+    if tool in COMMERCE:
+        from . import merchant_tools
+        if token is not None and (tool=="read_accio_tool" or tool=="request_accio_action" and args.get("store")):
+            need("shop" in scopes(u,token),"缺少店铺查询范围",403,"FORBIDDEN")
+        if tool=="request_accio_action" and args.get("store"):ai_access.require_flag(u,"shop")
+        return merchant_tools.run(u,token,tool,args)
     if tool in REPORTS or tool in EXTRA:
         from . import worktools
         result=worktools.run(s,u,tool,args)
@@ -145,7 +153,7 @@ def run(value,tool,args,request_id):
             need(stamp==(u.id,u.role,u.team,access(u)) and tool in catalog_for(u,token.allow_draft,scopes(u,token)),
                  "授权已经变更",403,"FORBIDDEN")
             trace(s,u,"MCP · "+tool,token.id,"",request_id)
-            try:return wrap(tool,"mysql-test" if db.use_mysql() else "demo",data,request_id)
+            try:return wrap(tool,"business-api" if tool in COMMERCE or tool in SHOP else "mysql-test" if db.use_mysql() else "demo",data,request_id)
             except ValueError:raise Rule("返回值未通过格式校验",503,"BAD_RESPONSE")from None
     with db.write() as (s,ws):
         token,u=auth(s,value)

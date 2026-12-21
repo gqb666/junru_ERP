@@ -213,8 +213,8 @@ export function SettingsForm({panel:p}:{panel:Panel}){
    <Field label="接入名称" wide required><Input {...prop('label')} placeholder="例如 销售查询助手"/></Field>
    <Field label="令牌有效期" wide><Select value={String(v.days)} on={n=>patch({days:Number(n)})} items={[['1','24 小时'],['7','7 天'],['30','30 天']]}/></Field>
    {can('order')&&can('draft')&&<label className="checkbox wide"><input {...check('allow_draft')}/>允许起草订单，仍需本人确认</label>}
-   {Object.entries({playbooks:'检索和读取获授权的技能指南',native:'运行已审核的云端技能，结果存入我的文件。处理附件和下载需另选文件权限',intake:'起草询盘和历史群报单，仍需本人确认',files:'读写个人文件、制作图表和 Excel',shop:'读取已授权的 1688 店铺数据',compute:'在云端隔离环境执行 Python'}).map(([key,title])=>{
-    const allowed=key==='native'?d.mcp_catalog?.some(t=>t.mode==='云端技能'):key==='intake'?can('draft')&&(can('inquiry')||can('slip')):can(key as 'shop'|'compute'|'files')
+   {Object.entries({accio:'检索 Accio 工具，提交业务操作审批。读店铺需同时勾选店铺权限',playbooks:'检索和读取获授权的技能指南',native:'运行已审核的云端技能，结果存入我的文件。处理附件和下载需另选文件权限',intake:'起草询盘和历史群报单，仍需本人确认',files:'读写个人文件、制作图表和 Excel',shop:'读取已授权的 1688 店铺数据',compute:'在云端隔离环境执行 Python'}).map(([key,title])=>{
+    const allowed=key==='native'?d.mcp_catalog?.some(t=>t.mode==='云端技能'):key==='intake'?can('draft')&&(can('inquiry')||can('slip')):can(key as 'accio'|'shop'|'compute'|'files')
     const selected:string[]=v.scopes||[]
     return allowed&&<label className="checkbox wide" key={key}><input type="checkbox" checked={selected.includes(key)} onChange={e=>patch({scopes:e.target.checked?[...selected,key]:selected.filter(k=>k!==key)})}/>{title}</label>
    })}

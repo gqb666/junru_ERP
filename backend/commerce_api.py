@@ -1,0 +1,161 @@
+"""Session-bound administrative API. No raw provider sessions, secrets or paths in HTTP."""
+from urllib.parse import urlsplit
+from fastapi import APIRouter,Request
+from fastapi.responses import HTMLResponse
+from . import auth,config,commerce as c,merchant_tools as provider,db,ai_access
+from .core import Rule,need,only,choice,trace,txt
+
+router=APIRouter(prefix="/api/commerce")
+def owner(req,u):
+    return config.sign("auth-window",u.id+":"+req.cookies.get(auth.COOKIE,""))
+
+def current(req,s):
+    u=auth.current(req,s)
+    c.require_manager(u)
+    return u
+
+def record(req,subject,note=""):
+    with db.Session.begin() as s:
+        u=current(req,s)
+        trace(s,u,subject,"外部连接",note)
+
+def screen(u):
+    panel=c.public_status()
+    panel["can_review"]=u.role=="owner" and ai_access.permitted(u,"request_accio_action")
+    panel["requests"]=provider.queue_items() if panel["can_review"] else []
+    return panel
+
+@router.get("/state")
+def state(req:Request):
+    with db.Session() as s:return screen(current(req,s))
+
+@router.post("/sync")
+def sync(req:Request,d:dict):
+    only(d,())
+    with db.Session() as s:current(req,s)
+    c.sync(auto=False)
+    record(req,"核对商家授权")
+    return state(req)
+
+@router.post("/start")
+def start(req:Request,d:dict):
+    only(d,("kind",))
+    with db.Session() as s:actor=owner(req,current(req,s))
+    kind=choice(d.get("kind"),("login","store"),"连接方式")
+    result=c.rpc("start",kind=kind,owner=actor)
+    dest=urlsplit(result["url"])
+    origin=("www.accio.com","/login") if kind=="login" else ("member.1688.com","/auth/oauth2/authorize")
+    need(dest.scheme=="https" and (dest.netloc,dest.path)==origin,"授权页面地址不正确。",403)
+    record(req,"发起 Accio 登录" if kind=="login" else "发起 1688 新增授权")
+    return {k:result[k] for k in ("kind","flow","url")}
+
+@router.post("/poll")
+def poll(req:Request,d:dict):
+    only(d,("flow","cancel"))
+    with db.Session() as s:actor=owner(req,current(req,s))
+    flow=txt(d.get("flow"),"本次授权",64)
+    need(flow.isascii() and flow.isalnum(),"授权编号无效。")
+    result=c.rpc("cancel" if d.get("cancel") is True else "poll",owner=actor,flow=flow)
+    if result["status"]=="done":
+        record(req,"完成 Accio 登录" if result["kind"]=="login" else "完成 1688 授权")
+        try:c.sync(auto=True)
+        except Rule:return dict(status="done",message="登录已完成，请点击「同步授权」重新核对店铺。")
+    return dict(status=result["status"])
+
+@router.post("/manage")
+def manage(req:Request,d:dict):
+    only(d,("store","decision","ref","version","shared"))
+    with db.Session() as s:
+        u=current(req,s)
+        if d.get("decision")=="share" and d.get("shared") is True:
+            need(u.role=="owner" and ai_access.permitted(u,"shop_1688_products"),"请工作区负责人开放数据查询。",403,"FORBIDDEN")
+        need(all(isinstance(d.get(k,""),str) for k in ("store","ref","version","decision")),"请核对店铺和操作。")
+        c.manage(d.get("store"),d.get("version"),d.get("decision"),d.get("ref",""),d.get("shared",False))
+    record(req,{"share":"更新店铺查询范围","release":"解除平台关联","bind":"关联平台商家"}[d["decision"]],d["store"])
+    return state(req)
+
+@router.post("/catalog")
+def catalog(req:Request,d:dict):
+    only(d,("query","offset","limit","mode","refresh","name"))
+    with db.Session() as s:current(req,s)
+    if d.get("name"):value=provider.describe(d["name"])
+    else:value=provider.browse(d.get("query",""),d.get("offset",0),d.get("limit",15),d.get("mode",""),d.get("refresh") is True)
+    with db.Session() as s:current(req,s)
+    return value
+
+@router.post("/review")
+def approve(req:Request,d:dict):
+    only(d,("id","approve"))
+    with db.Session() as s:
+        u=current(req,s)
+        result=provider.decide(s,u,d.get("id"),d.get("approve"))
+    record(req,"核对 Accio 操作",result["name"]+" · "+result["state"])
+    return result
+
+def allow_preview(req,s):
+    u=auth.current(req,s)
+    ai_access.require_flag(u,"shop")
+    return u
+
+def scope_for(u,store):
+    b=c.authorized(store,private=u.role=="owner")
+    need(b and not b.get("stale"),"此店铺尚未授权。",403,"FORBIDDEN")
+    return [u.id,u.auth_version,u.role,b["ref"],b["updated"]]
+
+@router.post("/preview")
+def preview(req:Request,d:dict):
+    import time
+    only(d,("store","action","date"))
+    with db.Session() as s:
+        u=allow_preview(req,s)
+        need(isinstance(d.get("action"),str) and isinstance(d.get("store"),str),"请指定店铺和查询项目。")
+        name=choice(d["action"],provider.DIRECT,"店铺项目")
+        stamp=scope_for(u,d["store"])
+        private=u.role=="owner"
+    args={"query_date":d.get("date")} if name!="products" else {}
+    result=provider.read(provider.DIRECT[name],d["store"],args,private=private)
+    with db.Session() as s:
+        u=allow_preview(req,s)
+        need(stamp==scope_for(u,d["store"]),"授权已更新，请重新查询。",403,"FORBIDDEN")
+        result.update(action=name,date=args.get("query_date",""),expires=int(time.time()+900))
+        return result|dict(proof=config.hash_body([stamp,result]))
+
+@router.post("/export")
+def export(req:Request,d:dict):
+    import time,hmac,json
+    from . import excel
+    from .work_api import attachment
+    from agent import merchant
+    only(d,("proof","action","store","at","name","date","report_json","expires"))
+    with db.Session() as s:
+        u=allow_preview(req,s)
+        ai_access.require_flag(u,"files")
+        proof=d.pop("proof","")
+        need(isinstance(d.get("store"),str) and type(proof) is str and proof.isascii() and
+             hmac.compare_digest(proof,config.hash_body([scope_for(u,d["store"]),d])) and time.time()<d["expires"],
+             "数据已变化或已过期，请重新查询。",409,"CONFLICT")
+    rows=[]
+    def flatten(obj,parts):
+        if isinstance(obj,dict):
+            for k,v in obj.items():flatten(v,[*parts,k])
+        else:rows.append([d["store"]," / ".join(parts),obj,d["date"] or "平台口径",d["at"]])
+    flatten(json.loads(d["report_json"]),[])
+    title=d["store"]+" · "+merchant.SPECS[d["action"]].title
+    sheet=excel.custom(["店铺","指标","平台返回值","统计日期","查询时间"],rows,title)
+    return attachment(excel.workbook([sheet],d["date"] or "商品概况",False),title+".xlsx",excel.MIME)
+
+def callback(req):
+    # Public only on the private loopback host for the OAuth redirect. The CLI
+    # verifies the one-time state. Activation still requires the original admin session.
+    ok=False
+    if c.CLOUD and req.method=="GET" and req.headers.get("host")=="localhost:"+str(config.WEB_PORT):
+        try:
+            raw=req.scope.get("query_string",b"").decode("ascii")
+            if len(raw)<=8192:ok=c.rpc("callback",query=raw).get("accepted") is True
+        except (Rule,UnicodeError):pass
+    title="已收到授权回调" if ok else "此授权链接已失效"
+    note="请返回君如协同查看连接结果。可以关闭此标签页。" if ok else "请在君如协同重新发起授权。"
+    return HTMLResponse('<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>君如协同</title>'
+        '<body style="margin:12vh auto;padding:24px;max-width:32rem;font:16px system-ui;color:#153746"><h2>'+title+'</h2><p>'+note+'</p></body></html>',
+        status_code=200 if ok else 400,headers={"Cache-Control":"no-store","Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
+        "Content-Security-Policy":"default-src 'none';style-src 'unsafe-inline';frame-ancestors 'none';base-uri 'none'"})

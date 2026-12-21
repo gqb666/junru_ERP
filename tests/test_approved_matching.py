@@ -233,12 +233,13 @@ def test_late_history_and_post_confirmation_source_change(web):
     saved = contract(web.state(MONTH), sale_id)
     assert saved["deal"]["match"]["selected_id"] == second["id"]
     assert saved["deal"]["match"]["verified"]
-    web.cmd("inquiry_store", id=second["id"], version=1, store="1688君如联营")
+    web.cmd("inquiry_store", id=second["id"], version=1, store="1688君如联营", expect=422)
+    web.cmd("inquiry_store", id=second["id"], version=1, store="1688君如")
     stale = contract(web.state(MONTH), sale_id)
     assert not stale["deal"]["match"]["verified"] and stale["deal"]["match"]["state"] == "stale"
     assert not stale["deal"]["match"]["selected_id"]
     web.cmd("verify_deal", **verify_data(stale, inquiry_id=second["id"], channel="1688"))
-    assert contract(web.state(MONTH), sale_id)["deal"]["extra"]["store"] == "1688君如联营"
+    assert contract(web.state(MONTH), sale_id)["deal"]["extra"]["store"] == "1688君如"
     assert web.totals(MONTH)["sales"] == 10000000
 
 
