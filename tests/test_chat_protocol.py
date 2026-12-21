@@ -20,6 +20,67 @@ def history(web):
     return web.c.get("/api/chat/history").json()["threads"]
 
 
+def test_sixty_requests_and_sixty_executions_survive_history(web,provider):
+    calls=[fn("cash_summary",month=f"{2022+i//12}-{1+i%12:02}",progress="核对各月实际回款和退款记录") for i in range(60)]
+    provider.reply(*calls[:2])
+    for item in calls[2:]:provider.reply(item)
+    provider.reply("已逐月核对。")
+    result=ask(web,"按月核对回款记录")
+    assert len(provider.requests)==60 and not provider.tools()
+    assert all(provider.tools(i) for i in range(59))
+    assert len([s for s in result["steps"] if s.get("tool")])==60
+    assert result["body"]=="已逐月核对。"
+    saved=history(web)[0]["messages"][0]
+    assert saved["steps"]==result["steps"] and saved["sources"]==result["sources"]
+    assert len(saved["sources"])==60
+    provider.reply("已核对上次结果。")
+    ask(web,"再说明一下",thread_id=result["thread_id"])
+    assert "已逐月核对。" in str(provider.requests[-1]["messages"])
+
+
+def test_sixty_dsml_and_json_requests_in_one_batch():
+    raw=[dict(name="cash_summary",arguments={"month":f"{2022+i//12}-{1+i%12:02}"}) for i in range(60)]
+    xml="".join(packet(args=x["arguments"]) for x in raw).replace("</｜DSML｜calls><｜DSML｜calls>","")
+    parser=ModelContent()
+    assert not parser.feed(xml)
+    expected=[("call",x) for x in raw]
+    assert parser.finish({"cash_summary"},False)==expected
+    assert agent_flow.decode_calls(json.dumps({"calls":raw}),{"cash_summary"})==expected
+
+
+def test_json_only_model_can_continue_across_batches(web,provider):
+    from backend import chat_model
+    rejection=chat_model.Unsupported(400)
+    rejection.option="tools"
+    provider.reply(rejection)
+    for month in range(1,6):
+        provider.reply(json.dumps({"calls":[dict(name="cash_summary",arguments=dict(month=f"2027-{month:02}"))]}))
+    provider.reply("已分月核对。")
+    result=ask(web,"分月汇总回款")
+    assert result["body"]=="已分月核对。" and len(result["sources"])==5
+    assert not any(provider.tools(i) for i in range(1,7))
+
+
+def test_dsml_store_and_chart_arguments_are_typed():
+    for name,args in (("shop_1688_ad_compare",{"stores":["君如","君梦"]}),
+                      ("draw_chart",{"columns":["工具","金额"],"rows":[["推广",0.45],["空值",None]]})):
+        parser=ModelContent()
+        xml=packet(name,{k:json.dumps(v,ensure_ascii=False) for k,v in args.items()}).replace('string="true"','string="false"')
+        assert not parser.feed(xml)
+        assert parser.finish({name},False)==[fn(name,**args)]
+
+
+def test_large_chat_payload_keeps_acl_and_aliases_in_round_trip():
+    from backend.chat import encode_turn,decode_turn
+    msg=dict(question="汇总",answer="按月查询",references=[["client","C12"]],model="fixture",month="2026-12",
+             skill="",masked="汇总",steps=[dict(id=str(i),caption="核对数据"*20,detail="已获得数据"*40) for i in range(120)],
+             sources=[{"title":"示例"}]*60,aliases={"客户一":"示例"},prior={"calls":[]})
+    encrypted=encode_turn(msg)
+    assert len(encrypted)<64000 and decode_turn(encrypted)==msg
+    assert json.loads(config.decrypt(encrypted))["references"]==msg["references"]
+    assert decode_turn(config.encrypt(config.serialize(msg)))==msg
+
+
 @pytest.mark.parametrize("mode", ["native", "dsml", "duplicate", "omitted"])
 def test_customer_year_after_masked_search(web,provider,monkeypatch,mode):
     for module in (agent_context,agent_flow):

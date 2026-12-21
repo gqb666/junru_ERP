@@ -30,6 +30,12 @@
 .jr-plot text{fill:#567083;font-size:12px}
 .jr-plot .jr-plot-value{fill:#20574f;font-weight:600}
 .jr-plot g[role=img]{cursor:crosshair}
+.jr-bar-rows{display:grid;gap:7px;padding:11px 1px 2px}
+.jr-bar-rows>div{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 10px;color:#425e6e;font-size:13px;line-height:1.4;overflow-wrap:anywhere;outline-offset:0}
+.jr-bar-rows b{color:#163e43;font-variant-numeric:tabular-nums}
+.jr-bar-rows i{grid-column:1/-1;height:5px;background:#ecf3f4;border-radius:5px}
+.jr-bar-rows i span{display:block;height:100%;background:#229387;border-radius:inherit}
+.jr-bar-rows>div:is(:hover,:focus) i span{background:var(--teal-dark)}
 .jr-donut-wrap{display:flex;align-items:center;justify-content:center;gap:24px;flex-wrap:wrap;margin-top:16px}
 .jr-donut{border-radius:50%;width:186px;aspect-ratio:1;display:grid;place-items:center}
 .jr-donut strong{display:flex;align-items:center;justify-content:center;width:68%;aspect-ratio:1;border-radius:50%;background:white;color:var(--ink);overflow-wrap:anywhere;font-size:14px}

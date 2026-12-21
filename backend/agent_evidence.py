@@ -44,6 +44,9 @@ class Evidence:
         self.sources=[]
         self.used=set()
         self.rows=[]
+        # Only metadata from this turn's authorized store results.
+        self.store_windows=set()
+        self.store_formats={}
 
     def tag(self,kind,label,record_id=None):
         if not label:return None
@@ -135,6 +138,10 @@ class Evidence:
                 return data
             return data
         if tool in SHOP:
+            if data.get("rows"):
+                if data.get("window"):self.store_windows.add(data["window"])
+                for column,fmt in zip(data.get("columns",[]),data.get("formats",[])):
+                    if fmt in ("¥","%"):self.store_formats[column]=fmt
             source=dict(title=TOOL_NAMES[tool],tool=tool,month=date[:7],route="stores")
             if tool in ("shop_1688_inquiry_compare","shop_1688_inquiry_details"):
                 store=data["store"] if tool.endswith("_details") or len(args.get("stores",[]))==1 else ""

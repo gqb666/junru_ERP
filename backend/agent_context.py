@@ -50,7 +50,7 @@ def tool_definitions(allowed,*,catalog=TOOLS):
                               description=f'聊天原文每页最多 {v["maximum"]} 段，买家明细每页最多 {PAGE} 位。')
             elif k=="limit":props[k]=dict(type="integer",minimum=1,maximum=PAGE)
             else:props[k]={a:b for a,b in v.items() if a in ("type","minimum","maximum","maxLength","description")}
-        if name!="find_subjects" and (name not in EXTRA or name in ("create_workbook","draw_chart")):
+        if name!="find_subjects" and (name not in EXTRA or "dataset" in src):
             if any(k in src for k in FIELDS.values()):
                 props["subject"]=dict(type="string",description="用户提到的姓名或客户名。身份不确定时使用本字段，不要猜是销售还是客户。")
                 props["candidate"]=dict(type="integer",minimum=1,maximum=MAX_CHOICES,description="对方明确选择的上轮同名候选序号")
@@ -279,7 +279,7 @@ class ConversationScope:
                 if when not in self.dates:self.dates.append(when)
         if name in EXTRA and not f.get("dataset"):
             # The selected tool performs its own table and file permission checks.
-            if "store" in props and "store" not in f and mode=="continue":
+            if name not in FILES and "store" in props and "store" not in f and mode=="continue":
                 last=next((a.get("store") for n,a in reversed(self.calls or self.previous.get("calls",[])) if (n in SHOP or n in REPORTS or n=="read_accio_tool" or n.startswith("accio_")) and a.get("store")),None)
                 if last:f["store"]=last
             if name in SHOP and mode=="continue":

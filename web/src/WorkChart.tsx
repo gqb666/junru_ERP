@@ -30,6 +30,16 @@ export function ExportButton({thread}:{thread?:string}){
 }
 const palette=['#087f74','#4575bd','#cc872e','#805daf','#40a2b1','#b55d63','#647689','#75a453']
 const number=(n:number)=>n.toLocaleString('zh-CN',{maximumFractionDigits:2})
+function axisLabel(label:string,step:number){
+ const room=step-8
+ let shown='',width=0
+ for(const char of label){
+  width+=char.charCodeAt(0)<128?7:12
+  if(width>room)return Array.from(shown).slice(0,-1).join('')+'…'
+  shown+=char
+ }
+ return shown
+}
 export function chartValue(x:number,f:string){
  return f==='%'?number(x*100)+'%':f==='¥'?'¥'+number(x):number(x)
 }
@@ -50,6 +60,7 @@ export function Chart({chart}:{chart:ChartData}){
   return()=>observer.disconnect()
  },[kind])
  const width=Math.max(312,room,points.length*76+92)
+ const horizontal=kind==='bar'&&base===0&&width>room&&points.length>=3&&points.length<=12
  const step=(width-110)/Math.max(1,points.length)
  const x=(i:number)=>82+(i+.5)*step
  const y=(n:number)=>22+154*(peak-n)/range
@@ -63,7 +74,12 @@ export function Chart({chart}:{chart:ChartData}){
     <div className="jr-donut" style={{background:'conic-gradient('+stops+')'}}><strong>{selected?number(selected.value/total*100)+'%':chartValue(total,format)}</strong></div>
     <div>{points.map((p,i)=><div className="jr-legend" key={i} {...at(i)}><i style={{background:palette[i%palette.length]}}/>{p.label}<b>{chartValue(p.value,format)}</b></div>)}</div>
   </div>:<div className="jr-plot" ref={plot}>
-   <svg role="group" aria-label={chart.title} viewBox={'0 0 '+width+' 222'} style={{minWidth:width,display:'block'}} width="100%" height="230">
+   {horizontal?<div className="jr-bar-rows" role="group" aria-label={chart.title}>
+    {points.map((p,i)=><div key={i} {...at(i)}>
+     <span>{p.label}</span><b>{chartValue(p.value,format)}</b>
+     <i aria-hidden="true"><span style={{width:(100*p.value/range)+'%'}}/></i>
+    </div>)}
+   </div>:<svg role="group" aria-label={chart.title} viewBox={'0 0 '+width+' 222'} style={{minWidth:width,display:'block'}} width="100%" height="230">
     {Array.from({length:peak===base?1:5},(_,i)=>{const val=peak-i*range/4;const pos=y(val)
       return <g key={i}><line x1={77} y1={pos} x2={width-13} y2={pos} stroke="#e3eaee" strokeDasharray="3 3"/><text x={68} y={pos+4} textAnchor="end">{Math.abs(val)>9999?number(val/10000)+'万':chartValue(val,format)}</text></g>})}
     <line x1={77} x2={width-13} y1={y(0)} y2={y(0)} stroke="#b9cbd0"/>
@@ -74,9 +90,9 @@ export function Chart({chart}:{chart:ChartData}){
       {kind==='line'?<circle cx={x(i)} cy={y(p.value)} r={i===highlight?5:3.7} stroke="white" strokeWidth="1.5" fill="#087f74"/>:
        <rect x={x(i)-bar/2} y={Math.min(y(0),y(p.value))} width={bar} rx={4} height={Math.max(1,Math.abs(y(p.value)-y(0)))} fill={i===highlight?'#00675d':p.value<0?'#c06849':'#229387'}/>}
       {step>72&&<text x={x(i)} y={y(p.value)-9} textAnchor="middle" className="jr-plot-value">{Math.abs(p.value)>9999?number(p.value/10000)+'万':chartValue(p.value,format)}</text>}
-      <text x={x(i)} y={203} textAnchor="middle">{p.label.length>Math.max(5,Math.floor(step/12))?p.label.slice(0,Math.max(4,Math.floor(step/12)-1))+'…':p.label}</text>
+      <text x={x(i)} y={203} textAnchor="middle">{axisLabel(p.label,step)}</text>
      </g>})}
-   </svg>
+   </svg>}
   </div>}
  </div>
 }

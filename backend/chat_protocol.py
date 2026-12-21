@@ -80,14 +80,16 @@ def _decode(packet: str, enabled: set[str]) -> list[dict]:
             raise ProtocolError
 
     # Strip only the protocol delimiter. Reject ordinary tags, DTDs, comments,
-    # nested values, duplicate parameter names and free text around requests.
+    # nested tags, duplicate parameter names and free text around requests.
     require(all(_OPEN.match(packet, m.start()) for m in re.finditer(r'[<＜]', packet)))
     try:
         root = ElementTree.fromstring(_OPEN.sub(r'<\1', packet).replace('＞','>'))
     except (ElementTree.ParseError, ValueError):
         raise ProtocolError from None
     require(root.tag in ('calls','function_calls','tool_calls') and not root.attrib)
-    require(not (root.text or '').strip() and 1 <= len(root) <= 8)
+    # The stream already bounds packet bytes. All transports share the same
+    # per-turn execution budget in chat.generate, including multi-call batches.
+    require(not (root.text or '').strip() and len(root)>0)
     out = []
     for node in root:
         require(node.tag == 'invoke' and set(node.attrib) == {'name'} and len(node) <= 48)
@@ -109,7 +111,14 @@ def _decode(packet: str, enabled: set[str]) -> list[dict]:
                     raw = json.loads(raw)
                 except (ValueError, RecursionError):
                     raise ProtocolError from None
-                require(type(raw) in (int, bool, str, type(None)))
+                # Store filters and chart input are arrays on the native
+                # interface too. Only accept typed string lists and table
+                # cells here; the selected tool's schema is checked again.
+                primitive=type(raw) in (int,bool,str,type(None))
+                labels=key in ("stores","columns") and type(raw) is list and all(type(v) is str for v in raw)
+                rows=key=="rows" and type(raw) is list and all(
+                    type(r) is list and all(type(v) in (str,int,float,type(None)) for v in r) for r in raw)
+                require(primitive or labels or rows)
             args[key] = raw
         out.append({"name": name, "arguments": args})
     return out

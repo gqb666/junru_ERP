@@ -111,14 +111,51 @@ def mock_provider(chat_only=False,roles=False):
                 return self.reply(400, {"error": "Incorrect model assignment"})
             question=next((msg["content"] for msg in reversed(body["messages"]) if msg["role"]=="user"),None)
             compare_ads="对比 12 月 19 日三家店的投放，给些建议"
-            if roles and question in (compare_ads,"查询一下2026.12.20的询盘人数","1688君如的询盘详情","第一位买家聊了什么？","把9月各投放工具的消耗画个柱状图，给我 Excel。","附件中要核对哪个月？","生成九月广告监测表。"):
+            diagnosis="帮我诊断一下三家店铺，下一步应该怎么提高询盘量"
+            shop_export="查询君如店铺2026年12.8-12.14的广告工具、消耗、点击次数、点击成本、询盘量、询盘转化率、询盘成本，绘图并制作 Excel"
+            if roles and question in (compare_ads,diagnosis,shop_export,"查询一下2026.12.20的询盘人数","1688君如的询盘详情","第一位买家聊了什么？","把9月各投放工具的消耗画个柱状图，给我 Excel。","附件中要核对哪个月？","生成九月广告监测表。"):
                 exposed={t["function"]["name"] for t in body.get("tools",[])}
                 results=[json.loads(m["content"]) for m in body["messages"] if m["role"]=="tool"]
                 msg={"role":"assistant","content":""}
                 def ask_tool(name,**payload):
                     assert name in exposed
-                    msg["tool_calls"]=[dict(id="check_"+name,type="function",function={"name":name,"arguments":json.dumps(payload,ensure_ascii=False)})]
-                if question==compare_ads:
+                    msg.setdefault("tool_calls",[]).append(dict(id="check_"+name,type="function",function={"name":name,"arguments":json.dumps(payload,ensure_ascii=False)}))
+                if question==diagnosis:
+                    window={"start":"2026-12-14","end":"2026-12-20"}
+                    if not results:
+                        ask_tool("shop_1688_ad_compare",**window)
+                        ask_tool("shop_1688_ad_matrix",**window)
+                        ask_tool("shop_1688_source_compare",days=7)
+                        ask_tool("shop_1688_inquiry_compare",date="2026-12-20")
+                    elif len(results)==4:
+                        for shop in ("君如","君梦","智洁"):
+                            for action in ("ad_items","ad_keywords"):
+                                ask_tool("shop_1688_"+action,store=shop,**window)
+                    elif len(results)==10:
+                        for shop in ("君如","君梦","智洁"):
+                            ask_tool("shop_1688_ad_plans",store=shop,**window)
+                    elif len(results)==13:
+                        ask_tool("shop_1688_ad_waste",store="君如",dimension="plan",**window)
+                    else:
+                        assert len(results)==14 and all(r["success"] for r in results)
+                        msg["content"]=("**先复查有消耗却没有询盘的计划。**\n\n"
+                            "12 月 14 日至 20 日，三店共获得 **21 条广告询盘**，按各店相加，未跨店去重。"
+                            "君如的保温工程计划花费 15.31 元，没有获得询盘。建议先核对引流词和商品规格，再调整出价。")
+                elif question==shop_export:
+                    if not results:
+                        for name in ("shop_1688_ad_compare","shop_1688_ad_matrix"):
+                            ask_tool(name,stores=["君如"],start="2026-12-08",end="2026-12-14")
+                    elif len(results)==2:
+                        table=results[1]["data"]
+                        assert table["total"]==2 and table["window"]=="2026-12-08 至 2026-12-14"
+                        fields=["计划名称","消耗","点击","平均点击成本","询盘","询盘转化率","询盘成本"]
+                        rows=[[r[table["columns"].index(k)] for k in fields] for r in table["rows"]]
+                        ask_tool("draw_chart",columns=["广告工具","消耗","点击次数","点击成本","询盘量","询盘转化率","询盘成本"],
+                                 rows=rows,x="广告工具",y="消耗",kind="bar",title="君如 12 月 8 日至 14 日广告消耗")
+                    else:
+                        assert results[-1]["data"]["created"]
+                        msg["content"]="12 月 8 日至 14 日，君如店广告消耗 **95.45 元**，获得 **4 条广告询盘**。下方的 Excel 包含 7 列明细和柱状图。"
+                elif question==compare_ads:
                     if not results:ask_tool("shop_1688_ad_compare",start="2026-12-19",end="2026-12-19")
                     else:msg["content"]=ad_comparison(results[0]["data"])
                 elif question=="第一位买家聊了什么？":

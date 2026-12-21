@@ -89,6 +89,66 @@ async function checkComparison(chat,input,save){
  assert.doesNotMatch(markdown,/全部 11 列|reply-bar/)
  await chat.setViewportSize(desktop)
 }
+async function checkShopExport(chat,input,save){
+ await input.fill('查询君如店铺2026年12.8-12.14的广告工具、消耗、点击次数、点击成本、询盘量、询盘转化率、询盘成本，绘图并制作 Excel')
+ await input.press('Enter')
+ const reply=chat.locator('.chat-turn').last()
+ const graph=reply.locator('.jr-chart')
+ await show(graph)
+ const visibleDownload=()=>chat.waitForFunction(()=>{
+   const feed=document.querySelector('.chat-feed').getBoundingClientRect()
+   const bar=document.querySelector('.chat-turn:last-child .jr-download')?.getBoundingClientRect()
+   return bar&&bar.top>=feed.top&&bar.bottom<=feed.bottom+1
+ })
+ await visibleDownload()
+ assert.equal(await graph.getByRole('img').count(),2)
+ assert.match(await graph.innerText(),/君如 12 月 8 日至 14 日广告消耗/)
+ assert.equal(await reply.locator('.jr-download').count(),1)
+ assert.doesNotMatch(await reply.innerText(),/无权|失败/)
+ await chat.locator('.toast').waitFor({state:'hidden'})
+ await save('1688投放图表与下载')
+ const file=reply.locator('.jr-download')
+ const [download]=await Promise.all([chat.waitForEvent('download'),file.click()])
+ assert.equal(download.suggestedFilename(),'君如 12 月 8 日至 14 日广告消耗.xlsx')
+ assert.equal(await download.failure(),null)
+ if(output)await download.saveAs(path.join(output,'模拟君如投放图表.xlsx'))
+ const href=await file.getAttribute('href')
+ await chat.setViewportSize(mobile)
+ await chat.reload()
+ await show(graph)
+ await visibleDownload()
+ assert.equal(await file.getAttribute('href'),href)
+ assert.equal(await graph.getByRole('img').count(),2)
+ assert(await reply.evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+ await save('手机1688投放图表与下载')
+}
+async function checkShopDiagnosis(chat,input,save){
+ await chat.setViewportSize({width:1536,height:990})
+ await click('新对话',chat)
+ await chat.getByLabel('模型与会话说明').click()
+ assert.match(await chat.locator('.chat-about').innerText(),/请求模型 60 轮、执行工具 60 次/)
+ await chat.getByLabel('模型与会话说明').click()
+ await input.fill('帮我诊断一下三家店铺，下一步应该怎么提高询盘量')
+ await input.press('Enter')
+ const reply=chat.locator('.chat-turn').last()
+ await show(btn('复制 Markdown',reply))
+ const toggle=reply.locator('.agent-toggle')
+ assert.match(await toggle.innerText(),/14 次查询/)
+ assert.doesNotMatch(await reply.innerText(),/查询范围过大|无权|未完成/)
+ await toggle.click()
+ await chat.waitForFunction(()=>{
+   const list=document.querySelector('.agent-timeline'),fold=list?.parentElement
+   return list?.querySelectorAll('[data-tool][data-status="done"]').length===14&&
+     Number(getComputedStyle(fold).opacity)>.99&&fold.clientHeight+1>=list.offsetHeight
+ })
+ await save('三店诊断执行记录')
+ await toggle.click()
+ await chat.reload()
+ await show(toggle)
+ assert.match(await toggle.innerText(),/14 次查询/)
+ assert.match(await reply.innerText(),/21 条广告询盘/)
+ await save('三店诊断回复')
+}
 async function shot(title){
  if(!output)return
  if(output&&!await page.locator('dialog[open]').count()){
@@ -224,6 +284,8 @@ async function run(){
         await chat.setViewportSize(desktop)
         await click('个人菜单',chat)
         await checkComparison(chat,input,save)
+        await checkShopExport(chat,input,save)
+        await checkShopDiagnosis(chat,input,save)
        }else if(key==='B01'){
         await chat.setViewportSize(mobile)
         await save('管理层1688智能体')

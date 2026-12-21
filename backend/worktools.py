@@ -44,6 +44,10 @@ def product(s,u,args,draw=False):
     else:
         need(not any(k in args for k in ("seller","seller_id","customer","customer_id","store")),"自定义表格不能附带业务筛选")
         t=excel.custom(args.get("columns"),args.get("rows"),args.get("title") or "数据表")
+    return save_table(u,t,args,base,trial,draw)
+
+def save_table(u,t,args,base,trial,draw):
+    """Render an already prepared table. No lookups or filters at this stage."""
     title=txt(args.get("title") or t.title,"文件名",80)
     chart=None
     if draw:chart=excel.chart_data(t,args.get("kind","bar"),args.get("x"),args.get("y"),title)

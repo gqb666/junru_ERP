@@ -79,6 +79,11 @@ def collect(state, **kwargs):
     return asyncio.run(run())
 
 
+def test_sixty_native_calls_share_one_stream(service):
+    service.parts=[delta({"tool_calls":[fn("monthly",json.dumps({"offset":i}),i) for i in range(60)]},"tool_calls")]
+    assert collect(service,tools=TOOLS)==[("call",dict(name="monthly",arguments={"offset":i})) for i in range(60)]
+
+
 def test_text_and_parallel_fragmented_calls(service):
     first=delta({"content":"正在查询"})
     split=first.index("查".encode())+1

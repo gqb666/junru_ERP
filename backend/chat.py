@@ -1,7 +1,7 @@
 """Authenticated SSE chat. A separate in-memory MCP session is opened for each query.
 No user credentials, raw database access, or mutating tools are delegated to a model.
 """
-import asyncio,json,re
+import asyncio,base64,json,re,zlib
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
@@ -53,6 +53,27 @@ def chosen_skill(u,items,flags,key,shop=False):
     need(not acl.usable(u,item,flags,test),"当前账号无法使用此技能，请核对技能和表权限",403,"FORBIDDEN")
     return item
 
+def encode_turn(msg):
+    """Keep large timelines under MySQL TEXT without dropping sources or steps."""
+    raw=config.serialize(msg)
+    if len(raw.encode("utf-8"))>47000:
+        # Older builds can still display the answer and check every reference.
+        # They won't use packed state as follow-up context.
+        summary={k:msg[k] for k in ("question","answer","references","model","month","skill")}
+        extra=config.serialize({k:v for k,v in msg.items() if k not in summary})
+        packed=base64.b64encode(zlib.compress(extra.encode("utf-8"))).decode("ascii")
+        raw=config.serialize(dict(summary,steps=[],sources=[],packed_v1=packed))
+    encrypted=config.encrypt(raw)
+    need(len(encrypted)<64000,"回复过长，未保存，请缩小查询范围。")
+    return encrypted
+
+def decode_turn(encrypted):
+    msg=json.loads(config.decrypt(encrypted))
+    packed=msg.pop("packed_v1",None)
+    if packed:
+        msg.update(json.loads(zlib.decompress(base64.b64decode(packed,validate=True))))
+    return msg
+
 def visible_messages(s,u,docs,scope,shop=False):
     # Batch reference checks so replaying a long thread has a bounded query count.
     # Never trust client-supplied links or assume that a historical row remains visible.
@@ -61,7 +82,7 @@ def visible_messages(s,u,docs,scope,shop=False):
     for doc in docs:
         if not doc or doc.kind!=(shop_agent.KIND if shop else KIND) or doc.actor_id!=u.id:continue
         if doc.fingerprint!=scope and (shop or doc.fingerprint!=s.info.get("legacy_chat_scope")):continue
-        msg=json.loads(config.decrypt(doc.payload_enc))
+        msg=decode_turn(doc.payload_enc)
         # Older builds could save a provider command as the answer. Keep the
         # original record, but never render or forward the broken response.
         if contains_packet(msg.get("answer","")) or contains_packet(msg.get("masked","")):
@@ -157,6 +178,8 @@ class Turn:
     file_id:str=""
     shop:bool=False
     shop_names:tuple=()
+    summarize:bool=False
+    partial:bool=False
 
     @property
     def run_key(self):return (self.actor,self.shop)
@@ -206,11 +229,12 @@ class Turn:
             need(tool in acl.allowed_tools(u),"数据权限已收回",403)
             if self.shop:
                 need(tool in shop_agent.allowed(u),"此工具未向 1688 智能体开放。",403,"FORBIDDEN")
-                shop_agent.check_output(tool,args)
             if self.shop and tool==shop_agent.DETAIL:
                 value=shop_agent.inquiry(args)
             elif self.shop and tool in shop_agent.GUIDES:
                 value=shop_agent.guide_call(u,tool,args)
+            elif self.shop and tool in shop_agent.SHEETS:
+                value=shop_agent.output(u,tool,args,self.evidence)
             else:value=gateway.handle(s,None,u,tool,args)
             return wrap(tool,"business-api" if tool in SHOP or tool=="read_accio_tool" else "mysql-test" if db.use_mysql() else "demo",value,trace_id)
 
@@ -242,8 +266,7 @@ class Turn:
                  references=sorted(evidence.refs),prior=state_data,model=self.model,
                  binding=self.policy,masked=masked[:2800],aliases=aliases)
         if self.shop:shop_agent.buyer_links(msg)
-        encrypted=config.encrypt(config.serialize(msg))
-        need(len(encrypted)<64000,"回复过长，未保存，请缩小查询范围。")
+        encrypted=encode_turn(msg)
         with db.write() as (s,ws):
             u=self.verify(s)
             last=s.scalar(latest(u,self.thread,shop=self.shop))
@@ -417,7 +440,10 @@ def outcome(name,d):
     if name==shop_agent.DETAIL and d["action"]=="inquiry_messages":
         return f'{d["window"]} · {d["summary"][0]["value"]} 条消息'
     if name==shop_agent.DETAIL:return f'{d["window"]} · 已核 {d["total"]} 个买家账号' if d["total"] else d["note"].split("。")[0]
-    if name in SHOP and "rows" in d:return f'{d["window"]} · {d["total"]} 条记录'
+    if name in SHOP and "rows" in d:
+        store=d.get("store","")
+        prefix=store.removeprefix("1688")+" · " if store and "、" not in store else ""
+        return f'{prefix}{d["window"]} · {d["total"]} 条记录'
     if name in SHOP and name!="list_1688_stores":return "已取回店铺的授权数据"
     if name=="sales_summary":return "已审 "+str(d["approved_orders"])+" 笔，销售净额 "+d["net_sales"]+" 元"
     if name=="list_orders":
@@ -460,7 +486,7 @@ async def generate(turn):
             round_no=turn.requests+1
             next_step="确认查询范围" if records and records[-1]["tool"] in ("find_subjects","search_customers") else "整理查询结果"
             yield log.begin("阅读问题" if not records else next_step,turn.model,model=True)
-            pending=[]
+            pending=[];proposed=set()
             direct=False
             last_at=0
             progress_size=0
@@ -479,7 +505,7 @@ async def generate(turn):
                     # result view. Never run another query or widen a scope.
                     need(not pending and not state.blocked and not state.choices,
                          "未能完成查询，请补充对象或日期后重试。",502)
-                    text=agent_result.render(records)
+                    text=agent_result.render(records,agent_flow.MAX_ANSWER)
                     need(text and len(text)<=agent_flow.MAX_ANSWER,"模型没有完成答复，请重试。",502)
                     await anyio.to_thread.run_sync(turn.checkpoint)
                     if masked:yield log.reset()
@@ -503,9 +529,10 @@ async def generate(turn):
                     caption=raw.pop("progress","")
                     if not isinstance(caption,str) or not re.fullmatch(r"[\u3400-\u9fff ，。、！？]{2,28}",caption):
                         caption=""
-                    if not any(p["name"]==value["name"] and p["arguments"]==raw for p in pending):
+                    request=(value["name"],config.serialize(raw))
+                    if request not in proposed:
+                        proposed.add(request)
                         pending.append(dict(name=value["name"],arguments=raw,caption=caption))
-                    need(len(pending)+len(records)<=agent_flow.MAX_CALLS,"本次查询范围过大，请减少查询条件。")
                     continue
                 if kind!="text" or pending:continue
                 need(isinstance(value,str) and len(masked)+len(value)<=agent_flow.MAX_ANSWER,"模型回复过长，请缩小范围。")
@@ -535,8 +562,12 @@ async def generate(turn):
                 yield log.reset()
             selected=list(dict.fromkeys(acl.TOOL_NAMES[item["name"]] for item in pending))
             yield log.finish("模型选择 · "+"、".join(selected))
-            reused=False
+            reused=covered=False
+            before=len(records)
             for item in pending:
+                if len(seen)>=agent_flow.MAX_CALLS:
+                    turn.partial=True
+                    break
                 name=item["name"];raw=item["arguments"]
                 title="查找业务对象" if name=="find_subjects" else "查询"+acl.TOOL_NAMES[name]
                 if name in EXTRA:title=acl.TOOL_NAMES[name]
@@ -544,8 +575,11 @@ async def generate(turn):
                 try:
                     args=await anyio.to_thread.run_sync(turn.resolve_sync,name,raw)
                     signature=(name,config.serialize(args))
-                    if signature in seen or agent_result.covered_status(name,args,records):
+                    if signature in seen:
                         reused=True
+                        continue
+                    if agent_result.covered_status(name,args,records):
+                        reused=covered=True
                         continue
                     seen.add(signature)
                     if args.get("date_basis")=="entered":title="查询录单记录"
@@ -597,12 +631,26 @@ async def generate(turn):
                 records.append(dict(tool=name,args=raw,id=f"jr_{round_no}_{len(records)}",round=round_no,result=result,
                     resolved=args,subject=subject,title=title,repairable=repair,filter_label=args.get("status","")))
                 if not allow:break
-            if reused:
+            if reused and len(records)==before:
                 yield log.begin("核对查询范围")
                 yield log.finish("本轮结果已覆盖查询条件，未重复查表")
                 allow=False
-            if len(records)>=agent_flow.MAX_CALLS or turn.requests>=agent_flow.MAX_REQUESTS-1:allow=False
+                turn.summarize=covered
+            if len(seen)>=agent_flow.MAX_CALLS:
+                # Reserve a text-only answer even if a later batch requested
+                # more tools than remain. Never discard the completed queries.
+                turn.summarize=True
+                allow=False
+                if turn.partial:
+                    yield log.begin("汇总已完成的查询")
+                    yield log.finish(f"已执行 {len(seen)} 次工具调用，剩余请求未执行。")
+            if turn.requests>=agent_flow.MAX_REQUESTS-1:allow=False
         need(answer.strip(),"模型未完成答复，请重新提问。")
+        if turn.partial:
+            note=f"\n\n> 本次已执行 {len(seen)} 次工具调用，部分请求尚未执行。以上仅涵盖已返回的数据。"
+            masked+=note
+            answer+=note
+            yield event("delta",text=note)
         await anyio.to_thread.run_sync(turn.persist,answer,masked,log.steps,executed)
         yield event("done",thread_id=turn.thread,sources=evidence.sources,skill=turn.skill["name"] if turn.skill else "",
                     model=turn.model,steps=log.steps,month=turn.month)

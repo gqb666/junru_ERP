@@ -12,7 +12,6 @@ from . import admin, config
 from .core import Rule, need
 
 MAX_BYTES = 1024 * 1024
-MAX_CALLS = 12
 MAX_ARGUMENTS = 32768
 TOTAL_SECONDS = 100
 _END = object()
@@ -105,7 +104,9 @@ def _append_calls(acc, fragments):
     need(isinstance(fragments, list), "模型返回的工具调用格式有误", 502)
     for position, fragment in enumerate(fragments):
         index = fragment.get("index", position)
-        need(type(index) is int and 0 <= index < MAX_CALLS, "模型请求的工具数量超出限制", 502)
+        # The provider's index joins fragments. Count actual executions only
+        # after the complete batch has been validated and deduplicated.
+        need(type(index) is int and index>=0, "模型返回的工具序号有误", 502)
         need(fragment.get("type", "function") == "function", "模型请求了不支持的工具类型", 502)
         fn = fragment.get("function") or {}
         part = acc.setdefault(index, {"name": "", "args": []})

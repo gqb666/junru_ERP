@@ -126,7 +126,11 @@ def test_wrong_basis_is_sent_back_to_model_and_does_not_return_false_zero(web,pr
     provider.reply(fn("list_orders",date_basis="signed",**DATES))
     provider.reply(fn("list_orders",**ENTRIES))
     provider.reply(packet("list_orders",ENTRIES))
+    # The fourth request may now select tools. The duplicate is skipped and
+    # a separate text-only request gets the last chance to format the result.
+    provider.reply(Rule("模型未返回可用内容",502,"EMPTY_COMPLETION"))
     result=ask(web,"林晓今天的录单信息")
+    assert len(provider.requests)==5 and not provider.tools()
     assert "12,500 元" in result["body"]
     assert "date_basis=entered" in str(provider.requests[2]["messages"])
     assert not any("按签约日" in s["detail"] for s in result["steps"])

@@ -201,6 +201,102 @@ def test_hidden_erp_actions_and_controls(web,platform,provider,installed):
     assert web.c.get(SRC+"history").status_code==403
 
 
+@pytest.mark.parametrize("actor,tool",[("P01","draw_chart"),("B01","create_workbook"),("U0","draw_chart")])
+def test_shop_ad_file_after_two_queries(web,platform,provider,actor,tool):
+    allow3(web)
+    web.use(actor)
+    period=dict(stores=["君如"],start="2026-12-08",end="2026-12-14")
+    provider.reply(fn("shop_1688_ad_compare",**period),fn("shop_1688_ad_matrix",**period))
+    columns=["广告工具","消耗","点击次数","点击成本","询盘量","询盘转化率","询盘成本"]
+    rows=[["消防水箱 · 精准推广",80.14,30,2.67,4,0.13333333,20.04],["保温工程 · 场景推广",15.31,10,1.53,0,0,None]]
+    axes=dict(kind="bar",x="广告工具",y="消耗") if tool=="draw_chart" else {}
+    provider.reply(fn(tool,title="君如广告工具",columns=columns,rows=rows,**axes))
+    provider.reply("文件已生成。")
+    result=shop(web,"查询君如店铺 2026 年 12.8-12.14 的广告工具，绘图和制作 Excel。")
+    assert result["type"]=="done",result
+    assert [s["tool"] for s in result["steps"] if s.get("tool")]==["shop_1688_ad_compare","shop_1688_ad_matrix",tool]
+    assert len(platform.calls)==2
+    definitions={i["function"]["name"]:i["function"]["parameters"] for i in provider.requests[0]["tools"]}
+    assert definitions[tool]["required"]==["columns","rows"]
+    assert set(definitions[tool]["properties"])=={"columns","rows","title","progress",*axes}
+    assert provider.facts()[-1]["data"]["created"]
+    file,=[s for s in result["sources"] if s.get("file_id")]
+    assert file["file_id"] not in str(provider.requests)
+    assert file in web.c.get(SRC+"history").json()["threads"][0]["messages"][0]["sources"]
+    url="/api/work/files/"+file["file_id"]
+    sheet=load_workbook(BytesIO(web.c.get(url).raise_for_status().content)).active
+    assert "2026-12-08 至 2026-12-14" in sheet["A2"].value and "模拟数据" not in sheet["A2"].value
+    assert list(sheet.values)[2:]==[tuple(columns),*map(tuple,rows)]
+    assert sheet["F4"].number_format=="0.00%" and sheet["B4"].number_format.startswith("#,##0.00")
+    assert len(sheet._charts)==int(tool=="draw_chart")
+    if axes:
+        chart=web.c.get(url+"/preview").raise_for_status().json()["chart"]
+        assert chart["format"]=="¥" and [p["value"] for p in chart["points"]]==[80.14,15.31]
+    web.use("B01" if actor!="B01" else "P01")
+    for suffix in ("","/preview"):assert web.c.get(url+suffix).status_code==404
+
+
+def test_shop_custom_output_does_not_inherit_filters_or_widen_erp_access(web,platform,provider):
+    from backend import shop_agent
+    from backend.agent_context import ConversationScope
+    from agent.toolkit import TOOLS
+    allow3(web)
+    state=ConversationScope("按之前的结果做图","2026-12",{"calls":[["shop_1688_ad_plans",{"store":"君如"}]]})
+    table=dict(title="推广",columns=["计划","消耗"],rows=[["模拟",20]])
+    for tool in shop_agent.SHEETS:
+        assert state.resolve(tool,table,None,catalog=shop_agent.CATALOG)==table
+        assert "store" not in state.resolve(tool,table,None)
+        assert "dataset" in TOOLS[tool]["inputSchema"]["properties"]
+        for forbidden in ({"month":"2026-12"},{"store":"君如"},{"dataset":"daily"},{"customer_id":"other"}):
+            provider.reply(fn(tool,**table,**forbidden))
+            assert shop(web,"生成表格")["type"]=="error"
+    assert not web.c.get("/api/work/files").json()["items"]
+    grant(web,users={"P01":{"files":False}})
+    web.use("P01")
+    provider.reply(fn("draw_chart",**table))
+    assert shop(web,"绘图")["type"]=="error"
+    assert not shop_agent.SHEETS&provider.tools()
+
+
+def test_three_store_diagnostic_can_continue_after_four_queries(web,platform,provider):
+    allow3(web)
+    ads=dict(start="2026-12-14",end=DAY)
+    first=fn("shop_1688_ad_compare",**ads)
+    provider.reply(first,fn("shop_1688_ad_matrix",**ads),fn("shop_1688_source_compare",days=7),fn(COMPARE,date=DAY))
+    # A reused result alongside six new calls must not end the diagnostic.
+    provider.reply(first,*(fn("shop_1688_"+action,store=store,**ads)
+                         for action in ("ad_plans","ad_items") for store in STORES))
+    provider.reply(*(fn("shop_1688_ad_keywords",store=store,**ads) for store in STORES))
+    provider.reply("已比较三店的推广计划和引流词。")
+    result=shop(web,"帮我诊断三家店铺，下一步怎么提高询盘量")
+    assert result["type"]=="done",result
+    calls=[s for s in result["steps"] if s.get("tool")]
+    assert len(calls)==13 and all(s["status"]=="done" for s in calls)
+    assert len(result["sources"])==13 and len(provider.facts())==13
+    assert "查询范围过大" not in str(result)
+
+
+@pytest.mark.parametrize("split",[0,4])
+def test_shop_executes_sixty_and_summarizes_without_losing_results(web,platform,provider,split):
+    from datetime import date,timedelta
+    allow3(web)
+    calls=[]
+    for i in range(61):
+        stamp=str(date.fromisoformat(DAY)-timedelta(days=i))
+        calls.append(fn("shop_1688_ad_compare",stores=["君如"],start=stamp,end=stamp))
+    if split:provider.reply(*calls[:split])
+    provider.reply(*calls[split:])
+    provider.reply("已核对可用记录。")
+    result=shop(web,"君如店逐日投放")
+    assert result["type"]=="done",result
+    assert not provider.tools() and len(platform.calls)==60
+    assert len(result["sources"])==len([s for s in result["steps"] if s.get("tool")])==60
+    saved=web.c.get(SRC+"history").json()["threads"][0]["messages"][0]
+    assert saved["steps"]==result["steps"] and "部分请求尚未执行" in saved["answer"]
+    assert [call["args"]["params"]["startDate"] for call in platform.calls]==[
+        (date.fromisoformat(DAY)-timedelta(days=i)).strftime("%Y%m%d") for i in range(60)]
+
+
 def test_authorized_snapshot_originals_and_external_aliases(web,platform):
     token=allow3(web)
     response=agent(web,token,DETAIL,date=DAY,store="君如")

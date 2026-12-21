@@ -118,7 +118,7 @@ def _content(name,d):
     return ""
 
 
-def render(records):
+def render(records,max_chars=None):
     blocks=[]
     for record in records:
         result=record["result"]
@@ -133,7 +133,20 @@ def render(records):
         label=" · ".join(x for x in (record.get("subject"),_period(d),record.get("filter_label")) if x)
         blocks.append(("**"+label+"**\n\n" if label else "")+text)
     if not blocks or not records[-1]["result"].get("success"):return ""
-    return "\n\n".join(blocks)+"\n\n> MCP 查询结果 · 模型未生成文字总结"
+    note="\n\n> MCP 查询结果 · 模型未生成文字总结"
+    # Keep whole tables intact. The complete list of successful calls and
+    # sources remains available even if a provider cannot summarize a long run.
+    if max_chars and sum(len(b)+2 for b in blocks)+len(note)-2>max_chars:
+        size=0
+        shown=0
+        for b in blocks:
+            if size+len(b)+100>max_chars:break
+            size+=len(b)+2
+            shown+=1
+        if not shown:return ""
+        note=f"\n\n> 此处列出前 {shown} 项，共 {len(blocks)} 项。其余查询请展开执行记录和来源核对。"+note
+        blocks=blocks[:shown]
+    return "\n\n".join(blocks)+note
 
 
 def covered_status(name,args,records):

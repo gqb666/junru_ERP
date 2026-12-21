@@ -8,8 +8,8 @@ from .reports import month_shift
 from .agent_context import tool_definitions
 from .chat_protocol import ModelContent,ProtocolError
 
-MAX_REQUESTS=4
-MAX_CALLS=8
+MAX_REQUESTS=60
+MAX_CALLS=60
 MAX_ANSWER=10000
 MEMORY_TURNS=6
 REPLY_STYLE="""用自然的中文写给负责这件事的同事，优先遵循用户指定的格式和详略。简单查数、问事实或日常交流直接回答，无需标题、表格和建议。查不到时只说查询范围、具体缺口和下一步。
@@ -97,6 +97,8 @@ def final_messages(turn,records):
         system=(shop_agent.system(turn)+"\n"+REPLY_STYLE+
                 "\n审核结果已在下方，只回复最终正文，不发起新工具请求，不输出内部标记。缺失或部分返回不等同于零。")
     elif turn.trial:system+="工作区台账为模拟数据，1688 店铺实查结果单独注明平台来源，不与台账混算。"
+    if getattr(turn,"partial",False):
+        system+="\n本次还有部分查询未执行。只汇总已返回的范围，说明尚缺的依据，不要推断其余结果或声称已查完。"
     # No function names, call IDs, raw arguments or failed provider content.
     facts=[{k:v for k,v in rec["result"].items() if k!="tool"} |
            {"项目":rec.get("title","查询结果"),"对象":rec.get("subject","")} for rec in records]
@@ -108,15 +110,10 @@ def final_messages(turn,records):
 
 def definitions(turn):
     if not getattr(turn,"shop",False):return tool_definitions(turn.allowed)
-    from .shop_agent import SHEETS,OUTPUT_FIELDS,CATALOG
+    from .shop_agent import CATALOG
     tools=tool_definitions(turn.allowed,catalog=CATALOG)
     for tool in tools:
         f=tool["function"]
-        if f["name"] in SHEETS:
-            schema=f["parameters"]
-            schema["properties"]={k:v for k,v in schema["properties"].items() if k in OUTPUT_FIELDS|{"progress"}}
-            schema["required"]=["columns","rows"]
-            f["description"]="使用本轮店铺查询结果的列与数据行生成"+("图表" if f["name"]=="draw_chart" else "Excel 工作簿")
         if f["name"]=="search_skills":f["description"]="仅搜索已授权的 1688 店铺工作流。"
         if f["name"]=="load_skill":f["description"]="只读加载已授权的 1688 技能说明。"
     return tools
@@ -149,9 +146,9 @@ async def invoke(turn,records,allow_tools):
     while turn.requests<MAX_REQUESTS:
         native=turn.transport!="json"
         can_choose=bool(allow_tools and turn.allowed and turn.requests<MAX_REQUESTS-1)
-        planner=not native and can_choose and not records
+        planner=not native and can_choose
         tools=definitions(turn) if native and can_choose else None
-        final=bool(records) and not can_choose and (turn.requests>=MAX_REQUESTS-1 or repairing)
+        final=bool(records) and not can_choose and (turn.requests>=MAX_REQUESTS-1 or turn.summarize or repairing)
         prompt=final_messages(turn,records) if final else messages(turn,records,plain=turn.transport!="native")
         if tools and not repairing:
             prompt[0]["content"]+=("\n调用工具前，若支持同时输出公开文字，可先用单独一行「【进度】」加一句面向用户的简短操作说明，"
@@ -180,6 +177,13 @@ async def invoke(turn,records,allow_tools):
                 if planner:
                     need(kind=="text" and len(buf)+len(value)<30000,"模型指令格式异常。",502)
                     buf+=value
+                    # Some JSON-only endpoints switch to normal streamed prose
+                    # as soon as they have the evidence needed to answer.
+                    if records and buf.strip() and not buf.lstrip().startswith(("{","`")):
+                        planner=False
+                        part=content.feed(buf)
+                        buf=""
+                        if part:yield "text",part
                 elif kind=="call":
                     if not tools and records and isinstance(value,dict) and value.get("name") in turn.allowed:
                         raise ProtocolError
@@ -202,7 +206,7 @@ async def invoke(turn,records,allow_tools):
         except (ProtocolError,chat_model.UnexpectedCalls) as exc:
             if isinstance(exc,chat_model.UnexpectedCalls) and not (records and exc.names<=turn.allowed):raise
             if content.has_prose:yield "reset",None
-            if repairing or turn.requests>=MAX_REQUESTS or (not records and turn.allowed and turn.requests>=MAX_REQUESTS-1):
+            if repairing or turn.summarize or turn.requests>=MAX_REQUESTS or (not records and turn.allowed and turn.requests>=MAX_REQUESTS-1):
                 if records:
                     yield "format_error",None
                     return

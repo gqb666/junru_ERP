@@ -37,7 +37,7 @@ function AboutChat(){
    <p>本次对话由 {model.endpoint} 处理，使用当前问题、最近六轮对话和已启用的技能。</p>
    {shop?<p>仅查已授权的 1688 店铺。询盘按店内买家去重，查询明细会向当前模型提供旺旺账号。查询聊天记录时会按需提供对话原文，可能含联系方式。会话与业务聊天分开保存。</p>:can('query')&&<p>默认查询 {month}。可直接说月份和对象。仅按本人权限查表，发送必要数字与脱敏明细。</p>}
    {model.plaintext&&<p className="chat-warning">当前服务使用 HTTP 明文连接，请勿发送敏感信息。</p>}
-   <p>每次提问最多请求模型 4 次。新对话会重置上下文。</p>
+   <p>每次提问可请求模型 60 轮、执行工具 60 次。新对话会重置上下文。</p>
    {can('library')&&<p>输入 / 使用已授权的技能。</p>}
   </div>
  </details>
@@ -100,6 +100,8 @@ export function Chat(){
  }
  const input=useRef<SenderRef>(null),feed=useRef<HTMLDivElement>(null)
  const follow=useRef<'reply'|'end'|'manual'>('reply'),historyButton=useRef<HTMLButtonElement>(null)
+ const userScroll=useRef(false)
+ function reading(){userScroll.current=true}
  const messages=selected?.messages||[]
  const empty=!messages.length&&!attempt
  type Option=Pick<Skill,'id'|'name'|'description'>
@@ -177,16 +179,21 @@ export function Chat(){
  useLayoutEffect(()=>{
   const scroll=feed.current,content=scroll?.firstElementChild
   if(!scroll||!content)return
+  let charts=0
   const observer=new ResizeObserver(()=>{
-   if(busy&&follow.current!=='manual')positionReply()
+   // Excel previews arrive after the final stream event. Keep a short reply
+   // and its download in view, without moving someone reading earlier turns.
+   const count=content.querySelectorAll('.chat-turn:last-child .jr-chart').length
+   if((busy||count>charts)&&follow.current!=='manual')positionReply()
    else more(scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight>36)
+   charts=count
   })
   observer.observe(scroll)
   observer.observe(content)
   return()=>observer.disconnect()
- },[busy])
+ },[busy,current])
  function bottom(){
-  follow.current='end';more(false)
+  userScroll.current=false;follow.current='end';more(false)
   if(feed.current)feed.current.scrollTo({top:feed.current.scrollHeight,behavior:busy||window.matchMedia('(prefers-reduced-motion:reduce)').matches?'instant':'smooth'})
  }
  function switchThread(id:string){
@@ -195,7 +202,7 @@ export function Chat(){
   chat.select(id);write('');selectSkill('')
   if(!id)restartWelcome(n=>n+1)
   if(small)setDrawerOpen(false)
-  follow.current='reply';more(false);focus()
+  userScroll.current=false;follow.current='reply';more(false);focus()
  }
  function send(value=question,choice=selection,fileId=attachment?.file_id){
   if(!ready||locked||uploading||!value.trim())return
@@ -211,7 +218,7 @@ export function Chat(){
   const chosen=trial&&id===tab?trial:guide?.id===id?guide:skills.find(s=>s.id===id)
   if(id&&!chosen){notice('此技能已停用或未授权。',true);return}
   if(text.length>4000){notice('一次最多发送 4000 字，请分段提问。',true);return}
-  follow.current='reply';more(false);write('');selectSkill('');highlight(0)
+  userScroll.current=false;follow.current='reply';more(false);write('');selectSkill('');highlight(0)
   void chat.send(text,id,chosen?.name,fileId)
   attach(undefined)
   focus()
@@ -240,11 +247,13 @@ export function Chat(){
   </div>
 
    <div className={'chat-main'+(empty?' chat-start':'')}>
-    <div className="chat-feed" ref={feed} onScroll={e=>{
+    <div className="chat-feed" ref={feed} onWheel={e=>{if(e.deltaY)reading()}} onPointerDown={reading}
+     onTouchMove={reading} onKeyDown={e=>{if(['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '].includes(e.key))reading()}} onScroll={e=>{
      const el=e.currentTarget
      const below=el.scrollHeight-el.scrollTop-el.clientHeight
-     if(below>36)follow.current='manual'
-     else if(follow.current==='manual')follow.current='end'
+     // Folding the tool timeline also moves the scroll position. It must not
+     // cancel following the reply while an asynchronous chart is arriving.
+     if(userScroll.current)follow.current=below>36?'manual':'end'
      more(below>36)
     }}>
      <div className="chat-wrap">
