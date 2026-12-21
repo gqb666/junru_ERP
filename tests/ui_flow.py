@@ -379,7 +379,18 @@ def main():
                     from backend.config import HOME
                     catalog=[dict(id="ad-spend-planner",title="广告预算规划",summary="对照广告预算和实际投入",
                         mode="mapped",category="广告营销",guide="核对当前店铺的投放消耗。",tools=["ad_monitor"])]
+                    from openpyxl import Workbook
+                    audit=Workbook();audit.active.title="汇总"
+                    for addr,formula in {"A2":"=本月!A1","B2":"=历史停!B1","C3":"=缺失!C1","D4":"=#REF!"}.items():audit.active[addr]=formula
+                    audit.create_sheet("本月")["A1"]=1250
+                    audit.create_sheet("历史停")["B1"]="=#REF!"
+                    audit.create_sheet("隐藏").sheet_state="hidden"
+                    test_book=HOME/"sample-check.xlsx"
+                    audit.save(test_book)
+                    env["TEST_JUNRU_REVIEW"]=str(test_book)
                     catalog.extend([
+                        dict(id="xlsx",title="Excel 工作簿",summary="检查工作簿",
+                           category="分析报表",mode="mapped",guide="检查错误引用。",tools=["create_workbook"]),
                         dict(id="1688-ads-plan-monitor",title="广告投放监测",summary="按投放工具生成工作簿",
                            category="1688",mode="mapped",guide="核对投放明细。",tools=["ad_monitor"]),
                         dict(id="1688-daily-new-inquiry-customers",title="每日新增询盘核对",summary="复核新客和历史复询",

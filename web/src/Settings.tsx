@@ -107,24 +107,27 @@ const queryField:Record<string,string>={
  date_basis:'签约日或录单日',entry_scope:'归属销售或录入人',order_id:'订单编号',external_no:'合同号',category:'首购或复购',product:'产品',status:'状态',payment_status:'回款状态',limit:'每页条数',
  offset:'跳过条数',group_by:'分组维度',kind:'类型',payer:'付款方',number:'流水号',payment_id:'流水编号',query:'关键词',by_person:'按人员汇总',
  online:'线上或线下',assigned:'接收情况',store:'店铺',account:'平台账号',converted:'转化情况',inquiry_id:'询盘编号',stage:'跟进阶段',review:'核对结果',bucket:'预算分类',
+ date:'统计日期',days:'统计周期（天）',device:'设备',item:'商品 ID',tool:'投放工具',keyword:'关键词',file_id:'个人文件编号',inquiry_file_id:'询盘文件编号',length:'读取长度',dataset:'数据表',title:'标题',columns:'表头',rows:'数据行',x:'分类列',y:'指标列',code:'脚本',data_json:'输入数据',id:'技能编号',name:'名称',content:'内容',
  signed_on:'签约日',product_type:'产品',net_amount:'合同金额',request_id:'请求编号',draft_id:'草稿编号'
 }
 function ToolCatalog(){
  const {data,notice}=useApp()
  const [q,search]=useState('')
  const catalog=data.mcp_catalog||[]
+ const [category,group]=useState('')
  if(!catalog.length)return null
- const rows=catalog.filter(t=>[t.title,t.id,t.description,...t.fields.flatMap(f=>[f,queryField[f]])]
+ const rows=catalog.filter(t=>(!category||category===t.category)&&[t.title,t.id,t.description,t.category,...t.fields.flatMap(f=>[f,queryField[f]])]
   .some(v=>v?.toLowerCase().includes(q.trim().toLowerCase())))
  return <section className="card spaced mcp-directory">
-  <div className="card-heading"><h3>可用工具 · {catalog.length} 项</h3>
-   <Find value={q} on={search} placeholder="查工具或条件"/>
+  <div className="card-heading"><h3>可用工具 · {rows.length} 项</h3>
+   <div className="actions"><Select aria-label="按业务模块筛选工具" placeholder="全部模块" value={category} on={group} items={[...new Set(catalog.map(x=>x.category||'其他'))]}/>
+    <Find value={q} on={search} placeholder="查工具或条件"/></div>
   </div>
   {rows.map(t=><details key={t.id}>
    <summary><ChevronRight size={15}/><b>{t.title}</b><code>{t.id}</code><small>{t.mode||(t.draft?'需起草令牌':'只读')}</small></summary>
    <div className="mcp-parameters">
     <p>{t.description}</p>
-    <div>{t.fields.map(f=><span key={f}>{queryField[f]||f} <code>{f}</code></span>)}</div>
+    <div>{t.fields.map(f=><span key={f}>{queryField[f]||f}{t.required?.includes(f)&&<em title="必填" aria-label="必填"> *</em>} <code>{f}</code></span>)}</div>
     <Btn variant="link" onClick={()=>copy(t.id).then(()=>notice('已复制工具名称')).catch(()=>notice('请手动复制',true))}><Clipboard size={14}/>复制工具名</Btn>
    </div>
   </details>)}

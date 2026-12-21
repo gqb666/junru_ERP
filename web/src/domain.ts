@@ -58,12 +58,12 @@ export interface OutputFile{id:string;name:string;source:string;created:string;s
 export interface ChartData{title:string;kind:'line'|'bar'|'pie';x:string;y:string;format:string;points:{label:string;value:number}[]}
 export interface WorkProduct{file_id:string;name:string;kind:string;size:number}
 export interface Snapshot{
- work:{cloud:'server'|'netcatty'|'offline';stores:{store:string;updated:string;status:string}[];datasets:{id:string;title:string}[]}
+ work:{store_actions:{id:string;group:string;title:string;days:number[];date:boolean;device:boolean;item:boolean;keyword:boolean;required:boolean}[];cloud:'server'|'netcatty'|'offline';stores:{store:string;updated:string;status:string}[];datasets:{id:string;title:string}[]}
  ad_tools?:string[];ad_stores?:string[]
  ad_monitor?:{totals:AnyRow;plans:AnyRow[];stores:AnyRow[];tools:AnyRow[];stages:AnyRow[];rows:AnyRow[]}
  online?:{totals:AnyRow;stores:AnyRow[];sellers:AnyRow[];weeks:AnyRow[];trend:AnyRow[];comparisons:AnyRow[];sources:{inquiries:boolean;ads:boolean;contracts:boolean}}
  assistant_policy?:{version:number;features:{id:string;title:string;help:string;group:string;action:boolean;needs_query?:boolean}[];defaults:Record<Role,Record<string,boolean>>;roles:Record<Role,Record<string,boolean>>;users:Record<string,Record<string,boolean>>;manageable:Role[];limits:Record<Role,Record<string,string>>;user_limits:Record<string,Record<string,string>>}
- mcp_catalog?:{id:string;title:string;description:string;fields:string[];draft:boolean;mode?:string}[]
+ mcp_catalog?:{id:string;title:string;description:string;fields:string[];required?:string[];category?:string;draft:boolean;mode?:string}[]
  assistant_rights:Right[];skills:Skill[];skill_tools:{id:string;title:string}[];chat_scope:string
  access:Record<string,Level>
  permissions?:{version:number,tables:{id:string,title:string,group:string,help?:string}[],defaults:Record<Role,Record<string,Level>>,roles:Record<Role,Record<string,Level>>,manageable:Role[]}

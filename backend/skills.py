@@ -92,7 +92,7 @@ def fields(u,d):
     need(not any(c in name for c in "/\\\n\r\t") and not name.startswith("test:"),"请使用简短的技能名称")
     tools=d.get("tools",[])
     need(isinstance(tools,list) and len(tools)<=len(acl.TOOL_NAMES) and
-         all(isinstance(t,str) and t in acl.TOOL_NAMES for t in tools),"只能选择技能库支持的只读工具")
+         all(isinstance(t,str) and t in acl.TOOL_NAMES for t in tools),"只能选择已开放的业务工具")
     need("admin" in rights(u) or set(tools)<=acl.allowed_tools(u),"无权使用所选工具",403)
     return dict(name=name,description=txt(d.get("description"),"用途说明",240),
                 content=txt(d.get("content"),"技能内容",8000),tools=list(dict.fromkeys(tools)),updated_at=now())

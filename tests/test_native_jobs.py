@@ -127,7 +127,7 @@ def test_native_guide_privileges_change_immediately(web,worker,monkeypatch):
     with db.Session.begin() as s:
         ws=s.get(Workspace,"main")
         ws.options={**ws.options,"assistants":{"roles":{"ops":{"files":False}}}}
-    assert not tools()
+    assert not set(NATIVE)&set(tools()) and "shop_1688_ad_channel" in tools()
     agent(web,token,"accio_ad_monitor",403,month=M)
     assert not worker
 

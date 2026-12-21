@@ -65,7 +65,7 @@ def permitted(u,tool):
     if key in ("details","manager"):return permissions.access(u)[key]!="hidden"
     if key=="native":
         return (all(configured(u,k) for k in ("playbooks","library","files"))
-                and NATIVE_RIGHTS[tool] in rights(u))
+                and (NATIVE_RIGHTS[tool] is None or NATIVE_RIGHTS[tool] in rights(u)))
     if key=="playbooks":return configured(u,"playbooks") and configured(u,"library")
     if key=="shop":return "view_online" in rights(u) and configured(u,"shop")
     if key in ("files","compute"):return configured(u,key)
@@ -79,7 +79,7 @@ def allowed_tools(u):
     extra.update(k for k in ("details","manager") if levels[k]!="hidden")
     result={k for k,r in TOOL_RIGHTS.items() if r in grants or r in extra}
     if {"files","playbooks"}<=extra:
-        result.update(k for k,r in NATIVE_RIGHTS.items() if r in grants)
+        result.update(k for k,r in NATIVE_RIGHTS.items() if r is None or r in grants)
     return result
 
 def flags(u,model=None):
@@ -130,7 +130,7 @@ def editor(s,u,catalog):
         else:blocked["shop"]="需开放线上数据分析表"
         available.update(k for k in ("details","manager") if levels[k]!="hidden")
         tools={k for k,v in TOOL_RIGHTS.items() if v in available}
-        tools.update(k for k,v in NATIVE_RIGHTS.items() if v in available)
+        tools.update(k for k,v in NATIVE_RIGHTS.items() if v is None or v in available)
         if not tools:blocked["query"]="表权限不足"
         for skill in active:
             if not set(skill["tools"])<=tools:blocked[skill["id"]]="表权限不足"

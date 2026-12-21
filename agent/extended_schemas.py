@@ -1,4 +1,8 @@
 """Names and JSON contracts shared by server, embedded chat and published MCP."""
+if __package__:
+    from . import merchant
+else:
+    import merchant
 # Tool -> report, table right, UI route, title
 REPORTS={
  "list_customer_accounts":("clients","view_clients","clients","客户档案"),
@@ -27,18 +31,14 @@ REPORTS={
 }
 FILES={"list_files":"文件列表","read_file":"读取文件","write_file":"保存文本文件","download_file":"下载文件分段",
        "create_workbook":"制作 Excel","draw_chart":"绘制图表"}
-SHOP={"list_1688_stores":"已接入的 1688 店铺","shop_1688_metrics":"1688 核心指标","shop_1688_traffic":"1688 流量来源",
-      "shop_1688_rank":"1688 行业排名","shop_1688_customers":"1688 客群分析"}
-DAILY={"daily_ads":"广告日报","daily_trade":"交易日报","daily_traffic":"流量日报","daily_users":"用户日报","daily_reviews":"评价日报"}
-EXT_STORE={**DAILY,"abnormal":"异常商品分析","products":"商品概况","product":"商品指标","title":"商品标题建议",
-           "activities":"营销活动查询","opportunities":"商机推荐"}
-SHOP.update({"shop_1688_"+k:"1688 "+v for k,v in EXT_STORE.items()})
+SHOP={"list_1688_stores":"已接入的 1688 店铺"}
+SHOP.update({"shop_1688_"+k:"1688 "+v.title for k,v in merchant.SPECS.items()})
 GUIDES={"search_skills":"检索业务技能","load_skill":"读取技能指南"}
-NATIVE={"accio_ad_monitor":"广告监测工作簿","accio_inquiry_check":"每日询盘复核","accio_inquiry_files":"双源询盘核对"}
-NATIVE_RIGHTS={"accio_ad_monitor":"view_ads","accio_inquiry_check":"view_inquiries","accio_inquiry_files":"view_inquiries"}
-NATIVE_GUIDES={"1688-ads-plan-monitor":["accio_ad_monitor"],
+NATIVE={"accio_workbook_check":"Excel 工作簿检查","accio_ad_monitor":"广告监测工作簿","accio_inquiry_check":"每日询盘复核","accio_inquiry_files":"双源询盘核对"}
+NATIVE_RIGHTS={"accio_workbook_check":None,"accio_ad_monitor":"view_ads","accio_inquiry_check":"view_inquiries","accio_inquiry_files":"view_inquiries"}
+NATIVE_GUIDES={"xlsx":["accio_workbook_check"],"1688-ads-plan-monitor":["accio_ad_monitor"],
                "1688-daily-new-inquiry-customers":["accio_inquiry_check","accio_inquiry_files"]}
-ATTACHED={"accio_inquiry_files"}
+ATTACHED={"accio_inquiry_files","accio_workbook_check"}
 EXTRA={**NATIVE,**GUIDES,**FILES,**SHOP,"run_python":"云端 Python 计算"}
 WRITES={*NATIVE,"write_file","create_workbook","draw_chart","run_python","create_inquiry_draft","create_slip_draft"}
 DRAFTS={"create_inquiry_draft":"起草线上询盘","create_slip_draft":"起草历史群报单"}
@@ -73,6 +73,8 @@ def register(add,obj,text,nullable,array,ident,day,month,money,num,limit):
         add(name,"查看"+title+"，金额元，百分比为小数。"+tips,optional(params,["month"]),cellout)
     meta=obj(dict(file_id=ident,name=text(110),kind=text(10),size=num))
     artifact=obj({**meta["properties"],"engine":enum("accio-cli"),"summary":text(480)})
+    add("accio_workbook_check","静态检查本人附上的 XLSX 工作簿，检查引用不存在或停用工作表、失效公式与图表结构，给出问题明细 Excel。不计算公式，不修改原件，不能核实业务口径。",
+        obj(dict(file_id=ident)),artifact)
     add("accio_ad_monitor","用已审核的 Accio 脚本，按月、可选店铺，汇总可见的广告监测表，生成含点击成本、转化率和询盘成本公式的 Excel。仅在需要制表时使用。",
         optional(dict(month=month,store=text(64)),["month"]),artifact)
     add("accio_inquiry_check","复核某日的 1688 运营询盘台账。按确认首询关系核对重复与历史复询，生成 Excel，不改台账。可指定店铺。",
@@ -104,15 +106,17 @@ def register(add,obj,text,nullable,array,ident,day,month,money,num,limit):
         if name.startswith("list"):continue
         key=name.removeprefix("shop_1688_")
         params=dict(store=text(64));required=["store"]
-        if key in DAILY:
-            params["date"]=day;required.append("date")
-        elif key in ("title","product"):
+        opts=merchant.options(key)
+        if opts["date"]:params["date"]=day;required.append("date")
+        if opts["item"]:
             params["item"]={"type":"string","pattern":"^[0-9]{1,23}$","description":"1688 商品数字 ID"};required.append("item")
-        elif key in ("activities","opportunities"):params["keyword"]=text(50)
-        elif key!="products":
-            params.update(days={"type":"integer","enum":[7,30] if key in ("rank","abnormal") else [1,7,30]},
-                         device=enum("ALL","PC","WIRELESS"))
-        add(name,title+"，通过云端 1688 CLI 只读查询。需选择已授权的店铺，不得将平台数据混作合同业绩。",
+        if opts["keyword"]:params["keyword"]=text(50)
+        if opts["required"]:required.append("keyword")
+        if opts["days"]:params["days"]={"type":"integer","enum":opts["days"]}
+        if opts["device"]:params["device"]=enum("ALL","PC","WIRELESS")
+        tip=" 按 CRM 最近咨询时间查客户数，含老客，不是有效新询盘。" if key=="crm_inquiries" else ""
+        if key=="traffic_trend":tip=" date 为统计截止日，优先昨日。"
+        add(name,title+"，只读查询已授权店铺。"+tip,
             optional(params,required),obj(dict(store=text(64),days=num,device=text(20),at=text(50),report_json=text(48000),date=day),["date"]))
     guide=dict(id=text(96),title=text(80),summary={"type":"string","maxLength":240},category=text(60),
                mode=enum("guide","mapped","dependency","published"),tools=array(text(90),100))

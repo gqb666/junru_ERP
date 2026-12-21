@@ -71,3 +71,38 @@
 .jr-instructions{margin:18px 0 12px;padding-top:12px;border-top:1px solid var(--line)}
 .jr-instructions summary{cursor:pointer;width:fit-content}
 .jr-instructions summary:hover{color:var(--teal-dark)}
+.jr-check{display:grid;gap:12px;margin:16px 0}
+.jr-check input[type=file]{width:100%}
+.jr-store-panel .table-tools>.actions{flex-wrap:wrap;max-width:100%}
+.jr-store-panel .table-tools .select{min-width:128px}
+.jr-store-panel .table-tools .select:has([aria-label="分析项目"]){min-width:184px}
+.jr-store-panel .table-tools>.actions>input.control{width:178px}
+.jr-store-panel .jr-footnote{padding:0 18px 8px}
+.mcp-directory .mcp-parameters em{color:#b34820}
+.mcp-directory .card-heading>.actions{max-width:100%;flex-wrap:wrap}
+.mcp-directory .card-heading>.actions .select{min-width:175px}
+.jr-skill-tools>.actions{flex-wrap:wrap}
+@media(max-width:930px){
+ .jr-store-panel .tabbar .tabs{gap:19px}
+ .jr-store-panel .tabbar{gap:12px}
+ .jr-store-panel .tabbar>.tag{flex:none}
+}
+@media(max-width:680px){
+ .jr-store-panel .tabbar{gap:7px;align-items:flex-start;padding-block:9px}
+ .jr-store-panel .tabbar .tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;width:100%;min-height:auto}
+ .jr-store-panel .tabs button{min-width:0;min-height:34px;font-size:12px;border-radius:6px}
+ .jr-store-panel .tabs .chosen{background:#e8f6f2}
+ .jr-store-panel .tabs button:after{display:none}
+ .jr-store-panel .tabbar>.tag{margin-left:4px}
+ .jr-store-panel .table-tools>.actions,.table-tools.jr-skill-tools>.actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%;gap:9px}
+ .jr-store-panel .table-tools .actions>.select,.jr-store-panel .table-tools .actions>.select:has([aria-label="分析项目"]),.jr-store-panel .table-tools .actions>input.control,.jr-skill-tools .actions .select{min-width:0;width:100%;max-width:100%}
+ .jr-store-panel .table-tools .actions>.btn,.jr-store-panel .table-tools .actions>input.control:nth-last-child(2),.jr-store-panel .table-tools .actions>.select:has([aria-label="查询周期"]):nth-last-child(2):nth-child(odd){grid-column:1/-1}
+ .jr-store-panel .table-tools .actions>.select:has([aria-label="分析项目"]){grid-column:1/-1;grid-row:1}
+ .jr-store-panel .table-tools .actions>.select:has([aria-label="店铺"]){grid-column:1/-1;grid-row:2}
+ .mcp-directory .card-heading>.actions,.mcp-directory .card-heading>.actions .find,.mcp-directory .card-heading>.actions .select,.jr-skill-tools>.find{width:100%;max-width:100%}
+ .mcp-directory summary code{overflow-wrap:anywhere}
+ .jr-native-footer .btn{width:100%}
+ .jr-native .switcher{display:flex;max-width:100%}
+ .jr-native .switcher button{flex:1;padding-inline:6px;font-size:13px}
+ .jr-native input[type=file]{width:100%;font-size:13px}
+}

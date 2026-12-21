@@ -18,7 +18,7 @@ from . import config,permissions,ai_access
 from .core import need,Rule,trace,require,txt,only,choice
 from .models import uid,now
 from .deals import STORES
-from agent.extended_schemas import EXT_STORE,DAILY
+from agent import merchant
 from .core import datestr
 
 LOCK=threading.BoundedSemaphore(2)
@@ -83,7 +83,7 @@ async def exchange(payload,profile):
 def server(payload,action):
     if action in ("python","approved"):
         with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as client:
-            client.settimeout(25);client.connect("/srv/tasks/skills.sock" if action=="approved" else "/srv/channel/python.sock")
+            client.settimeout(35);client.connect("/srv/tasks/skills.sock" if action=="approved" else "/srv/channel/python.sock")
             client.sendall(payload);client.shutdown(socket.SHUT_WR)
             return json.loads(client.makefile("rb").read(1048577 if action=="approved" else 196609))
     result=subprocess.run([sys.executable,"-I","/opt/worker/runner.py"],input=payload,
@@ -93,7 +93,8 @@ def server(payload,action):
 
 def request(job):
     payload=json.dumps(job,ensure_ascii=False,allow_nan=False).encode()
-    need(len(payload)<=196608,"输入数据过多，请先筛选")
+    limit=7*1024*1024 if job.get("action")=="approved" and job.get("entry")=="workbook" else 196608
+    need(len(payload)<=limit,"输入数据过多，请先筛选")
     need(LOCK.acquire(timeout=4),"云端正在执行其他任务，请稍后再试",503,"CLOUD_UNAVAILABLE")
     try:
         if mode()=="server":res=server(payload,job["action"])
@@ -113,6 +114,7 @@ def request(job):
         raise Rule(reason,422,"JOB_FAILED")
     if job["action"]=="approved":
         reason={"TIMEOUT":"技能运行超时，请缩小数据范围","SIZE_LIMIT":"请减少单次处理的数据量","SKILL_FAILED":"请核对技能输入和已安装的脚本版本"}.get(code,"云端技能未就绪，请联系管理员检查安装")
+        if code=="SKILL_FAILED" and job.get("entry")=="workbook":reason="请检查工作簿格式，保留至少一张可见的在用工作表。超过 20 万个单元格时请拆分文件"
         raise Rule(reason,422,"JOB_FAILED")
     if code=="INVALID_AK":raise Rule("请检查 1688 授权密钥格式",422,"SHOP_FAILED")
     raise Rule("店铺服务未返回有效数据，请核对授权或稍后重试",422,"SHOP_FAILED")
@@ -150,19 +152,22 @@ def authorize(s,u,d):
 
 def query(u,action,args):
     ai_access.require_flag(u,"shop")
-    choice(action,("metrics","rank","traffic","customers",*EXT_STORE),"店铺分析类型")
+    choice(action,merchant.SPECS,"店铺分析类型")
     name=choice(args.get("store"),SHOP_NAMES,"店铺")
     row=bindings(u).get(name)
     need(row,"请工作区负责人先绑定该 1688 店铺",409,"SHOP_AUTH_REQUIRED")
-    days=choice(args.get("days",7),(7,30) if action in ("rank","abnormal") else (1,7,30),"周期")
-    device=choice(args.get("device","ALL"),("PC","ALL","WIRELESS"),"设备")
+    fields=merchant.options(action)
+    days=choice(args.get("days",7),fields["days"],"周期") if fields["days"] else 1 if fields["date"] else 0
+    device=choice(args.get("device","ALL"),("PC","ALL","WIRELESS"),"设备") if fields["device"] else "ALL"
     more={}
-    if action in DAILY:more["date"]=datestr(args.get("date"))
-    if action in ("title","product"):
+    if fields["date"]:more["date"]=datestr(args.get("date"))
+    if fields["item"]:
         need(re.fullmatch("[0-9]{1,23}",str(args.get("item",""))),"请填写正确的商品 ID")
         more["item"]=str(args["item"])
-    if action in ("activities","opportunities"):more["keyword"]=txt(args.get("keyword"),"关键词",50,False)
+    if fields["keyword"]:
+        more["keyword"]=txt(args.get("keyword"),"关键词",50,fields["required"])
+        need(not more["keyword"].startswith("-"),"请填写正确的关键词")
     res=request(dict(action=action,store_key=row["key"],days=days,device=device,**more))
     need(isinstance(res.get("data"),dict) and res["data"],"未取得有效的店铺数据",422,"SHOP_FAILED")
-    return dict(store=name,days=1 if action in DAILY else days if action not in EXT_STORE or action=="abnormal" else 0,
-                device=device,at=res["at"],report_json=config.serialize(res["data"]),**({"date":more["date"]} if action in DAILY else {}))
+    return dict(store=name,days=days,device=device,at=res["at"],report_json=config.serialize(res["data"]),
+                **({"date":more["date"]} if fields["date"] else {}))

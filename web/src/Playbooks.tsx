@@ -4,6 +4,7 @@ import {useApp,api,asMsg,isMatch} from './domain'
 import {Btn,Empty,Find,PageTitle,Select,Spin,Table,FormError,Notice,StateTag} from './ui'
 import {WorkDialog} from './Operations'
 import {hasProgram,NativeTask} from './NativeTask'
+import {WorkbookCheck} from './WorkDesk'
 
 type Mode='guide'|'mapped'|'dependency'
 const modes:Record<Mode|'program',string>={program:'可直接运行',guide:'文字方法',mapped:'已对接部分工具',dependency:'需外部环境'}
@@ -14,7 +15,7 @@ export function Playbooks({back}:{back:()=>void}){
  const [items,set]=useState<Guide[]>(),[q,search]=useState(''),[filter,group]=useState(''),[mode,select]=useState('')
  const [selected,open]=useState<Guide>(),[err,fail]=useState(''),[busy,wait]=useState(false)
  const tools=new Map(data.skill_tools.map(t=>[t.id,t.title]))
- const available=(items||[]).filter(x=>(!filter||x.category===filter)&&(!mode||mode===kind(x))&&isMatch(q,x.title,x.id,x.summary))
+ const available=(items||[]).filter(x=>(!filter||x.category===filter)&&(!mode||mode===kind(x))&&isMatch(q,x.title,x.id,x.summary)).sort((a,b)=>Number(hasProgram(b.tools))-Number(hasProgram(a.tools)))
  useEffect(()=>{let stale=false;api<{items:Guide[]}>('work/playbooks').then(d=>{if(!stale)set(d.items)}).catch(e=>fail(asMsg(e)));return()=>{stale=true}},[])
  async function peek(g:Guide){
   if(busy)return
@@ -33,7 +34,7 @@ export function Playbooks({back}:{back:()=>void}){
   <PageTitle title="Accio Work 技能" sub={items?items.length+' 项':''}><Btn onClick={back}><ArrowLeft size={15}/>返回技能库</Btn></PageTitle>
   {!selected&&<FormError value={err}/>}
   {items?<section className="card">
-   <div className="table-tools">
+   <div className="table-tools jr-skill-tools">
     <Find value={q} on={search} placeholder="搜索名称、用途或技能 ID"/>
     <div className="actions">
      <Select aria-label="技能分类" items={[...new Set(items.map(x=>x.category))]} value={filter} on={group} placeholder="全部分类"/>
@@ -49,7 +50,7 @@ export function Playbooks({back}:{back:()=>void}){
    ]}/>
   </section>:!err&&<Spin/>}
   {selected&&<WorkDialog title={selected.title} close={()=>{open(undefined);fail('')}}>
-   {hasProgram(selected.tools)?<NativeTask tools={selected.tools}/>:<>
+   {selected.tools.includes('accio_workbook_check')?<WorkbookCheck/>:hasProgram(selected.tools)?<NativeTask tools={selected.tools}/>:<>
     <p className="jr-footnote">{selected.id} · {modes[selected.mode]}</p>
     {selected.mode!=='guide'&&<Notice>{selected.mode==='mapped'?'已对接的工具按你的表权限提供数据。其他平台操作仍需原有授权。':'可参考操作方法。外部应用、账号或专用脚本未接入，当前不会自动执行。'}</Notice>}
     {selected.tools.length>0&&<div className="skill-tool-tags">{selected.tools.map(k=><span key={k}>{tools.get(k)||k}</span>)}</div>}

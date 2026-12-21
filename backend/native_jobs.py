@@ -209,8 +209,30 @@ def inquiries(s,u,args,files=False):
     blob=excel.workbook([info,detail],day[:7],trial(u))
     return saved(u,title+"_"+day,blob,note)
 
+def workbook(u,args):
+    meta,blob=artifacts.read(u,args["file_id"])
+    need(meta["kind"]=="xlsx","请选择一份 .xlsx 工作簿")
+    report=request("workbook",xlsx=base64.b64encode(blob).decode("ascii")).get("review")
+    need(isinstance(report,dict) and all(type(report.get(k)) is int and 0<=report[k]<=10000000 for k in
+        ("errors","warnings","infos","sheets","skipped","formulas")),BAD,503,"JOB_FAILED")
+    rows=report.get("issues")
+    labels={"error":"错误","warning":"提醒","info":"建议"}
+    need(isinstance(rows,list) and len(rows)<=800 and all(isinstance(row,list) and len(row)==5 and
+        all(isinstance(v,str) and len(v)<=320 for v in row) and row[0] in labels for row in rows),BAD,503,"JOB_FAILED")
+    totals=report["errors"]+report["warnings"]+report["infos"]
+    need(totals>=len(rows) and bool(report.get("truncated"))==(totals>len(rows)),BAD,503,"JOB_FAILED")
+    summary=(f'已检查 {report["sheets"]} 张表、{report["formulas"]} 个公式，跳过 {report["skipped"]} 张停用或隐藏表。'
+             f'{report["errors"]} 项错误，{report["warnings"]} 项提醒，{report["infos"]} 项建议。')
+    if report["truncated"]:summary+=f'明细列出 {len(rows)} 项。'
+    checks=excel.custom(["源文件","核对结果","范围"],[[meta["name"],summary,"静态检查，不重新计算公式。请结合表头核对业务含义。"]],"检查摘要")
+    items=excel.custom(["级别","位置","编号","说明","原公式或错误值"],
+                       [[labels[level],*parts] for level,*parts in rows],"检查明细")
+    out=excel.workbook([checks,items],"全工作簿",trial(u))
+    return saved(u,"检查清单_"+meta["name"].rsplit(".",1)[0][:72],out,summary)
+
 def run(s,u,tool,args):
     need(ai_access.permitted(u,tool),"未开放该技能或相关表格",403,"FORBIDDEN")
+    if tool=="accio_workbook_check":return workbook(u,args)
     if tool=="accio_ad_monitor":return advertising(s,u,args)
     if tool in ("accio_inquiry_check","accio_inquiry_files"):return inquiries(s,u,args,tool=="accio_inquiry_files")
     raise Rule("未安装此技能",404,"NOT_FOUND")

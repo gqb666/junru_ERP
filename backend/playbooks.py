@@ -1,11 +1,31 @@
 """Read-only discovery of approved business skills and the operator's private Accio index."""
 from functools import lru_cache
 from agent.extended_schemas import NATIVE_GUIDES
+from agent import merchant
 import hashlib
 import json
 import re
 from . import ai_access,skills,config
 from .core import need,Rule
+
+SHOP_LINKS={
+    "1688-ads-plan-monitor":("ad_channel","traffic_trend","channel_traffic"),
+    "1688-daily-new-inquiry-customers":("crm_inquiries",),
+    "1688-fulfillment":("fulfillment",),
+    "1688-inquiry-evaluate":("crm_inquiries","daily_users"),
+    "1688-product-keyword-research":("product_search","keywords","search_channel"),
+    "1688-shop-compete-analysis":("benchmark","competition","rank"),
+    "1688-shop-crm-customer-filter":("crm_inquiries","regions"),
+    "1688-shop-business-analysis":("benchmark","traffic_trend","trade_index","regions"),
+    "1688-shop-freedom-query-data":("benchmark","traffic_overview","ad_channel","crm_inquiries","trade_index"),
+    "1688-shop-business-plans":("trade_index","registered","top_new"),
+    "1688-product-trending-plan":("top_paid","top_visitors","top_new","top_repeat"),
+    "review-summarizer":("feedback",),
+}
+def shop_tools(name):
+    commands=list(SHOP_LINKS.get(name,()))
+    commands.extend(k for k,spec in merchant.SPECS.items() if spec.vendor==name)
+    return ["list_1688_stores",*("shop_1688_"+k for k in commands)] if commands else []
 
 @lru_cache(maxsize=2)
 def load(path,stamp,size):
@@ -34,8 +54,9 @@ def current(s,u,include_native=True):
     flags=ai_access.flags(u)
     for row in index().values():
         native=[k for k in NATIVE_GUIDES.get(row["id"],[]) if k in visible]
-        allowed=native+[k for k in row["tools"] if k in visible and k not in native and "query" in flags]
-        mode="mapped" if native else row["mode"] if row["mode"]!="mapped" or allowed else "dependency"
+        links=dict.fromkeys(row["tools"]+shop_tools(row["id"]))
+        allowed=native+[k for k in links if k in visible and k not in native and "query" in flags]
+        mode="mapped" if allowed else "dependency" if row["mode"]=="mapped" else row["mode"]
         yield row|{"tools":allowed,"mode":mode}
     if include_native:
         for skill in skills.catalog(s):
@@ -67,6 +88,8 @@ def prompt(row):
     note={"dependency":"原环境依赖未接入。仅解释方法、准备材料、分析用户主动提供的数据，不得宣称已完成原平台操作。",
           "guide":"使用工作流的文字方法，根据用户提供的材料生成分析或文案。",
           "mapped":"在当前授权范围内使用已对接能力。仅能调用当前目录里的工具，不执行原平台的提交、投放、订单或发信。"}[row["mode"]]
+    if "accio_workbook_check" in row["tools"]:
+        note+=" 用户要求查公式、错引或格式时直接用 accio_workbook_check，只需本轮附件。结果会生成核对清单。"
     if "accio_ad_monitor" in row["tools"]:
         note+=" 需要广告监测工作簿时调用 accio_ad_monitor，使用当前可见台账，勿称为店铺实时取数。"
     if "accio_inquiry_check" in row["tools"]:

@@ -48,9 +48,24 @@ def catalog(value):
         return dict(tools=catalog_for(u,token.allow_draft,scopes(u,token)))
 
 
+def tool_category(name):
+    from agent.merchant import SPECS
+    if name.startswith("shop_1688_"):return "1688 · "+SPECS[name[10:]].group
+    if name in REPORTS:
+        return {"clients":"客户跟进","approval":"订单审核","sales":"销售台账","deals":"成交表","cash":"财务回款",
+               "plans":"目标与预算","insights":"经营总览","drafts":"录入草稿","ads":"广告监测","online":"线上分析"}[REPORTS[name][2]]
+    if name in ("list_orders","get_order","sales_summary","receivables","create_order_draft","get_order_draft"):return "销售台账"
+    if name in ("cash_summary","list_payments","get_payment"):return "财务回款"
+    if name in ("inquiry_summary","list_inquiries","create_inquiry_draft"):return "运营询盘"
+    if name in ("list_deals","deal_queue","create_slip_draft"):return "成交表"
+    if name in ("find_subjects","search_customers","customer_followups"):return "客户跟进"
+    if name=="list_1688_stores":return "1688 · 经营分析"
+    return "技能与文件"
+
 def capabilities(u):
     names=ai_access.TOOL_NAMES | DRAFTS | {WRITE:"起草订单","get_order_draft":"查看本令牌的草稿"}
-    return [dict(id=k,title=names[k],description=TOOLS[k]["description"],fields=list(TOOLS[k]["inputSchema"]["properties"]),
+    return [dict(id=k,title=names[k],description=TOOLS[k]["description"],category=tool_category(k),required=TOOLS[k]["inputSchema"].get("required",[]),
+                 fields=list(TOOLS[k]["inputSchema"]["properties"]),
                  draft=k in (WRITE,"get_order_draft",*DRAFTS),mode=next(({"native":"云端技能","playbooks":"技能检索","files":"个人文件","compute":"云端计算","shop":"1688 店铺","intake":"运营草稿"}[f] for f,v in SCOPES.items() if k in v),"订单草稿" if k in (WRITE,"get_order_draft") else "业务查询")) for k in catalog_for(u,True,SCOPES)]
 
 
@@ -93,7 +108,13 @@ def handle(s,token,u,tool,args):
     need(ai_access.permitted(u,tool),"无权使用该工具",403,"FORBIDDEN")
     if tool in REPORTS or tool in EXTRA:
         from . import worktools
-        return worktools.run(s,u,tool,args)
+        result=worktools.run(s,u,tool,args)
+        if token is not None and tool in ("search_skills","load_skill"):
+            permitted=set(catalog_for(u,token.allow_draft,scopes(u,token)))
+            for item in result["items"] if tool=="search_skills" else [result]:
+                item["tools"]=[name for name in item["tools"] if name in permitted]
+                if item["mode"]=="mapped" and not item["tools"]:item["mode"]="dependency"
+        return result
     if "end" in args and "start" not in args:
         need(tool in ("get_order","receivables"),"请同时提供起止日期")
     start,end=tool_scope.interval(args)

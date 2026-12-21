@@ -5,6 +5,7 @@ from . import auth,db,artifacts,config,excel,cloud,grids,worktools,ai_access,adm
 from .core import need,only,period,trace,require,txt,Rule,day
 from .models import Workspace
 from agent.toolkit import check
+from agent import merchant
 from agent.extended_schemas import TABS,SHOP,NATIVE
 
 router=APIRouter(prefix="/api/work")
@@ -15,6 +16,7 @@ def attachment(blob,name,mime):
 def runtime(u):
     flags=ai_access.flags(u)
     return dict(cloud=cloud.mode() if {"compute","shop","playbooks"}&flags else "offline",
+        store_actions=[merchant.options(k) for k in merchant.SPECS] if "shop" in flags else [],
         stores=cloud.visible_stores(u) if "shop" in flags else [],
         datasets=[dict(id=k,title=grids.TITLES[k]) for k in TABS if grids.can_table(u,k)] if "files" in flags else [])
 

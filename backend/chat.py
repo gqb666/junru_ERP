@@ -261,7 +261,9 @@ def prepare(s,req,d):
     if file_id:
         from . import artifacts
         need("read_file" in allowed,"此技能或账号未开启文件读取",403,"FORBIDDEN")
-        artifacts.read(u,file_id,True)
+        attached=artifacts.read(u,file_id,True)
+        if attached["kind"]!="xlsx":allowed.discard("accio_workbook_check")
+        if attached["kind"]!="json":allowed.discard("accio_inquiry_files")
     else:allowed.difference_update({"read_file",*ATTACHED})
     thread=txt(d.get("thread_id"),"会话编号",48,False)
     previous={};last_id="";memory=[];aliases={}
