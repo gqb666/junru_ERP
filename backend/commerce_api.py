@@ -2,7 +2,7 @@
 from urllib.parse import urlsplit
 from fastapi import APIRouter,Request
 from fastapi.responses import HTMLResponse
-from . import auth,config,public_edge,commerce as c,merchant_tools as provider,db,ai_access
+from . import auth,config,public_edge,commerce as c,merchant_tools as provider,db,ai_access,inquiry_images
 from .core import Rule,need,only,choice,trace,txt
 
 router=APIRouter(prefix="/api/commerce")
@@ -174,7 +174,27 @@ def inquiry_preview(req:Request,d:dict):
     only(d,("snapshot","buyer"))
     with db.Session() as s:
         u=allow_preview(req,s)
-        return recall(req,u,d.get("snapshot"),buyer=txt(d.get("buyer"),"买家ID",200))
+        result=recall(req,u,d.get("snapshot"),buyer=txt(d.get("buyer"),"买家ID",200))
+        if result.get("original"):
+            for i,msg in enumerate(result["messages"]):
+                if inquiry_images.is_image(msg["text"]):msg["image_index"]=i
+        return result
+
+@router.post("/analytics/conversation/image")
+def inquiry_image(req:Request,d:dict):
+    only(d,("snapshot","buyer","index"))
+    buyer=txt(d.get("buyer"),"买家ID",200)
+    index=d.get("index")
+    def selected():
+        with db.Session() as s:
+            entry=recall(req,allow_preview(req,s),d.get("snapshot"),buyer=buyer)
+            need(entry.get("original"),"当前账号不能查看图片原文。",403,"FORBIDDEN")
+            need(type(index) is int and 0<=index<len(entry["messages"]),"消息序号无效。")
+            return entry["messages"][index]["text"]
+    text=selected()
+    data=inquiry_images.load(text)
+    need(selected()==text,"消息已变化，请重新查询。",409,"CONFLICT")
+    return data
 
 @router.post("/analytics")
 def analytics_page(req:Request,d:dict):

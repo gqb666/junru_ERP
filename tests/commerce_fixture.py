@@ -101,6 +101,8 @@ class Sample:
                     msg=(stamp+' '+hm+'08 买家：我在看这个商品：{"商品标题":"模拟消防水箱","商品id":1234567}\n'
                          +stamp+' '+hm+'09 买家：请问有现货吗？电话 13800000000\n'
                          +stamp+' '+hm+'12 客服：可以按尺寸报价。')
+                    if i==1:
+                        msg+=("\n"+stamp+" "+hm+"14 客服：https://img.alicdn.com/imgextra/demo/junru-logo.jpg?sample=1&preview=standalone")
                     payload={"日期":ds,"买家名":key,"对话":msg,"对话总数":qty,"当前对话最后接待的客服名":"private_staff"}
                     return dict(dialogueComplete=True,dialogueOffset=0,inquiry_data=repr(payload),idx=str(i+1))
                 result=dict(ds=ds,hasMore=False,inquiries=[record(i,x) for i,x in enumerate(keys)],total=qty,failedIdxs=[],returnedCount=qty)

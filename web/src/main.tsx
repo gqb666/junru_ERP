@@ -28,6 +28,20 @@ import './mobile.css'
 const initial=new URLSearchParams(location.hash.slice(1))
 const entry=initial.get('launch')
 const setupProvider=new URLSearchParams(location.search).get('setup')==='provider'
+// A bookmark can select a shop/day and the first buyer message time. It
+// carries no account ID, conversation text, access token or snapshot handle.
+function destination(){
+ const hash=location.hash.slice(1)
+ const link=/^stores\/inquiry\/(\d{4}-\d\d-\d\d)\/([^/]{1,160})(?:\/((?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d))?$/.exec(hash)
+ if(link){
+  try{
+   const store=decodeURIComponent(link[2])
+   if(/^1688[\p{L}\p{N}_-]{1,48}$/u.test(store))
+    return {page:'stores',tab:'inquiry:'+link[1]+':'+store+(link[3]?'/'+link[3]:'')}
+  }catch{/* Ignore an invalid percent escape. */}
+ }
+ return {page:hash,tab:''}
+}
 if(entry)history.replaceState(null,'',location.pathname+location.search+(setupProvider?'#models':initial.get('page')==='connections'?'#connections':initial.get('page')==='deals'?'#deals':initial.get('page')==='chat'?'#chat':''))
 const shows:Record<Route,React.ComponentType>={
  connections:Connections,ads:AdMonitor,online:OnlineAnalysis,files:FileDesk,stores:StoreDesk,
@@ -67,9 +81,10 @@ function App(){
    d.rights=[...d.rights,...d.assistant_rights]
    if(!previous||previous.identity.id!==d.identity.id||previous.identity.role!==d.identity.role||previous.rights.join()!==d.rights.join()||Object.keys(d.access).some(k=>previous.access[k]!==d.access[k])){
      setIntent({seq:0})
-     const desired=startProvider.current?'models':location.hash.slice(1)
+     const target=destination()
+     const desired=startProvider.current?'models':target.page
      const page=pages.find(r=>r.id===desired&&d.rights.includes(r.right))?.id||firstPage(d)
-     setRoute(page);setTab(page==='insights'?'manager':'daily');setStack([]);setAI(false)
+     setRoute(page);setTab(page==='stores'&&target.tab?target.tab:page==='insights'?'manager':'daily');setStack([]);setAI(false)
      if(desired&&page!==desired)history.replaceState(null,'','#'+page)
      if(startProvider.current){
        startProvider.current=false
@@ -107,15 +122,15 @@ function App(){
      startChatIn(['sales','inquiries','deals','cash','approval','insights','plans','ads','online'].includes(route)?d.month:'')
    }
    setStack([]);setAI(false);setRoute(r);setTab(tab||(r==='insights'?'manager':'daily'))
-   history.replaceState(null,'','#'+r)
+   if(!tab||r!=='stores'||destination().tab!==tab)history.replaceState(null,'','#'+r)
    if(!['sales','insights'].includes(r)&&Object.values(filterRef.current).some(Boolean))void refresh(undefined,noFilter)
    document.getElementById('main-view')?.scrollTo({top:0})
  },[refresh,route])
  useEffect(()=>{
   if(auth!=='ok')return
   function changePage(){
-    const target=location.hash.slice(1)
-    if(pages.some(p=>p.id===target))go(target as Route)
+    const target=destination()
+    if(pages.some(p=>p.id===target.page))go(target.page as Route,target.tab||undefined)
   }
   window.addEventListener('hashchange',changePage)
   return()=>window.removeEventListener('hashchange',changePage)
@@ -160,9 +175,12 @@ function App(){
       else setOnline(true)
     }catch{setOnline(false)}finally{pending=false}
    }
+   function resume(){if(!document.hidden){lastCheck=0;void poll()}}
+   void checkUI()
    const id=window.setInterval(poll,18000)
-   document.addEventListener('visibilitychange',poll)
-   return()=>{clearInterval(id);document.removeEventListener('visibilitychange',poll)}
+   document.addEventListener('visibilitychange',resume)
+   window.addEventListener('pageshow',resume)
+   return()=>{clearInterval(id);document.removeEventListener('visibilitychange',resume);window.removeEventListener('pageshow',resume)}
  },[auth,refresh])
  useEffect(()=>{
   function key(e:KeyboardEvent){
@@ -180,7 +198,7 @@ function App(){
  if(auth==='login'||auth==='must')return <Login key={auth} problem={problem} must={auth==='must'} onSuccess={refresh}/>
  if(!data||auth!=='ok')return <div className="boot"><div><Mark size={54}/></div><b>君如协同</b>{auth==='retry'?<><p>{problem}</p><Btn variant="primary" onClick={()=>void refresh()} busy={busy}>重新连接</Btn></>:<span><Spin/>连接工作区</span>}</div>
  const me=data.identity
- const store:Store={data,route,chatMonth:chatPeriod||data.today.slice(0,7),go,tab,setTab,can:r=>data.rights.includes(r),show,close,submit,refresh,busy,filter,notice,assistant,
+ const store:Store={data,route,newVersion,chatMonth:chatPeriod||data.today.slice(0,7),go,tab,setTab,can:r=>data.rights.includes(r),show,close,submit,refresh,busy,filter,notice,assistant,
    logout:async()=>{try{await api('session/logout',{});history.replaceState(null,'',location.pathname);reset()}catch(e){notice(asMsg(e),true)}},
    staff:id=>data.users.find(u=>id===u.id)?.name||id||'—',
    customer:id=>data.customers.find(c=>c.id===id)?.name||data.customer_refs.find(c=>c.id===id)?.name||data.orders.find(o=>o.customer_id===id)?.name||'—',

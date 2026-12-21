@@ -257,6 +257,72 @@ def test_cursor_join_failures_and_no_message_execution(web,monkeypatch):
         with pytest.raises(Rule):mi.decode(v)
 
 
+def test_image_access_follows_the_authorized_shop_snapshot(web,platform,monkeypatch):
+    from backend import inquiry_images as images
+    allow3(web)
+    args=dict(action="inquiry_details",args=dict(date=DAY,store=STORES[0]))
+    r=web.post(STORE,args)
+    endpoint=STORE+"/conversation"
+    image=endpoint+"/image"
+    who=dict(snapshot=r["snapshot"],buyer=r["rows"][1][0])
+    msg=web.post(endpoint,who)["messages"]
+    last=msg[-1]
+    assert last["image_index"]==len(msg)-1 and last["text"].startswith("https://img.alicdn.com/")
+    assert all("image_index" not in m for m in msg[:-1])
+    req=dict(who,index=last["image_index"])
+    for index in (True,None,-1,len(msg),0):
+        web.post(image,dict(req,index=index),404 if index==0 and type(index) is int else 422)
+    calls=[]
+    def fetch(text):
+        calls.append(text)
+        return {"mime":"image/png","base64":"YQ=="}
+    monkeypatch.setattr(images,"load",fetch)
+    web.post(image,dict(req,url=last["text"]),422)
+    web.post(image,dict(req,buyer="买家 01"),404)
+    assert not calls
+    assert web.post(image,req)["mime"]=="image/png" and calls==[last["text"]]
+    grant(web,users={"U0":{"shop_chat":False}})
+    web.post(image,req,403)
+    masked=web.post(STORE,args)
+    member=dict(snapshot=masked["snapshot"],buyer=masked["rows"][1][0])
+    assert "image_index" not in str(web.post(endpoint,member))
+    web.post(image,dict(member,index=len(msg)-1),403)
+    assert len(calls)==1
+
+
+def test_image_transport_does_not_follow_urls_or_trust_file_extensions(monkeypatch):
+    import httpx,base64
+    from backend import inquiry_images as images
+    good="https://img.alicdn.com/imgextra/fixture.jpg?x-test=test"
+    for text in ["http://img.alicdn.com/x.jpg","https://img.alicdn.com.example.org/x.jpg",
+                 "https://img.alicdn.com@invalid.test/x.png",good+"\n","商品："+good,
+                 "https://img.alicdn.com/a.svg",good+"#frag","https://img.alicdn.com/x.html?a=1.jpg"]:
+        assert not images.is_image(text)
+        with pytest.raises(Rule):images.load(text)
+    picture=b"RIFF1234WEBPsample"
+    replies=[(200,"image/webp",picture),(302,"image/webp",picture),(200,"text/html",picture),
+             (200,"image/webp",b"<svg>"),(200,"image/webp",picture*12)]
+    called=[]
+    client=httpx.Client
+    def handler(request):
+        called.append(str(request.url))
+        assert all(h not in request.headers for h in ("authorization","cookie","referer"))
+        status,mime,payload=replies.pop(0)
+        return httpx.Response(status,headers={"Content-Type":mime,"Location":"https://example.invalid/"},
+                              stream=httpx.ByteStream(payload))
+    def mock(**kw):
+        assert not kw["follow_redirects"] and not kw["trust_env"]
+        return client(transport=httpx.MockTransport(handler),**kw)
+    monkeypatch.setattr(images.httpx,"Client",mock)
+    monkeypatch.setattr(images,"_LIMIT",64)
+    data=images.load(good)
+    assert data["mime"]=="image/webp" and base64.b64decode(data["base64"])==picture
+    for status in (502,422,422,413):
+        with pytest.raises(Rule) as err:images.load(good)
+        assert err.value.status==status
+    assert called==[good]*5
+
+
 @pytest.mark.parametrize("member",["U0","P01","B01"])
 def test_1688_only_original_inquiry_ids_and_chat_followup(web,platform,provider,member):
     allow3(web)

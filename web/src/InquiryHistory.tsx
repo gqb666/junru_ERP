@@ -1,14 +1,44 @@
 import {useEffect,useState} from 'react'
-import {Check,ChevronLeft,ChevronRight,Copy,MessagesSquare,Package} from 'lucide-react'
-import {api,asMsg,copy,type ChatSource} from './domain'
+import {Check,ChevronLeft,ChevronRight,Copy,Image as ImageIcon,MessagesSquare,Package} from 'lucide-react'
+import {api,asMsg,copy,useApp,type ChatSource} from './domain'
 import {Btn,FormError,IconBtn,Input,Select,Spin} from './ui'
 import {WorkDialog} from './Operations'
 import './store-analytics.css'
 
-type Message={time:string;actor:string;speaker?:string;text:string}
+type Message={time:string;actor:string;speaker?:string;text:string;image_index?:number}
 type Conversation={messages:Message[];truncated:boolean;original:boolean;complete:boolean}
 type Page={snapshot:string;columns:string[];rows:(string|number|null)[][];more:boolean;note:string}
 type Scope={store:string;date:string;buyer?:string}
+
+function InquiryImage({snapshot,buyer,index,text}:{snapshot:string;buyer:string;index:number;text:string}){
+ const [src,show]=useState(''),[loading,wait]=useState(false),[error,fail]=useState(''),[large,expand]=useState(false)
+ function reveal(element:HTMLElement){
+  const message=element.closest('li'),list=message?.closest('ol')
+  if(!message||!list)return
+  const top=message.getBoundingClientRect().top-list.getBoundingClientRect().top-8
+  const overflow=message.offsetHeight+top+16-list.clientHeight
+  if(overflow>0&&top>0)list.scrollTop+=Math.min(top,overflow)
+ }
+ async function open(){
+  if(loading)return
+  if(src){expand(v=>!v);return}
+  wait(true);fail('')
+  try{
+   const image=await api<{mime:string;base64:string}>('commerce/analytics/conversation/image',{snapshot,buyer,index})
+   show('data:'+image.mime+';base64,'+image.base64)
+  }catch(e){fail(asMsg(e))}finally{wait(false)}
+ }
+ return <div className="inquiry-photo">
+  <button type="button" className="inquiry-photo-open" disabled={loading} onClick={open}
+   aria-label={src?(large?'缩小图片':'放大图片'):'查看图片'}>
+   {src?<img className={large?'large':''} alt="询盘聊天图片" src={src} onLoad={e=>reveal(e.currentTarget)}
+    onError={()=>{show('');fail('无法显示这张图片，请核对原始链接。')}}/>:
+    <>{loading?<Spin/>:<ImageIcon size={17}/>} {loading?'读取中…':error?'重新读取':'查看图片'}</>}
+  </button>
+  {error&&<small role="status">{error}</small>}
+  <details onToggle={e=>{if(e.currentTarget.open)reveal(e.currentTarget)}}><summary>原始链接</summary><p dir="ltr">{text}</p></details>
+ </div>
+}
 
 function MessageText({text}:{text:string}){
  // Preserve the exact platform message. Product metadata is text, never a remote link.
@@ -40,6 +70,7 @@ export function BuyerID({id}:{id:string}){
 }
 
 export function BuyerMessages({snapshot,buyer}:{snapshot:string;buyer:string}){
+ const {newVersion}=useApp()
  const [body,show]=useState<Conversation>(),[error,fail]=useState(''),[query,search]=useState('')
  useEffect(()=>{
   let active=true
@@ -52,11 +83,14 @@ export function BuyerMessages({snapshot,buyer}:{snapshot:string;buyer:string}){
  const messages=body?.messages.filter(m=>!needle||m.text.toLowerCase().includes(needle))||[]
  return <div className="store-chat-preview">
   <div><strong>询盘对话</strong>{body&&<small>{body.original?'Accio 原文':'已遮挡常见联系方式'} · {needle?messages.length+' / ':''}{body.messages.length} 条</small>}</div>
+  {newVersion&&<div className="ui-update" role="status">当前对话来自旧版页面。<Btn variant="link" onClick={()=>location.reload()}>刷新到新版</Btn></div>}
   {error?<FormError value={error}/>:!body?<Spin/>:<>
    {body.messages.length>8&&<Input type="search" aria-label="搜索聊天内容" placeholder="搜索聊天内容" value={query} on={search}/>}
    {!body.complete&&<small>平台未返回全部对话，以下是已核实的记录。</small>}
    <ol aria-label="询盘对话" tabIndex={0} key={needle}>{messages.map((m,i)=><li key={i} data-side={m.actor}>
-    <small>{m.speaker||m.actor}　{m.time}</small><MessageText text={m.text}/>
+    <small>{m.speaker||m.actor}　{m.time}</small>
+    {body.original&&m.image_index!==undefined?
+     <InquiryImage snapshot={snapshot} buyer={buyer} index={m.image_index} text={m.text}/>:<MessageText text={m.text}/>}
    </li>)}
    {!messages.length&&<li>没有匹配的消息</li>}</ol>
    {body.truncated&&<small>当前权限仅可查看对话节选。</small>}

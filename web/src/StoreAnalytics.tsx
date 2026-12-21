@@ -9,7 +9,7 @@ import './store-analytics.css'
 
 type Form=Record<string,string>
 type Cell=string|number|null
-type Result={snapshot:string;action:string;store:string;title:string;window:string;at:string;columns:string[];formats:string[];rows:Cell[][];summary:{label:string;value:Cell;format:string}[];offset:number;total:number;more:boolean;note:string}
+type Result={openRow?:Cell[];snapshot:string;action:string;store:string;title:string;window:string;at:string;columns:string[];formats:string[];rows:Cell[][];summary:{label:string;value:Cell;format:string}[];offset:number;total:number;more:boolean;note:string}
 type Entry={id:string;group:string;title:string;fields:string[];hint:string}
 type Level={action:string;form:Form;data:Result}
 type Option=[string,string]
@@ -81,7 +81,7 @@ function Trend({value}:{value:Result}){
 }
 function ResultTable({value,busy,more,drill,back,download}:{value:Result;busy:boolean;more:(offset:number)=>void;drill:(row:Cell[])=>void;back?:()=>void;download?:(()=>void)}){
  const [all,toggle]=useState(false)
- const [detail,inspect]=useState<Cell[]>()
+ const [detail,inspect]=useState<Cell[]|undefined>(value.openRow)
  const panel=useRef<HTMLDivElement>(null)
  const headers=value.columns.map((name,i)=>({name,i,fmt:value.formats[i]}))
  const first=headers.filter(h=>priority.includes(h.name))
@@ -152,7 +152,7 @@ function Analytics({data,can,go,tab}:Pick<ReturnType<typeof useApp>,'data'|'can'
  const shops=data.work.stores.filter(s=>s.connected).map(s=>s.store)
  const actions:Entry[]=data.work.store_actions
  const groups=[...new Set(actions.map(x=>x.group))]
- const requested=tab.match(/^inquiry:(\d{4}-\d\d-\d\d):(.*)$/)
+ const requested=tab.match(/^inquiry:(\d{4}-\d\d-\d\d):([^/]*)(?:\/(\d\d:\d\d:\d\d))?$/)
  const linked=requested?.[2]?'inquiry_details':'inquiry_compare'
  const allowed=!!requested&&actions.some(x=>x.id===linked)&&(!requested[2]||shops.includes(requested[2]))
  const [action,select]=useState(allowed?linked:actions.some(x=>x.id==='ad_compare')?'ad_compare':actions[0]?.id||'')
@@ -185,7 +185,7 @@ function Analytics({data,can,go,tab}:Pick<ReturnType<typeof useApp>,'data'|'can'
  function update(k:string,v:string){
    clear();set({...f,[k]:v})
  }
- async function query(which=action,form=f){
+ async function query(which=action,form=f,firstTime=''){
     const entry=actions.find(x=>x.id===which)
     if(!entry||busy)return
     const seq=++sequence.current
@@ -197,7 +197,15 @@ function Analytics({data,can,go,tab}:Pick<ReturnType<typeof useApp>,'data'|'can'
        if(seq===sequence.current)setLegacy(old)
       }else{
        const r=await api<Result>('commerce/analytics',{action:which,args,limit:['ad_trend','traffic_trend'].includes(which)?50:25})
-       if(seq===sequence.current)show(r)
+       if(seq!==sequence.current)return
+       if(firstTime){
+        if(r.action!=='inquiry_details'||r.columns[0]!=='买家ID')throw Error('当前账号没有这家店铺的原文权限。')
+        const matches=r.rows.filter(row=>row[r.columns.indexOf('首条消息')]===firstTime)
+        if(matches.length===1&&!r.more&&!r.offset&&r.window===form.date&&r.store===form.store&&!r.note.includes('对话不全')){
+         r.openRow=matches[0]
+        }else mark('未能按首条消息时间唯一定位买家，请在明细中核对后查看。')
+       }
+       show(r)
       }
     }catch(e){if(seq===sequence.current)fail(asMsg(e))}
     finally{if(seq===sequence.current)wait('')}
@@ -206,7 +214,7 @@ function Analytics({data,can,go,tab}:Pick<ReturnType<typeof useApp>,'data'|'can'
  useEffect(()=>{
    if(!requested)return
    if(!allowed){fail('当前账号无法查看这次询盘的来源。');return}
-   const timer=window.setTimeout(()=>void query(),0)
+   const timer=window.setTimeout(()=>void query(action,f,requested[3]),0)
    return()=>window.clearTimeout(timer)
  },[])
  async function page(offset:number){

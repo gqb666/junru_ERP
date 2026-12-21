@@ -92,7 +92,7 @@ export type PanelKind='slip'|'deal'|'order'|'inquiry'|'client'|'receipt'|'newOrd
 export interface Panel{kind:PanelKind;id?:string;payload?:AnyRow;key?:string}
 export type AssistantIntent={kind?:DraftKind|'auto';draft?:string;sample?:boolean;text?:string;seq:number}
 export interface Store{
- data:Snapshot;route:Route;chatMonth:string;go:(r:Route,tab?:string)=>void;tab:string;setTab:(t:string)=>void
+ data:Snapshot;route:Route;newVersion:boolean;chatMonth:string;go:(r:Route,tab?:string)=>void;tab:string;setTab:(t:string)=>void
  show:(kind:PanelKind,id?:string,payload?:AnyRow)=>void;close:(all?:boolean)=>void
  notice:(msg:string,error?:boolean)=>void;can:(r:Right)=>boolean
  refresh:(month?:string,f?:Filter)=>Promise<void>;busy:boolean;filter:Filter

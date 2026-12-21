@@ -389,7 +389,12 @@ def main():
                             s.flush()
                 if args.roles:
                     from commerce_fixture import Sample
-                    from backend import commerce,config
+                    from backend import commerce,config,inquiry_images
+                    import base64
+                    def demo_image(text):
+                        assert text=="https://img.alicdn.com/imgextra/demo/junru-logo.jpg?sample=1&preview=standalone"
+                        return {"mime":"image/png","base64":base64.b64encode((ROOT/"web/public/junru-icon.png").read_bytes()).decode("ascii")}
+                    inquiry_images.load=demo_image
                     sample=Sample()
                     sample.install()
                     sample.active=True
