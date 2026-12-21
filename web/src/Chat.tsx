@@ -99,7 +99,7 @@ export function Chat(){
   finally{loading(false)}
  }
  const input=useRef<SenderRef>(null),feed=useRef<HTMLDivElement>(null)
- const follow=useRef(true),historyButton=useRef<HTMLButtonElement>(null)
+ const follow=useRef<'reply'|'end'|'manual'>('reply'),historyButton=useRef<HTMLButtonElement>(null)
  const messages=selected?.messages||[]
  const empty=!messages.length&&!attempt
  type Option=Pick<Skill,'id'|'name'|'description'>
@@ -150,7 +150,7 @@ export function Chat(){
  useEffect(()=>{
   if(!historyOpen)return
   const close=(e:KeyboardEvent)=>{
-   if(e.key!=='Escape')return
+   if(e.key!=='Escape'||document.querySelector('dialog[open]'))return
    if(small)setDrawerOpen(false)
    else setDesktopHistory(started?'hidden':'auto')
    historyButton.current?.focus({preventScroll:true})
@@ -158,24 +158,36 @@ export function Chat(){
   document.addEventListener('keydown',close)
   return()=>document.removeEventListener('keydown',close)
  },[historyOpen,small,started])
- useLayoutEffect(()=>{
+ // Follow short replies, but let a long analysis grow below its opening.
+ // Scrolling by hand or choosing the down arrow takes precedence.
+ function positionReply(){
   const scroll=feed.current
-  if(!scroll||!follow.current)return
-  scroll.scrollTop=scroll.scrollHeight
-  more(false)
- },[attempt,current,selected?.updated_at])
+  if(!scroll||follow.current==='manual')return
+  const turn=scroll.querySelector<HTMLElement>('.chat-turn:last-child')
+  const answer=turn?.querySelector<HTMLElement>('.chat-answer')
+  if(turn&&answer&&turn.querySelector('.chat-markdown')&&follow.current==='reply'){
+   // The timeline is still folding while the first tokens arrive. The top of
+   // the answer (avatar), unlike the first paragraph, stays in the same place.
+   const head=Math.max(turn.getBoundingClientRect().top-12,answer.getBoundingClientRect().top-86)
+   scroll.scrollTop+=head-scroll.getBoundingClientRect().top
+  }else scroll.scrollTop=scroll.scrollHeight
+  more(scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight>36)
+ }
+ useLayoutEffect(positionReply,[attempt,current,selected?.updated_at])
  useLayoutEffect(()=>{
   const scroll=feed.current,content=scroll?.firstElementChild
-  if(!busy||!scroll||!content)return
+  if(!scroll||!content)return
   const observer=new ResizeObserver(()=>{
-   if(follow.current)scroll.scrollTop=scroll.scrollHeight
+   if(busy&&follow.current!=='manual')positionReply()
+   else more(scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight>36)
   })
+  observer.observe(scroll)
   observer.observe(content)
   return()=>observer.disconnect()
  },[busy])
  function bottom(){
-  follow.current=true;more(false)
-  if(feed.current)feed.current.scrollTo({top:feed.current.scrollHeight,behavior:'smooth'})
+  follow.current='end';more(false)
+  if(feed.current)feed.current.scrollTo({top:feed.current.scrollHeight,behavior:busy||window.matchMedia('(prefers-reduced-motion:reduce)').matches?'instant':'smooth'})
  }
  function switchThread(id:string){
   if(locked||uploading)return
@@ -183,7 +195,7 @@ export function Chat(){
   chat.select(id);write('');selectSkill('')
   if(!id)restartWelcome(n=>n+1)
   if(small)setDrawerOpen(false)
-  follow.current=true;more(false);focus()
+  follow.current='reply';more(false);focus()
  }
  function send(value=question,choice=selection,fileId=attachment?.file_id){
   if(!ready||locked||uploading||!value.trim())return
@@ -199,12 +211,13 @@ export function Chat(){
   const chosen=trial&&id===tab?trial:guide?.id===id?guide:skills.find(s=>s.id===id)
   if(id&&!chosen){notice('此技能已停用或未授权。',true);return}
   if(text.length>4000){notice('一次最多发送 4000 字，请分段提问。',true);return}
-  follow.current=true;more(false);write('');selectSkill('');highlight(0)
+  follow.current='reply';more(false);write('');selectSkill('');highlight(0)
   void chat.send(text,id,chosen?.name,fileId)
   attach(undefined)
   focus()
  }
  if(!can(shop?'shop_chat':'chat'))return null
+ const jump=below&&<IconBtn label="滚动到最新回复" className="chat-latest" onClick={bottom}><ArrowDown size={16}/></IconBtn>
  function closeHistory(){
   setHistoryOpen(false)
   window.requestAnimationFrame(()=>historyButton.current?.focus({preventScroll:true}))
@@ -229,8 +242,10 @@ export function Chat(){
    <div className={'chat-main'+(empty?' chat-start':'')}>
     <div className="chat-feed" ref={feed} onScroll={e=>{
      const el=e.currentTarget
-     follow.current=el.scrollHeight-el.scrollTop-el.clientHeight<80
-     more(!follow.current)
+     const below=el.scrollHeight-el.scrollTop-el.clientHeight
+     if(below>36)follow.current='manual'
+     else if(follow.current==='manual')follow.current='end'
+     more(below>36)
     }}>
      <div className="chat-wrap">
       {empty?<section className="chat-empty">
@@ -251,7 +266,7 @@ export function Chat(){
     </div>
 
     {ready?<div className="chat-wrap chat-bottom">
-     {below&&<IconBtn label="滚动到最新回复" className="chat-latest" onClick={bottom}><ArrowDown size={16}/></IconBtn>}
+     {!small&&jump}
      {!!options.length&&<div className="chat-slash" role="listbox" aria-label="可用技能">
       {options.map((s,i)=><button type="button" key={s.id} role="option" aria-selected={menuIndex===i} onClick={()=>useSkill(s)}>
        <Blocks size={15}/><b>{s.name}</b><small>{s.description}</small></button>)}
@@ -278,8 +293,8 @@ export function Chat(){
        if(e.key==='Escape'){write('');return false}
        if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();useSkill(options[menuIndex]||options[0]);return false}
       }}
-      suffix={busy?<button type="button" className="chat-send" aria-label="停止生成" title="停止生成" onClick={chat.stop}><Square size={14} fill="currentColor"/></button>:
-       <button type="button" className="chat-send" aria-label="发送" title="发送" disabled={locked||uploading||!question.trim()} onClick={()=>send()}><ArrowUp size={20} strokeWidth={2.3}/></button>}
+      suffix={<>{small&&jump}{busy?<button type="button" className="chat-send" aria-label="停止生成" title="停止生成" onClick={chat.stop}><Square size={14} fill="currentColor"/></button>:
+       <button type="button" className="chat-send" aria-label="发送" title="发送" disabled={locked||uploading||!question.trim()} onClick={()=>send()}><ArrowUp size={20} strokeWidth={2.3}/></button>}</>}
      />
     </div>:!empty&&<div className="chat-wrap chat-bottom"><Notice>当前账号尚未分配聊天模型。</Notice></div>}
    </div>

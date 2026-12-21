@@ -51,6 +51,26 @@ def fixture_for(messages):
     return None, None
 
 
+def ad_comparison(data):
+    """Wide Markdown, including the full total supplied by the simulated store."""
+    columns=data["columns"][:11]
+    assert columns[6:9]==["询盘","询盘转化率","询盘成本"] and len(data["rows"])==3
+    totals={x["label"]:x["value"] for x in data["summary"]}
+    def cell(value,unit):
+        if value is None:return "—"
+        if unit=="%":return f"{value:.2%}"
+        if unit=="¥":return f"¥{value:,.2f}"
+        return str(value)
+    lines=["|"+"|".join(columns)+"|","|---|"+"---:|"*(len(columns)-1)]
+    for row in [*data["rows"],["合计",*(totals.get(name) for name in columns[1:])]]:
+        lines.append("|"+"|".join(cell(v,f) for v,f in zip(row[:11],data["formats"]))+"|")
+    return "\n\n".join(["**智洁的询盘最多，君如的单条成本最低。**",
+                         "先核对各店的报价情况，再结合近 7 天表现决定是否调整预算。",
+                         "### 12 月 19 日 · 三店投放","\n".join(lines),
+                         "> 广告询盘按店铺相加，未跨店去重。","### 跟进建议",
+                         "1. **智洁** 先看询盘中有几条能给出报价。\n2. **君如** 对照近期的询盘量和实际成交。"])
+
+
 @contextmanager
 def mock_provider(chat_only=False,roles=False):
     api_key = "demo-" + secrets.token_hex(16)
@@ -90,14 +110,18 @@ def mock_provider(chat_only=False,roles=False):
             if body.get("model") != "demo-1":
                 return self.reply(400, {"error": "Incorrect model assignment"})
             question=next((msg["content"] for msg in reversed(body["messages"]) if msg["role"]=="user"),None)
-            if roles and question in ("查询一下2026.12.20的询盘人数","1688君如的询盘详情","第一位买家聊了什么？","把9月各投放工具的消耗画个柱状图，给我 Excel。","附件中要核对哪个月？","生成九月广告监测表。"):
+            compare_ads="对比 12 月 19 日三家店的投放，给些建议"
+            if roles and question in (compare_ads,"查询一下2026.12.20的询盘人数","1688君如的询盘详情","第一位买家聊了什么？","把9月各投放工具的消耗画个柱状图，给我 Excel。","附件中要核对哪个月？","生成九月广告监测表。"):
                 exposed={t["function"]["name"] for t in body.get("tools",[])}
                 results=[json.loads(m["content"]) for m in body["messages"] if m["role"]=="tool"]
                 msg={"role":"assistant","content":""}
                 def ask_tool(name,**payload):
                     assert name in exposed
                     msg["tool_calls"]=[dict(id="check_"+name,type="function",function={"name":name,"arguments":json.dumps(payload,ensure_ascii=False)})]
-                if question=="第一位买家聊了什么？":
+                if question==compare_ads:
+                    if not results:ask_tool("shop_1688_ad_compare",start="2026-12-19",end="2026-12-19")
+                    else:msg["content"]=ad_comparison(results[0]["data"])
+                elif question=="第一位买家聊了什么？":
                     buyer="云海采购01"
                     if not results:ask_tool("shop_1688_inquiry_details",view="messages",buyer_index=1)
                     else:

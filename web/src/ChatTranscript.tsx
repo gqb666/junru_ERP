@@ -1,6 +1,6 @@
 import {memo,useRef,useState} from 'react'
 import Markdown from 'react-markdown'
-import type {Root,Element,ElementContent} from 'hast'
+import {ReplyTable,replyTables} from './ReplyTable'
 import remarkGfm from 'remark-gfm'
 import Bubble from '@ant-design/x/es/bubble/Bubble'
 import {ArrowUpRight,ChevronDown,Copy,FilePenLine,RotateCcw,Table2} from 'lucide-react'
@@ -15,27 +15,7 @@ import type {Attempt,Message} from './useConversation'
 const mdTags=['p','h1','h2','h3','h4','h5','h6','ul','ol','li','strong','em','del','br','hr',
  'code','pre','blockquote','table','thead','tbody','tr','th','td']
 const mdPlugins=[remarkGfm]
-// Preserve each heading on its value when a wide Markdown table stacks on a phone.
-function tableLabels(){
- const isTag=(x:ElementContent):x is Element=>x.type==='element'
- const text=(node:ElementContent):string=>node.type==='text'?node.value:node.type==='element'?node.children.map(text).join(''):''
- function visit(node:Root|Element){
-  for(const child of node.children){
-   if(child.type!=='element')continue
-   if(child.tagName!=='table'){visit(child);continue}
-   const head=child.children.filter(isTag).find(el=>el.tagName==='thead')
-   const body=child.children.filter(isTag).find(el=>el.tagName==='tbody')
-   const labels=head?.children.filter(isTag)[0]?.children.filter(isTag).map(text)||[]
-   if(!body||labels.length<4)continue
-   child.properties.dataStack='yes'
-   for(const row of body.children.filter(isTag)){
-    row.children.filter(isTag).forEach((td,i)=>{td.properties.dataLabel=labels[i]||''})
-   }
-  }
- }
- return (tree:Root)=>visit(tree)
-}
-const htmlPlugins=[tableLabels]
+const htmlPlugins=[replyTables]
 const MessageBody=memo(function MessageBody({text,streaming,onBuyer,buyers}:{text:string;streaming:boolean;buyers?:string[];onBuyer?:(id:string)=>void}){
  // Keep a partially received table row out of the rendered table.
  const lastLine=text.lastIndexOf('\n')+1
@@ -45,7 +25,13 @@ const MessageBody=memo(function MessageBody({text,streaming,onBuyer,buyers}:{tex
    components={{
     code:({children})=>onBuyer&&typeof children==='string'&&buyers?.includes(children)?
      <button type="button" className="inquiry-id-link" title="查看这位买家的聊天记录" onClick={()=>onBuyer(children)}><code>{children}</code></button>:<code>{children}</code>,
-    table:({children,node})=><div className="chat-table" tabIndex={0}><table data-stack={node?.properties.dataStack==='yes'?'yes':undefined}>{children}</table></div>
+    table:ReplyTable,
+    td:({node,children,...props})=><td {...props}>
+     {typeof node?.properties.dataBar==='number'?<>
+      <span className="reply-bar" aria-hidden="true"><span style={{width:node.properties.dataBar+'%'}}/></span>
+      <span style={{minWidth:node.properties.dataDigits+'ch'}}>{children}</span>
+     </>:children}
+    </td>
    }}>
    {markdown}
   </Markdown>
@@ -97,7 +83,7 @@ export function Answer({message:m,attempt,locked,retry}:{message:Message;attempt
   <Bubble placement="end" content={m.question} className="chat-question" variant="filled" shape="corner"
     classNames={{content:'jr-question-text'}}/>
   <Bubble placement="start" variant="borderless" className="chat-answer" streaming={streaming} typing={false}
-   classNames={{body:'jr-answer-body',content:'jr-answer-content'}} avatar={<Mark size={29}/>}
+   classNames={{avatar:'jr-answer-avatar',body:'jr-answer-body',content:'jr-answer-content'}} avatar={<Mark size={29}/>}
    content={m.answer} contentRender={()=><div className={'chat-reply'+(fresh.current?' chat-fresh':'')}>
     {(streaming||!!steps.length)&&<AgentSteps steps={steps} live={streaming&&!answering} answering={answering}
       startedAt={attempt?.startedAt} replyMs={attempt?.replyMs} stopped={!!attempt?.stopped} error={!!attempt?.error}/>}

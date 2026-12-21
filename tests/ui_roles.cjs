@@ -25,6 +25,70 @@ const state=async(month='2027-09')=>{
  assert.equal(data.identity.id,id)
  return data
 }
+async function checkComparison(chat,input,save){
+ await chat.setViewportSize({width:1522,height:723})
+ await input.fill('对比 12 月 19 日三家店的投放，给些建议')
+ await input.press('Enter')
+ const turn=chat.locator('.chat-turn').last()
+ await show(btn('复制 Markdown',turn))
+ const table=turn.locator('.reply-table>.chat-table')
+ const columns=table.locator('th:visible')
+ const fit=async()=>{
+   const widths=await table.evaluate(el=>[el.scrollWidth,el.clientWidth])
+   assert(widths[0]<=widths[1]+1,'comparison width '+widths)
+   assert(await turn.locator('.reply-lead').evaluate(el=>{
+     const box=el.getBoundingClientRect(),viewport=el.closest('.chat-feed').getBoundingClientRect()
+     return box.top>=viewport.top-1&&box.bottom<viewport.bottom
+   }),'lead must stay visible')
+ }
+ await show(turn.getByRole('heading',{name:'12 月 19 日 · 三店投放'}))
+ await turn.locator('.agent-timeline').waitFor({state:'hidden'})
+ assert(await turn.locator('.chat-question').evaluate(el=>
+   el.getBoundingClientRect().top>=el.closest('.chat-feed').getBoundingClientRect().top-1
+ ),'a collapsing timeline must not push the question out of view')
+ await fit()
+ assert.equal(await columns.count(),7)
+ assert.equal(await table.locator('.reply-bar:visible').count(),3)
+ const starts=await table.locator('.reply-bar').evaluateAll(items=>items.map(el=>el.getBoundingClientRect().left))
+ assert(Math.max(...starts)-Math.min(...starts)<1,'spend bars should share a baseline')
+ assert.equal(await table.locator('tr[data-total] .reply-bar').count(),0)
+ assert.match(await table.locator('tr[data-total]').innerText(),/¥572\.70/)
+ assert.match(await table.locator('tr[data-total]').innerText(),/¥27\.27/)
+ await save('智能体投放对比')
+ const full=chat.getByRole('dialog',{name:'12 月 19 日 · 三店投放'})
+ const expand=btn('全部 11 列',turn)
+ async function inspect(name){
+   await expand.click()
+   await show(full)
+   const contents=el=>Array.from(el.querySelectorAll('th,td'),cell=>cell.textContent)
+   assert.deepEqual(await full.evaluate(contents),await table.evaluate(contents))
+   assert.equal(await full.locator('td:visible').count(),44)
+   assert(await full.evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+   await save(name)
+   await chat.keyboard.press('Escape')
+   await full.waitFor({state:'detached'})
+ }
+ await inspect('智能体完整指标')
+ assert.equal(await btn('隐藏侧边栏',chat).count(),1)
+ await chat.setViewportSize(mobile)
+ await fit()
+ assert.deepEqual(await columns.allTextContents(),['店铺','消耗','询盘','询盘成本'])
+ assert((await table.boundingBox()).height<265)
+ await save('手机智能体投放对比')
+ await inspect('手机智能体完整指标')
+ await chat.setViewportSize({width:320,height:640})
+ await fit()
+ await click('滚动到最新回复',chat)
+ await chat.waitForFunction(()=>{const el=document.querySelector('.chat-feed');return el.scrollHeight-el.scrollTop-el.clientHeight<2})
+ await chat.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,
+   value:{writeText:async value=>{window.copiedMarkdown=value}}}))
+ await click('复制 Markdown',turn)
+ const markdown=await chat.evaluate(()=>window.copiedMarkdown)
+ assert.match(markdown,/\|平均点击成本\|/)
+ assert.match(markdown,/### 12 月 19 日 · 三店投放/)
+ assert.doesNotMatch(markdown,/全部 11 列|reply-bar/)
+ await chat.setViewportSize(desktop)
+}
 async function shot(title){
  if(!output)return
  if(output&&!await page.locator('dialog[open]').count()){
@@ -159,6 +223,7 @@ async function run(){
         await save('角色-手机管理员权限')
         await chat.setViewportSize(desktop)
         await click('个人菜单',chat)
+        await checkComparison(chat,input,save)
        }else if(key==='B01'){
         await chat.setViewportSize(mobile)
         await save('管理层1688智能体')
