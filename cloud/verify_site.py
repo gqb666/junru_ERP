@@ -34,7 +34,22 @@ def verify_offline():
     assert {x[2] for x in review["issues"]}>={"F_MISSING","F_REF","F_OFF"}
     print("Verified offline scripts: ad formulas, inquiry groups, workbook review.")
 
+def verify_public():
+    from backend import public_edge
+    if not public_edge.HOST:return
+    # Enrollment is checked before cutting over the TLS proxy. Do not log secrets.
+    transport=httpx.HTTPTransport(uds="/srv/ingress/web.sock")
+    with httpx.Client(base_url="http://"+public_edge.HOST,transport=transport,trust_env=False,timeout=8) as c:
+        assert c.get("/api/health",headers={"host":f"127.0.0.1:{config.WEB_PORT}"}).status_code==403
+        c.headers.update({"X-Junru-Edge":public_edge.KEY,"X-Forwarded-Proto":"https"})
+        health=c.get("/api/health").raise_for_status().json()
+        assert health["public"] and health["trial"] and health["site"]=="cloud" and "proof" not in health
+        assert c.get("/api/state").status_code==401
+        assert c.get("/api/session/launch").status_code==404
+        print("Public ingress socket verified")
+
 def verify():
+    verify_public()
     url="http://127.0.0.1:"+str(config.WEB_PORT)
     with httpx.Client(base_url=url,timeout=25,headers={"X-Junru":"workspace"},trust_env=False) as c:
         r=c.get("/api/health").raise_for_status().json()

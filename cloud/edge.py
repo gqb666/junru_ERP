@@ -1,9 +1,11 @@
 """Provision the optional high-port HTTPS entrance. Certificates stay outside the repository."""
 from pathlib import Path
+from urllib.parse import urlsplit
 import argparse,ipaddress,json,secrets,os,subprocess,re,ssl,tempfile
 ROOT=Path.home()/"junru-worker"
 BASE=ROOT/"public-edge"
 PROFILE=ROOT/"site"/"state"/"public-edge.json"
+SOCKET_DIR=ROOT/"site"/"ingress"
 SCRIPT=Path(__file__).resolve().parent
 NAME="junru-trial-https"
 def atomic(path,raw):
@@ -48,29 +50,36 @@ def prepare(ip,port,domain):
     rendered=raw.replace("__IP__",str(addr)).replace("__HOST__",domain).replace("__PORT__",str(port)).replace("__EDGE__",data["key"])
     out=BASE/"proxy"/"nginx.conf"
     if out.is_symlink() or PROFILE.is_symlink():raise SystemExit("Unexpected profile path")
+    if SOCKET_DIR.is_symlink():raise SystemExit("Unexpected gateway directory")
+    SOCKET_DIR.mkdir(mode=0o700,exist_ok=True)
     install_chain(domain)
     atomic(out,rendered)
-    test=["docker","run","--rm",*flags(),"nginx:latest","-t","-c","/proxy/nginx.conf"]
+    test=["docker","run","--rm","--network=none",*flags(),"nginx:latest","-t","-c","/proxy/nginx.conf"]
     subprocess.run(test,check=True)
     atomic(PROFILE,json.dumps(data))
     print("Prepared",origin)
 def flags():
-    return ["--pull=never","--read-only","--user","1000:1000","--cap-drop=ALL","--network=host",
+    return ["--pull=never","--read-only","--user","1000:1000","--cap-drop=ALL","-v",str(SOCKET_DIR)+":/ingress:ro",
         "--security-opt","no-new-privileges","--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=96m,mode=1777",
         "--pids-limit=32","--memory=220m","--log-opt=max-size=3m","--log-opt=max-file=2",
         "-v",str(BASE/"certs")+":/certs:ro","-v",str(BASE/"proxy")+":/proxy:ro","--entrypoint","nginx"]
 def start():
     if not PROFILE.is_file() or not (BASE/"proxy"/"nginx.conf").is_file():raise SystemExit("Run prepare before start")
+    port=urlsplit(json.loads(PROFILE.read_text())["origin"]).port
+    if not port or not 1024<=port<=65535 or port==17321:raise SystemExit("Unexpected port")
+    if not (SOCKET_DIR/"web.sock").is_socket():raise SystemExit("Application ingress is not ready")
     existing=subprocess.run(["docker","inspect","--format",'{{index .Config.Labels "junru.workspace"}}',NAME],capture_output=True,text=True)
     if existing.returncode==0:
         if existing.stdout.strip()!="public-gateway":raise SystemExit("Name already in use")
+        network=subprocess.check_output(["docker","inspect","--format","{{.HostConfig.NetworkMode}}",NAME],text=True)
+        if network.strip()!="bridge":raise SystemExit("Migrate the existing gateway to bridge mode before reloading")
         running=subprocess.check_output(["docker","inspect","--format","{{.State.Running}}",NAME],text=True)
         if running.strip()!="true":subprocess.run(["docker","start",NAME],check=True)
         subprocess.run(["docker","exec",NAME,"nginx","-t","-c","/proxy/nginx.conf"],check=True)
         subprocess.run(["docker","kill","--signal=HUP",NAME],check=True)
     else:
         subprocess.run(["docker","run","-d","--name",NAME,"--label","junru.workspace=public-gateway","--restart=unless-stopped",
-            *flags(),"nginx:latest","-g","daemon off;","-c","/proxy/nginx.conf"],check=True)
+            "--network=bridge","--publish",f"0.0.0.0:{port}:{port}/tcp",*flags(),"nginx:latest","-g","daemon off;","-c","/proxy/nginx.conf"],check=True)
     print("Public HTTPS gateway online")
 if __name__=="__main__":
     os.umask(0o077)

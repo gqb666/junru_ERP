@@ -42,3 +42,24 @@ def password_due(req,user):
     if not marker.is_file():return False
     row=json.loads(marker.read_text("utf8"))
     return row["user"]==user.id and row["version"]==user.auth_version
+
+def run(server):
+    """Serve local management on loopback and TLS gateway traffic over a private socket."""
+    if not HOST:
+        return server.run()
+    import socket
+    from pathlib import Path
+    path=Path("/srv/ingress/web.sock")
+    if os.name!="posix" or path.is_symlink() or path.parent.is_symlink() or not path.parent.is_dir():
+        raise RuntimeError("Missing private ingress directory")
+    if path.exists() and not path.is_socket():
+        raise RuntimeError("Unexpected ingress file")
+    # Acquire the exclusive loopback listener before retiring an old socket.
+    with socket.create_server(("127.0.0.1",config.WEB_PORT)) as local, socket.socket(socket.AF_UNIX) as edge:
+        path.unlink(missing_ok=True)
+        edge.bind(str(path))
+        path.chmod(0o600)
+        try:
+            return server.run(sockets=[local,edge])
+        finally:
+            if path.is_socket():path.unlink(missing_ok=True)

@@ -101,6 +101,8 @@ def test_dns_gateway_profile_and_template():
     body=(edge.SCRIPT/"public.nginx.in").read_text(encoding="utf8")
     assert "listen 80 " not in body and "listen 443 " not in body
     assert body.count("listen __PORT__ ssl")==2
+    assert "server unix:/ingress/web.sock" in body and body.count("proxy_pass http://junru_web;")==2
+    assert "--network=host" not in edge.flags() and "127.0.0.1:17321" not in body
     assert 'proxy_set_header X-Junru-Edge "__EDGE__";' in body
     assert 'if ($ssl_server_name != "__HOST__")' in body
     assert "proxy_buffering off" in body and "access_log off" in body

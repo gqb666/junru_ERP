@@ -51,7 +51,7 @@ def provision():
     private=SITE/"private"
     private.mkdir(mode=0o700,exist_ok=True)
     secret=private/"provision"
-    for sub in ("state","socket","skill-socket"):
+    for sub in ("state","socket","skill-socket","ingress"):
         folder=SITE/sub
         folder.mkdir(exist_ok=True);folder.chmod(0o700)
     db=info(DB)
@@ -139,7 +139,7 @@ def start_connector():
     raise RuntimeError("Isolated connector did not start")
 
 def start_web():
-    docker("run","-d",*common(WEB),*APP,"-v",f"{BRIDGE}/ipc:/srv/connect:ro","--network=host","--memory=1g","--pids-limit=150",
+    docker("run","-d",*common(WEB),*APP,"-v",f"{SITE}/ingress:/srv/ingress","-v",f"{BRIDGE}/ipc:/srv/connect:ro","--network=host","--memory=1g","--pids-limit=150",
         "-v",f"{SITE}/socket:/srv/channel:ro","-v",f"{SITE}/skill-socket:/srv/tasks:ro","-v",f"{ROOT}/bind:/opt/worker/bind",
         "-v",f"{ROOT}/extras:/opt/worker/extras:ro","-v",f"{ROOT}/packages/vendor:/opt/worker/packages/vendor:ro",
         "-v",f"{REL}/agent/merchant.py:/opt/worker/merchant.py:ro",

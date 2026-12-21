@@ -5,6 +5,7 @@ error_log /dev/stderr warn;
 events { worker_connections 1024; }
 http {
   access_log off;
+  upstream junru_web { server unix:/ingress/web.sock; }
   server_tokens off;
   client_body_temp_path /tmp/client;
   proxy_temp_path /tmp/proxy;
@@ -67,11 +68,11 @@ http {
     location ~ ^/api/session/(login|password)/?$ {
       limit_req zone=signin burst=12 nodelay;
       client_max_body_size 8k;
-      proxy_pass http://127.0.0.1:17321;
+      proxy_pass http://junru_web;
     }
     location / {
       limit_req zone=general burst=75 nodelay;
-      proxy_pass http://127.0.0.1:17321;
+      proxy_pass http://junru_web;
     }
   }
 }

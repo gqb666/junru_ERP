@@ -36,6 +36,9 @@ def fail(message,status=400,code="INVALID_ARGUMENT",trace=None):
 async def protect(req:Request,call_next):
     req.state.public_site=public_edge.recognized(req.headers)
     public=public_edge.public(req)
+    endpoint=req.scope.get("server")
+    if public_edge.HOST and not public and (not endpoint or str(endpoint[0]).startswith("/")):
+        return fail("请使用已配置的工作区入口。",403)
     if req.url.path=="/auth/callback" and req.method=="GET" and not req.headers.get("x-junru-edge"):
         from starlette.concurrency import run_in_threadpool
         return await run_in_threadpool(commerce_api.callback,req)
@@ -303,6 +306,6 @@ def serve():
     server=uvicorn.Server(uvicorn.Config(app,host="127.0.0.1",port=config.WEB_PORT,
         log_level="warning",proxy_headers=False,access_log=False,timeout_graceful_shutdown=100))
     app.state.server=server
-    server.run()
+    public_edge.run(server)
 
 if __name__=="__main__":serve()
