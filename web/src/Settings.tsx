@@ -78,7 +78,7 @@ export function Members(){
  {title:'部门',render:u=>d.departments.find(i=>i.id===u.department_id)?.name},
  {title:'分组',render:u=>u.team},{title:'角色',render:u=>d.roles[u.role]},
  {title:'使用模型',render:u=>pickPolicy(d,u)?.model||'—'},
- {title:'账号状态',render:u=><StateTag>{!u.enabled?'已停用':u.role==='owner'?'本机负责人':!u.can_login?'未开通':u.must_change?'待改密':'已启用'}</StateTag>},
+ {title:'账号状态',render:u=><StateTag>{!u.enabled?'已停用':u.role==='owner'?'工作区负责人':!u.can_login?'未开通':u.must_change?'待改密':'已启用'}</StateTag>},
  {title:'',cl:'chev-col',render:()=><ChevronRight size={15}/>}
  ]}/></>:<Table rows={d.departments} rowKey={r=>r.id} onRow={r=>show('department',r.id)} columns={[
  {title:'部门',render:r=><b>{r.name}</b>},{title:'人数',render:r=>d.users.filter(u=>u.department_id===r.id).length},
@@ -153,10 +153,12 @@ export function Access(){
  {title:'操作',render:t=>t.enabled&&t.expires_at*1000>Date.now()?pending===t.id?<div className="inline"><Btn variant="danger" className="sm" busy={busy} onClick={()=>revoke(t.id)}>确认撤销</Btn><Btn variant="ghost" onClick={()=>set('')}>取消</Btn></div>:<Btn variant="link" onClick={()=>set(t.id)}>撤销</Btn>:'—'}]}/>:
  <Empty title="还没有接入智能体" help="为每个客户端单独创建令牌，随时可以撤销。"/>}
  </section>
- <section className="card spaced info-card"><div className="card-heading"><h3>接入本机工作区</h3><Plug size={18}/></div>
+ <section className="card spaced info-card"><div className="card-heading"><h3>接入{d.site==='cloud'?'云端':'本机'}工作区</h3><Plug size={18}/></div>
  <div className="info-body">
  <p>用项目内的 <code>agent/server.py --backend api</code> 启动标准输入输出服务。为客户端设置以下环境变量。</p>
  <div className="codebox"><code>JUNRU_API_BASE={location.origin}/api/v1<br/>JUNRU_API_TOKEN=填写创建后显示的令牌</code><Btn variant="ghost" onClick={()=>copy(location.origin+'/api/v1').then(()=>notice('已复制 API 地址')).catch(()=>notice('请手动复制地址',true))}><Clipboard size={15}/>复制地址</Btn></div>
+ {d.site==='cloud'&&<p>此地址经本机专用通道访问云端试用站。部署在其他电脑或服务器上的客户端需要使用各自能访问的工作区地址。</p>}
+ {can('accio')&&<p>为令牌勾选「Accio」后，外部 MCP 客户端可翻页发现平台工具。若客户端一次加载所有工具，可加 <code>--compact-catalog</code> 按需检索。</p>}
  <Notice>工具清单随表权限和令牌更新。请先选定同名客户，再用客户编号查订单和回款。起草的订单需本人在「录入草稿」里核对确认。</Notice>
  </div></section>
  <ToolCatalog/></>

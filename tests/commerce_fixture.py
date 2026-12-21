@@ -34,6 +34,7 @@ class Sample:
             if op=="cancel":return dict(status="cancelled")
             self.active=True
             if kind=="login":self.generation=uid()
+            if kind=="store":self.rows["sample-shop-5"]=dict(company="模拟华南分公司",title="华南二店",seller=True)
             return dict(status="done",kind=kind,generation=self.generation)
         if not self.active:raise commerce.fault("LOGIN_REQUIRED")
         assert self.generation==d["generation"]

@@ -5,6 +5,7 @@ from jsonschema import Draft202012Validator
 from . import commerce as c,config
 from .core import Rule,need,choice,datestr
 from .models import now,uid
+from .store_sources import PROGRAMS
 
 PRODUCTS="skill_1688_item_select_get_item_overview"
 SELLER="is_current_user_seller"
@@ -137,8 +138,8 @@ def metrics(name,data):
 
 def read(name,store,params,private=False):
     need(name in READS,"此工具需单独审核。",403,"FORBIDDEN")
-    need(store not in c.PROGRAMS,"君如联营已停用，请在历史来源明细核对。")
-    choice(store,c.SHOP_NAMES,"店铺")
+    need(store not in PROGRAMS,"君如联营已停用，请在历史来源明细核对。")
+    choice(store,c.alias_names(private),"店铺")
     if name in DAILY.values():
         need(set(params)=={"query_date"},"日报只需要统计日期。")
         datestr(params["query_date"])
@@ -206,7 +207,7 @@ def stage(user,token,name,params,store,key_id):
     gen=c.generation()
     t=entry(name)
     need(t["mode"]=="review","授权和系统工具须走专用入口。已开通的只读工具请直接查询。",403,"FORBIDDEN")
-    if store:choice(store,c.SHOP_NAMES,"店铺")
+    if store:choice(store,c.alias_names(),"店铺")
     need("1688" not in name or store,"需要选择已授权的 1688 店铺。")
     if store:need(c.authorized(store),"店铺尚未开放智能体权限。",403,"FORBIDDEN")
     # Validate local schema fragments only. No remote references or untrusted regex execution.
@@ -227,7 +228,9 @@ def stage(user,token,name,params,store,key_id):
         previous=next((row for row in jobs.values() if row["fingerprint"]==fingerprint and row["state"] in ("待确认","执行中")),None)
         if previous:return receipt(previous)
         need(sum(1 for i in jobs.values() if i["state"]=="待确认" and i["user"]==user.id)<20 and len(jobs)<300,"待处理操作过多，请稍后再试。")
-        ref=c.authorized(store)["ref"] if store else ""
+        binding=c.authorized(store) if store else None
+        need(not store or binding and not binding.get("stale"),"请重新核实店铺。",409,"SHOP_AUTH_REQUIRED")
+        ref=binding["ref"] if store else ""
         jobs[key_id]=dict(id=key_id,state="待确认",at=now(),user=user.id,actor=user.name,token=owner_id,version=user.auth_version,
             generation=gen,expire=time.time()+600,store=store,ref=ref,name=name,params=params,fingerprint=fingerprint,
             schema=config.hash_body(t),description=t["description"][:240])
@@ -240,11 +243,13 @@ def validate_owner(s,i):
     u=s.get(User,i["user"])
     need(u and u.enabled and not u.must_change and u.auth_version==i["version"] and ai_access.permitted(u,"request_accio_action"),
          "发起人的操作权限已变化。",403,"FORBIDDEN")
+    if i["store"]:ai_access.require_flag(u,"shop")
     if i["token"]=="chat":
         need({"query","chat"}<=ai_access.flags(u),"聊天权限已撤销。",403,"FORBIDDEN")
     else:
         token=s.get(Token,i["token"])
         need(token and token.enabled and token.user_id==u.id and token.expires_at>int(time.time()) and token.auth_version==u.auth_version
+             and (not i["store"] or "shop" in gateway.scopes(u,token))
              and "request_accio_action" in gateway.catalog_for(u,token.allow_draft,gateway.scopes(u,token)),
              "发起令牌已过期或撤销。",403,"FORBIDDEN")
 

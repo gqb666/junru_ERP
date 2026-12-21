@@ -104,7 +104,7 @@ def run(s,u,tool,args):
         return dict(stdout=result["stdout"],engine=result["engine"])
     if tool=="list_1688_stores":
         rows=[dict(store=r["store"],status=("Accio 商品概况及交易、流量、买家日报" if r.get("shared") else
-            "已配置店铺 AK" if r["updated"] else "未向智能体开放")) for r in cloud.visible_stores(u)]
+            "已配置店铺 AK" if r["updated"] else "未向智能体开放")) for r in cloud.visible_stores(u) if r["native"] or r["shared"]]
         return dict(total=len(rows),items=rows)
     if tool in SHOP:
         return cloud.query(u,tool.removeprefix("shop_1688_"),args)

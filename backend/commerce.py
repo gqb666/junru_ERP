@@ -17,7 +17,6 @@ from pathlib import Path
 from . import ai_access,config
 from .core import Rule,choice,need,require
 from .models import now,uid
-from .store_sources import PROGRAMS
 from .cloud import SHOP_NAMES
 
 LOCK=threading.RLock()
@@ -148,6 +147,24 @@ def invalidate():
             idx.update(expired=True,version=uid())
             save(idx)
 
+
+def alias_names(private=False,idx=None):
+    if idx is None:
+        with LOCK:idx=load()
+    return tuple(dict.fromkeys([*SHOP_NAMES,*(k for k,v in idx.get("stores",{}).items() if private or v["shared"])]))
+
+def display_name(short):
+    from .store_sources import retired
+    from .core import norm
+    value=norm(short).removeprefix("1688").strip()
+    need(re.fullmatch(r"[a-zA-Z0-9\u4e00-\u9fff（）()·-]{2,26}",value) and not value.isnumeric()
+         and "联营" not in value and not retired(value) and not re.search(r"\d{8,}",value),
+         "请输入 2 至 26 个字的在用店铺简称，不含手机号、账号或停用方案。")
+    return "1688"+value
+
+def stable_identity(a):
+    return config.hash_body(["store",a["key"],a["company"]])
+
 def sync(auto=False):
     gen=generation()
     with LOCK:stamp=load().get("version")
@@ -166,19 +183,28 @@ def sync(auto=False):
         need(stamp==idx.get("version") and gen==generation(),"授权已变化，请重新同步。",409,"CONFLICT")
         same=gen==idx.get("generation")
         by_ref={v["ref"]:v for v in records.values()}
-        saved=idx.get("stores",{}) if same else {}
-        for name,linked in list(saved.items()):
-            candidate=by_ref.get(linked["ref"])
+        saved={}
+        # Keep manual releases across store additions and account renewals. An
+        # explicit re-bind, never an unattended sync, can undo this choice.
+        blocked=set(idx.get("blocked",[]))
+        current_ids={stable_identity(v):v for v in by_ref.values()}
+        for name,linked in idx.get("stores",{}).items():
+            candidate=current_ids.get(stable_identity(linked))
+            if not same:
+                if name in SHOP_NAMES and sum(suggested(x)==name for x in by_ref.values())>1:continue
+                if candidate and candidate["seller"] is True and candidate["title"]==linked.get("title"):
+                    saved[name]=record(candidate)
+                continue
             usable=candidate and identity(candidate)==identity(linked) and candidate.get("seller") is True
             saved[name]=linked|{"stale":not bool(usable)}
             if not usable:saved[name]["shared"]=False
         if auto:
             for name in SHOP_NAMES:
-                possible=[v for v in by_ref.values() if suggested(v)==name]
+                possible=[v for v in by_ref.values() if suggested(v)==name and stable_identity(v) not in blocked]
                 if len(possible)!=1 or name in saved:continue
                 if any(val["ref"]==possible[0]["ref"] for val in saved.values()):continue
                 saved[name]=record(possible[0])
-        current=dict(generation=gen,version=uid(),stores=saved,accounts=by_ref,checked=now(),expired=False)
+        current=dict(generation=gen,version=uid(),stores=saved,accounts=by_ref,blocked=sorted(blocked),checked=now(),expired=False)
         save(current)
         return current
 
@@ -194,40 +220,53 @@ def public_status():
                 environment="cloud" if CLOUD else "desktop",checked=index.get("checked") if same else None,
                 shops=[dict(store=name,
                             binding=public(v)|dict(updated=v["updated"],shared=v["shared"],stale=v.get("stale",False)) if (v:=shops.get(name)) else None)
-                       for name in SHOP_NAMES],accounts=[public(v) for v in a.values()],
+                       for name in alias_names(True,index) if same or name in SHOP_NAMES],accounts=[public(v) for v in a.values()],
                 version=index.get("version",""))
 
 def manage(name,version,decision,ref="",shared=False):
-    choice(name,SHOP_NAMES,"店铺")
-    choice(decision,("bind","release","share"),"操作")
+    choice(decision,("bind","add","release","share"),"操作")
     need(type(shared) is bool,"请核对授权范围")
+    with LOCK:idx=load()
+    need(idx and idx.get("version")==version,"授权已变化，请刷新。",409,"CONFLICT")
+    rows=idx["stores"]
+    blocked=set(idx.get("blocked",[]))
+    if decision=="add":
+        name=display_name(name)
+        need(all(k.casefold()!=name.casefold() for k in alias_names(True,idx)),"店铺名称已使用，请核对现有关联。",409)
+        need(len(alias_names(True,idx))<100,"店铺数量已达当前上限。")
+    else:choice(name,alias_names(True,idx),"店铺")
+    if decision=="release":
+        need(name in rows,"店铺还未绑定")
+        blocked.add(stable_identity(rows.pop(name)))
+    elif decision=="share" and not shared:
+        need(name in rows,"店铺尚未关联。")
+        rows[name].update(shared=False,updated=now())
+    else:
+        gen=generation()
+        need(idx["generation"]==gen and not idx.get("expired"),"请重新同步授权。",409)
+        if decision=="share":
+            need(name in rows and not rows[name].get("stale"),"请先核对该店铺授权。")
+            ref=rows[name]["ref"]
+        old=idx["accounts"].get(ref)
+        need(old and old.get("seller") is True,"请选择已经核实的商家授权。")
+        need(name not in SHOP_NAMES or not suggested(old) or suggested(old)==name,"企业名称与店铺不一致。")
+        need(not any(k!=name and a["ref"]==ref for k,a in rows.items()),"该授权已绑定其他店铺，不能重复绑定。")
+        latest=accounts(gen).get(old["key"])
+        need(latest and identity(latest)==identity(old) and seller(gen,latest) is True,
+             "账号或商家状态发生变化，请同步授权。",409,"CONFLICT")
+        if name in rows:blocked.add(stable_identity(rows[name]))
+        blocked.discard(stable_identity(old))
+        rows[name]=record(old,decision=="share" and shared)
     with LOCK:
-        idx=load()
-        need(idx and idx.get("version")==version,"授权已变化，请刷新。",409,"CONFLICT")
-        rows=idx["stores"]
-        if decision=="release":
-            need(name in rows,"店铺还未绑定")
-            del rows[name]
-        else:
-            gen=generation()
-            need(idx["generation"]==gen and not idx.get("expired"),"请重新同步授权。",409)
-            if decision=="share":
-                need(name in rows and not rows[name].get("stale"),"请先核对该店铺授权。")
-                ref=rows[name]["ref"]
-            old=idx["accounts"].get(ref)
-            need(old and old.get("seller") is True,"请选择已经核实的商家授权。")
-            need(not suggested(old) or suggested(old)==name,"企业名称与店铺不一致。")
-            need(not any(k!=name and a["ref"]==ref for k,a in rows.items()),"该授权已绑定其他店铺，不能重复绑定。")
-            if decision=="bind" or shared:
-                latest=accounts(gen).get(old["key"])
-                need(latest and identity(latest)==identity(old) and seller(gen,latest) is True,
-                     "账号或商家状态发生变化，请同步授权。",409,"CONFLICT")
-            rows[name]=record(old,decision=="share" and shared)
-        idx["version"]=uid()
+        need(load().get("version")==version,"授权已变化，请重新核对。",409,"CONFLICT")
+        if decision in ("bind","add") or decision=="share" and shared:
+            need(generation()==idx["generation"],"登录状态已变化，请重新核对。",409,"CONFLICT")
+        idx.update(version=uid(),blocked=sorted(blocked))
         save(idx)
+    return name
 
 def authorized(name,private=False,check=False):
-    if name not in SHOP_NAMES:return None
+    if not isinstance(name,str):return None
     with LOCK:idx=load()
     b=idx.get("stores",{}).get(name)
     if not b or not (private or b["shared"]):return None

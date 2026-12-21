@@ -148,6 +148,10 @@ def write_contracts():
         "requestBody":{"required":True,"content":content(obj({}))},
         "responses":{"200":{"description":"允许的工具名称","content":content(obj(dict(
             tools=array({"type":"string","enum":list(TOOLS)},256))))}},"x-read-only":True}}
+    ops["/agent/provider-catalog"]={"post":{"operationId":"agent_provider_catalog","summary":"读取已授权 MCP 外部工具名称和调用类别",
+        "requestBody":{"required":True,"content":content(obj({}))},
+        "responses":{"200":{"description":"外部目录","content":content(obj(dict(
+            items=array(obj(dict(name=text(128),mode={"type":"string","enum":["read","review","managed"]})),10000))))}},"x-read-only":True}}
     spec={"openapi":"3.1.0","info":{"version":"3.1.0","title":"君如协同智能体工具网关"},
         "servers":[{"url":"/api/v1"}],"security":[{"AgentGrant":[]}],
         "components":{"securitySchemes":{"AgentGrant":{"type":"http","scheme":"bearer"}}},"paths":ops}

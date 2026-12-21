@@ -91,12 +91,13 @@ function Sidebar({close}:{close:()=>void}){
 function Profile(){
  const {data:d,show,logout}=useApp(),[visible,set]=useState(false),ref=useAway(visible,()=>set(false))
  const me=d.identity
+ const display=d.site==='cloud'&&me.role==='owner'&&me.name==='本机管理员'?'工作区负责人':me.name
  return <div className="profile" ref={ref}>
    <button type="button" className="profile-btn" aria-label="个人菜单" aria-expanded={visible} onClick={()=>set(!visible)}>
-    <span className="avatar">{me.role==='owner'?'管':me.name[0]}</span><span>{me.name}</span><ChevronDown size={13}/>
+    <span className="avatar">{me.role==='owner'?'管':me.name[0]}</span><span>{display}</span><ChevronDown size={13}/>
    </button>
    {visible&&<div className="popover profile-card">
-    <strong>{me.name}</strong><small>{d.roles[me.role]} · {me.username}</small>
+    <strong>{display}</strong><small>{d.roles[me.role]} · {me.username}</small>
     <div className="menu-divider"/>
     <button onClick={()=>{show('password');set(false)}}><KeyRound size={16}/>{me.has_password?'修改登录密码':'设置登录密码'}</button>
     <button onClick={()=>{show('guide');set(false)}}><BookOpen size={16}/>使用帮助</button>
@@ -127,7 +128,7 @@ export function Shell({children,online,aiOpen}:{children:ReactNode;online:boolea
       </div>
       <div className="tools">
        <button type="button" title="搜索与快速跳转" aria-label="全局搜索" className="global-search" onClick={()=>show('palette')}><Search size={15}/><span>搜索</span> <kbd>Ctrl K</kbd></button>
-       <span className={'status-dot'+(!online?' offline':'')} title={online?(d.storage==='mysql-test'?'服务器 MySQL · 仅模拟数据':'本地 SQLite · 模拟数据'):'连接暂时中断，请刷新'}><i/>{!online?'连接中断':d.storage==='mysql-test'?'测试库':'本地演示'}</span>
+       <span className={'status-dot'+(!online?' offline':'')} title={online?(d.site==='cloud'?'云服务器运行 · 独立 MySQL 测试库':d.storage==='mysql-test'?'本机运行 · 远程 MySQL 测试库':'本地 SQLite · 模拟数据'):'连接暂时中断，请刷新'}><i/>{!online?'连接中断':d.site==='cloud'?'云端试用':d.storage==='mysql-test'?'本机试用':'本地演示'}</span>
        {route!=='empty'&&route!=='chat'&&<ExportButton/>}
        <IconBtn label="刷新数据" onClick={()=>void refresh()} disabled={busy}><RefreshCw size={15} className={busy?'spin':''}/></IconBtn>
        {can('entry')&&<Btn className={'ai-trigger'+(aiOpen?' pressed':'')} aria-label="打开智能录单助手" onClick={()=>assistant()}><AssistantMark size={18}/><span>智能录单助手</span></Btn>}
@@ -167,6 +168,8 @@ export function Palette(){
 }
 
 export function Login({must,problem,onSuccess}:{must:boolean;problem:string;onSuccess:()=>Promise<void>}){
+ const [site,setSite]=useState('')
+ useEffect(()=>{let current=true;void api('health').then(r=>{if(current)setSite(r.site)}).catch(()=>{});return()=>{current=false}},[])
  const [username,setUsername]=useState(''),[pw,setPw]=useState(''),[next,setNext]=useState(''),[error,setError]=useState(problem),[busy,start]=useState(false)
  async function enter(e:React.FormEvent){
   e.preventDefault();if(busy)return
@@ -179,11 +182,11 @@ export function Login({must,problem,onSuccess}:{must:boolean;problem:string;onSu
  }
  return <div className="login-page"><div className="login-box">
  <section className="login-brand"><div className="brand"><Mark/>君如协同</div><h2>金城二部</h2><p>运营 · 销售 · 财务</p><img src="/plant.svg" alt=""/></section>
- <form onSubmit={enter}><h1>{must?'更新登录密码':'登录工作区'}</h1><p>{must?'首次使用请更改临时密码。':'本机应用 · 独立测试环境'}</p>
+ <form onSubmit={enter}><h1>{must?'更新登录密码':'登录工作区'}</h1><p>{must?'首次使用请更改临时密码。':site==='cloud'?'云端工作区 · 独立测试环境':site==='desktop'?'本机工作区 · 独立测试环境':'独立测试环境'}</p>
  {!must&&<Field label="登录名"><Input value={username} on={setUsername} autoComplete="username" placeholder="输入员工账号" required autoFocus/></Field>}
  <Field label={must?'临时密码':'密码'}><Input type="password" value={pw} on={setPw} autoComplete="current-password" required placeholder={must?'输入管理员设置的临时密码':'输入登录密码'}/></Field>
  {must&&<Field label="新密码"><Input type="password" value={next} on={setNext} autoComplete="new-password" required placeholder="至少 10 个字符"/></Field>}
  <FormError value={error}/><Btn variant="primary" type="submit" busy={busy}>{must?'保存并进入':'登录'}</Btn>
- <div className="login-tip">{must?<Btn variant="link" onClick={async()=>{await api('session/logout',{});location.reload()}}>返回登录</Btn>:<>本机负责人可双击项目目录下的<br/><b>「打开君如.cmd」</b>直接进入。</>}</div>
+ <div className="login-tip">{must?<Btn variant="link" onClick={async()=>{await api('session/logout',{});location.reload()}}>返回登录</Btn>:site==='cloud'?<>请使用云端工作区开通的员工账号。<br/>管理员也可使用「打开云端君如.cmd」。</>:site==='desktop'?<>本机负责人可双击项目目录下的<br/><b>「打开君如.cmd」</b>直接进入。</>:null}</div>
  </form></div></div>
 }

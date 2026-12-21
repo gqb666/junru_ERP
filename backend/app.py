@@ -16,6 +16,7 @@ from .models import *
 log=logging.getLogger("junru")
 BUILD="3.1.0"
 PUBLIC=config.ROOT/'web'/'dist'
+SITE="cloud" if os.environ.get("JUNRU_CLOUD_SITE")=="1" else "desktop"
 HOST="127.0.0.1:"+str(config.WEB_PORT)
 UI_ORIGIN="http://"+HOST
 
@@ -85,7 +86,7 @@ async def db_error(req,e):
 def health(challenge:str=''):
     with db.Session()as s:
         w=get(s,Workspace,"main")
-        return dict(ok=True,app="junru-workspace",version=BUILD,storage="mysql-test" if db.use_mysql()else "sqlite-sample",
+        return dict(ok=True,app="junru-workspace",version=BUILD,site=SITE,storage="mysql-test" if db.use_mysql()else "sqlite-sample",
             trial=w.options.get("trial",True),proof=config.sign("service",challenge) if re.fullmatch(r"[a-z0-9]{32}",challenge) else "")
 
 @app.post("/api/local/stop")
@@ -116,7 +117,7 @@ def launch(req:Request,res:Response,d:dict):
     auth.consume(d.get("ticket"))
     with db.Session()as s:
         u=get(s,User,"U0")
-        need(u.enabled and u.role=="owner","本机负责人未启用",403)
+        need(u.enabled and u.role=="owner","工作区负责人未启用",403)
         return auth.establish(req,res,u)
 
 @app.post("/api/session/logout")
@@ -148,7 +149,7 @@ def state(req:Request,month:str='',owner:str='',team:str='',channel:str=''):
         view.update(access=access(u),notes=permissions.notes(u,chosen),identity=reports.attrs(u,'id username name role department_id team')|dict(has_password=bool(u.pw_hash)),
             roles=ROLES,rights=sorted(grants),products=PRODUCTS,platforms=CHANNELS,order_channels=ORDER_CHANNELS,
             buckets=BUCKETS,stages=STAGES,deal_sources=deals.STORES if grants.intersection({"deals","view_inquiries","order"}) else {},today=day(),workspace={k:ws.options[k] for k in ("name","show_month","trial") if k in ws.options},revision=ws.revision,
-            storage="mysql-test" if db.use_mysql()else "sqlite-sample",model=info,
+            site=SITE,storage="mysql-test" if db.use_mysql()else "sqlite-sample",model=info,
             departments=[reports.attrs(i,"id name version enabled")for i in s.scalars(select(Department))],
             slips=slips.view(s,u),drafts=assistant.pending(s,u),**admin.settings(s,u))
         return view
@@ -226,6 +227,11 @@ def token(req:Request,d:dict):
 def agent_catalog(req:Request,d:dict):
     only(d,())
     return gateway.catalog(req.headers.get("authorization",""))
+
+@app.post("/api/v1/agent/provider-catalog")
+def agent_extensions(req:Request,d:dict):
+    only(d,())
+    return gateway.provider_index(req.headers.get("authorization",""))
 
 @app.post("/api/v1/agent/{tool}")
 def agent(req:Request,tool:str,d:dict):

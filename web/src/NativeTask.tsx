@@ -14,7 +14,7 @@ export function NativeTask({tools}:{tools:string[]}){
  const [store,choose]=useState(''),[result,save]=useState<Produced>(),[busy,wait]=useState(false),[error,fail]=useState('')
  const crm=useRef<HTMLInputElement>(null),chats=useRef<HTMLInputElement>(null)
  const files=!ad&&source==='files'
- const stores=ad?d.ad_stores||[]:d.work.stores.map(x=>x.store)
+ const stores=ad?d.ad_stores||[]:d.work.stores.filter(x=>x.native!==false).map(x=>x.store)
  const reset=()=>{save(undefined);fail('')}
  async function submit(e:FormEvent){
    e.preventDefault()

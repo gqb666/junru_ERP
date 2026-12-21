@@ -45526,6 +45526,72 @@
         },
         "x-read-only": true
       }
+    },
+    "/agent/provider-catalog": {
+      "post": {
+        "operationId": "agent_provider_catalog",
+        "summary": "读取已授权 MCP 外部工具名称和调用类别",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "外部目录",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 128,
+                            "pattern": "\\S"
+                          },
+                          "mode": {
+                            "type": "string",
+                            "enum": [
+                              "read",
+                              "review",
+                              "managed"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "mode"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "maxItems": 10000
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "x-read-only": true
+      }
     }
   }
 }

@@ -127,11 +127,11 @@ def visible_stores(u):
     configured=bindings(u)
     from . import commerce
     rows=[]
-    for k in SHOP_NAMES:
+    for k in commerce.alias_names(private=u.role=="owner"):
         link=commerce.authorized(k,private=u.role=="owner")
         state="已配置，待实查" if k in configured else "待授权"
         if link:state="授权待核对" if link.get("stale") else "Accio 已授权" if link["shared"] else "仅负责人可预览"
-        rows.append(dict(store=k,status=state,updated=configured.get(k,{}).get("updated",""),
+        rows.append(dict(store=k,native=k in SHOP_NAMES,status=state,updated=configured.get(k,{}).get("updated",""),
                          connected=bool(link and not link.get("stale")),shared=bool(link and link["shared"] and not link.get("stale"))))
     return rows
 
@@ -162,8 +162,8 @@ def query(u,action,args):
     ai_access.require_flag(u,"shop")
     choice(action,merchant.SPECS,"店铺分析类型")
     need(args.get("store") not in PROGRAMS,"君如联营已停用。历史明细请查投放来源。全店经营数据请选择 1688君如。")
-    name=choice(args.get("store"),SHOP_NAMES,"店铺")
     from . import commerce,merchant_tools
+    name=choice(args.get("store"),commerce.alias_names(),"店铺")
     if action in merchant_tools.DIRECT and commerce.authorized(name):
         value=merchant_tools.read(merchant_tools.DIRECT[action],name,{"query_date":args.get("date")} if action!="products" else {})
         return dict(store=name,days=1 if action!="products" else 0,device="ALL",at=value["at"],report_json=value["report_json"],

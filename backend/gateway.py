@@ -49,6 +49,20 @@ def catalog(value):
         return dict(tools=catalog_for(u,token.allow_draft,scopes(u,token)))
 
 
+def provider_index(value):
+    # Authority comes from this request, never from the upstream's tool annotations.
+    def verify():
+        with db.Session() as s:
+            token,u=auth(s,value)
+            visible=catalog_for(u,token.allow_draft,scopes(u,token))
+            need({"search_accio_tools","describe_accio_tool"}<=set(visible),"此令牌未获平台授权。",403,"FORBIDDEN")
+            return token.id,u.id
+    token=verify()
+    from .merchant_tools import catalog as directory
+    items=[dict(name=t["name"],mode=t["mode"]) for t in directory().values()]
+    need(verify()==token,"令牌权限已更新。",403,"FORBIDDEN")
+    return dict(items=items)
+
 def tool_category(name):
     from agent.merchant import SPECS
     if name in COMMERCE:return "Accio · 工具目录"

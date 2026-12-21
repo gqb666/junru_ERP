@@ -311,3 +311,95 @@ def test_cloud_callback_loopback_state_one_use_and_timeout(tmp_path,monkeypatch)
     assert cli.callback(query)==dict(accepted=True)
     with pytest.raises(Problem):cli.callback(query)
     assert len(record)==1
+
+def test_provider_pagination_scope_and_immediate_revoke(web,platform):
+    from backend.app import app, UI_ORIGIN
+    from agent.provider_aliases import public_name
+    from mcp import ClientSession,StdioServerParameters
+    from mcp.client.stdio import stdio_client
+    from backend.models import uid
+    import sys,time,threading,asyncio,uvicorn
+    assert db.engine.dialect.name=="sqlite"
+    login(web);share(web)
+    platform.tools.extend(dict(name="sample_business_"+str(n),description="示例",schema={},readonly=False) for n in range(193))
+    manager=web.post("agent/token",dict(days=1,label="外部模拟客户端",scopes=["shop","accio"]))
+    token=manager["token"]
+    async def run(flags):
+        std=StdioServerParameters(command=sys.executable,
+            args=["-B",str(config.ROOT/"agent"/"server.py"),"--backend","api",*flags],
+            env=dict(JUNRU_API_BASE=UI_ORIGIN+"/api/v1",JUNRU_API_TOKEN=token,PYTHONUTF8="1"))
+        async with stdio_client(std) as streams:
+            async with ClientSession(*streams) as client:
+                await client.initialize()
+                first=await client.list_tools()
+                assert "search_accio_tools" in {t.name for t in first.tools}
+                if "--compact-catalog" in flags:
+                    assert not first.nextCursor
+                    return
+                current=first
+                entries=[]
+                while current.nextCursor:
+                    current=await client.list_tools(cursor=current.nextCursor)
+                    assert len(current.tools)<=96
+                    entries.extend(t.name for t in current.tools)
+                assert len(entries)==len(set(entries))==len(platform.tools)
+                assert all(len(name)<=64 for name in entries)
+                scoped=public_name("read",mt.PRODUCTS)
+                create=public_name("request","sample_1688_plan")
+                info=public_name("info","start_ali1688_auth")
+                assert scoped in entries and info in entries
+                if "--read-only" in flags:
+                    assert create not in entries
+                    assert (await client.call_tool(create,{})).isError
+                    return
+                assert create in entries
+                detail=await client.call_tool(info,{})
+                assert not detail.isError and detail.structuredContent["data"]["mode"]=="managed"
+                assert (await client.call_tool(scoped,dict(store=PRIMARY,connectId="invalid"))).isError
+                report=await client.call_tool(scoped,dict(store=PRIMARY))
+                assert not report.isError and "321" in report.structuredContent["data"]["report_json"]
+                response=await client.call_tool(create,dict(store=PRIMARY,arguments_json='{"budget":100}',request_id="linked-probe"))
+                assert not response.isError and response.structuredContent["data"]["state"]=="待确认"
+                assert len(platform.calls)==1
+                web.cmd("revoke_token",id=manager["id"])
+                assert not (await client.list_tools()).tools
+                assert (await client.call_tool(scoped,dict(store=PRIMARY))).isError
+                assert len(platform.calls)==1
+    server=uvicorn.Server(uvicorn.Config(app,host="127.0.0.1",port=config.WEB_PORT,log_level="error",proxy_headers=False,access_log=False))
+    thread=threading.Thread(target=server.run,daemon=True);thread.start()
+    try:
+        start=time.monotonic()
+        while not server.started:
+            if time.monotonic()-start>10:raise TimeoutError("loopback server did not start")
+            time.sleep(.02)
+        for flags in (["--compact-catalog"],["--read-only"],[]):asyncio.run(run(flags))
+    finally:server.should_exit=True;thread.join(8)
+    assert not thread.is_alive()
+
+def test_add_another_seller_and_keep_deliberate_unbind(web,platform):
+    login(web)
+    platform.rows["sample-shop-5"]=dict(company="示例华南分公司",title="华南二店",seller=True)
+    state=web.post("commerce/sync",{})
+    item=next(v for v in state["accounts"] if v["company"]=="示例华南分公司")
+    def add(label,expect):
+        return web.post("commerce/manage",dict(store=label,decision="add",version=screen(web)["version"],ref=item["ref"]),expect)
+    add("君如联营",422)
+    add("1688君如",409)
+    assert len(add("华南二店",200)["shops"])==4
+    add("重复关联",422)
+    name="1688华南二店"
+    assert web.state()["work"]["stores"][-1]["store"]==name
+    read=web.post("commerce/preview",dict(action="products",store=name))
+    assert json.loads(read["report_json"])["商品总数"]==325
+    token=issued(web,"shop","accio")
+    assert agent(web,token,"list_1688_stores")["total"]==3
+    share(web,name)
+    assert agent(web,token,"list_1688_stores")["total"]==4
+    assert "325" in agent(web,token,"read_accio_tool",name=mt.PRODUCTS,store=name)["report_json"]
+    renewed=login(web)
+    assert len(renewed["shops"])==4 and not any(v["binding"]["shared"] for v in renewed["shops"])
+    web.post("commerce/manage",dict(store=PRIMARY,decision="release",version=renewed["version"]))
+    after=login(web)
+    assert after["shops"][0]["binding"] is None
+    web.post("commerce/manage",dict(store=name,decision="release",version=after["version"]))
+    assert len(screen(web)["shops"])==3

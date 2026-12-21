@@ -11,7 +11,7 @@ type Merchant={store:string;binding:Link|null}
 type Job={id:string;name:string;state:string;actor:string;title:string;params:AnyRow;store:string;summary:string;at:string}
 type Status={version:string;configured:boolean;available:boolean;expired:boolean;checked:string;environment:'cloud'|'desktop';shops:Merchant[];accounts:Account[];can_review:boolean;requests:Job[]}
 type Flow={flow:string;kind:'login'|'store';url?:string}
-type Action={shop:Merchant;decision:'share'|'release'|'bind';shared:boolean}
+type Action={shop:Merchant;decision:'share'|'release'|'bind'|'add';shared:boolean}
 type Mode='read'|'review'|'managed'
 type Service={name:string;description:string;mode:Mode;hint:boolean;schema_json?:string}
 type Catalog={total:number;directory:number;items:Service[]}
@@ -84,7 +84,7 @@ export function Connections(){
  const key='jr-provider-'+data.identity.id
  const [model,set]=useState<Status>(),[tab,select]=useState('accounts'),[busy,wait]=useState(''),[err,fail]=useState('')
  const [action,act]=useState<Action>(),[account,pick]=useState(''),[job,review]=useState<Job>()
- const [confirmed,confirm]=useState(false)
+ const [confirmed,confirm]=useState(false),[alias,label]=useState('')
  const [flow,watch]=useState<Flow|undefined>(()=>{
    try{const f=JSON.parse(sessionStorage.getItem(key)||'null')
     return f&&typeof f.flow==='string'&&f.until>Date.now()?{kind:f.kind,flow:f.flow}:undefined
@@ -145,8 +145,9 @@ export function Connections(){
    fail('');pick('');act({shop,decision,shared:!shop.binding?.shared})
  }
  if(!model)return <><PageTitle title="平台连接"/>{err?<Notice kind="error">{err} <Btn onClick={()=>void load().catch(e=>fail(asMsg(e)))}>重试</Btn></Notice>:<div className="jr-fetch"><Spin/>读取授权状态</div>}</>
- const activeLinks=model.shops.filter(x=>x.binding&&!x.binding.stale)
+ const activeLinks=model.shops.filter(x=>model.configured&&!model.expired&&x.binding&&!x.binding.stale)
  const free=model.accounts.filter(a=>!model.shops.some(s=>s.binding?.ref===a.ref))
+ const selected=free.find(x=>x.ref===account)
  const eligible=free.filter(v=>v.seller&&(!v.suggested||v.suggested===action?.shop.store))
  const connected=model.configured&&!model.expired
  const locked=!!busy||!!flow
@@ -192,7 +193,8 @@ export function Connections(){
       </div>
     </div>)}
     {free.length>0&&<div className="jr-unused"><b>未关联的授权</b>{free.map(a=><div key={a.ref}><span>{a.company}　{a.mask}</span>
-      <small>{a.seller===false?'非商家账号，无法绑定':a.seller?a.suggested?'可关联 '+a.suggested:'待选择店铺':'暂未核实身份'}</small></div>)}</div>}
+      <small>{a.seller===false?'非商家账号，无法绑定':a.seller?a.suggested?'可能对应 '+a.suggested:'待选择店铺':'暂未核实身份'}</small>
+      {a.seller&&connected&&<Btn variant="link" disabled={locked} onClick={()=>{pick(a.ref);label('');fail('');act({shop:{store:'1688',binding:null},decision:'add',shared:false})}}>关联为新店</Btn>}</div>)}</div>}
    </>}
    {tab==='catalog'&&(connected?<Directory/>:<Empty title="登录后同步可用工具" help="支持按业务关键词、工具名及调用方式筛选。"/>)}
    {tab==='requests'&&model.can_review&&(model.requests.length?model.requests.map(i=><div className="jr-task-line" key={i.id}>
@@ -202,17 +204,21 @@ export function Connections(){
   </section>
   {tab==='accounts'&&<div className="jr-connection-foot"><ShieldCheck size={16}/>授权仅在当前环境生效。解除关联会停止君如协同的调用，平台授权仍可在原平台管理。
     {can('shop')&&<Btn variant="link" onClick={()=>go('stores')}>查看店铺数据 <ArrowUpRight size={14}/></Btn>}</div>}
-  {action&&<WorkDialog title={action.shop.store+' · '+(action.decision==='share'?action.shared?'开放查询':'停止共享':action.decision==='bind'?'关联商家':'解除关联')} close={()=>{if(!busy){act(undefined);fail('')}}}>
+  {action&&<WorkDialog title={action.shop.store+' · '+(action.decision==='share'?action.shared?'开放查询':'停止共享':action.decision==='add'?'关联为新店':action.decision==='bind'?'关联商家':'解除关联')} close={()=>{if(!busy){act(undefined);fail('')}}}>
     <div className="jr-provider-detail">
-     {action.decision==='bind'?(eligible.length?<Field label="已授权的商家"><Select value={account} placeholder="请选择商家" on={pick} items={eligible.map(a=>[a.ref,a.company+'  '+a.mask])}/></Field>:<Notice>未找到匹配的商家。请先同步授权，或使用「新增店铺」登录商家账号。</Notice>):
+     {action.decision==='add'?<>
+       <b>{selected?.company}　{selected?.mask}</b>
+       <Field label="店铺简称" hint="例如华东二店。保存后在 1688 实查中显示。"><Input aria-label="店铺简称" maxLength={26} value={alias} on={label} placeholder="输入店铺简称"/></Field>
+       <Notice>仅为已核实商家建立独立查询入口，不会导入订单或改动历史台账。新店默认仅负责人可预览。</Notice>
+      </>:action.decision==='bind'?(eligible.length?<Field label="已授权的商家"><Select value={account} placeholder="请选择商家" on={pick} items={eligible.map(a=>[a.ref,a.company+'  '+a.mask])}/></Field>:<Notice>未找到匹配的商家。请先同步授权，或使用「新增店铺」登录商家账号。</Notice>):
       <><b>{action.shop.binding?.company}　{action.shop.binding?.mask}</b>
        {action.decision==='share'?(action.shared?<Notice kind="warn">开放后，有店铺权限的成员可以查看经营指标。已授权的 MCP 和业务聊天也能查询，聊天时会把相关指标发给配置的模型。</Notice>:<p>停止后，只有工作区负责人可以预览这家店的 Accio 数据。</p>):
        <p>停止这家店的 Accio 查询，不影响其他店铺和已登记的历史数据。</p>}</>}
     <FormError value={err}/>
     <div className="jr-form-buttons"><Btn disabled={!!busy} onClick={()=>{act(undefined);fail('')}}>取消</Btn>
-     <Btn busy={!!busy} variant={action.decision==='release'?'danger':'primary'} disabled={action.decision==='bind'&&!account}
-      onClick={()=>void perform('manage',{version:model.version,store:action.shop.store,ref:account,decision:action.decision,shared:action.shared},'关联设置已更新')}>
-     {action.decision==='release'?'确认解除':action.decision==='bind'?'确认关联':action.shared?'确认开放':'确认停止'}</Btn></div>
+     <Btn busy={!!busy} variant={action.decision==='release'?'danger':'primary'} disabled={action.decision==='bind'&&!account||action.decision==='add'&&alias.trim().length<2}
+      onClick={()=>void perform('manage',{version:model.version,store:action.decision==='add'?alias.trim():action.shop.store,ref:account,decision:action.decision,shared:action.shared},'关联设置已更新')}>
+     {action.decision==='release'?'确认解除':action.decision==='bind'||action.decision==='add'?'确认关联':action.shared?'确认开放':'确认停止'}</Btn></div>
     </div>
    </WorkDialog>}
    {job&&<WorkDialog title={job.state==='待确认'?'核对平台操作':'平台回复'} close={()=>{if(!busy){review(undefined);fail('')}}}>

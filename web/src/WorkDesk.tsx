@@ -294,7 +294,7 @@ function KeyStore({hasClient}:{hasClient:boolean}){
     <StateTag>{d.work.cloud==='offline'?'云端未连接':d.work.cloud==='server'?'云端执行':'Netcatty'}</StateTag></div>
    <div className="table-tools">
     <div className="actions">
-     <Select aria-label="店铺" disabled={busy} value={store} on={s=>{reset();choose(s)}} items={d.work.stores.map(i=>i.store)}/>
+     <Select aria-label="店铺" disabled={busy} value={store} on={s=>{reset();choose(s)}} items={d.work.stores.filter(x=>x.native!==false).map(i=>i.store)}/>
      <Select aria-label="分析项目" value={tab} disabled={busy} on={change} items={specs.filter(x=>x.group===group).map(s=>[s.id,s.title])}/>
      {daily&&<Input aria-label="查询日期" type="date" disabled={busy} value={date} max={d.today} on={x=>{reset();onDate(x)}}/>}
      {(product||current.keyword)&&<Input aria-label={product?'商品 ID':'关键词'} value={keyword} maxLength={product?23:50} placeholder={product?'输入商品 ID':current.required?'输入商品关键词':'关键词，选填'} disabled={busy} on={x=>{reset();query(x)}}/>}

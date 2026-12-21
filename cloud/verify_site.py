@@ -47,9 +47,9 @@ def verify():
             tools={t["id"] for t in data["mcp_catalog"]}
             assert {"draw_chart","write_file","run_python","shop_1688_metrics","create_workbook","ad_monitor","online_store_roi"}<=tools
             assert {"ad_spend_by_source","online_by_source","search_accio_tools","read_accio_tool","request_accio_action"}<=tools
-            assert len(data["work"]["stores"])==3
+            assert len(data["work"]["stores"])>=3
             connection=c.get("/api/commerce/state").raise_for_status().json()
-            assert connection["environment"]=="cloud" and len(connection["shops"])==3
+            assert connection["environment"]=="cloud" and len(connection["shops"])>=3
             if __import__("pathlib").Path("/srv/connect/provider.sock").is_socket():assert connection["available"]
             print("Authorized catalog",len(tools),"tools. Trial database verified.")
             for k in ("sales","ads","online"):
