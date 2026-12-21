@@ -133,7 +133,12 @@ class Evidence:
                 return data
             return data
         if tool in SHOP:
-            self.sources.append(dict(title=TOOL_NAMES[tool],tool=tool,month=date[:7],route="stores"))
+            source=dict(title=TOOL_NAMES[tool],tool=tool,month=date[:7],route="stores")
+            if tool in ("shop_1688_inquiry_compare","shop_1688_inquiry_details"):
+                store=data["store"] if tool.endswith("_details") or len(args.get("stores",[]))==1 else ""
+                source.update(title=(store+" 询盘明细") if store else "各店询盘人数",period=data["window"],
+                              month=data["window"][:7],tab="inquiry:"+data["window"]+":"+store)
+            self.sources.append(source)
             if tool=="list_1688_stores":return data
             if "rows" in data:return self.store_facts(data)
             return data|dict(source="Accio · 1688 实查")

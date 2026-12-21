@@ -129,10 +129,11 @@ def snapshot_scope(req,u,stores,action):
     need(ai_access.permitted(u,"shop_1688_"+action),"当前项目不可见。",403,"FORBIDDEN")
     return config.hash_body([owner(req,u),[scope_for(u,n) for n in stores],action])
 
-def save_snapshot(stamp,stores,report):
+def save_snapshot(stamp,stores,report,previews=None):
     from .models import uid
     key=uid()
-    blob=config.serialize(report).encode("utf8")
+    # Conversation excerpts never enter a normal report, model payload or Excel.
+    blob=config.serialize([report,previews or {}]).encode("utf8")
     need(len(blob)<=12*1024*1024,"结果过大，请缩短日期范围。")
     with SNAPSHOT_LOCK:
         cutoff=time.monotonic()
@@ -143,14 +144,29 @@ def save_snapshot(stamp,stores,report):
         SNAPSHOTS[key]=(cutoff+900,stamp,stores,report["action"],blob)
     return key
 
-def recall(req,u,key):
+def recall(req,u,key,*,buyer=None):
     import json
     need(type(key) is str and len(key)<=64,"查询编号无效。")
-    with SNAPSHOT_LOCK:entry=SNAPSHOTS.get(key)
-    need(entry and entry[0]>time.monotonic(),"查询结果已过期，请重新查询。",409,"CONFLICT")
+    with SNAPSHOT_LOCK:
+        entry=SNAPSHOTS.get(key)
+        if entry and entry[0]<=time.monotonic():
+            SNAPSHOTS.pop(key)
+            entry=None
+    need(entry is not None,"查询结果已过期，请重新查询。",409,"CONFLICT")
     _,stamp,stores,action,blob=entry
     need(stamp==snapshot_scope(req,u,stores,action),"登录或授权已变化，请重新查询。",403,"FORBIDDEN")
-    return json.loads(blob)
+    report,previews=json.loads(blob)
+    if buyer is not None:
+        need(action=="inquiry_details" and isinstance(buyer,str) and buyer in previews,"此买家没有可查看的对话。",404,"NOT_FOUND")
+        return previews[buyer]
+    return report
+
+@router.post("/analytics/conversation")
+def inquiry_preview(req:Request,d:dict):
+    only(d,("snapshot","buyer"))
+    with db.Session() as s:
+        u=allow_preview(req,s)
+        return recall(req,u,d.get("snapshot"),buyer=txt(d.get("buyer"),"买家序号",20))
 
 @router.post("/analytics")
 def analytics_page(req:Request,d:dict):
@@ -172,12 +188,13 @@ def analytics_page(req:Request,d:dict):
         stores=analytics.compare_shops(args,private) if key in merchant.COMPARE else [analytics.store_name(args["store"],private)]
         if key in merchant.COMPARE:args={**args,"stores":stores}
         stamp=snapshot_scope(req,u,stores,key)
-    result=analytics.run(key,args,private=private,full=True)
+    previews={}
+    result=analytics.run(key,args,private=private,full=True,**({"previews":previews} if key=="inquiry_details" else {}))
     with db.Session.begin() as s:
         u=allow_preview(req,s)
         need(stamp==snapshot_scope(req,u,stores,key),"授权已更新，请重新查询。",403,"FORBIDDEN")
         trace(s,u,"Accio 实查",key,f"{len(stores)} 家店铺")
-        token=save_snapshot(stamp,stores,result)
+        token=save_snapshot(stamp,stores,result,previews)
     return analytics.slice_result(result,paging)|{"snapshot":token}
 
 @router.post("/analytics/export")

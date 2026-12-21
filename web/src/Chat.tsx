@@ -19,7 +19,8 @@ import {ChatWelcome} from './ChatWelcome'
 const overlayWidth='(max-width: 1080px)'
 
 function AboutChat(){
- const {data:{model},chatMonth:month,can}=useApp()
+ const {data:{model},chatMonth:month,can,route}=useApp()
+ const shop=route==='agent1688'
  const ref=useRef<HTMLDetailsElement>(null)
  useEffect(()=>{
   function outside(e:Event){if(ref.current?.open&&!ref.current.contains(e.target as Node))ref.current.open=false}
@@ -34,7 +35,7 @@ function AboutChat(){
   <div>
    <b>{model.model}</b>
    <p>本次对话由 {model.endpoint} 处理，使用当前问题、最近六轮对话和已启用的技能。</p>
-   {can('query')&&<p>默认查询 {month}。可直接说月份和对象。仅按本人权限查表，发送必要数字与脱敏明细。</p>}
+   {shop?<p>仅查已开放的 Accio 店铺。询盘按店内账号去重，对话原文不发给模型。会话与业务聊天分开保存。</p>:can('query')&&<p>默认查询 {month}。可直接说月份和对象。仅按本人权限查表，发送必要数字与脱敏明细。</p>}
    {model.plaintext&&<p className="chat-warning">当前服务使用 HTTP 明文连接，请勿发送敏感信息。</p>}
    <p>每次提问最多请求模型 4 次。新对话会重置上下文。</p>
    {can('library')&&<p>输入 / 使用已授权的技能。</p>}
@@ -48,12 +49,13 @@ function skillText(s:Pick<Skill,'id'>){
 }
 
 export function Chat(){
- const {data:d,can,tab,notice,go}=useApp()
+ const {data:d,can,tab,notice,go,route}=useApp()
+ const shop=route==='agent1688'
  const chat=useConversation(tab.startsWith('guide:'))
  const {threads,current,selected,attempt,locked,busy}=chat
  const {model}=d
  const ready=model.mode==='remote'
- const historyKey='junru:chat:hide-history:'+d.identity.id
+ const historyKey=(shop?'junru:1688:hide-history:':'junru:chat:hide-history:')+d.identity.id
  const [desktopHistory,setDesktopHistory]=useState<'auto'|'open'|'hidden'>(()=>{
   try{if(localStorage.getItem(historyKey)==='1')return 'hidden'}catch{}
   return 'auto'
@@ -100,18 +102,38 @@ export function Chat(){
  const follow=useRef(true),historyButton=useRef<HTMLButtonElement>(null)
  const messages=selected?.messages||[]
  const empty=!messages.length&&!attempt
- const skills=can('library')?d.skills.filter(s=>s.usable):[]
- const trial=can('library')&&can('admin')&&tab.startsWith('test:')?d.skills.find(s=>s.id===tab.slice(5)&&s.can_manage&&['草稿','已停用'].includes(s.status)):undefined
+ type Option=Pick<Skill,'id'|'name'|'description'>
+ const [storeSkills,choices]=useState<Option[]>([])
+ useEffect(()=>{
+  if(!shop||!can('playbooks'))return
+  let active=true
+  api<{items:{id:string;title:string;summary:string;mode:string}[]}>('chat/1688/skills').then(r=>{
+    if(active)choices(r.items.map(s=>({id:'guide:'+s.id,name:s.title,
+      description:s.mode==='mapped'?s.summary:'仅参考方法 · '+s.summary})))
+  }).catch(()=>{if(active)notice('Accio 技能目录暂时无法加载',true)})
+  return()=>{active=false}
+ },[shop,d.shop_chat_scope])
+ const skills:Option[]=shop?storeSkills:can('library')?d.skills.filter(s=>s.usable):[]
+ const trial=!shop&&can('library')&&can('admin')&&tab.startsWith('test:')?d.skills.find(s=>s.id===tab.slice(5)&&s.can_manage&&['草稿','已停用'].includes(s.status)):undefined
  const [guide,loadGuide]=useState<{id:string;name:string;description:string}>()
  const skill=trial&&selection===tab?trial:guide?.id===selection?guide:skills.find(s=>s.id===selection)
  const slash=question.match(/^\/([^\s]*)$/)
- const options=slash?skills.filter(s=>[s.name,s.id].some(name=>name.toLowerCase().startsWith(slash[1].toLowerCase()))).slice(0,7):[]
+ const options=slash?skills.filter(s=>[s.name,s.id].some(name=>shop?name.toLowerCase().includes(slash[1].toLowerCase()):name.toLowerCase().startsWith(slash[1].toLowerCase()))).slice(0,shop?storeSkills.length:7):[]
+ useEffect(()=>{
+  if(!slash||!options.length)return
+  document.querySelector<HTMLElement>('.chat-slash [aria-selected="true"]')?.scrollIntoView({block:'nearest'})
+ },[menuIndex,question,options.length])
  function focus(){window.requestAnimationFrame(()=>input.current?.focus())}
- function useSkill(s:Skill){
+ function useSkill(s:Option){
   selectSkill(s===trial?tab:s.id);write(skillText(s));highlight(0);focus()
  }
  useEffect(()=>{
   if(tab==='daily')return
+  if(shop){
+   const selected=storeSkills.find(s=>s.id===tab)
+   if(selected)useSkill(selected)
+   return
+  }
   if(tab.startsWith('guide:')&&can('playbooks')){
    let stale=false
    const id=tab.slice(6)
@@ -124,7 +146,7 @@ export function Chat(){
   }
   const picked=trial||skills.find(s=>s.id===tab)
   if(picked)useSkill(picked)
- },[tab])
+ },[tab,storeSkills])
  useEffect(()=>{
   if(!historyOpen)return
   const close=(e:KeyboardEvent)=>{
@@ -182,7 +204,7 @@ export function Chat(){
   attach(undefined)
   focus()
  }
- if(!can('chat'))return null
+ if(!can(shop?'shop_chat':'chat'))return null
  function closeHistory(){
   setHistoryOpen(false)
   window.requestAnimationFrame(()=>historyButton.current?.focus({preventScroll:true}))
@@ -193,7 +215,7 @@ export function Chat(){
    request={()=>void chat.history()} close={closeHistory} locked={locked} open={historyOpen} small={small}/>
   <div className="chat-stage" inert={small&&historyOpen}>
   <div className="chat-title">
-   <div className="chat-heading"><h1>业务聊天</h1>{ready&&<AboutChat/>}</div>
+   <div className="chat-heading"><h1>{shop?'1688 智能体':'业务聊天'}</h1>{ready&&<AboutChat/>}</div>
    <div className="chat-actions">
     {!!current&&!!messages.length&&<ExportButton thread={current}/>}
     <button type="button" ref={historyButton} className="chat-toolbtn" aria-label={historyAction} title={historyAction} aria-expanded={historyOpen} aria-controls="chat-history-panel"
@@ -239,8 +261,8 @@ export function Chat(){
      {attachment&&<button className="chat-skill-pill jr-attach" type="button" title="发送后，模型可读取本次附件。点击移除" onClick={()=>attach(undefined)}>
       <Paperclip size={14}/><span>{attachment.name}</span> · 发送后供模型读取<X size={13}/></button>}
      <input type="file" hidden ref={uploader} onChange={e=>{void addFile(e.target.files?.[0]);e.target.value=''}} accept=".xlsx,.pdf,.csv,.txt,.md,.tsv,.json"/>
-     <Sender prefix={can('files')&&can('query')?<IconBtn label="添加附件" disabled={locked||uploading} onClick={()=>uploader.current?.click()}>{uploading?<Spin/>:<Paperclip size={17}/>}</IconBtn>:undefined} ref={input} className="chat-compose" aria-label="输入问题" value={question} onChange={s=>{write(s);highlight(0)}}
-      autoSize={{minRows:1,maxRows:6}} placeholder={skill?'使用「'+skill.name+'」提问':empty?'输入问题…':'继续追问…'}
+     <Sender prefix={!shop&&can('files')&&can('query')?<IconBtn label="添加附件" disabled={locked||uploading} onClick={()=>uploader.current?.click()}>{uploading?<Spin/>:<Paperclip size={17}/>}</IconBtn>:undefined} ref={input} className="chat-compose" aria-label="输入问题" value={question} onChange={s=>{write(s);highlight(0)}}
+      autoSize={{minRows:1,maxRows:6}} placeholder={skill?'使用「'+skill.name+'」提问':empty?shop?can('playbooks')?'问询盘、投放或流量，输入 / 选技能':'问询盘、投放或流量…':'输入问题…':'继续追问…'}
       submitType="enter" loading={busy} onSubmit={v=>send(v)} onCancel={chat.stop}
       onKeyDown={e=>{
        if(e.nativeEvent.isComposing||e.keyCode===229)return false

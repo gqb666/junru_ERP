@@ -20319,6 +20319,432 @@
       }
     },
     {
+      "name": "shop_1688_inquiry_compare",
+      "description": "1688 各店询盘人数。Accio 实查。按日期对比授权店铺的去重买家账号和平台询盘数。问人数优先使用此项，默认全部店铺，不跨店去重。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stores": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 140,
+              "description": "店铺名称"
+            },
+            "uniqueItems": true,
+            "minItems": 1,
+            "maxItems": 6,
+            "description": "省略时逐一比较所有已开放的店铺"
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$",
+            "description": "统计日或截止日，YYYY-MM-DD"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          }
+        },
+        "required": [
+          "date"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "trace_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "source": {
+            "enum": [
+              "demo",
+              "mysql-test",
+              "business-api"
+            ],
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "store": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "pattern": "\\S"
+              },
+              "action": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60,
+                "pattern": "\\S"
+              },
+              "at": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 52,
+                "pattern": "\\S"
+              },
+              "window": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120,
+                "pattern": "\\S"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 84,
+                "pattern": "\\S"
+              },
+              "note": {
+                "type": "string",
+                "maxLength": 640
+              },
+              "columns": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80,
+                  "pattern": "\\S"
+                },
+                "maxItems": 80
+              },
+              "formats": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "s",
+                    "¥",
+                    "%",
+                    "#"
+                  ]
+                },
+                "maxItems": 80
+              },
+              "rows": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": [
+                      "string",
+                      "number",
+                      "null"
+                    ],
+                    "maxLength": 32767
+                  },
+                  "maxItems": 80
+                },
+                "maxItems": 50
+              },
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "offset": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "more": {
+                "type": "boolean"
+              },
+              "summary": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 60,
+                      "pattern": "\\S"
+                    },
+                    "value": {
+                      "type": [
+                        "string",
+                        "number",
+                        "null"
+                      ],
+                      "maxLength": 32767
+                    },
+                    "format": {
+                      "type": "string",
+                      "enum": [
+                        "s",
+                        "¥",
+                        "%",
+                        "#"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "label",
+                    "value",
+                    "format"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 16
+              }
+            },
+            "required": [
+              "store",
+              "action",
+              "at",
+              "window",
+              "title",
+              "note",
+              "columns",
+              "formats",
+              "rows",
+              "total",
+              "offset",
+              "more",
+              "summary"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "trace_id",
+          "source",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "shop_1688_inquiry_details",
+      "description": "1688 买家询盘明细。Accio 实查。按店铺和日期查每位买家的脱敏序号、首末发言时间、消息数、商品卡片、CRM 首次沟通日。不是转人工子集，不返回聊天原文和联系方式。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 140,
+            "description": "已授权的店铺，如 1688君如、1688君梦、1688智洁"
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$",
+            "description": "统计日或截止日，YYYY-MM-DD"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          }
+        },
+        "required": [
+          "store",
+          "date"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "trace_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "source": {
+            "enum": [
+              "demo",
+              "mysql-test",
+              "business-api"
+            ],
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "store": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "pattern": "\\S"
+              },
+              "action": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60,
+                "pattern": "\\S"
+              },
+              "at": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 52,
+                "pattern": "\\S"
+              },
+              "window": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120,
+                "pattern": "\\S"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 84,
+                "pattern": "\\S"
+              },
+              "note": {
+                "type": "string",
+                "maxLength": 640
+              },
+              "columns": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80,
+                  "pattern": "\\S"
+                },
+                "maxItems": 80
+              },
+              "formats": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "s",
+                    "¥",
+                    "%",
+                    "#"
+                  ]
+                },
+                "maxItems": 80
+              },
+              "rows": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": [
+                      "string",
+                      "number",
+                      "null"
+                    ],
+                    "maxLength": 32767
+                  },
+                  "maxItems": 80
+                },
+                "maxItems": 50
+              },
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "offset": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "more": {
+                "type": "boolean"
+              },
+              "summary": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 60,
+                      "pattern": "\\S"
+                    },
+                    "value": {
+                      "type": [
+                        "string",
+                        "number",
+                        "null"
+                      ],
+                      "maxLength": 32767
+                    },
+                    "format": {
+                      "type": "string",
+                      "enum": [
+                        "s",
+                        "¥",
+                        "%",
+                        "#"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "label",
+                    "value",
+                    "format"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 16
+              }
+            },
+            "required": [
+              "store",
+              "action",
+              "at",
+              "window",
+              "title",
+              "note",
+              "columns",
+              "formats",
+              "rows",
+              "total",
+              "offset",
+              "more",
+              "summary"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "trace_id",
+          "source",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
       "name": "shop_1688_customers",
       "description": "1688 新老客结构。Accio 实查。",
       "inputSchema": {

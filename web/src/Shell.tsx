@@ -23,6 +23,7 @@ export const collections:{id:string;title:string;icon:LucideIcon;pages:Page[]}[]
   {id:'insights',title:'经营总览',icon:ChartColumn,right:'overview'}]},
  {id:'agent',title:'智能体',icon:Network,pages:[
   {id:'chat',title:'业务聊天',icon:MessagesSquare,right:'chat'},
+  {id:'agent1688',title:'1688 智能体',icon:MessageSquareText,right:'shop_chat'},
   {id:'files',title:'我的文件',icon:FolderClosed,right:'files'},
   {id:'skills',title:'技能库',icon:Blocks,right:'library'},
   {id:'drafts',title:'录入草稿',icon:Files,right:'view_drafts'},
@@ -129,7 +130,7 @@ export function Shell({children,online,aiOpen}:{children:ReactNode;online:boolea
       <div className="tools">
        <button type="button" title="搜索与快速跳转" aria-label="全局搜索" className="global-search" onClick={()=>show('palette')}><Search size={15}/><span>搜索</span> <kbd>Ctrl K</kbd></button>
        <span className={'status-dot'+(!online?' offline':'')} title={online?(d.site==='cloud'?'云服务器运行 · 独立 MySQL 测试库':d.storage==='mysql-test'?'本机运行 · 远程 MySQL 测试库':'本地 SQLite · 模拟数据'):'连接暂时中断，请刷新'}><i/>{!online?'连接中断':d.site==='cloud'?'云端试用':d.storage==='mysql-test'?'本机试用':'本地演示'}</span>
-       {route!=='empty'&&route!=='chat'&&<ExportButton/>}
+       {route!=='empty'&&route!=='chat'&&route!=='agent1688'&&<ExportButton/>}
        <IconBtn label="刷新数据" onClick={()=>void refresh()} disabled={busy}><RefreshCw size={15} className={busy?'spin':''}/></IconBtn>
        {can('entry')&&<Btn className={'ai-trigger'+(aiOpen?' pressed':'')} aria-label="打开智能录单助手" onClick={()=>assistant()}><AssistantMark size={18}/><span>智能录单助手</span></Btn>}
        <Profile/>

@@ -12,7 +12,7 @@ type Draft={base:Policy;roles:Record<string,Row>;users:Record<string,Row>}
 type Target={id:string;role:Role;person?:Staff}
 type Popup='preview'|'overview'|'pick'
 const icons:Record<string,LucideIcon>={
- entry:FilePenLine,chat:MessagesSquare,query:Search,library:Blocks,skill_create:CirclePlus,
+ entry:FilePenLine,chat:MessagesSquare,shop_chat:MessagesSquare,query:Search,library:Blocks,skill_create:CirclePlus,
  skill_delete:Trash2,monthly:ChartColumn,inquiry:Inbox,deals:ClipboardList,cash:Table2,external:Plug
 }
 const labels=(feature:Feature,enabled:boolean)=>feature.action?(enabled?'允许':'禁止'):(enabled?'可见':'不可见')
@@ -31,7 +31,11 @@ function evaluate(policy:Policy,role:Role,member?:Staff){
   if(!requested(f.id))return ''
   if(limit(f.id))return limit(f.id)
   if(f.id==='skill_create'||f.id==='skill_delete'||f.id==='playbooks')return requested('library')&&!limit('library')?'':'技能库未开启'
-  if(f.id==='query'||f.group==='业务技能'){
+  if(f.id==='shop_chat'){
+   if(!requested('shop')||limit('shop'))return '需先开启店铺分析'
+   if(!requested('query')||limit('query'))return '需先开启聊天内查数'
+  }
+  if(f.id==='query'&&(!requested('shop_chat')||limit('shop_chat'))||f.group==='业务技能'){
    if(!requested('chat')||limit('chat'))return '业务聊天未开启'
   }
   if(f.group==='业务技能'){
@@ -272,7 +276,7 @@ function AccessEditor({live}:{live:Policy}){
         {personal&&<button type="button" disabled={disabled} data-setting="inherit" aria-pressed={setting==='inherit'} onClick={()=>setFeature(k,'inherit')}>跟随角色</button>}
         {([false,true] as const).map(value=>{
          const key=value?'show':'hide',Symbol=f.action?value?Check:X:value?Eye:EyeOff
-         return <button type="button" key={key} disabled={disabled} data-setting={key} aria-pressed={setting===key} onClick={()=>setFeature(k,key)}>
+         return <button type="button" key={key} disabled={disabled||(k==='shop_chat'&&value&&!['ops','manager'].includes(role))} data-setting={key} aria-pressed={setting===key} onClick={()=>setFeature(k,key)}>
           <Symbol size={14}/>{labels(f,value)}
          </button>
         })}
@@ -303,6 +307,7 @@ function AccessEditor({live}:{live:Policy}){
      {!enabled.length&&<p>暂无可用助手</p>}
      {canSee('chat')&&<div className="aa-preview-row"><MessagesSquare size={17}/>业务聊天
       <span className="aa-badge">{canSee('query')?'可查授权数据':'仅普通对话'}</span></div>}
+     {canSee('shop_chat')&&<div className="aa-preview-row"><MessagesSquare size={17}/>1688 智能体<span className="aa-badge">Accio 店铺</span></div>}
      {canSee('library')&&<>
       <div className="aa-preview-row"><Blocks size={17}/>技能库
        {canSee('skill_create')&&<span className="aa-badge">新增技能</span>}

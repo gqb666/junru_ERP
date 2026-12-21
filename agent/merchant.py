@@ -76,13 +76,19 @@ add("rank",BIZ,"行业交易排名","get_transaction_ranking","days device")
 add("registered",BIZ,"已报名活动","seller_activity_registered_info","keyword")
 for key,title,src in (("trade","成交与询盘","trade"),("traffic","流量和跳出率","traffic"),("users","新老买家支付","user")):
     add("daily_"+key,BIZ,title,"skill_1688_shop_daily_report_get_"+src+"_data","date")
+INQUIRY="店铺询盘"
+add("inquiry_compare",INQUIRY,"各店询盘人数","inquiry_data_batch_query","stores date",
+    "按日期对比授权店铺的去重买家账号和平台询盘数。问人数优先使用此项，默认全部店铺，不跨店去重。")
+add("inquiry_details",INQUIRY,"买家询盘明细","inquiry_data_batch_query","date",
+    "按店铺和日期查每位买家的脱敏序号、首末发言时间、消息数、商品卡片、CRM 首次沟通日。不是转人工子集，不返回聊天原文和联系方式。")
 add("customers",CARE,"新老客结构","get_customer_profile","period device")
 add("regions",CARE,"买家地域分布","seller_customer_business_province","days page")
 for k,title in (("fulfillment","履约风险"),("compliance","合规概况"),("feedback","评价分布")):
     add(k,CARE,title,"tool_shop_health_check")
 HEALTH={"fulfillment":"order_risk","compliance":"shop_punish","feedback":"feedback"}
 TOP={"top_paid":"payAmt","top_visitors":"uv","top_new":"payNewByrCnt","top_repeat":"itemMultiByrCnt"}
-COMPARE={"ad_compare","ad_matrix","source_compare","channel_compare"}
+COMPARE={"ad_compare","ad_matrix","source_compare","channel_compare","inquiry_compare"}
+INQUIRY_TOOLS={"shop_1688_inquiry_compare","shop_1688_inquiry_details"}
 DIRECT={k:v.provider for k,v in SPECS.items() if k=="products" or k.startswith("daily_")}
 PATHS={"ad_items":"/ad/item","ad_keywords":"/ad/item/searchKeyword","ad_regions":"/ad/crowd","ad_audience":"/ad/crowd"}
 def options(name):

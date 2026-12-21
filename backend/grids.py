@@ -254,8 +254,8 @@ def export_tables(s,u,request,d):
     only(d,("module","month","owner","team","channel","store","thread_id","table"))
     module=txt(d.get("module"),"模块",32)
     m=period(d.get("month"))
-    if module=="chat":
-        threads=chat.history(s,request)["threads"]
+    if module in ("chat","agent1688"):
+        threads=chat.history(s,request,shop=module=="agent1688")["threads"]
         tid=d.get("thread_id")
         need(tid and any(t["id"]==tid for t in threads),"请选择一个有记录的会话")
         return [table("chat","month:统计月 ~question:提问 ~answer:答复 skill:技能",

@@ -1,3 +1,11 @@
+.store-chat-preview{border-top:1px solid var(--soft-line);margin-top:14px;padding-top:16px}
+.store-chat-preview>div:first-child{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.store-chat-preview small{font-size:12px;color:var(--muted)}
+.store-chat-preview ol{display:grid;gap:14px;margin:10px 0;padding:16px;background:#f6f9fa;border-radius:10px;max-height:min(44vh,460px);overflow-y:auto;overscroll-behavior:contain;list-style:none}
+.store-chat-preview li{display:flex;flex-direction:column;align-items:flex-start;gap:5px}
+.store-chat-preview p{max-width:90%;margin:0;background:white;overflow-wrap:anywhere;white-space:pre-wrap;line-height:1.7;padding:8px 12px;border-radius:4px 12px 12px;border:1px solid var(--soft-line);font-size:14px}
+.store-chat-preview li[data-side="店铺"]{align-items:flex-end}
+.store-chat-preview li[data-side="店铺"] p{background:#e4f4f1;border-color:#deefed;border-radius:12px 4px 12px 12px}
 .store-surface{overflow:hidden}
 .store-surface .tabbar{display:flex;justify-content:space-between;align-items:center;gap:18px;padding:0 22px;border-bottom:1px solid var(--soft-line)}
 .store-surface .tabs{min-width:0;overflow:auto}
@@ -75,6 +83,11 @@
  .store-table th,.store-table td,.store-table td:first-child,.store-table th:first-child,.store-table td:last-child,.store-table th:last-child{padding:13px 10px}
  .store-name{max-width:110px}
  .store-table td:last-child,.store-table th:last-child{right:auto}
+ .store-table[data-inquiries] :is(td,th):last-child{position:sticky;right:0;box-shadow:-5px 0 10px -8px #12364766;border-left:1px solid var(--soft-line)}
+ .store-summary:has(>div:nth-child(3):last-child)>div{flex:1 1 0;padding-inline:10px}
+ .store-summary:has(>div:nth-child(3):last-child) small{font-size:12px}
+ .store-chat-preview ol{max-height:36dvh;padding:12px}
+ .store-chat-preview p{max-width:96%}
  .store-filter-extra label{max-width:none}
  .store-intro{min-height:250px}
 }

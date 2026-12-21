@@ -15,7 +15,7 @@ from agent.toolkit import TOOLS, check, wrap
 from . import admin,ai_access as acl,auth,config,db,gateway,skills
 from .core import Rule,get,need,only,period,trace,txt,in_team,day
 from .models import Draft,User,Sale,Customer,Inquiry,Payment,uid
-from . import tool_scope,finance,agent_flow,agent_result
+from . import tool_scope,finance,agent_flow,agent_result,shop_agent
 from .agent_context import ConversationScope,KINDS
 from .agent_evidence import Evidence,KEYS
 from .chat_protocol import contains_packet
@@ -25,17 +25,22 @@ from .models import Workspace
 KIND="chat_turn"
 RUNNING=set()
 
-def context(s,req):
+def context(s,req,shop=False):
     u=auth.current(req,s)
+    if shop:acl.require_flag(u,"shop_chat")
     model,_=admin.effective(s,u)
     flags=acl.flags(u,model)
+    if shop:
+        need("shop_chat" in flags,"1688 智能体未开放。",403,"FORBIDDEN")
+        return u,model,flags,[],shop_agent.scope(u,flags)
     need("chat" in flags,"业务聊天未开放或已停用",403,"FORBIDDEN")
     items=skills.catalog(s) if "library" in flags else []
     s.info["legacy_chat_scope"]=skills.legacy_scope(u,flags,items)
     return u,model,flags,items,skills.scope(u,flags,items)
 
-def chosen_skill(u,items,flags,key):
+def chosen_skill(u,items,flags,key,shop=False):
     if not key:return None
+    if shop:return shop_agent.selected(u,key)
     if key.startswith("guide:"):
         from sqlalchemy.orm import object_session
         from . import playbooks
@@ -48,13 +53,14 @@ def chosen_skill(u,items,flags,key):
     need(not acl.usable(u,item,flags,test),"当前账号无法使用此技能，请核对技能和表权限",403,"FORBIDDEN")
     return item
 
-def visible_messages(s,u,docs,scope):
+def visible_messages(s,u,docs,scope,shop=False):
     # Batch reference checks so replaying a long thread has a bounded query count.
     # Never trust client-supplied links or assume that a historical row remains visible.
     messages=[]
     keys={}
     for doc in docs:
-        if not doc or doc.kind!=KIND or doc.actor_id!=u.id or doc.fingerprint not in (scope,s.info.get("legacy_chat_scope")):continue
+        if not doc or doc.kind!=(shop_agent.KIND if shop else KIND) or doc.actor_id!=u.id:continue
+        if doc.fingerprint!=scope and (shop or doc.fingerprint!=s.info.get("legacy_chat_scope")):continue
         msg=json.loads(config.decrypt(doc.payload_enc))
         # Older builds could save a provider command as the answer. Keep the
         # original record, but never render or forward the broken response.
@@ -90,22 +96,25 @@ def readable(s,u,doc,scope):
     return next((m for _,m in visible_messages(s,u,[doc],scope)),None)
 
 
-def history(s,req):
-    u,_,_,_,scope=context(s,req)
+def history(s,req,shop=False):
+    u,_,_,_,scope=context(s,req,shop)
     out={}
-    q=select(Draft).filter_by(actor_id=u.id,kind=KIND).where(Draft.fingerprint.in_([scope,s.info.get("legacy_chat_scope")])).order_by(Draft.created_at.desc(),Draft.id.desc()).limit(150)
-    for item,msg in visible_messages(s,u,s.scalars(q),scope):
+    scopes=[scope] if shop else [scope,s.info.get("legacy_chat_scope")]
+    q=select(Draft).filter_by(actor_id=u.id,kind=shop_agent.KIND if shop else KIND).where(Draft.fingerprint.in_(scopes)).order_by(Draft.created_at.desc(),Draft.id.desc()).limit(150)
+    for item,msg in visible_messages(s,u,s.scalars(q),scope,shop):
         record=out.setdefault(item.model_name,dict(id=item.model_name,title="",updated_at=item.created_at,messages=[]))
         record["messages"].insert(0,{k:msg[k] for k in ("question","answer","sources","skill","steps","model","month","retryable") if k in msg})
         record["title"]=msg["question"][:60]
     return dict(threads=list(out.values()))
 
 
-def delete(s,req,data):
+def delete(s,req,data,shop=False):
     only(data,("id",))
-    u,*_=context(s,req)
+    u,_,_,_,scope=context(s,req,shop)
     key=txt(data.get("id"),"会话",48)
-    docs=list(s.scalars(select(Draft).filter_by(actor_id=u.id,kind=KIND,model_name=key)))
+    q=select(Draft).filter_by(actor_id=u.id,kind=shop_agent.KIND if shop else KIND,model_name=key)
+    if shop:q=q.where(Draft.fingerprint==scope)
+    docs=list(s.scalars(q))
     need(docs,"会话不存在",404,"NOT_FOUND")
     # The trial DB account has UPDATE but no DELETE on jr2_drafts. Erase the
     # encrypted question/answer itself, then detach the tombstone from the chat.
@@ -145,14 +154,19 @@ class Turn:
     streaming:bool=True
     directory:Any=None
     file_id:str=""
+    shop:bool=False
+    shop_names:tuple=()
+
+    @property
+    def run_key(self):return (self.actor,self.shop)
 
     def verify(self,s):
-        u,model,flags,items,scope=context(s,self.req)
+        u,model,flags,items,scope=context(s,self.req,self.shop)
         need(u.id==self.actor and scope==self.scope,"权限已变更，请刷新后重新提问",403,"FORBIDDEN")
         need(model["mode"]=="remote" and self.policy==model_key(model),
              "模型配置已更新，请刷新后重新提问。",409,"STALE_VERSION")
         if self.skill:
-            selected=chosen_skill(u,items,flags,self.skill_id)
+            selected=chosen_skill(u,items,flags,self.skill_id,self.shop)
             need(selected["version"]==self.skill["version"],"技能已变更，请重新选择。",409)
         return u
 
@@ -170,6 +184,9 @@ class Turn:
             args=dict(raw,file_id=self.file_id)
             check(name,args)
             return args
+        if self.shop:
+            shop_agent.check_output(name,raw)
+            return self.scope_state.resolve(name,raw,None)
         if self.directory is None:
             with db.Session() as s:
                 u=self.verify(s)
@@ -186,7 +203,12 @@ class Turn:
         with db.Session() as s:
             u=self.verify(s)
             need(tool in acl.allowed_tools(u),"数据权限已收回",403)
-            value=gateway.handle(s,None,u,tool,args)
+            if self.shop:
+                need(tool in shop_agent.allowed(u),"此工具未向 1688 智能体开放。",403,"FORBIDDEN")
+                shop_agent.check_output(tool,args)
+            if self.shop and tool in shop_agent.GUIDES:
+                value=shop_agent.guide_call(u,tool,args)
+            else:value=gateway.handle(s,None,u,tool,args)
             return wrap(tool,"business-api" if tool in SHOP or tool=="read_accio_tool" else "mysql-test" if db.use_mysql() else "demo",value,trace_id)
 
     async def execute(self,tool,args,trace_id):
@@ -197,7 +219,7 @@ class Turn:
         with db.write() as (s,ws):
             u=self.verify(s)
             info,provider=admin.effective(s,u,True)
-            trace(s,u,"业务聊天调用模型",provider.id,info["model"])
+            trace(s,u,"1688 智能体调用模型" if self.shop else "业务聊天调用模型",provider.id,info["model"])
             return provider,info["model"]
 
     def persist(self,answer,masked,steps,results):
@@ -220,41 +242,45 @@ class Turn:
         need(len(encrypted)<64000,"回复过长，未保存，请缩小查询范围。")
         with db.write() as (s,ws):
             u=self.verify(s)
-            last=s.scalar(latest(u,self.thread))
+            last=s.scalar(latest(u,self.thread,shop=self.shop))
             need((last.id if last else "")==self.last,"会话已更新或已删除，请刷新后重试。",409)
-            doc=Draft(id=uid(),kind=KIND,status="已完成",origin="chat",request_key=self.key,model_name=self.thread,
+            doc=Draft(id=uid(),kind=shop_agent.KIND if self.shop else KIND,status="已完成",origin="1688" if self.shop else "chat",request_key=self.key,model_name=self.thread,
                       actor_id=u.id,fingerprint=self.scope,payload_enc=encrypted)
             s.add(doc)
             for name in results:trace(s,u,"聊天查询 · "+name,self.thread,"",doc.id)
             trace(s,u,"保存个人会话",self.thread,"",doc.id)
 
 
-def latest(u,thread,count=1):
-    return select(Draft).filter_by(actor_id=u.id,kind=KIND,model_name=thread).order_by(Draft.created_at.desc(),Draft.id.desc()).limit(count)
+def latest(u,thread,count=1,shop=False):
+    return select(Draft).filter_by(actor_id=u.id,kind=shop_agent.KIND if shop else KIND,model_name=thread).order_by(Draft.created_at.desc(),Draft.id.desc()).limit(count)
 
 
 def model_key(model):
     return [model["id"],model["version"],model.get("provider_version",0)]
 
 
-def prepare(s,req,d):
+def prepare(s,req,d,shop=False):
     need(not any(k in d for k in ("target","clear_target","consent","deep")),
          "聊天已更新。请刷新页面，使用已分配的模型。",409,"STALE_VERSION")
     only(d,("text","skill","month","key","policy","thread_id","file_id"))
-    u,model,flags,items,scope=context(s,req)
+    u,model,flags,items,scope=context(s,req,shop)
     text=txt(d.get("text"),"问题",4000)
     base=period(d.get("month"))
     key=txt(d.get("key"),"请求号",96)
     need(re.fullmatch("[-a-zA-Z0-9_]{8,96}",key),"请求号格式不正确")
-    key="chat:"+key
+    key=("chat1688:" if shop else "chat:")+key
     need(not s.scalar(select(Draft.id).filter_by(actor_id=u.id,request_key=key)),"这条消息已保存，请查看历史会话。",409)
     selection=txt(d.get("skill"),"技能",110,False)
-    skill=chosen_skill(u,items,flags,selection)
+    skill=chosen_skill(u,items,flags,selection,shop)
     need(model["mode"]=="remote","尚未分配聊天模型，请联系管理员配置。",409,"MODEL_REQUIRED")
     policy=model_key(model)
     need(d.get("policy")==policy,"模型配置已更新，请刷新页面。",409,"STALE_VERSION")
     allowed=acl.allowed_tools(u) if "query" in flags else set()
-    if skill and not skill["builtin"]:
+    if shop:
+        allowed=shop_agent.allowed(u)
+        need(not d.get("file_id"),"1688 智能体只读取已授权的 Accio 数据。",403,"FORBIDDEN")
+        if skill:allowed.intersection_update(set(skill["tools"])|shop_agent.SHEETS|{"load_skill","list_1688_stores"})
+    elif skill and not skill["builtin"]:
         permitted=set(skill["tools"])
         if selection.startswith("guide:"):permitted.update({"read_file","write_file","create_workbook","draw_chart","load_skill"})
         allowed.intersection_update(permitted)
@@ -270,8 +296,8 @@ def prepare(s,req,d):
     thread=txt(d.get("thread_id"),"会话编号",48,False)
     previous={};last_id="";memory=[];aliases={}
     if thread:
-        docs=list(s.scalars(latest(u,thread,agent_flow.MEMORY_TURNS)))
-        visible={doc.id:msg for doc,msg in visible_messages(s,u,docs,scope)}
+        docs=list(s.scalars(latest(u,thread,agent_flow.MEMORY_TURNS,shop)))
+        visible={doc.id:msg for doc,msg in visible_messages(s,u,docs,scope,shop)}
         need(docs and docs[0].id in visible,"该会话不可用，请新建对话。",404)
         last_id=docs[0].id
         last=visible[last_id]
@@ -292,7 +318,8 @@ def prepare(s,req,d):
     trial=bool(s.get(Workspace,"main").options.get("trial",True))
     evidence=Evidence(aliases)
     return Turn(req,u.id,scope,text,base,previous,thread,last_id,key,policy,selection,skill,allowed,
-        ConversationScope(text,base,previous,aliases=evidence.values),evidence,memory,ROLES[u.role],trial,model["model"],file_id=file_id)
+        ConversationScope(text,base,previous,aliases=evidence.values),evidence,memory,ROLES[u.role],trial,model["model"],file_id=file_id,shop=shop,
+        shop_names=tuple(shop_agent.shops()) if shop else ())
 
 
 async def query_one(turn,name,args):
@@ -363,7 +390,7 @@ def describe(plan,name,args):
     if name in EXTRA:return args.get("store") or ("隔离容器" if name=="run_python" else "授权工作区")
     pieces=[]
     if plan.target:pieces.append(plan.target["label"])
-    when=args.get("month") or (args["start"]+" 至 "+args["end"] if "start" in args and args["start"]!=args["end"] else args.get("end",""))
+    when=args.get("date") or args.get("month") or (args["start"]+" 至 "+args["end"] if "start" in args and args["start"]!=args["end"] else args.get("end",""))
     if when:pieces.append(when)
     pieces.extend(args[k] for k in ("team","channel","store","category","product","status","kind","payment_status",
                                     "assigned","bucket","stage","review") if args.get(k))
@@ -382,6 +409,8 @@ def outcome(name,d):
     if name in NATIVE:return "工作簿已生成"
     if name in FILES:return "已读取附件" if name=="read_file" else "已保存到我的文件"
     if name=="run_python":return "云端计算完成"
+    if name=="shop_1688_inquiry_compare":return f'{d["window"]} · {d["total"]} 家店铺'
+    if name=="shop_1688_inquiry_details":return f'{d["window"]} · 已核 {d["total"]} 个买家账号' if d["total"] else d["note"].split("。")[0]
     if name in SHOP and "rows" in d:return f'{d["window"]} · {d["total"]} 条记录'
     if name in SHOP and name!="list_1688_stores":return "已取回店铺的授权数据"
     if name=="sales_summary":return "已审 "+str(d["approved_orders"])+" 笔，销售净额 "+d["net_sales"]+" 元"
@@ -404,10 +433,10 @@ def outcome(name,d):
 
 async def generate(turn):
     """Stream one answer. Only the configured model can request business tools."""
-    if turn.actor in RUNNING:
+    if turn.run_key in RUNNING:
         yield event("error",message="上一条回复仍在生成，请稍后再试。")
         return
-    RUNNING.add(turn.actor)
+    RUNNING.add(turn.run_key)
     log=Timeline()
     clock=asyncio.get_running_loop().time
     evidence=turn.evidence
@@ -573,12 +602,12 @@ async def generate(turn):
         logging.getLogger("junru").warning("chat incomplete (%s)",type(exc).__name__)
         if log.pending:yield log.finish("此步骤未完成",True)
         yield event("error",message="本次对话未完成，请稍后重试。")
-    finally:RUNNING.discard(turn.actor)
+    finally:RUNNING.discard(turn.run_key)
 
 
-async def send(req,d):
+async def send(req,d,shop=False):
     def start():
-        with db.Session() as s:return prepare(s,req,d)
+        with db.Session() as s:return prepare(s,req,d,shop)
     turn=await anyio.to_thread.run_sync(start)
-    need(turn.actor not in RUNNING,"上一条回复仍在生成，请稍后再试",409)
+    need(turn.run_key not in RUNNING,"上一条回复仍在生成，请稍后再试",409)
     return StreamingResponse(generate(turn),media_type="text/event-stream",headers={"X-Accel-Buffering":"no"})

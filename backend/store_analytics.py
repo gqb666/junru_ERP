@@ -524,6 +524,9 @@ def breakdown(action,args,private):
     return table(cols,output,period,note,ad_summary(ad_metrics(all_rows)) if ads and complete else [])
 
 def compare(action,args,private):
+    if action=="inquiry_compare":
+        from . import merchant_inquiries
+        return merchant_inquiries.compare(args,private)
     if action in ("ad_matrix","channel_compare"):return breakdown(action,args,private)
     stores=compare_shops(args,private)
     ad=action=="ad_compare"
@@ -582,7 +585,7 @@ def compare(action,args,private):
     if partial:note="有店铺未返回可比数据，留空项不能按零计。"+note
     return table(cols,rows,period,note,summary)
 
-def run(action,args,*,private=False,full=False):
+def run(action,args,*,private=False,full=False,previews=None):
     need(action in m.SPECS and type(args) is dict,"请选择查询项目。")
     try:check("shop_1688_"+action,args)
     except ValueError:raise Rule("请核对店铺、日期和查询条件。") from None
@@ -600,7 +603,10 @@ def run(action,args,*,private=False,full=False):
                         **({"date":args["date"]} if params else {}))
         if spec.provider==m.ADAPTER:between(args)
         link=authorized(store,private)
-        if spec.provider==m.ADAPTER:data=campaign_table(link,action,args)
+        if action=="inquiry_details":
+            from . import merchant_inquiries
+            data=merchant_inquiries.details(link,store,args,previews)
+        elif spec.provider==m.ADAPTER:data=campaign_table(link,action,args)
         else:
             try:response=request(link,spec.provider,business_args(action,args))
             except Rule as e:

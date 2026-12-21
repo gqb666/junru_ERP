@@ -2,8 +2,8 @@ import {createContext,useContext} from 'react'
 
 export type Role='owner'|'admin'|'ops'|'sales'|'leader'|'finance'|'manager'
 export type Level='hidden'|'read'|'edit'
-export type Right='accio'|'playbooks'|'files'|'compute'|'shop'|'view_ads'|'edit_ads'|'view_online'|'edit_online'|'entry'|'chat'|'library'|'query'|'external'|'skill_create'|'skill_delete'|'no_pages'|'verify_contracts'|'view_orders'|'view_clients'|'view_slips'|'view_contracts'|'edit_contracts'|'view_approval'|'view_plan'|'view_goals'|'view_budgets'|'budget'|'view_drafts'|'slip'|'deals'|'order'|'customer'|'report'|'draft'|'view_inquiries'|'agent'|'inquiry'|'inquiry_review'|'receipt'|'view_cash'|'overview'|'approve'|'plan'|'admin'|'assign'
-export type Route='connections'|'ads'|'online'|'files'|'stores'|'chat'|'skills'|'assistant_access'|'empty'|'permissions'|'deals'|'sales'|'inquiries'|'clients'|'cash'|'approval'|'insights'|'drafts'|'agents'|'models'|'staff'|'audit'|'plans'
+export type Right='shop_chat'|'accio'|'playbooks'|'files'|'compute'|'shop'|'view_ads'|'edit_ads'|'view_online'|'edit_online'|'entry'|'chat'|'library'|'query'|'external'|'skill_create'|'skill_delete'|'no_pages'|'verify_contracts'|'view_orders'|'view_clients'|'view_slips'|'view_contracts'|'edit_contracts'|'view_approval'|'view_plan'|'view_goals'|'view_budgets'|'budget'|'view_drafts'|'slip'|'deals'|'order'|'customer'|'report'|'draft'|'view_inquiries'|'agent'|'inquiry'|'inquiry_review'|'receipt'|'view_cash'|'overview'|'approve'|'plan'|'admin'|'assign'
+export type Route='agent1688'|'connections'|'ads'|'online'|'files'|'stores'|'chat'|'skills'|'assistant_access'|'empty'|'permissions'|'deals'|'sales'|'inquiries'|'clients'|'cash'|'approval'|'insights'|'drafts'|'agents'|'models'|'staff'|'audit'|'plans'
 export type DraftKind='order'|'inquiry'|'slip'
 export type AnyRow=Record<string,any>
 export type Change=(d:AnyRow)=>void
@@ -66,7 +66,7 @@ export interface Snapshot{
  online?:{has_archive:boolean;breakdown:AnyRow[];gaps:{store:string;code:string;issue:string;effect:string;next:string}[];totals:AnyRow;stores:AnyRow[];sellers:AnyRow[];weeks:AnyRow[];trend:AnyRow[];comparisons:AnyRow[];sources:{inquiries:boolean;ads:boolean;contracts:boolean}}
  assistant_policy?:{version:number;features:{id:string;title:string;help:string;group:string;action:boolean;needs_query?:boolean}[];defaults:Record<Role,Record<string,boolean>>;roles:Record<Role,Record<string,boolean>>;users:Record<string,Record<string,boolean>>;manageable:Role[];limits:Record<Role,Record<string,string>>;user_limits:Record<string,Record<string,string>>}
  mcp_catalog?:{id:string;title:string;description:string;fields:string[];required?:string[];category?:string;draft:boolean;mode?:string}[]
- assistant_rights:Right[];skills:Skill[];skill_tools:{id:string;title:string}[];chat_scope:string
+ assistant_rights:Right[];skills:Skill[];skill_tools:{id:string;title:string}[];chat_scope:string;shop_chat_scope?:string
  access:Record<string,Level>
  permissions?:{version:number,tables:{id:string,title:string,group:string,help?:string}[],defaults:Record<Role,Record<string,Level>>,roles:Record<Role,Record<string,Level>>,manageable:Role[]}
  notes:Record<string,{text:string,version:number,author:string,at:string}>

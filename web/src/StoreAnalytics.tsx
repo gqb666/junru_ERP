@@ -1,4 +1,4 @@
-import {useState,useRef,type FormEvent} from 'react'
+import {useEffect,useState,useRef,type FormEvent} from 'react'
 import {ArrowLeft,ArrowRight,ChevronRight,ChevronDown,ChartNoAxesCombined,FileSpreadsheet,SlidersHorizontal,Search,Store} from 'lucide-react'
 import {api,asMsg,useApp,when,type AnyRow} from './domain'
 import {Btn,Empty,FormError,Input,PageTitle,Select,Spin,Tabs} from './ui'
@@ -44,6 +44,7 @@ function pack(spec:Entry,f:Form){
 function nextStep(value:Result,row:Cell[]):{key:string;label:string;args:Form}|undefined{
  const at=(name:string)=>String(row[value.columns.indexOf(name)]??'')
  const shop=at('店铺')
+ if(value.action==='inquiry_compare'&&shop)return {label:'查看询盘',key:'inquiry_details',args:{store:shop}}
  if(shop&&at('取数状态')!=='已核对')return
  const plan=at('计划名称'),solution=at('解决方案'),label=at('计划标签'),category=at('广告产品')
  const item=at('商品ID')
@@ -77,6 +78,28 @@ function Trend({value}:{value:Result}){
  return <div className="store-trend"><Select value={key} aria-label="趋势指标" items={numeric} on={choose}/>
    <Chart key={key} chart={{title:value.title,kind:continuous&&points.length>1?'line':'bar',x:'日期',y:key,format:value.formats[index],points}}/></div>
 }
+type Excerpt={messages:{time:string;actor:string;text:string}[];truncated:boolean}
+function BuyerMessages({snapshot,buyer}:{snapshot:string;buyer:string}){
+ const [body,show]=useState<Excerpt>()
+ const [error,fail]=useState(''),[busy,wait]=useState(false)
+ useEffect(()=>{
+   let active=true
+   wait(true)
+   api<Excerpt>('commerce/analytics/conversation',{snapshot,buyer}).then(v=>{if(active)show(v)})
+    .catch(e=>{if(active)fail(asMsg(e))}).finally(()=>{if(active)wait(false)})
+   return()=>{active=false}
+ },[snapshot,buyer])
+ return <div className="store-chat-preview">
+  <div><strong>询盘对话</strong><small>仅在站内查看 · 已遮挡常见联系方式</small></div>
+  {busy?<Spin/>:error?<FormError value={error}/>:<>
+   <ol aria-label="询盘对话">{body?.messages.map((m,i)=><li key={i} data-side={m.actor}>
+    <small>{m.actor}　{m.time}</small><p>{m.text}</p>
+   </li>)}</ol>
+   {body?.truncated&&<small>长消息已节选，可在 1688 核对全文。</small>}
+  </>}
+ </div>
+}
+
 function ResultTable({value,busy,more,drill,back,download}:{value:Result;busy:boolean;more:(offset:number)=>void;drill:(row:Cell[])=>void;back?:()=>void;download?:(()=>void)}){
  const [all,toggle]=useState(false)
  const [detail,inspect]=useState<Cell[]>()
@@ -85,6 +108,7 @@ function ResultTable({value,busy,more,drill,back,download}:{value:Result;busy:bo
  const first=headers.filter(h=>priority.includes(h.name))
  const lead=(!all&&value.action.startsWith('ad_')&&first.length>=6)?first:headers
  const visible=!all&&value.action==='ad_plans'?lead.filter(h=>h.name!=='成交金额'):lead.length>11&&!all&&value.action.startsWith('ad_')?lead.filter(h=>!['广告产品','成交金额'].includes(h.name)||h.i===0):lead
+ const inquiry=value.action==='inquiry_details'
  const cost=value.columns.indexOf('消耗')
  const peak=Math.max(...value.rows.map(r=>Number(r[cost])||0),0)
  const format=(i:number,row:Cell[])=>field(row[i],value.formats[i])
@@ -101,9 +125,9 @@ function ResultTable({value,busy,more,drill,back,download}:{value:Result;busy:bo
   </div>
   <Summary value={value}/>
   {value.total>1&&!value.more&&!value.offset&&['ad_trend','traffic_trend'].includes(value.action)&&<Trend value={value}/>}
-  {!value.total?<Empty title="没有匹配的记录" help="可以换个统计周期或减少筛选条件。"/>:<>
+  {!value.total?<Empty title={inquiry?'未取得买家明细':'没有匹配的记录'} help={inquiry?'请查看下方的取数说明。':'可以换个统计周期或减少筛选条件。'}/>:<>
    <div ref={panel} className="store-scroll" role="region" aria-label={value.title+'表格'} tabIndex={0}>
-    <table className="store-table">
+    <table className="store-table" data-inquiries={inquiry||value.action==='inquiry_compare'?'yes':undefined}>
      <thead><tr>{visible.map(({name,fmt})=><th key={name} className={fmt==='s'?'':'num'}>{name}</th>)}<th>明细</th></tr></thead>
      <tbody>{value.rows.map((r,ri)=>{
        const jump=nextStep(value,r)
@@ -112,7 +136,7 @@ function ResultTable({value,busy,more,drill,back,download}:{value:Result;busy:bo
          {i===cost&&peak>0&&typeof r[i]==='number'&&<i className="store-bar" style={{width:(Math.max(0,Number(r[i]))/peak*92)+'%'}}/>}
          {j===0?<button className="store-name" onClick={()=>inspect(r)}>{format(i,r)}</button>:<span>{format(i,r)}</span>}
         </td>)}
-        <td><button disabled={busy} className="store-link" onClick={e=>{e.stopPropagation();jump?drill(r):inspect(r)}}>{jump?.label||'查看'}<ChevronRight size={13}/></button></td></tr>
+        <td><button disabled={busy} className="store-link" onClick={e=>{e.stopPropagation();jump?drill(r):inspect(r)}}>{jump?.label||(inquiry&&r[value.columns.indexOf('来源')]!=='仅 CRM'?'看对话':'查看')}<ChevronRight size={13}/></button></td></tr>
      })}</tbody>
     </table>
    </div>
@@ -122,10 +146,11 @@ function ResultTable({value,busy,more,drill,back,download}:{value:Result;busy:bo
    </div>
   </>}
   {value.note&&<p className="store-note">{value.note}</p>}
-  {detail&&<WorkDialog title={value.title+' · 明细'} close={()=>inspect(undefined)}>
+  {detail&&<WorkDialog title={inquiry?String(detail[0])+' · 询盘记录':value.title+' · 明细'} close={()=>inspect(undefined)}>
     <p className="store-row-context">{value.store}　{value.window}</p>
-    <dl className="store-detail">{headers.map(({name,i})=><div key={name}><dt>{name}</dt><dd>{format(i,detail)}</dd></div>)}</dl>
-    {nextStep(value,detail)&&<div className="jr-form-buttons"><Btn variant="primary" onClick={()=>{inspect(undefined);drill(detail)}}>{nextStep(value,detail)?.label}<ArrowRight size={15}/></Btn></div>}
+    {inquiry&&detail[value.columns.indexOf('来源')]!=='仅 CRM'&&<BuyerMessages snapshot={value.snapshot} buyer={String(detail[0])}/>}
+    <dl className="store-detail">{headers.filter(h=>!inquiry||h.i!==0).map(({name,i})=><div key={name}><dt>{name}</dt><dd>{format(i,detail)}</dd></div>)}</dl>
+     {nextStep(value,detail)&&<div className="jr-form-buttons"><Btn variant="primary" onClick={()=>{inspect(undefined);drill(detail)}}>{nextStep(value,detail)?.label}<ArrowRight size={15}/></Btn></div>}
    </WorkDialog>}
  </>
 }
@@ -137,18 +162,21 @@ function compact(value:unknown,path:string[]=[]):{label:string;value:string|numb
 }
 
 export function StoreDesk(){
- const {data,can,go}=useApp()
+ const {data,can,go,tab}=useApp()
  const fingerprint=data.work.stores.map(s=>[s.store,s.connected,s.shared,s.updated].join(' ')).join('/')
- return <Analytics key={fingerprint+data.work.store_actions.map(x=>x.id).join(',')} data={data} can={can} go={go}/>
+ return <Analytics key={tab+fingerprint+data.work.store_actions.map(x=>x.id).join(',')} data={data} can={can} go={go} tab={tab}/>
 }
-function Analytics({data,can,go}:Pick<ReturnType<typeof useApp>,'data'|'can'|'go'>){
+function Analytics({data,can,go,tab}:Pick<ReturnType<typeof useApp>,'data'|'can'|'go'|'tab'>){
  const shops=data.work.stores.filter(s=>s.connected).map(s=>s.store)
  const actions:Entry[]=data.work.store_actions
  const groups=[...new Set(actions.map(x=>x.group))]
- const [action,select]=useState(actions.some(x=>x.id==='ad_compare')?'ad_compare':actions[0]?.id||'')
+ const requested=tab.match(/^inquiry:(\d{4}-\d\d-\d\d):(.*)$/)
+ const linked=requested?.[2]?'inquiry_details':'inquiry_compare'
+ const allowed=!!requested&&actions.some(x=>x.id===linked)&&(!requested[2]||shops.includes(requested[2]))
+ const [action,select]=useState(allowed?linked:actions.some(x=>x.id==='ad_compare')?'ad_compare':actions[0]?.id||'')
  const spec=actions.find(x=>x.id===action)||actions[0]
  const fresh=():Form=>({store:shops[0]||'',date:timeBefore(data.today,1),start:timeBefore(data.today,7),end:timeBefore(data.today,1),days:'7',device:'ALL',tag:'TOTAL',strategy:'comprehensive',dimension:'plan',sort:'spend',page:'1'})
- const [f,set]=useState<Form>(fresh)
+ const [f,set]=useState<Form>(()=>allowed&&requested?{...fresh(),date:requested[1],store:requested[2]||shops[0]||''}:fresh())
  const [busy,wait]=useState(''),[err,fail]=useState(''),[filters,toggle]=useState(false)
  const [report,show]=useState<Result>(),[legacy,setLegacy]=useState<AnyRow>()
  const [history,save]=useState<Level[]>([])
@@ -192,6 +220,13 @@ function Analytics({data,can,go}:Pick<ReturnType<typeof useApp>,'data'|'can'|'go
     }catch(e){if(seq===sequence.current)fail(asMsg(e))}
     finally{if(seq===sequence.current)wait('')}
  }
+ // A verified source link carries the shop and day, never an authorization or a previous response.
+ useEffect(()=>{
+   if(!requested)return
+   if(!allowed){fail('当前账号无法查看这次询盘的来源。');return}
+   const timer=window.setTimeout(()=>void query(),0)
+   return()=>window.clearTimeout(timer)
+ },[])
  async function page(offset:number){
     if(!report||busy)return
     const seq=++sequence.current
@@ -242,7 +277,7 @@ function Analytics({data,can,go}:Pick<ReturnType<typeof useApp>,'data'|'can'|'go
  }
  const submit=(e:FormEvent)=>{e.preventDefault();if(!invalid)void query()}
  const storeOptions:Option[]=shops.map(x=>[x,x])
- const compareKey=spec?.group==='广告投放'?'ad_compare':spec?.group==='店铺流量'?'source_compare':''
+ const compareKey=spec?.group==='广告投放'?'ad_compare':spec?.group==='店铺流量'?'source_compare':spec?.group==='店铺询盘'?'inquiry_compare':''
  if(compareKey&&actions.some(x=>x.id===compareKey))storeOptions.unshift(['all','全部店铺 · '+shops.length+' 家'])
  return <div className="store-desk">
    <PageTitle title="1688 店铺" sub="Accio">
@@ -251,7 +286,7 @@ function Analytics({data,can,go}:Pick<ReturnType<typeof useApp>,'data'|'can'|'go
    {!shops.length||!spec?<section className="card"><Empty title="没有可查询的店铺" help={can('admin')?'在平台连接中登录 Accio 并核对商家。':'请联系负责人确认店铺查询权限。'} action={can('admin')?<Btn variant="primary" onClick={()=>go('connections')}>连接 Accio</Btn>:undefined}/></section>:
    <section className="card store-surface">
     <div className="tabbar"><Tabs items={groups.map(x=>[x,x])} value={spec.group} on={group=>{
-       const primary=group==='广告投放'?'ad_compare':group==='店铺流量'?'source_compare':''
+       const primary=group==='广告投放'?'ad_compare':group==='店铺流量'?'source_compare':group==='店铺询盘'?'inquiry_compare':''
        const target=actions.find(x=>x.id===primary)||actions.find(x=>x.group===group)
        if(target)change(target.id)
     }}/><span className="store-count"><i/>{shops.length} 家已连接</span></div>
@@ -259,7 +294,7 @@ function Analytics({data,can,go}:Pick<ReturnType<typeof useApp>,'data'|'can'|'go
       <div className="store-pickers">
        <Select aria-label="店铺" disabled={!!busy} items={storeOptions} value={compare?'all':f.store} on={v=>{
          if(v==='all')change(compareKey)
-         else if(compare)change(action.startsWith('ad_')?'ad_plans':action==='channel_compare'?'channel_traffic':'traffic',v)
+         else if(compare)change(action==='inquiry_compare'?'inquiry_details':action.startsWith('ad_')?'ad_plans':action==='channel_compare'?'channel_traffic':'traffic',v)
          else{clear();save([]);set({...fresh(),store:v,start:f.start,end:f.end,date:f.date,days:f.days,device:f.device})}
        }}/>
        <Select aria-label="分析项目" disabled={!!busy} items={actions.filter(x=>x.group===spec.group).map(s=>[s.id,s.title])} value={action} on={v=>change(v)}/>

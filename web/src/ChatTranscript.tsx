@@ -59,7 +59,7 @@ function SourceLink({source:s}:{source:ChatSource}){
  async function open(){
   if(direct&&s.kind){show(s.kind,s.id);return}
   if(route){
-   if(s.month&&/^\d{4}-\d{2}$/.test(s.month))await refresh(s.month,noFilter)
+   if(route!=='stores'&&s.month&&/^\d{4}-\d{2}$/.test(s.month))await refresh(s.month,noFilter)
    go(route,s.tab)
   }
  }
@@ -72,10 +72,11 @@ function SourceLink({source:s}:{source:ChatSource}){
 
 
 export function Answer({message:m,attempt,locked,retry}:{message:Message;attempt?:Attempt;locked:boolean;retry?:()=>void}){
- const {can,assistant,notice}=useApp()
+ const {can,assistant,notice,go,route}=useApp()
  const fresh=useRef(!!attempt)
  const streaming=!!attempt&&!attempt.stopped&&!attempt.error
  const sources=can('query')?m.sources.filter(s=>!s.file_id):[]
+ const inquiry=sources.find(s=>s.route==='stores'&&s.tab?.startsWith('inquiry:'))
  const products=can('files')&&can('query')?m.sources.filter(s=>s.file_id):[]
  async function copyText(){
   try{await copy(m.answer);notice('已复制')}catch{notice('复制失败，请选中回复手动复制',true)}
@@ -95,13 +96,14 @@ export function Answer({message:m,attempt,locked,retry}:{message:Message;attempt
     {attempt?.error&&<Notice kind="error">{attempt.error}</Notice>}
     {attempt?.stopped&&<small>已停止生成</small>}
     {!streaming&&<div className="chat-meta">
+     {inquiry&&can('shop')&&can('view_inquiries')&&<button type="button" className="chat-source" onClick={()=>go('stores',inquiry.tab)}><Table2 size={14}/>查看询盘明细<ArrowUpRight size={13}/></button>}
      {sources.length>0&&<details className="chat-references">
       <summary>{sources.length} 条来源 <ChevronDown size={13}/></summary>
       <div className="chat-sources">{sources.map((s,i)=><SourceLink source={s} key={i}/>)}</div>
      </details>}
      {retry&&<Btn className="sm" variant="link" disabled={locked} onClick={retry}><RotateCcw size={14}/>{m.retryable?'重新查询':'重试'}</Btn>}
      {m.answer&&!m.retryable&&<button type="button" className="chat-mini" aria-label="复制 Markdown" title="复制回答" onClick={copyText}><Copy size={14}/></button>}
-     {can('entry')&&m.answer&&!m.retryable&&<button type="button" className="chat-mini" aria-label="转到录单助手" title="把原问题带到录单助手" disabled={locked}
+     {route!=='agent1688'&&can('entry')&&m.answer&&!m.retryable&&<button type="button" className="chat-mini" aria-label="转到录单助手" title="把原问题带到录单助手" disabled={locked}
        onClick={()=>assistant('auto',undefined,false,m.question)}><FilePenLine size={15}/></button>}
     </div>}
    </div>}/>

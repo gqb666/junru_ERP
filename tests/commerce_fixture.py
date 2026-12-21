@@ -82,6 +82,29 @@ class Sample:
                 return [dict(total_item_cnt=320+int(shop[-1]),total_uv=5702,total_buyer_cnt=72,total_pay_amt=138500,
                     has_sales_cnt=100,low_sales_cnt=62,mid_sales_cnt=21,high_sales_cnt=17,phone="sensitive",sellerId=12)]
             if name==merchant_tools.COUNT:return [dict(itm_cnt_1d=90)]
+            if name==merchant_tools.DIRECT["daily_trade"] and d["args"]["query_date"]=="2026-12-20":
+                return [{"日期":"20261220","当日询盘数":{"1":6,"2":5,"3":4}[shop[-1]]}]
+            if name in ("inquiry_data_batch_query","customer_list"):
+                qty={"1":5,"2":5,"3":3}[shop[-1]]
+                keys=["private_buyer_"+str(j) for j in range(1,qty+1)]
+                if name=="customer_list":
+                    filters=d["args"]["filters"]
+                    assert [x["op"] for x in filters]==[">=","<"] and all(x["field"]=="last_inquiry_time" for x in filters)
+                    assert d["args"]["pageNum"]==1
+                    date=filters[0]["value"][:10]
+                    return dict(success=True,data=[dict(buyerNick=x,first_chat_time=date+" 08:00:00",lastInquiryTime=date+" 10:15:20",sellerId=1234,
+                                                        phone="13800000000") for x in keys],total=qty,totalPage=1,pageNo=1)
+                ds=d["args"]["ds"]
+                stamp=ds[:4]+"-"+ds[4:6]+"-"+ds[6:]
+                def record(i,key):
+                    hm=f"{8+i:02}:15:"
+                    msg=(stamp+' '+hm+'08 买家：我在看这个商品：{"商品标题":"模拟消防水箱","商品id":1234567}\n'
+                         +stamp+' '+hm+'09 买家：请问有现货吗？电话 13800000000\n'
+                         +stamp+' '+hm+'12 客服：可以按尺寸报价。')
+                    payload={"日期":ds,"买家名":key,"对话":msg,"对话总数":qty,"当前对话最后接待的客服名":"private_staff"}
+                    return dict(dialogueComplete=True,dialogueOffset=0,inquiry_data=repr(payload),idx=str(i+1))
+                result=dict(ds=ds,hasMore=False,inquiries=[record(i,x) for i,x in enumerate(keys)],total=qty,failedIdxs=[],returnedCount=qty)
+                return dict(response=dict(success=True,data=dict(success=True,data=result)))
             if name in merchant_tools.DIRECT.values():return dict(success=True,data=dict(visitors=420,buyer_name="sensitive",email="hidden",buyer_id=91))
             return dict(success=True,data=dict(updated=1,private_note="sensitive"))
         raise AssertionError(op)

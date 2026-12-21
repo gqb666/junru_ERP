@@ -149,7 +149,7 @@
 .chat-skill-pill{color:var(--teal-dark);background:var(--teal-lit);padding:5px 9px;border-radius:8px;margin-bottom:8px;font-size:12px}
 .chat-slash{position:absolute;bottom:calc(100% - 2px);left:0;right:0;z-index:4;background:white;box-shadow:var(--pop);border:1px solid var(--line);border-radius:14px;padding:7px;max-height:40dvh;overflow:auto}
 .chat-slash button{width:100%;padding:10px 12px;text-align:left;border-radius:8px;font-size:13px}
-.chat-slash b{flex:none}
+.chat-slash b{flex:none;max-width:62%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .chat-slash small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .chat-slash button[aria-selected=true],.chat-slash button:hover{background:var(--teal-lit)}
 .chat-latest.icon-btn{position:absolute;right:-43px;bottom:calc(100% + 7px);border-radius:50%;width:31px;height:31px;background:white;box-shadow:0 2px 8px #16334a15;border:1px solid var(--line)}

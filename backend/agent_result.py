@@ -69,12 +69,14 @@ def _data_table(data):
     title=" · ".join(escape(x) for x in [data.get("title"),data.get("store"),data.get("window")] if x)
     lines=[f"**{title}**"] if title else []
     if not rows:
-        return "\n\n".join(lines+["当前范围未返回匹配记录。" if not total else "本页没有更多记录。"])
+        return "\n\n".join(lines+[data.get("note") or "当前范围未返回匹配记录。" if not total else "本页没有更多记录。"])
     if data.get("summary"):
         lines.append("　".join(escape(m["label"])+" "+fmt(m["value"],m["format"]) for m in data["summary"][:6]))
     columns=data["columns"]
     formats=data.get("formats") or ["s"]*len(columns)
     main=["店铺","计划名称","商品标题","关键词","解决方案","日期","消耗","展现","点击","询盘","询盘成本","取数状态"]
+    if data.get("action")=="inquiry_compare":main=["店铺","已核买家","平台询盘数","对话买家","CRM 买家","取数状态"]
+    if data.get("action")=="inquiry_details":main=["买家","首条消息","末条消息","买家消息","店铺回复","商品卡片ID","来源"]
     chosen=[columns.index(k) for k in main if k in columns]
     if len(chosen)<4:chosen=list(range(min(len(columns),7)))
     chosen=chosen[:9]

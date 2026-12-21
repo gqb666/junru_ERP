@@ -46,12 +46,13 @@ def visible(u,flags,items):
 
 def scope(u,flags,items):
     """Invalidate prior responses on role, data scope or effective capability changes."""
+    flags=flags-{"shop_chat"}
     active=[(x["id"],x["version"],x["status"]) for x in items if not acl.usable(u,x,flags)]
     return config.sign("chat-scope",config.serialize([u.id,u.team,u.department_id,u.role,permissions.access(u),sorted(flags),sorted(active)]))
 
 def legacy_scope(u,flags,items):
     old_levels={k:v for k,v in permissions.access(u).items() if k not in ("ads","online")}
-    old_flags=flags-{"files","compute","shop","playbooks"}
+    old_flags=flags-{"files","compute","shop","playbooks","shop_chat"}
     active=[(x["id"],x["version"],x["status"]) for x in items if x["id"] not in ("marketing","shop_report") and not acl.usable(u,x,old_flags)]
     return config.sign("chat-scope",config.serialize([u.id,u.team,u.department_id,u.role,old_levels,sorted(old_flags),active]))
 
@@ -61,6 +62,9 @@ def snapshot(s,u,info):
     data=dict(assistant_rights=sorted(flags),chat_scope=scope(u,flags,items),skills=visible(u,flags,items),
               skill_tools=[dict(id=k,title=v) for k,v in acl.TOOL_NAMES.items()
                            if "library" in flags and (k in acl.allowed_tools(u) or "admin" in rights(u))])
+    if "shop_chat" in flags:
+        from .shop_agent import scope as shop_scope
+        data["shop_chat_scope"]=shop_scope(u,flags)
     if "admin" in rights(u):data["assistant_policy"]=acl.editor(s,u,items)
     return data
 

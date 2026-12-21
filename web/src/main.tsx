@@ -31,7 +31,7 @@ const setupProvider=new URLSearchParams(location.search).get('setup')==='provide
 if(entry)history.replaceState(null,'',location.pathname+location.search+(setupProvider?'#models':initial.get('page')==='connections'?'#connections':initial.get('page')==='deals'?'#deals':initial.get('page')==='chat'?'#chat':''))
 const shows:Record<Route,React.ComponentType>={
  connections:Connections,ads:AdMonitor,online:OnlineAnalysis,files:FileDesk,stores:StoreDesk,
- chat:Chat,skills:Skills,assistant_access:AssistantAccess,empty:()=> <section className="card" style={{padding:28}}>当前账号暂无可用页面，请联系管理员。</section>,
+ chat:Chat,agent1688:Chat,skills:Skills,assistant_access:AssistantAccess,empty:()=> <section className="card" style={{padding:28}}>当前账号暂无可用页面，请联系管理员。</section>,
  permissions:Permissions,deals:Deals,sales:Sales,insights:Sales,plans:Plans,approval:Approval,clients:Clients,cash:Cash,inquiries:Inquiries,
  drafts:Drafts,models:Models,agents:Access,staff:Members,audit:Audit,
 }
@@ -102,6 +102,7 @@ function App(){
  const go:Store['go']=useCallback((r,tab)=>{
    const d=last.current
    if(!d||!pages.some(p=>p.id===r&&d.rights.includes(p.right)))return
+   if(r==='agent1688')startChatIn('')
    if(r==='chat'){
      startChatIn(['sales','inquiries','deals','cash','approval','insights','plans','ads','online'].includes(route)?d.month:'')
    }
@@ -187,7 +188,7 @@ function App(){
      (['owner','ops','manager','admin','finance'].includes(me.role)||u.id===me.id||me.role==='leader'&&me.team===u.team))}
  const Page=shows[route]
  const scope=JSON.stringify([me.id,me.role,me.team,data.access,data.rights])
- const chatKey=route==='chat'?scope+data.chat_scope+JSON.stringify([data.model.id,data.model.version,data.model.provider_version]):scope
+ const chatKey=(route==='chat'||route==='agent1688')?route+scope+(route==='agent1688'?data.shop_chat_scope:data.chat_scope)+JSON.stringify([data.model.id,data.model.version,data.model.provider_version]):scope
  return <Context.Provider value={store}><Shell online={online} aiOpen={aiOpen}>
  {newVersion&&<div className="ui-update" role="status">页面有更新，请先保存正在编辑的内容。<Btn variant="link" onClick={()=>location.reload()}>刷新到新版</Btn></div>}
  <Page key={chatKey}/></Shell>

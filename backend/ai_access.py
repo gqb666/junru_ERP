@@ -2,13 +2,15 @@
 from sqlalchemy import select
 from agent.extended_schemas import REPORTS,EXTRA,SCOPES,NATIVE_RIGHTS
 from . import permissions
-from agent.merchant import AD_TOOLS
+from agent.merchant import AD_TOOLS,INQUIRY_TOOLS
+SHOP_CHAT_ROLES=frozenset(("ops","manager"))
 from .core import ROLES, need, only, require, trace, rights
 from .models import User
 
 BASE = [
  ("entry","智能录单助手","合同、询盘与历史群报单","助手"),
  ("chat","业务聊天","独立会话与历史消息","助手"),
+ ("shop_chat","1688 智能体","仅运营和管理层可用，独立会话，只查已授权的 Accio 店铺","助手"),
  ("query","聊天内查数","调用只读 MCP 工具","助手"),
  ("library","技能库","查看、选择与自动加载技能","助手"),
  ("skill_create","新增技能","新建或导入技能草稿","技能库管理"),
@@ -52,11 +54,14 @@ for role in ("owner","sales","ops","leader","finance","manager"):ENABLED[role].a
 for role in ("owner","ops","manager"):
     ENABLED[role].update({"shop","marketing","shop_report","playbooks"})
 ENABLED["owner"].add("compute")
+ENABLED["owner"].discard("shop_chat")
+for role in SHOP_CHAT_ROLES:ENABLED[role].add("shop_chat")
 
 def settings(u):
     return permissions.workspace(u).options.get("assistants",{})
 
 def configured(u,key):
+    if key=="shop_chat" and u.role not in SHOP_CHAT_ROLES:return False
     data=settings(u)
     role=data.get("roles",{}).get(u.role,{})
     user=data.get("users",{}).get(u.id,{})
@@ -70,7 +75,10 @@ def permitted(u,tool):
                 and (NATIVE_RIGHTS[tool] is None or NATIVE_RIGHTS[tool] in rights(u)))
     if key=="playbooks":return configured(u,"playbooks") and configured(u,"library")
     if key=="accio":return configured(u,key) and (tool!="read_accio_tool" or ("view_online" in rights(u) and configured(u,"shop")))
-    if key=="shop":return "view_online" in rights(u) and configured(u,"shop") and (tool not in AD_TOOLS or "view_ads" in rights(u))
+    if key=="shop":
+        grants=rights(u)
+        return ("view_online" in grants and configured(u,"shop") and (tool not in AD_TOOLS or "view_ads" in grants)
+                and (tool not in INQUIRY_TOOLS or "view_inquiries" in grants))
     if key in ("files","compute"):return configured(u,key)
     return key in rights(u)
 
@@ -83,6 +91,7 @@ def allowed_tools(u):
     result={k for k,r in TOOL_RIGHTS.items() if r in grants or r in extra}
     if "shop" not in extra:result.discard("read_accio_tool")
     if "view_ads" not in grants:result.difference_update(AD_TOOLS)
+    if "view_inquiries" not in grants:result.difference_update(INQUIRY_TOOLS)
     if {"files","playbooks"}<=extra:
         result.update(k for k,r in NATIVE_RIGHTS.items() if r is None or r in grants)
     return result
@@ -94,9 +103,10 @@ def flags(u,model=None):
     if "view_online" not in grants:out.discard("shop")
     if "draft" not in grants:out.discard("entry")
     if "agent" not in grants:out.discard("external")
-    if model and model["mode"] in ("off","blocked"):out.difference_update({"entry","chat"})
+    if model and model["mode"] in ("off","blocked"):out.difference_update({"entry","chat","shop_chat"})
     if "library" not in out:out.difference_update({"skill_create","skill_delete","playbooks"})
-    if "chat" not in out or not allowed_tools(u):out.discard("query")
+    if not {"query","shop"}<=out:out.discard("shop_chat")
+    if not {"chat","shop_chat"}&out or not allowed_tools(u):out.discard("query")
     return out
 
 def require_flag(u,key,model=None):
@@ -133,6 +143,8 @@ def editor(s,u,catalog):
         available.update({"files","compute","playbooks","accio"})
         if "view_online" in available:available.add("shop")
         else:blocked["shop"]="需开放线上数据分析表"
+        if r not in SHOP_CHAT_ROLES:blocked["shop_chat"]="仅运营和管理层可用"
+        elif "shop" in blocked:blocked["shop_chat"]=blocked["shop"]
         available.update(k for k in ("details","manager") if levels[k]!="hidden")
         tools={k for k,v in TOOL_RIGHTS.items() if v in available}
         tools.update(k for k,v in NATIVE_RIGHTS.items() if v is None or v in available)
@@ -149,7 +161,7 @@ def editor(s,u,catalog):
                    if key in rules and rules[key].mode!="inherit"),None)
         why={}
         if rule and (rule.mode=="off" or (rule.provider_id and not providers.get(rule.provider_id))):
-            why={"entry":"模型已停用","chat":"模型已停用"}
+            why={"entry":"模型已停用","chat":"模型已停用","shop_chat":"模型已停用"}
         if not member.enabled:why={k:"账号已停用" for k in roles[member.role]}
         user_limits[member.id]=why
         users[member.id]={k:v for k,v in p.get("users",{}).get(member.id,{}).items() if k in roles[member.role]}
@@ -177,6 +189,7 @@ def save(s,u,d):
             need(role in spec["manageable"],"不能修改此角色或成员",403,"FORBIDDEN")
             need(isinstance(row,dict) and set(row)<=set(titles) and all(type(v) is bool for v in row.values()),"功能或权限有误")
             if scope=="roles":need(set(row)==set(titles),"角色权限不完整，请刷新")
+            need(not row.get("shop_chat") or role in SHOP_CHAT_ROLES,"1688 智能体仅限运营和管理层。",403,"FORBIDDEN")
             original=spec[scope][key]
             for k,title in titles.items():
                 if original.get(k)==row.get(k):continue

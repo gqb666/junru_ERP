@@ -5,10 +5,15 @@ import {monthCn, useApp, type Snapshot} from './domain'
 
 const lastKey='junru:chat:last-greeting'
 
-function pickGreeting(){
+function pickGreeting(shop:boolean){
  const hour=Number(new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',hour:'2-digit',hourCycle:'h23'}).format(new Date()))
  const period=hour<5?'夜深了':hour<11?'早上好':hour<14?'中午好':hour<18?'下午好':'晚上好'
- const greetings=[
+ const greetings=shop?[
+  period+'，先看看店铺？',
+  '今天想看哪家店？',
+  '想先看询盘，还是流量？',
+  '今天的店铺表现怎么样？',
+ ]:[
   period+'，先看点什么？',
   period+'，有什么新进展？',
   '今天想了解什么？',
@@ -77,9 +82,14 @@ function welcomeLine(d:Snapshot,month:string){
 }
 
 export const ChatWelcome=memo(function ChatWelcome(){
- const {data,chatMonth}=useApp()
- const description=useMemo(()=>welcomeLine(data,chatMonth),[data,chatMonth])
- const [greeting]=useState(pickGreeting)
+ const {data,chatMonth,route}=useApp()
+ const shop=route==='agent1688'
+ const description=useMemo(()=>{
+   if(!shop)return welcomeLine(data,chatMonth)
+   const names=data.work.stores.filter(x=>x.connected&&x.shared).map(x=>x.store.replace(/^1688/,''))
+   return names.length?'Accio  ·  '+names.join('  /  '):'暂无已开放的店铺，请联系负责人'
+ },[data,chatMonth,shop])
+ const [greeting]=useState(()=>pickGreeting(shop))
  useEffect(()=>{try{sessionStorage.setItem(lastKey,greeting)}catch{}},[greeting])
  const title=line(greeting,50,62)
  const hint=line(description,title.end+25,23)

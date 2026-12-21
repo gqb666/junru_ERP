@@ -5,6 +5,8 @@ Only previously authorised, resolved identities may survive a turn. Never turn a
 ambiguous subject into a whole-company query or transmit internal record IDs.
 """
 from dataclasses import dataclass, field
+from datetime import date,timedelta
+from agent.merchant import INQUIRY_TOOLS
 import re
 from agent.toolkit import TOOLS,check
 from agent.extended_schemas import EXTRA,REPORTS,FILES,SHOP
@@ -262,9 +264,28 @@ class ConversationScope:
                 if "start" in props and not ({"start","end"}&set(f)) and last.get("start") and last.get("end"):
                     f.update(start=last["start"],end=last["end"])
                 if "date" in props and "date" not in f and last.get("date"):f["date"]=last["date"]
+                if name in INQUIRY_TOOLS:
+                    # A per-store follow-up can follow a single-store comparison.
+                    if "store" in props and not raw.get("store") and len(last.get("stores",[]))==1:f["store"]=last["stores"][0]
+                    if not f.get("date"):
+                        if last.get("start") and last["start"]==last.get("end"):f["date"]=last["start"]
+                        elif not last:
+                            days={v["start"] for v in self.previous.get("periods",[]) if v.get("start") and v.get("start")==v.get("end")}
+                            f["date"]=next(iter(days)) if len(days)==1 else str(date.fromisoformat(day())-timedelta(days=1))
                 if f.get("store") and f["store"]==last.get("store") and f.get("offset") and history[-1][0]==name:
                     for k,v in last.items():
                         if k in props and k not in ("offset","limit"):f.setdefault(k,v)
+            if name in INQUIRY_TOOLS and f.get("date"):
+                # Check an explicit day only after model tool selection.
+                exact=re.findall(r"(?<!\d)(20\d\d)[./年-](\d{1,2})[./月-](\d{1,2})(?!\d)",self.text)
+                if len(exact)==1 and not any(w in self.text for w in ("对比","同期","前一天","后一天","至","之间","以来","起","比较")):
+                    y,m,d=exact[0]
+                    expected=f"{y}-{int(m):02}-{int(d):02}"
+                    need(f["date"]==expected,f"用户指定的询盘统计日是 {expected}，请核对后重试。",422,"CALENDAR_MISMATCH")
+                when=dict(start=f["date"],end=f["date"])
+                interval(when)
+                self._check_calendar(when)
+                if when not in self.dates:self.dates.append(when)
             check(name,f)
             return f
         if name in REPORTS and "store" in props and not f.get("store") and mode=="continue" and not raw.get("seller"):

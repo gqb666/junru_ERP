@@ -127,7 +127,9 @@ export function Playbooks({back}:{back:()=>void}){
    <FormError value={err}/>
    <div className="jr-form-buttons">
     {can('skill_create')&&<Btn busy={busy} onClick={()=>void draft(selected)}><BookOpen size={15}/>转为企业技能草稿</Btn>}
-    {can('chat')&&<Btn variant={hasProgram(selected.tools)?'plain':'primary'} onClick={()=>go('chat','guide:'+selected.id)}><MessageSquarePlus size={15}/>{selected.mode==='dependency'?'参考方法提问':'在聊天中使用'}</Btn>}
+    {can('shop_chat')&&selected.category==='1688'&&selected.id.startsWith('1688-')?
+     <Btn variant="primary" onClick={()=>go('agent1688','guide:'+selected.id)}><MessageSquarePlus size={15}/>在 1688 智能体中使用</Btn>:
+     can('chat')&&<Btn variant={hasProgram(selected.tools)?'plain':'primary'} onClick={()=>go('chat','guide:'+selected.id)}><MessageSquarePlus size={15}/>{selected.mode==='dependency'?'参考方法提问':'在聊天中使用'}</Btn>}
    </div>
   </WorkDialog>}
  </div>

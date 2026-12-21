@@ -15,7 +15,7 @@ from .core import *
 from .models import *
 
 log=logging.getLogger("junru")
-BUILD="3.2.1"
+BUILD="3.3.0"
 PUBLIC=config.ROOT/'web'/'dist'
 SITE="cloud" if os.environ.get("JUNRU_CLOUD_SITE")=="1" else "desktop"
 HOST="127.0.0.1:"+str(config.WEB_PORT)
@@ -229,6 +229,25 @@ def delete_chat(req:Request,d:dict):
 @app.post("/api/chat/stream")
 async def chat_stream(req:Request,d:dict):
     return await chat.send(req,d)
+
+@app.get("/api/chat/1688/skills")
+def shop_skills(req:Request):
+    from . import shop_agent
+    with db.Session() as s:
+        u,*_=chat.context(s,req,shop=True)
+        return shop_agent.guides(u)
+
+@app.get("/api/chat/1688/history")
+def shop_history(req:Request):
+    with db.Session() as s:return chat.history(s,req,shop=True)
+
+@app.post("/api/chat/1688/delete")
+def delete_shop_chat(req:Request,d:dict):
+    with db.write() as (s,ws):return chat.delete(s,req,d,shop=True)
+
+@app.post("/api/chat/1688/stream")
+async def shop_stream(req:Request,d:dict):
+    return await chat.send(req,d,shop=True)
 
 @app.post("/api/contact")
 def contact(req:Request,d:dict):

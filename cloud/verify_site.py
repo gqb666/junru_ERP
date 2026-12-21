@@ -66,6 +66,11 @@ def verify():
             connection=c.get("/api/commerce/state").raise_for_status().json()
             assert connection["environment"]=="cloud" and len(connection["shops"])>=3
             if __import__("pathlib").Path("/srv/connect/provider.sock").is_socket():assert connection["available"]
+            assert {"shop_1688_inquiry_compare","shop_1688_inquiry_details"}<=tools
+            assert "shop_chat" not in data["assistant_rights"]
+            assert c.get("/api/chat/1688/history").status_code==403
+            assert c.get("/api/chat/1688/skills").status_code==403
+            print("1688 chat role isolation verified.")
             print("Authorized catalog",len(tools),"tools. Trial database verified.")
             for k in ("sales","ads","online"):
                 book=load_workbook(BytesIO(c.post("/api/work/export",json={"module":k,"month":"2027-09"}).raise_for_status().content))

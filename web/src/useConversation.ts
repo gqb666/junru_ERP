@@ -17,8 +17,8 @@ function authError(status:number){
 }
 
 // The ReadableStream may split both UTF-8 text and event boundaries anywhere.
-async function readReply(body:object,signal:AbortSignal,emit:(event:Update)=>void){
- const response=await fetch('/api/chat/stream',{method:'POST',credentials:'same-origin',cache:'no-store',
+async function readReply(base:string,body:object,signal:AbortSignal,emit:(event:Update)=>void){
+ const response=await fetch('/api/'+base+'stream',{method:'POST',credentials:'same-origin',cache:'no-store',
   headers:{'X-Junru':'workspace','Content-Type':'application/json',Accept:'text/event-stream'},
   signal,body:JSON.stringify(body)})
  if(!response.ok){
@@ -51,7 +51,9 @@ async function readReply(body:object,signal:AbortSignal,emit:(event:Update)=>voi
 
 
 export function useConversation(startBlank=false){
- const {data:d,notice,can,chatMonth}=useApp()
+ const {data:d,notice,can,chatMonth,route}=useApp()
+ const shop=route==='agent1688'
+ const base=shop?'chat/1688/':'chat/'
  const {model}=d
  const [threads,setThreads]=useState<ChatThread[]>([]),[current,openThread]=useState('')
  const [error,setError]=useState(''),[fetching,load]=useState(true),[deleting,remove]=useState(false)
@@ -60,7 +62,7 @@ export function useConversation(startBlank=false){
  const selected=threads.find(t=>t.id===current)
  const locked=busy||deleting||fetching
  const freshEntry=useRef(startBlank)
- const storageKey='junru:chat:'+d.identity.id+':'+d.chat_scope
+ const storageKey=(shop?'junru:1688:':'junru:chat:')+d.identity.id+':'+(shop?d.shop_chat_scope:d.chat_scope)
  function remember(id:string){
   try{if(id)sessionStorage.setItem(storageKey,id);else sessionStorage.removeItem(storageKey)}catch{}
  }
@@ -68,7 +70,7 @@ export function useConversation(startBlank=false){
   const request=++seq.current
   load(true);setError('')
   try{
-   const {threads:records}=await api<{threads:ChatThread[]}>('chat/history')
+   const {threads:records}=await api<{threads:ChatThread[]}>(base+'history')
    if(request!==seq.current)return
    let last=''
    try{last=sessionStorage.getItem(storageKey)||''}catch{}
@@ -90,14 +92,14 @@ export function useConversation(startBlank=false){
   if(locked)return
   remove(true)
   try{
-   await api('chat/delete',{id})
+   await api(base+'delete',{id})
    setThreads(rows=>rows.filter(t=>t.id!==id))
    if(id===current)select('')
    notice('已删除会话')
   }catch(e){notice(asMsg(e),true)}finally{remove(false)}
  }
  async function send(value:string,selection='',skill='',fileId?:string){
-  if(locked||controller.current||!can('chat')||!value.trim()||model.mode!=='remote')return
+  if(locked||controller.current||!can(shop?'shop_chat':'chat')||!value.trim()||model.mode!=='remote')return
   const ac=new AbortController()
   controller.current=ac
   seq.current++;load(false)
@@ -120,7 +122,7 @@ export function useConversation(startBlank=false){
   }
   resetTimeout()
   try{
-   await readReply(request,ac.signal,event=>{
+   await readReply(base,request,ac.signal,event=>{
     if(controller.current!==ac||ac.signal.aborted)return
     resetTimeout()
     if(event.type==='done'){
