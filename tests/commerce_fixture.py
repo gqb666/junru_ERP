@@ -9,6 +9,7 @@ class Sample:
         self.pending=None
         self.calls=[]
         self.problem=""
+        self.message_examples=False
         self.rows={("sample-shop-"+str(i)):dict(company="模拟"+name+"有限公司",title="",seller=i<4)
                    for i,name in enumerate(("君如","君梦","智洁","非商家"),1)}
         self.tools=[dict(name=n,description=t,readonly=r,schema=dict(type="object",properties=p,required=list(p)))
@@ -103,6 +104,13 @@ class Sample:
                          +stamp+' '+hm+'12 客服：可以按尺寸报价。')
                     if i==1:
                         msg+=("\n"+stamp+" "+hm+"14 客服：https://img.alicdn.com/imgextra/demo/junru-logo.jpg?sample=1&preview=standalone")
+                    if self.message_examples and i==2:
+                        lines=[("14","买家","需要定制"),("15","客服","请问需要哪种尺寸？"),("16","买家","按两米算"),
+                               ("17","客服","好的"),("18","客服","地址在哪里呢"),("19","买家","送到样品仓库"),
+                               ("20","客服","我查一下运费"),("21","客服","139****0123"),("22","买家","收到"),
+                               ("23","客服","请核对尺寸"),("23","客服","以最后一版为准")]
+                        for second,actor,line in lines:
+                            msg+="\n"+stamp+" "+hm+second+" "+actor+"："+line
                     payload={"日期":ds,"买家名":key,"对话":msg,"对话总数":qty,"当前对话最后接待的客服名":"private_staff"}
                     return dict(dialogueComplete=True,dialogueOffset=0,inquiry_data=repr(payload),idx=str(i+1))
                 result=dict(ds=ds,hasMore=False,inquiries=[record(i,x) for i,x in enumerate(keys)],total=qty,failedIdxs=[],returnedCount=qty)

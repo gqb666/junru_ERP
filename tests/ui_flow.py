@@ -396,6 +396,7 @@ def main():
                         return {"mime":"image/png","base64":base64.b64encode((ROOT/"web/public/junru-icon.png").read_bytes()).decode("ascii")}
                     inquiry_images.load=demo_image
                     sample=Sample()
+                    sample.message_examples=True
                     sample.install()
                     sample.active=True
                     commerce.sync(auto=True)

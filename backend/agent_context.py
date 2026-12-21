@@ -45,6 +45,9 @@ def tool_definitions(allowed,*,catalog=TOOLS):
                 if v.get("description"):props[k]["description"]=v["description"]
             elif k=="month":props[k]=dict(type="string",description="YYYY-MM，省略则沿用上下文月份")
             elif k in ("start","end"):props[k]=dict(type="string",description="YYYY-MM-DD")
+            elif k=="limit" and name in INQUIRY_TOOLS and "view" in src:
+                props[k]=dict(type="integer",minimum=1,maximum=v["maximum"],
+                              description=f'聊天原文每页最多 {v["maximum"]} 段，买家明细每页最多 {PAGE} 位。')
             elif k=="limit":props[k]=dict(type="integer",minimum=1,maximum=PAGE)
             else:props[k]={a:b for a,b in v.items() if a in ("type","minimum","maximum","maxLength","description")}
         if name!="find_subjects" and (name not in EXTRA or name in ("create_workbook","draw_chart")):
@@ -247,9 +250,12 @@ class ConversationScope:
                     w in literal for w in ("签约","签订","新签")):
                 for k in ("date_basis","entry_scope"):
                     if k in prior[-1][1]:f.setdefault(k,prior[-1][1][k])
+        # Only the private shop catalog supports transcripts. A follow-up
+        # may inherit view=messages, so determine its page size after binding.
+        shop_detail=name in INQUIRY_TOOLS and "view" in props
         if "limit" in f:
             need(type(f["limit"]) is int and f["limit"]>0,"每页条数有误")
-            f["limit"]=min(f["limit"],PAGE)
+            if not shop_detail:f["limit"]=min(f["limit"],PAGE)
         if "store" in f and isinstance(f["store"],str) and f["store"] in self.aliases:
             store=self.aliases[f["store"]]
             need(store["type"]=="店铺","请选择店铺")
@@ -323,6 +329,9 @@ class ConversationScope:
                 page=self.buyer_page(name,f)
                 need(1<=number<=len(page),"请先核对该店当天的买家明细和行号。")
                 f["buyer_id"]=page[number-1]
+            if shop_detail:
+                maximum=props["limit"]["maximum"] if f.get("view")=="messages" else PAGE
+                f["limit"]=min(f.get("limit",maximum),maximum)
             check(name,f,catalog=catalog)
             return f
         if name in REPORTS and "store" in props and not f.get("store") and mode=="continue" and not raw.get("seller"):

@@ -9,7 +9,7 @@ import './store-analytics.css'
 
 type Form=Record<string,string>
 type Cell=string|number|null
-type Result={openRow?:Cell[];snapshot:string;action:string;store:string;title:string;window:string;at:string;columns:string[];formats:string[];rows:Cell[][];summary:{label:string;value:Cell;format:string}[];offset:number;total:number;more:boolean;note:string}
+type Result={openRow?:Cell[];messageTime?:string;snapshot:string;action:string;store:string;title:string;window:string;at:string;columns:string[];formats:string[];rows:Cell[][];summary:{label:string;value:Cell;format:string}[];offset:number;total:number;more:boolean;note:string}
 type Entry={id:string;group:string;title:string;fields:string[];hint:string}
 type Level={action:string;form:Form;data:Result}
 type Option=[string,string]
@@ -130,7 +130,7 @@ function ResultTable({value,busy,more,drill,back,download}:{value:Result;busy:bo
     <p className="store-row-context">{value.store}　{value.window}</p>
     {original&&<BuyerID id={String(detail[0])}/>}
     {inquiry&&detail[value.columns.indexOf('来源')]==='仅 CRM'&&<p className="store-row-context">仅 CRM 有记录，平台未返回当天对话。</p>}
-    {inquiry&&detail[value.columns.indexOf('来源')]!=='仅 CRM'&&<BuyerMessages snapshot={value.snapshot} buyer={String(detail[0])}/>}
+    {inquiry&&detail[value.columns.indexOf('来源')]!=='仅 CRM'&&<BuyerMessages snapshot={value.snapshot} buyer={String(detail[0])} messageTime={detail===value.openRow?value.messageTime:undefined}/>}
     <dl className="store-detail">{headers.filter(h=>!inquiry||h.i!==0).map(({name,i})=><div key={name}><dt>{name}</dt><dd>{format(i,detail)}</dd></div>)}</dl>
      {nextStep(value,detail)&&<div className="jr-form-buttons"><Btn variant="primary" onClick={()=>{inspect(undefined);drill(detail)}}>{nextStep(value,detail)?.label}<ArrowRight size={15}/></Btn></div>}
    </WorkDialog>}
@@ -152,7 +152,7 @@ function Analytics({data,can,go,tab}:Pick<ReturnType<typeof useApp>,'data'|'can'
  const shops=data.work.stores.filter(s=>s.connected).map(s=>s.store)
  const actions:Entry[]=data.work.store_actions
  const groups=[...new Set(actions.map(x=>x.group))]
- const requested=tab.match(/^inquiry:(\d{4}-\d\d-\d\d):([^/]*)(?:\/(\d\d:\d\d:\d\d))?$/)
+ const requested=tab.match(/^inquiry:(\d{4}-\d\d-\d\d):([^/]*)(?:\/(\d\d:\d\d:\d\d)(?:\/(\d\d:\d\d:\d\d))?)?$/)
  const linked=requested?.[2]?'inquiry_details':'inquiry_compare'
  const allowed=!!requested&&actions.some(x=>x.id===linked)&&(!requested[2]||shops.includes(requested[2]))
  const [action,select]=useState(allowed?linked:actions.some(x=>x.id==='ad_compare')?'ad_compare':actions[0]?.id||'')
@@ -203,6 +203,7 @@ function Analytics({data,can,go,tab}:Pick<ReturnType<typeof useApp>,'data'|'can'
         const matches=r.rows.filter(row=>row[r.columns.indexOf('首条消息')]===firstTime)
         if(matches.length===1&&!r.more&&!r.offset&&r.window===form.date&&r.store===form.store&&!r.note.includes('对话不全')){
          r.openRow=matches[0]
+         r.messageTime=requested?.[4]
         }else mark('未能按首条消息时间唯一定位买家，请在明细中核对后查看。')
        }
        show(r)

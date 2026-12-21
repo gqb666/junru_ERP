@@ -228,6 +228,51 @@ def test_authorized_snapshot_originals_and_external_aliases(web,platform):
     web.launch()
     web.post(endpoint,args,403)
 
+@pytest.mark.parametrize("user",["P01","B01","U0"])
+def test_store_and_agent_keep_source_phone_and_address_text(web,platform,provider,user):
+    allow3(web)
+    platform.message_examples=True
+    web.use(user)
+    table=web.post(STORE,dict(action="inquiry_details",args=dict(date=DAY,store=STORES[0])))
+    assert table["columns"][0]=="买家ID"
+    buyer=table["rows"][2][0]
+    data=web.post(STORE+"/conversation",dict(snapshot=table["snapshot"],buyer=buyer))
+    assert data["original"] and data["complete"] and not data["truncated"]
+    messages=data["messages"]
+    assert len(messages)==14
+    assert [(m["actor"],m["text"]) for m in messages if m["time"] in ("10:15:09","10:15:18","10:15:21")]==[
+        ("买家","请问有现货吗？电话 13800000000"),("店铺","地址在哪里呢"),("店铺","139****0123")]
+    assert "[已隐藏]" not in str(messages)
+    provider.reply(fn(DETAIL,date=DAY,store="君如",view="messages",buyer_id=buyer,limit=20))
+    provider.reply("已核对。")
+    assert shop(web,"请核对该买家的聊天原文")["type"]=="done"
+    tool=next(x["function"] for x in provider.requests[0]["tools"] if x["function"]["name"]==DETAIL)
+    assert tool["parameters"]["properties"]["limit"]["maximum"]==50
+    page=provider.facts()[0]["data"]
+    assert not page["more"] and page["shown"]==14
+    rows=page["rows"]
+    assert [(r[1],r[2],r[-1]) for r in rows]==[(m["time"],m["actor"],m["text"]) for m in messages]
+
+
+def test_only_authorized_transcript_pages_use_the_larger_limit():
+    from backend.agent_context import ConversationScope,tool_definitions
+    from backend.shop_agent import CATALOG
+    scope=ConversationScope("核对聊天原文","2026-12",{})
+    base=dict(date=DAY,store="1688君如")
+    def resolve(**args):
+        return scope.resolve(DETAIL,base|args,None,catalog=CATALOG)
+    assert resolve(limit=50)["limit"]==10
+    assert resolve(view="messages")["limit"]==50
+    assert resolve(buyer_id=BUYER,limit=60)["limit"]==50
+    assert resolve(buyer_id=BUYER,limit=1)["limit"]==1
+    scope.calls.append((DETAIL,resolve(buyer_id=BUYER)))
+    follow=resolve(offset=10,limit=20)
+    assert follow["buyer_id"]==BUYER and follow["view"]=="messages" and follow["limit"]==20
+    assert scope.resolve(DETAIL,base|dict(limit=50),None)["limit"]==10
+    public=tool_definitions({DETAIL})[0]["function"]["parameters"]["properties"]
+    assert public["limit"]["maximum"]==10 and "view" not in public
+
+
 def test_cursor_join_failures_and_no_message_execution(web,monkeypatch):
     seller={"key":"shop", "generation":"gen"}
     msg="2026-12-20 08:04:19 买家：第一条\n2026-12-20 09:10:03 店铺：收到"

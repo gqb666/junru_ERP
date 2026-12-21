@@ -28,16 +28,16 @@ import './mobile.css'
 const initial=new URLSearchParams(location.hash.slice(1))
 const entry=initial.get('launch')
 const setupProvider=new URLSearchParams(location.search).get('setup')==='provider'
-// A bookmark can select a shop/day and the first buyer message time. It
+// A bookmark can select a shop/day, the first buyer time and a message time. It
 // carries no account ID, conversation text, access token or snapshot handle.
 function destination(){
  const hash=location.hash.slice(1)
- const link=/^stores\/inquiry\/(\d{4}-\d\d-\d\d)\/([^/]{1,160})(?:\/((?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d))?$/.exec(hash)
+ const link=/^stores\/inquiry\/(\d{4}-\d\d-\d\d)\/([^/]{1,160})((?:\/(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d){0,2})$/.exec(hash)
  if(link){
   try{
    const store=decodeURIComponent(link[2])
    if(/^1688[\p{L}\p{N}_-]{1,48}$/u.test(store))
-    return {page:'stores',tab:'inquiry:'+link[1]+':'+store+(link[3]?'/'+link[3]:'')}
+    return {page:'stores',tab:'inquiry:'+link[1]+':'+store+link[3]}
   }catch{/* Ignore an invalid percent escape. */}
  }
  return {page:hash,tab:''}

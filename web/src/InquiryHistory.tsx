@@ -1,4 +1,4 @@
-import {useEffect,useState} from 'react'
+import {useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {Check,ChevronLeft,ChevronRight,Copy,Image as ImageIcon,MessagesSquare,Package} from 'lucide-react'
 import {api,asMsg,copy,useApp,type ChatSource} from './domain'
 import {Btn,FormError,IconBtn,Input,Select,Spin} from './ui'
@@ -69,7 +69,10 @@ export function BuyerID({id}:{id:string}){
  </div>
 }
 
-export function BuyerMessages({snapshot,buyer}:{snapshot:string;buyer:string}){
+const starredMobile=/(?:^|\D)1[3-9]\d\*{4}\d{4}(?!\d)/
+
+export function BuyerMessages({snapshot,buyer,messageTime}:{snapshot:string;buyer:string;messageTime?:string}){
+ const list=useRef<HTMLOListElement>(null)
  const {newVersion}=useApp()
  const [body,show]=useState<Conversation>(),[error,fail]=useState(''),[query,search]=useState('')
  useEffect(()=>{
@@ -80,17 +83,26 @@ export function BuyerMessages({snapshot,buyer}:{snapshot:string;buyer:string}){
   return()=>{active=false}
  },[snapshot,buyer])
  const needle=query.trim().toLowerCase()
- const messages=body?.messages.filter(m=>!needle||m.text.toLowerCase().includes(needle))||[]
+ const messages=body?.messages.filter(m=>!needle||[m.text,m.time,m.actor,m.speaker].some(s=>s?.toLowerCase().includes(needle)))||[]
+ const locate=body?.original&&!needle?messageTime:undefined
+ useLayoutEffect(()=>{
+  const box=list.current,target=box?.querySelector<HTMLElement>('[data-located]')
+  if(!box||!target)return
+  // Scroll only the message list, keeping the buyer ID and search in view.
+  box.scrollTop+=target.getBoundingClientRect().top-box.getBoundingClientRect().top-Math.max(0,(box.clientHeight-target.offsetHeight)/2)
+ },[body,locate])
  return <div className="store-chat-preview">
   <div><strong>询盘对话</strong>{body&&<small>{body.original?'Accio 原文':'已遮挡常见联系方式'} · {needle?messages.length+' / ':''}{body.messages.length} 条</small>}</div>
   {newVersion&&<div className="ui-update" role="status">当前对话来自旧版页面。<Btn variant="link" onClick={()=>location.reload()}>刷新到新版</Btn></div>}
   {error?<FormError value={error}/>:!body?<Spin/>:<>
-   {body.messages.length>8&&<Input type="search" aria-label="搜索聊天内容" placeholder="搜索聊天内容" value={query} on={search}/>}
+   {body.messages.length>8&&<Input type="search" aria-label="搜索聊天内容" placeholder="搜索内容、发言人或时间" value={query} on={search}/>}
    {!body.complete&&<small>平台未返回全部对话，以下是已核实的记录。</small>}
-   <ol aria-label="询盘对话" tabIndex={0} key={needle}>{messages.map((m,i)=><li key={i} data-side={m.actor}>
+   {locate&&!messages.some(m=>m.time===locate)&&<small role="status">未找到 {locate} 的消息，已显示本次查询的全部记录。</small>}
+   <ol ref={list} aria-label="询盘对话" tabIndex={0} key={needle}>{messages.map((m,i)=><li key={i} data-side={m.actor} data-located={locate===m.time||undefined}>
     <small>{m.speaker||m.actor}　{m.time}</small>
     {body.original&&m.image_index!==undefined?
      <InquiryImage snapshot={snapshot} buyer={buyer} index={m.image_index} text={m.text}/>:<MessageText text={m.text}/>}
+    {body.original&&starredMobile.test(m.text)&&<small className="inquiry-source-note">平台原文含星号</small>}
    </li>)}
    {!messages.length&&<li>没有匹配的消息</li>}</ol>
    {body.truncated&&<small>当前权限仅可查看对话节选。</small>}
