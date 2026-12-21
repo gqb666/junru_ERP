@@ -138,13 +138,23 @@ def online(view,records,month,grants,store="",seller_id=""):
     can_a="view_ads" in grants and not seller_id
     staff={x["id"]:x["name"] for x in view["users"]}
     facts=defaultdict(list)
+    # Count each approved customer's canonical inquiry once, attributed to the original acquisition period.
+    # Count before filtering the signing store or seller. Those belong to the order, not the lead.
+    converted=set()
+    if can_i and can_c:
+        leads_by_id={i["id"]:i for i in view["inquiries"] if i.get("id") and i.get("status")=="有效"}
+        for order in view["contract_orders"]:
+            lead=leads_by_id.get(order.get("inquiry_id"))
+            if (lead and order.get("status","已审核")=="已审核" and order.get("channel") in CHANNELS
+                and order["signed_on"]>=lead["date"] and order["signed_on"][:7]==lead["date"][:7]):
+                converted.add(lead["id"])
     def add(key,person,dt,kind,obj):
         if (not store or key==store) and (not seller_id or person==seller_id):
             facts[dt[:7]].append((key,person,dt,kind,obj))
     for i in view["inquiries"] if can_i else []:
         add(i["store"] or i["platform"],i["owner_id"],i["date"],"lead",i)
     for o in view["contract_orders"] if can_c else []:
-        if o["channel"] not in CHANNELS:continue
+        if o["channel"] not in CHANNELS or o.get("status","已审核")!="已审核":continue
         key=o["deal"]["extra"].get("store") or o["channel"]
         add(key,o["owner_id"],o["signed_on"],"contract",o)
         for adj in o["changes"]:add(key,o["owner_id"],adj["effective_on"],"change",(o,adj["amount"]))
@@ -154,7 +164,8 @@ def online(view,records,month,grants,store="",seller_id=""):
     def summary(rows,costs=True):
         grouped=defaultdict(list)
         for k,p,dt,t,o in rows:grouped[t].append(o)
-        sales=new_sales=profit=new_profit=missing=new_missing=0
+        sales=new_sales=profit=new_profit=0
+        missing=set();new_missing=set()
         signed=grouped["contract"]
         for order,amount in [(o,o["amount"]) for o in signed]+grouped["change"]:
             first=order["category"]=="首购"
@@ -162,7 +173,9 @@ def online(view,records,month,grants,store="",seller_id=""):
             if first:new_sales+=amount
             rate=order["deal"]["extra"].get("rate")
             if rate is None:
-                missing+=1;new_missing+=int(first)
+                ref=order.get("id") or id(order)
+                missing.add(ref)
+                if first:new_missing.add(ref)
             else:
                 gross=int((Decimal(amount)*Decimal(rate)/100).quantize(Decimal("1"),rounding=ROUND_HALF_UP))
                 profit+=gross
@@ -180,31 +193,40 @@ def online(view,records,month,grants,store="",seller_id=""):
         if can_c:
             out.update(orders=len(signed),first=first_count,repeat=sum(o["category"]=="复购" for o in signed),
                        unclassified=sum(o["category"]=="待核" for o in signed),sales=sales,new_sales=new_sales,
-                       profit=None if missing else profit,new_profit=None if new_missing else new_profit,missing_margin=missing)
+                       profit=None if missing else profit,new_profit=None if new_missing else new_profit,missing_margin=len(missing))
         if can_i and can_c:
-            out.update(conversion=fraction(first_count,effective),order_rate=fraction(len(signed),effective))
+            won=sum(i.get("id") in converted and i["status"]=="有效" for i in leads)
+            out.update(converted=won,customer_rate=fraction(won,effective),
+                       conversion=fraction(first_count,effective),order_rate=fraction(len(signed),effective))
         if costs and can_a:
             ads=grouped["ad"];ps=grouped["plan"]
+            seen={key for key,*_ in rows}
+            planned_stores={plan["store"] for plan in ps}
+            spend_by_store=defaultdict(int)
+            for record in ads:spend_by_store[record["store"]]+=record["spend"]
+            has_ads=bool(ads) and seen<=set(spend_by_store)
+            has_plan=bool(ps) and seen<=planned_stores
             def total(k):
-                return sum(p[k] for p in ps) if ps and all(p.get(k) is not None for p in ps) else None
+                return sum(p[k] for p in ps) if has_plan and all(p.get(k) is not None for p in ps) else None
             planned=total("budget");target=total("target");base=total("platform_fee")
             spend=sum(a["spend"] for a in ads) if ads else None
             ad_cut=sum(p.get("ad_discount") or 0 for p in ps)
             base_cut=sum(p.get("platform_discount") or 0 for p in ps)
-            # A missing shop plan or ad entry makes a portfolio ROI misleading.
-            seen={k for k,_,_,t,_ in rows if t in ("contract","ad","change","plan")}
-            covered=seen<={p["store"] for p in ps} and seen<={x["store"] for x in ads}
-            net=None if not covered or base is None or spend is None or ad_cut>spend else spend+base-ad_cut-base_cut
+            # Include stores with only inquiries. An empty cost cell is different from a recorded zero.
+            covered=has_plan and has_ads and base is not None
+            valid_discounts=all((p.get("ad_discount") or 0)<=spend_by_store.get(p["store"],0)
+                                and (p.get("platform_discount") or 0)<=(p.get("platform_fee") or 0) for p in ps)
+            net=spend+base-ad_cut-base_cut if covered and valid_discounts else None
             raw=total("wangwang_leads");phone=total("phone_leads")
-            platform_count=raw+phone if raw is not None and phone is not None and seen<={p["store"] for p in ps} else None
+            platform_count=raw+phone if raw is not None and phone is not None else None
             out.update(spend=spend,platform_fee=base,net_cost=net,target=target,budget=planned,
                        platform_count=platform_count,phone_leads=phone,wangwang_leads=raw,
-                       budget_gap=fraction(spend-planned,planned) if planned and spend is not None else None,
-                       ad_cost=unit(spend,platform_count),full_cost=unit(spend+base,platform_count) if covered and spend is not None and base is not None else None,
+                       budget_gap=fraction(spend-planned,planned) if planned and has_ads else None,
+                       ad_cost=unit(spend,platform_count) if has_ads else None,full_cost=unit(spend+base,platform_count) if covered else None,
                        progress=fraction(platform_count,target))
             if can_c:out.update(roi=fraction(out["profit"],net),new_roi=fraction(out["new_profit"],net),
-                                   store_roi=fraction(out["profit"],spend+base) if covered and spend!=None and base!=None else None)
-            if can_i:out["effective_cost"]=unit(spend,effective) if seen<={x["store"] for x in ads} else None
+                                   store_roi=fraction(out["profit"],spend+base) if covered else None)
+            if can_i:out["effective_cost"]=unit(spend,effective) if has_ads else None
         return out
     def blocks(mode):
         groups=defaultdict(list)
@@ -213,6 +235,30 @@ def online(view,records,month,grants,store="",seller_id=""):
             if mode!="store" and t in ("ad","plan"):continue
             groups[{"store":key,"seller":p,"week":week(dt)}[mode]].append(row)
         return [dict(label=staff.get(k,"未分配") if mode=="seller" else k,**summary(rows,mode=="store")) for k,rows in sorted(groups.items())]
+    stores=blocks("store")
+    gaps=[]
+    def gap(code,issue,effect,next_step):
+        gaps.append(dict(store=key,code=code,issue=issue,effect=effect,next=next_step))
+    plans={x["store"]:x for _,_,_,kind,x in facts[month] if kind=="plan"}
+    detailed_channels={shops.base(item["label"]) for item in stores if item["label"] in shops.FAMILY}
+    for item in stores:
+        key=item["label"]
+        mixed=key in detailed_channels
+        if can_a:
+            if mixed:
+                gap("source","平台与店铺明细并存","分店核算和投入归属","先核对未分店的询盘与合同，已分店的费用不要重复登记")
+            if item["spend"] is None and not mixed:
+                gap("no_spend","没有投放记录","询盘成本、总投入和 ROI","补录当月消耗，无投放时登记 0 元")
+            p=plans.get(key)
+            if not p and not mixed:
+                gap("no_plan","没有月度计划","店铺费用和 ROI","补充月度计划")
+            elif p:
+                if p.get("platform_fee") is None:
+                    gap("no_fee","平台基础费未填","总投入和 ROI","补充基础费，无费用时填 0")
+                if (p.get("ad_discount") or 0)>(item.get("spend") or 0) and item.get("spend") is not None:
+                    gap("discount","广告减免大于本店消耗","减免后投入和 ROI","核对本店投放和月度计划")
+        if can_c and item["missing_margin"]:
+            gap("no_rate",str(item["missing_margin"])+" 份合同缺少利润率","预估毛利和 ROI","在成交表补充预估利润率")
     history=[]
     for offset in (-12,*range(-5,1)):
         m=reports.month_shift(month,offset)
@@ -223,7 +269,7 @@ def online(view,records,month,grants,store="",seller_id=""):
         comparisons.append(dict(label=label,base_month=prev["label"],**{
             k:fraction(v-prev[k],abs(prev[k])) if v is not None and prev.get(k) and prev["has_data"] and current["has_data"] else None
             for k,v in current.items() if k not in ("label","has_data")}))
-    return dict(month=month,stores=blocks("store"),sellers=blocks("seller"),weeks=blocks("week"),
+    return dict(month=month,stores=stores,gaps=gaps,sellers=blocks("seller"),weeks=blocks("week"),
                 trend=history,comparisons=comparisons,totals=summary(facts[month]),sources=dict(inquiries=can_i,contracts=can_c,ads=can_a))
 
 def snapshot(s,u,view,month,store="",tool="",seller_id="",include="both"):

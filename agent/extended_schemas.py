@@ -9,6 +9,8 @@ REPORTS={
  "list_approvals":("approval","view_approval","approval","订单审核队列"),
  "list_adjustments":("changes","view_orders","sales","合同调整"),
  "list_deal_slips":("slips","view_slips","deals","历史群报单"),
+ "cash_balance":("cash_balance","view_cash","cash","待分配余额核对"),
+ "list_cash_pool":("cash_pool","view_cash","cash","跨月待分配明细"),
  "list_allocations":("allocations","view_cash","cash","回款分配"),
  "sales_targets":("plans","view_goals","plans","销售目标"),
  "customer_budgets":("budgets","view_budgets","plans","客户预算"),
@@ -27,6 +29,7 @@ REPORTS={
  "online_seller_conversion":("online_seller","view_online","online","线上销售转化"),
  "online_weekly":("online_week","view_online","online","线上周转化"),
  "online_trend":("online_trend","view_online","online","线上同期趋势"),
+ "online_gaps":("online_gaps","view_online","online","线上数据待补项"),
  "online_compare":("online_compare","view_online","online","线上同比与环比"),
 }
 FILES={"list_files":"文件列表","read_file":"读取文件","write_file":"保存文本文件","download_file":"下载文件分段",
@@ -66,7 +69,12 @@ def register(add,obj,text,nullable,array,ident,day,month,money,num,limit):
         if tab in ("clients","approval","budgets","details"):params.update(customer=text(140),customer_id=ident)
         if tab=="approval":params.update(order_id=ident,external_no=text())
         if tab=="online":tips="首购与总ROI按预估毛利除以减免后总投入，缺少费用或毛利时返回空值。"
+        if route=="online" and tab!="online_gaps":tips+="同月询盘转化率按当月有效首询去重，多次签约只算一人。订单数与询盘数的比值另列。"
         if route=="ads":tips="广告询盘是投放工具报告量，区别于去重后的有效询盘。"
+        if tab=="cash_balance":tips="期初加本月未分配净变动等于月末待分配。当前余额跨所有月份，含后来退款及分配。不能按客户推断未分配归属。"
+        if tab=="cash_pool":tips="按原收款列出期初、月末或当前余额大于零的流水，含跨月退款。可操作余额只看当前待分配列。"
+        if tab=="products":tips="含往期已审合同本月生效的产品调整。当月业绩为签约净额加当月调整。"
+        if tab=="online_gaps":tips="按店铺列出可见数据中缺失的投放、计划、利润率或减免异常。未提供相关表权限时不推断缺失。"
         if tab=="clients":tips="客户档案为当前状态，不限获取月。"
         if tab=="drafts":tips="仅列本人草稿状态，不包含草稿正文。"
         if tab=="slips":tips="历史群报单不重复计入业绩。"

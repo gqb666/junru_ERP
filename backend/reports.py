@@ -212,11 +212,30 @@ def roster(s,u):
         roster.append(d)
     return roster
 
+def cash_balances(payments,month):
+    """Movement is assigned to the actual posting date. Later refunds must not rewrite prior balances."""
+    by_id={p["id"]:p for p in payments}
+    opening=movement=closing=latest=count=current_count=0
+    for payment in payments:
+        if payment["original_id"]:continue
+        first=change=0
+        for item in [payment]+[by_id[k] for k in payment["refunds"] if k in by_id]:
+            amount=item["amount"]-sum(split["amount"] for split in item["splits"])
+            if item["posted_on"][:7]<month:first+=amount
+            elif item["posted_on"][:7]==month:change+=amount
+        end=first+change
+        payment.update(opening_available=first,unassigned_change=change,closing_available=end)
+        opening+=first;movement+=change;closing+=end;latest+=payment["available"]
+        count+=int(end>0);current_count+=int(payment["available"]>0)
+    return dict(month=month,opening=opening,movement=movement,closing=closing,closing_count=count,
+                current=latest,current_count=current_count)
+
 def get_view(s,u,month,owner="",team="",channel=""):
     period(month)
     users=roster(s,u)
     data=ledger(s,u,users,month)
     result=summarize(data,month,owner,team,channel,True)
+    if "view_cash" in rights(u):result["cash_balance"]=cash_balances(data["payments"],month)
     levels=access(u)
     result['trend']=[]
     if levels['manager']!='hidden' or levels['insights']!='hidden':

@@ -146,7 +146,7 @@ def test_tool_permission_and_stream_guard(web,provider,monkeypatch):
     web.use("F01")
     provider.reply(fn("list_orders"))
     res=post(web,"查订单")
-    assert res[-1]["type"]=="error" and provider.tools()=={"cash_summary","list_payments","get_payment","list_allocations","write_file","create_workbook","draw_chart"}
+    assert res[-1]["type"]=="error" and provider.tools()=={"cash_summary","list_payments","get_payment","list_allocations","cash_balance","list_cash_pool","write_file","create_workbook","draw_chart"}
     from backend import ai_access
     async def revoke(*a,**kw):
         with db.write() as(s,w):

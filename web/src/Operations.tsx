@@ -118,6 +118,42 @@ export function AdMonitor(){
 }
 
 const views:Record<string,string>={stores:'店铺',sellers:'销售',weeks:'周次',trend:'月份',comparisons:'对比'}
+function OnlineGaps(){
+ const {data,can,show}=useApp()
+ const [form,open]=useState<AnyRow>()
+ const list=data.online?.gaps||[]
+ if(!list.length)return null
+ const editing=can('edit_ads')
+ const stores=[...new Set(list.map(row=>row.store))]
+ return <>
+  <details className="jr-gaps">
+   <summary><span><b>有 {list.length} 项数据待补充</b><small>{stores.length} 个店铺或渠道 · 费用不全时不估算</small></span><span className="jr-gaps-toggle"><span>查看清单</span><span>收起清单</span></span></summary>
+   <div>{stores.map(store=>{
+     const gaps=list.filter(x=>x.store===store)
+     const missing=gaps.some(x=>x.code==='no_rate'),source=gaps.some(x=>x.code==='source')
+     const plan=data.ad_monitor?.plans.find(p=>p.store===store)
+     const order=(checkRate:boolean)=>data.contract_orders.find(o=>o.deal&&(o.deal.extra.store||o.channel)===store
+       &&(!checkRate||o.deal.extra.rate==null)&&(o.signed_on.startsWith(data.month)||o.changes.some(x=>x.effective_on.startsWith(data.month))))
+     const target=missing?order(true):source?order(false):undefined
+     const lead=source?data.inquiries.find(i=>i.date.startsWith(data.month)&&i.platform===store&&!i.store):undefined
+     const expense=editing&&data.ad_stores?.includes(store)
+     const hint=source?'已有店铺明细，请先核对归属，避免重复记费。':gaps.some(x=>x.code==='no_spend')?'本月未投放可登记 0 元。':''
+     return <div key={store} className="jr-gap-item">
+      <div><b>{store}</b><span>{gaps.map(x=>x.issue).join('、')}</span>
+       {hint&&<small>{hint}</small>}
+      </div>
+      <div className="jr-gap-actions">
+       {lead&&<Btn variant="link" className="sm" onClick={()=>show('inquiry',lead.id)}>核对询盘</Btn>}
+       {expense&&gaps.some(x=>x.code==='no_spend')&&<Btn variant="link" className="sm" onClick={()=>open({kind:'ad',store})}>补投放</Btn>}
+       {expense&&gaps.some(x=>['no_plan','no_fee','discount'].includes(x.code))&&<Btn variant="link" className="sm" onClick={()=>open(plan||{kind:'plan',store})}>{plan?'核对费用':'补计划'}</Btn>}
+       {target&&<Btn variant="link" className="sm" onClick={()=>show('deal',target.id)}>{missing&&can('edit_contracts')?'补利润率':'查看合同'}</Btn>}
+      </div>
+     </div>
+   })}</div>
+  </details>
+  {form&&<AdForm record={form} close={()=>open(undefined)}/>}
+ </>
+}
 export function OnlineAnalysis(){
  const {data,can,submit,notice}=useApp()
  const d=data.online!
@@ -132,7 +168,7 @@ export function OnlineAnalysis(){
  const byStore=tab!=='sellers'&&tab!=='weeks'
  if(s.inquiries)fields.push(col('effective','有效询盘','#'),col('inquiries','总询盘','#'),col('duplicates','重复','#'),col('invalid','无效','#'),col('phone_rate','留电率','%'))
  if(s.contracts)fields.push(col('orders','成交单数','#'),col('first','首购','#'),col('repeat','复购','#'),col('sales','成交金额','¥'),col('new_sales','首购金额','¥'),col('profit','预估毛利','¥'))
- if(s.inquiries&&s.contracts)fields.push(col('conversion','首购单数/有效询盘','%'),col('order_rate','总单数/有效询盘','%'))
+ if(s.inquiries&&s.contracts)fields.push(col('converted','同月成交人数','#'),col('customer_rate','同月询盘转化率','%'),col('conversion','首购单数/有效询盘','%'),col('order_rate','总单数/有效询盘','%'))
  if(s.ads&&byStore)fields.push(col('target','目标询盘','#'),col('platform_count','平台信息量','#'),col('progress','完成率','%'),col('spend','广告费','¥'),col('budget_gap','预算偏差率','%'),col('platform_fee','平台基础费','¥'),col('net_cost','减免后总费用','¥'),col('ad_cost','平台广告询盘成本','¥'),col('full_cost','含平台费成本','¥'))
  if(s.contracts&&s.ads&&byStore)fields.push(col('new_roi','首购ROI','*'),col('roi','总ROI','*'),col('store_roi','减免前平台ROI','*'))
  const metric=labels[key]?key:s.contracts?'sales':s.inquiries?'effective':'spend'
@@ -150,10 +186,11 @@ export function OnlineAnalysis(){
    {can('edit_online')&&<Btn onClick={()=>edit({value:current?.text||'',version:current?.version||0,month:data.month})}>月度复盘</Btn>}
   </PageTitle>
   <div className="metrics">
-   {s.inquiries&&<Metric title="有效询盘" value={stats.effective} money={false} note="留电率" stat={percent(stats.phone_rate)} icon={<Users size={17}/>} onClick={()=>{set('stores');choose('effective')}}/>}
+   {s.inquiries&&<Metric title="有效询盘" value={stats.effective} money={false} note={s.contracts?'同月成交 '+stats.converted+' 人':'留电率'} stat={percent(s.contracts?stats.customer_rate:stats.phone_rate)} icon={<Users size={17}/>} onClick={()=>{set('stores');choose(s.contracts?'customer_rate':'effective')}}/>}
    {s.contracts&&<Metric theme="blue" title="线上成交额" value={stats.sales} note="首购成交" stat={amount(stats.new_sales)} icon={<TrendingUp size={17}/>} onClick={()=>{set('trend');choose('sales')}}/>}
    {s.ads&&<Metric theme="amber" title="减免后总投入" value={stats.net_cost} note={s.contracts?'毛利 ROI':'广告消耗'} stat={s.contracts?multiple(stats.roi):amount(stats.spend)} icon={<Coins size={17}/>} onClick={()=>{set('stores');choose('spend')}}/>}
   </div>
+  <OnlineGaps/>
   {current?.text&&<div className="jr-recap">{current.text}</div>}
   <section className="card">
    <div className="tabbar"><Tabs value={tab} on={set} items={[['stores','店铺分析'],['sellers','销售转化'],['weeks','周转化'],['trend','月度趋势'],['comparisons','同比与环比']]}/>
@@ -161,7 +198,9 @@ export function OnlineAnalysis(){
    {points.length>0&&<Chart chart={{title:views[tab]+' · '+labels[metric],kind:tab==='trend'||tab==='weeks'?'line':'bar',x:views[tab],y:labels[metric],format:fmt,points}}/>}
    <Table rows={groups.map(g=>g.has_data===false?{label:g.label}:g)} columns={columns} rowKey={g=>g.label} id={'online-'+tab} empty={<Empty title="本月没有可见记录" help="切换月份，或检查询盘、已审合同和广告的查看权限。"/>}/>
   </section>
-  <p className="jr-footnote">按合同签约月统计已审线上成交，调整按生效月计入。总 ROI = 含复购的预估毛利 ÷ 减免后总费用。缺少利润率、费用或可比基数时显示「—」。</p>
+  <p className="jr-footnote">按签约月统计线上成交，调整计入生效月。总 ROI = 预估毛利（含复购）÷ 减免后总费用。缺少数据时显示「—」。</p>
+  {s.contracts&&s.inquiries&&<p className="jr-footnote">同月询盘转化率按有效首询去重，同一人当月多次签约只算 1 人。首购和复购单数按签约月份统计。</p>}
+  {data.identity.role==='ops'&&<p className="jr-footnote">询盘与投放只统计你登记的记录，成交按可见的已审合同统计。</p>}
   {tab==='sellers'&&<Notice>店铺费用尚未分摊到销售个人，本页保留成交与转化数据。</Notice>}
   {note&&<WorkDialog title={note.month+' 月度复盘'} close={()=>edit(undefined)}>
     <textarea className="control jr-textarea" value={note.value} maxLength={400} onChange={e=>edit({...note,value:e.target.value})} placeholder="本月变化、原因和下月安排" aria-label="复盘内容"/>

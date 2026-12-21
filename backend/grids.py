@@ -1,6 +1,7 @@
 """Shared authorized tabular projections for native Excel, charts and MCP.
 Currency in domain records is integer fen. This boundary converts it exactly once.
 """
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -10,19 +11,19 @@ from . import reports, operations, admin, assistant, slips, permissions
 TITLES={
     "inquiries":"运营询盘","clients":"客户跟进","follows":"跟进明细","daily":"每日下单登记","details":"汇总明细表",
     "manager":"艾总汇总表","contracts":"已审合同","slips":"销售群报单","approval":"订单审核",
-    "cash":"财务回款","allocations":"合同分配","changes":"合同调整","plans":"销售目标","budgets":"客户预算",
+    "cash":"财务回款","cash_balance":"待分配余额核对","cash_pool":"跨月待分配","allocations":"合同分配","changes":"合同调整","plans":"销售目标","budgets":"客户预算",
     "insights":"经营总览","channels":"渠道业绩","drafts":"录入草稿","ads":"广告监测表","ad_plan":"广告计划",
     "ad_stages":"投放阶段","ad_tools":"分工具消耗","ad_stores":"店铺投放","online":"店铺线上分析","online_seller":"销售转化",
-    "online_week":"周转化","online_trend":"同期与趋势","online_compare":"同比与环比","products":"产品销售",
+    "online_week":"周转化","online_trend":"同期与趋势","online_compare":"同比与环比","online_gaps":"线上数据待补项","products":"产品销售",
     "audit":"操作记录","models":"模型配置","staff":"部门与成员","permissions":"角色权限","assistant_access":"助手权限",
     "skills":"技能库","agents":"MCP 接入","chat":"我的业务聊天","files":"我的文件","stores":"1688 店铺"
 }
-BASE={"follows":"clients","allocations":"cash","changes":"daily","products":"daily","channels":"insights",
+BASE={"follows":"clients","allocations":"cash","cash_balance":"cash","cash_pool":"cash","changes":"daily","products":"daily","channels":"insights",
       **{t:"ads" for t in TITLES if t.startswith("ad_")},**{t:"online" for t in TITLES if t.startswith("online_")}}
 BUNDLES={"sales":["daily","products","changes","details","manager"],"clients":["clients","follows"],
-         "deals":["contracts","slips"],"cash":["cash","allocations"],"plans":["plans","budgets"],
+         "deals":["contracts","slips"],"cash":["cash","allocations","cash_balance","cash_pool"],"plans":["plans","budgets"],
          "insights":["insights","channels"],"ads":["ads","ad_stages","ad_tools","ad_stores","ad_plan"],
-         "online":["online","online_seller","online_week","online_trend","online_compare"]}
+         "online":["online","online_seller","online_week","online_trend","online_compare","online_gaps"]}
 ADMIN={"models","permissions","staff","assistant_access","audit"}
 FEATURE={"skills":"library","chat":"chat","agents":"external","files":"files","stores":"shop"}
 MONEY="¥"
@@ -99,10 +100,20 @@ def business(s,u,keys,month,filters=None):
                   margin=float(o["deal"]["extra"]["rate"])/100 if o["deal"]["extra"].get("rate") is not None else None,
                   verified="已核对" if o["deal"].get("match",{}).get("verified") else "待核对") for o in subset))
             if key=="products":
-                return make("product:产品 #lines:明细行数 ¥net:签约净额",
-                   [dict(product=p,lines=sum(1 for o in subset if o["status"]=="已审核" for l in o["lines"] if l["product"]==p),
-                         net=sum(l["net"] for o in subset if o["status"]=="已审核" for l in o["lines"] if l["product"]==p))
-                        for p in sorted({l["product"] for o in subset if o["status"]=="已审核" for l in o["lines"]})])
+                counts=Counter();signed=Counter();changes=Counter()
+                for order in orders:
+                    if order["status"]!="已审核":continue
+                    if in_month(order["signed_on"]):
+                        for line in order["lines"]:
+                            counts[line["product"]]+=1
+                            signed[line["product"]]+=line["net"]
+                    for adj in order["changes"]:
+                        if not in_month(adj["effective_on"]):continue
+                        for line in adj["lines"]:
+                            if line["net"]:changes[line["product"]]+=line["net"]
+                return make("product:产品 #lines:签约明细行数 ¥signed:签约净额 ¥changes:当月调整 ¥net:当月业绩",
+                    [dict(product=p,lines=counts[p],signed=signed[p],changes=changes[p],net=signed[p]+changes[p])
+                     for p in sorted(set(signed)|set(changes))])
             return make(spec+" ¥discount:优惠 ¥paid_end:期末已收 ¥due_end:期末未收 ~review_note:审核说明",subset)
         if key=="inquiries":
             return make("date:获取日期 ~account:用户ID platform:获取平台 ~store:店铺 ~team:分组 ~seller:跟进人员 ~phone_mask:联系电话（脱敏） status:状态 assigned:接收情况",
@@ -118,6 +129,13 @@ def business(s,u,keys,month,filters=None):
             return make("placed_on:落单日期 lead_on:获取日期 ~name:客户 ~seller:销售 ~number:单号 channel:获客渠道 ~store:店铺 category:购买类型 ~product:采购产品 ¥amount:成交金额 ¥gross:预估毛利 status:状态",
                         (named(v["row"])|{n:v[n] for n in ("amount","gross","status")} for v in slips.view(s,u)
                          if in_month(v["row"]["placed_on"]) and matched(v["row"])))
+        if key=="cash_balance":
+            return make("month:统计月 ¥opening:期初待分配 ¥movement:本月净变动 ¥closing:月末待分配 #closing_count:月末笔数 ¥current:当前待分配 #current_count:当前笔数",
+                        [d["cash_balance"]])
+        if key=="cash_pool":
+            return make("posted_on:原到账日期 ~number:流水号 ~payer:付款方 ¥opening_available:期初待分配 ¥unassigned_change:本月净变动 ¥closing_available:月末待分配 ¥available:当前待分配",
+                        (p for p in d["payments"] if not p["original_id"] and
+                         (p["available"]>0 or p["opening_available"]>0 or p["closing_available"]>0)))
         if key in ("cash","allocations"):
             rows=[p for p in d["payments"] if in_month(p["posted_on"])]
             if key=="allocations":
@@ -128,6 +146,8 @@ def business(s,u,keys,month,filters=None):
         if key in ("details","manager","insights","channels"):
             values=d[{"details":"details","manager":"people","insights":"trend","channels":"channels"}[key]]
             first={"details":"~client:客户 ~seller:销售","manager":"~seller:销售 ~team:分组","insights":"month:月份","channels":"channel:渠道"}[key]
+            if key=="details" and f.get("customer_id"):
+                values=[r for r in values if r["customer_id"]==f["customer_id"]]
             return make(first+" "+STATS,map(named,values))
         if key=="plans":
             return make("month:月份 ~seller:销售 ¥target:销售目标", (named(x) for x in d["goals"] if x["month"]==month and matched(x)))
@@ -145,12 +165,13 @@ def business(s,u,keys,month,filters=None):
             return make(spec,op["ad_monitor"][name])
         if BASE.get(key,key)=="online":
             report=op["online"];src=report["sources"]
+            if key=="online_gaps":return make("~store:店铺 issue:待补项 effect:影响 next:建议操作",report["gaps"])
             name,first={"online":("stores","~label:店铺"),"online_seller":("sellers","~label:销售"),
                         "online_week":("weeks","label:周次"),"online_trend":("trend","label:月份"),
                         "online_compare":("comparisons","label:对比 base_month:基期")}[key]
             spec=[INQUIRY] if src["inquiries"] else []
             if src["contracts"]:spec.append(DEALS)
-            if src["contracts"] and src["inquiries"]:spec.append("%conversion:首购单数与有效询盘比 %order_rate:总单数与有效询盘比")
+            if src["contracts"] and src["inquiries"]:spec.append("#converted:同月成交人数 %customer_rate:同月询盘转化率 %conversion:首购单数与有效询盘比 %order_rate:总单数与有效询盘比")
             if src["ads"] and name not in ("sellers","weeks"):
                 spec.append(COSTS)
                 if src["inquiries"]:spec.append("¥effective_cost:有效询盘成本")

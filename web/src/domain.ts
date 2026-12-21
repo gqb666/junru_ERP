@@ -32,7 +32,7 @@ export interface Customer extends RecordBase{
 }
 export interface Payment{
  id:string;version:number;number:string;posted_on:string;payer:string;amount:number;actor_id:string;note:string;original_id?:string
- available:number;refundable:number;refunds:string[];splits:{sale_id:string;amount:number}[]
+ opening_available?:number;closing_available?:number;unassigned_change?:number;available:number;refundable:number;refunds:string[];splits:{sale_id:string;amount:number}[]
 }
 export interface Stats{
  sales:number;cash:number;prior_cash:number;advance_cash:number;signed_collected:number;due:number;pending:number;pending_amount:number;approved:number;
@@ -59,9 +59,10 @@ export interface ChartData{title:string;kind:'line'|'bar'|'pie';x:string;y:strin
 export interface WorkProduct{file_id:string;name:string;kind:string;size:number}
 export interface Snapshot{
  work:{store_actions:{id:string;group:string;title:string;days:number[];date:boolean;device:boolean;item:boolean;keyword:boolean;required:boolean}[];cloud:'server'|'netcatty'|'offline';stores:{store:string;updated:string;status:string}[];datasets:{id:string;title:string}[]}
+ cash_balance?:{month:string;opening:number;movement:number;closing:number;closing_count:number;current:number;current_count:number}
  ad_tools?:string[];ad_stores?:string[]
  ad_monitor?:{totals:AnyRow;plans:AnyRow[];stores:AnyRow[];tools:AnyRow[];stages:AnyRow[];rows:AnyRow[]}
- online?:{totals:AnyRow;stores:AnyRow[];sellers:AnyRow[];weeks:AnyRow[];trend:AnyRow[];comparisons:AnyRow[];sources:{inquiries:boolean;ads:boolean;contracts:boolean}}
+ online?:{gaps:{store:string;code:string;issue:string;effect:string;next:string}[];totals:AnyRow;stores:AnyRow[];sellers:AnyRow[];weeks:AnyRow[];trend:AnyRow[];comparisons:AnyRow[];sources:{inquiries:boolean;ads:boolean;contracts:boolean}}
  assistant_policy?:{version:number;features:{id:string;title:string;help:string;group:string;action:boolean;needs_query?:boolean}[];defaults:Record<Role,Record<string,boolean>>;roles:Record<Role,Record<string,boolean>>;users:Record<string,Record<string,boolean>>;manageable:Role[];limits:Record<Role,Record<string,string>>;user_limits:Record<string,Record<string,string>>}
  mcp_catalog?:{id:string;title:string;description:string;fields:string[];required?:string[];category?:string;draft:boolean;mode?:string}[]
  assistant_rights:Right[];skills:Skill[];skill_tools:{id:string;title:string}[];chat_scope:string

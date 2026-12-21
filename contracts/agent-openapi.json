@@ -11026,6 +11026,766 @@
         "x-read-only": true
       }
     },
+    "/agent/cash_balance": {
+      "post": {
+        "operationId": "cash_balance",
+        "summary": "查看待分配余额核对，金额元，百分比为小数。期初加本月未分配净变动等于月末待分配。当前余额跨所有月份，含后来退款及分配。不能按客户推断未分配归属。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "month": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]{3}-(0[1-9]|1[0-2])$",
+                    "description": "业务年月 YYYY-MM，例如 2027-09"
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 50,
+                    "default": 10
+                  },
+                  "offset": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1000000
+                  }
+                },
+                "required": [
+                  "month"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "已授权业务投影",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "trace_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "\\S"
+                    },
+                    "source": {
+                      "enum": [
+                        "demo",
+                        "mysql-test",
+                        "business-api"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "month": {
+                          "type": "string",
+                          "pattern": "^[1-9][0-9]{3}-(0[1-9]|1[0-2])$",
+                          "description": "业务年月 YYYY-MM，例如 2027-09"
+                        },
+                        "title": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 100,
+                          "pattern": "\\S"
+                        },
+                        "columns": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 80,
+                            "pattern": "\\S"
+                          },
+                          "maxItems": 80
+                        },
+                        "rows": {
+                          "type": "array",
+                          "items": {
+                            "type": "array",
+                            "items": {
+                              "type": [
+                                "string",
+                                "number",
+                                "null"
+                              ],
+                              "maxLength": 32767
+                            },
+                            "maxItems": 80
+                          },
+                          "maxItems": 50
+                        },
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "offset": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "formats": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "s",
+                              "¥",
+                              "%",
+                              "#"
+                            ]
+                          },
+                          "maxItems": 80
+                        }
+                      },
+                      "required": [
+                        "month",
+                        "title",
+                        "columns",
+                        "rows",
+                        "total",
+                        "offset",
+                        "formats"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "trace_id",
+                    "source",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "受控错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "INVALID_ARGUMENT",
+                        "CONFLICT",
+                        "NOT_FOUND",
+                        "FORBIDDEN",
+                        "PERIOD_NOT_AVAILABLE",
+                        "UNAVAILABLE",
+                        "BAD_RESPONSE",
+                        "CLOUD_UNAVAILABLE",
+                        "SHOP_AUTH_REQUIRED",
+                        "SHOP_FAILED",
+                        "JOB_FAILED"
+                      ]
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "\\S"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "trace_id"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "受控错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "INVALID_ARGUMENT",
+                        "CONFLICT",
+                        "NOT_FOUND",
+                        "FORBIDDEN",
+                        "PERIOD_NOT_AVAILABLE",
+                        "UNAVAILABLE",
+                        "BAD_RESPONSE",
+                        "CLOUD_UNAVAILABLE",
+                        "SHOP_AUTH_REQUIRED",
+                        "SHOP_FAILED",
+                        "JOB_FAILED"
+                      ]
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "\\S"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "trace_id"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "受控错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "INVALID_ARGUMENT",
+                        "CONFLICT",
+                        "NOT_FOUND",
+                        "FORBIDDEN",
+                        "PERIOD_NOT_AVAILABLE",
+                        "UNAVAILABLE",
+                        "BAD_RESPONSE",
+                        "CLOUD_UNAVAILABLE",
+                        "SHOP_AUTH_REQUIRED",
+                        "SHOP_FAILED",
+                        "JOB_FAILED"
+                      ]
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "\\S"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "trace_id"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "受控错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "INVALID_ARGUMENT",
+                        "CONFLICT",
+                        "NOT_FOUND",
+                        "FORBIDDEN",
+                        "PERIOD_NOT_AVAILABLE",
+                        "UNAVAILABLE",
+                        "BAD_RESPONSE",
+                        "CLOUD_UNAVAILABLE",
+                        "SHOP_AUTH_REQUIRED",
+                        "SHOP_FAILED",
+                        "JOB_FAILED"
+                      ]
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "\\S"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "trace_id"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "受控错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "INVALID_ARGUMENT",
+                        "CONFLICT",
+                        "NOT_FOUND",
+                        "FORBIDDEN",
+                        "PERIOD_NOT_AVAILABLE",
+                        "UNAVAILABLE",
+                        "BAD_RESPONSE",
+                        "CLOUD_UNAVAILABLE",
+                        "SHOP_AUTH_REQUIRED",
+                        "SHOP_FAILED",
+                        "JOB_FAILED"
+                      ]
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "\\S"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "trace_id"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "受控错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "INVALID_ARGUMENT",
+                        "CONFLICT",
+                        "NOT_FOUND",
+                        "FORBIDDEN",
+                        "PERIOD_NOT_AVAILABLE",
+                        "UNAVAILABLE",
+                        "BAD_RESPONSE",
+                        "CLOUD_UNAVAILABLE",
+                        "SHOP_AUTH_REQUIRED",
+                        "SHOP_FAILED",
+                        "JOB_FAILED"
+                      ]
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "\\S"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "trace_id"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "x-read-only": true
+      }
+    },
+    "/agent/list_cash_pool": {
+      "post": {
+        "operationId": "list_cash_pool",
+        "summary": "查看跨月待分配明细，金额元，百分比为小数。按原收款列出期初、月末或当前余额大于零的流水，含跨月退款。可操作余额只看当前待分配列。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "month": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]{3}-(0[1-9]|1[0-2])$",
+                    "description": "业务年月 YYYY-MM，例如 2027-09"
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 50,
+                    "default": 10
+                  },
+                  "offset": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1000000
+                  }
+                },
+                "required": [
+                  "month"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "已授权业务投影",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "trace_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "\\S"
+                    },
+                    "source": {
+                      "enum": [
+                        "demo",
+                        "mysql-test",
+                        "business-api"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "month": {
+                          "type": "string",
+                          "pattern": "^[1-9][0-9]{3}-(0[1-9]|1[0-2])$",
+                          "description": "业务年月 YYYY-MM，例如 2027-09"
+                        },
+                        "title": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 100,
+                          "pattern": "\\S"
+                        },
+                        "columns": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 80,
+                            "pattern": "\\S"
+                          },
+                          "maxItems": 80
+                        },
+                        "rows": {
+                          "type": "array",
+                          "items": {
+                            "type": "array",
+                            "items": {
+                              "type": [
+                                "string",
+                                "number",
+                                "null"
+                              ],
+                              "maxLength": 32767
+                            },
+                            "maxItems": 80
+                          },
+                          "maxItems": 50
+                        },
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "offset": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "formats": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "s",
+                              "¥",
+                              "%",
+                              "#"
+                            ]
+                          },
+                          "maxItems": 80
+                        }
+                      },
+                      "required": [
+                        "month",
+                        "title",
+                        "columns",
+                        "rows",
+                        "total",
+                        "offset",
+                        "formats"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "trace_id",
+                    "source",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "受控错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "INVALID_ARGUMENT",
+                        "CONFLICT",
+                        "NOT_FOUND",
+                        "FORBIDDEN",
+                        "PERIOD_NOT_AVAILABLE",
+                        "UNAVAILABLE",
+                        "BAD_RESPONSE",
+                        "CLOUD_UNAVAILABLE",
+                        "SHOP_AUTH_REQUIRED",
+                        "SHOP_FAILED",
+                        "JOB_FAILED"
+                      ]
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "\\S"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "trace_id"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "受控错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "INVALID_ARGUMENT",
+                        "CONFLICT",
+                        "NOT_FOUND",
+                        "FORBIDDEN",
+                        "PERIOD_NOT_AVAILABLE",
+                        "UNAVAILABLE",
+                        "BAD_RESPONSE",
+                        "CLOUD_UNAVAILABLE",
+                        "SHOP_AUTH_REQUIRED",
+                        "SHOP_FAILED",
+                        "JOB_FAILED"
+                      ]
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "\\S"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "trace_id"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "受控错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "INVALID_ARGUMENT",
+                        "CONFLICT",
+                        "NOT_FOUND",
+                        "FORBIDDEN",
+                        "PERIOD_NOT_AVAILABLE",
+                        "UNAVAILABLE",
+                        "BAD_RESPONSE",
+                        "CLOUD_UNAVAILABLE",
+                        "SHOP_AUTH_REQUIRED",
+                        "SHOP_FAILED",
+                        "JOB_FAILED"
+                      ]
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "\\S"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "trace_id"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "受控错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "INVALID_ARGUMENT",
+                        "CONFLICT",
+                        "NOT_FOUND",
+                        "FORBIDDEN",
+                        "PERIOD_NOT_AVAILABLE",
+                        "UNAVAILABLE",
+                        "BAD_RESPONSE",
+                        "CLOUD_UNAVAILABLE",
+                        "SHOP_AUTH_REQUIRED",
+                        "SHOP_FAILED",
+                        "JOB_FAILED"
+                      ]
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "\\S"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "trace_id"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "受控错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "INVALID_ARGUMENT",
+                        "CONFLICT",
+                        "NOT_FOUND",
+                        "FORBIDDEN",
+                        "PERIOD_NOT_AVAILABLE",
+                        "UNAVAILABLE",
+                        "BAD_RESPONSE",
+                        "CLOUD_UNAVAILABLE",
+                        "SHOP_AUTH_REQUIRED",
+                        "SHOP_FAILED",
+                        "JOB_FAILED"
+                      ]
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "\\S"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "trace_id"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "受控错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "INVALID_ARGUMENT",
+                        "CONFLICT",
+                        "NOT_FOUND",
+                        "FORBIDDEN",
+                        "PERIOD_NOT_AVAILABLE",
+                        "UNAVAILABLE",
+                        "BAD_RESPONSE",
+                        "CLOUD_UNAVAILABLE",
+                        "SHOP_AUTH_REQUIRED",
+                        "SHOP_FAILED",
+                        "JOB_FAILED"
+                      ]
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "\\S"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "trace_id"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "x-read-only": true
+      }
+    },
     "/agent/list_allocations": {
       "post": {
         "operationId": "list_allocations",
@@ -13761,7 +14521,7 @@
     "/agent/product_analysis": {
       "post": {
         "operationId": "product_analysis",
-        "summary": "查看产品销售，金额元，百分比为小数。",
+        "summary": "查看产品销售，金额元，百分比为小数。含往期已审合同本月生效的产品调整。当月业绩为签约净额加当月调整。",
         "requestBody": {
           "required": true,
           "content": {
@@ -16469,7 +17229,7 @@
     "/agent/online_store_roi": {
       "post": {
         "operationId": "online_store_roi",
-        "summary": "查看店铺线上投入产出，金额元，百分比为小数。首购与总ROI按预估毛利除以减免后总投入，缺少费用或毛利时返回空值。",
+        "summary": "查看店铺线上投入产出，金额元，百分比为小数。首购与总ROI按预估毛利除以减免后总投入，缺少费用或毛利时返回空值。同月询盘转化率按当月有效首询去重，多次签约只算一人。订单数与询盘数的比值另列。",
         "requestBody": {
           "required": true,
           "content": {
@@ -16855,7 +17615,7 @@
     "/agent/online_seller_conversion": {
       "post": {
         "operationId": "online_seller_conversion",
-        "summary": "查看线上销售转化，金额元，百分比为小数。",
+        "summary": "查看线上销售转化，金额元，百分比为小数。同月询盘转化率按当月有效首询去重，多次签约只算一人。订单数与询盘数的比值另列。",
         "requestBody": {
           "required": true,
           "content": {
@@ -17253,7 +18013,7 @@
     "/agent/online_weekly": {
       "post": {
         "operationId": "online_weekly",
-        "summary": "查看线上周转化，金额元，百分比为小数。",
+        "summary": "查看线上周转化，金额元，百分比为小数。同月询盘转化率按当月有效首询去重，多次签约只算一人。订单数与询盘数的比值另列。",
         "requestBody": {
           "required": true,
           "content": {
@@ -17639,7 +18399,393 @@
     "/agent/online_trend": {
       "post": {
         "operationId": "online_trend",
-        "summary": "查看线上同期趋势，金额元，百分比为小数。",
+        "summary": "查看线上同期趋势，金额元，百分比为小数。同月询盘转化率按当月有效首询去重，多次签约只算一人。订单数与询盘数的比值另列。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "month": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]{3}-(0[1-9]|1[0-2])$",
+                    "description": "业务年月 YYYY-MM，例如 2027-09"
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 50,
+                    "default": 10
+                  },
+                  "offset": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1000000
+                  },
+                  "store": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "pattern": "\\S"
+                  }
+                },
+                "required": [
+                  "month"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "已授权业务投影",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "trace_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "\\S"
+                    },
+                    "source": {
+                      "enum": [
+                        "demo",
+                        "mysql-test",
+                        "business-api"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "month": {
+                          "type": "string",
+                          "pattern": "^[1-9][0-9]{3}-(0[1-9]|1[0-2])$",
+                          "description": "业务年月 YYYY-MM，例如 2027-09"
+                        },
+                        "title": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 100,
+                          "pattern": "\\S"
+                        },
+                        "columns": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 80,
+                            "pattern": "\\S"
+                          },
+                          "maxItems": 80
+                        },
+                        "rows": {
+                          "type": "array",
+                          "items": {
+                            "type": "array",
+                            "items": {
+                              "type": [
+                                "string",
+                                "number",
+                                "null"
+                              ],
+                              "maxLength": 32767
+                            },
+                            "maxItems": 80
+                          },
+                          "maxItems": 50
+                        },
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "offset": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "formats": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "s",
+                              "¥",
+                              "%",
+                              "#"
+                            ]
+                          },
+                          "maxItems": 80
+                        }
+                      },
+                      "required": [
+                        "month",
+                        "title",
+                        "columns",
+                        "rows",
+                        "total",
+                        "offset",
+                        "formats"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "trace_id",
+                    "source",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "受控错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "INVALID_ARGUMENT",
+                        "CONFLICT",
+                        "NOT_FOUND",
+                        "FORBIDDEN",
+                        "PERIOD_NOT_AVAILABLE",
+                        "UNAVAILABLE",
+                        "BAD_RESPONSE",
+                        "CLOUD_UNAVAILABLE",
+                        "SHOP_AUTH_REQUIRED",
+                        "SHOP_FAILED",
+                        "JOB_FAILED"
+                      ]
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "\\S"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "trace_id"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "受控错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "INVALID_ARGUMENT",
+                        "CONFLICT",
+                        "NOT_FOUND",
+                        "FORBIDDEN",
+                        "PERIOD_NOT_AVAILABLE",
+                        "UNAVAILABLE",
+                        "BAD_RESPONSE",
+                        "CLOUD_UNAVAILABLE",
+                        "SHOP_AUTH_REQUIRED",
+                        "SHOP_FAILED",
+                        "JOB_FAILED"
+                      ]
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "\\S"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "trace_id"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "受控错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "INVALID_ARGUMENT",
+                        "CONFLICT",
+                        "NOT_FOUND",
+                        "FORBIDDEN",
+                        "PERIOD_NOT_AVAILABLE",
+                        "UNAVAILABLE",
+                        "BAD_RESPONSE",
+                        "CLOUD_UNAVAILABLE",
+                        "SHOP_AUTH_REQUIRED",
+                        "SHOP_FAILED",
+                        "JOB_FAILED"
+                      ]
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "\\S"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "trace_id"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "受控错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "INVALID_ARGUMENT",
+                        "CONFLICT",
+                        "NOT_FOUND",
+                        "FORBIDDEN",
+                        "PERIOD_NOT_AVAILABLE",
+                        "UNAVAILABLE",
+                        "BAD_RESPONSE",
+                        "CLOUD_UNAVAILABLE",
+                        "SHOP_AUTH_REQUIRED",
+                        "SHOP_FAILED",
+                        "JOB_FAILED"
+                      ]
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "\\S"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "trace_id"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "受控错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "INVALID_ARGUMENT",
+                        "CONFLICT",
+                        "NOT_FOUND",
+                        "FORBIDDEN",
+                        "PERIOD_NOT_AVAILABLE",
+                        "UNAVAILABLE",
+                        "BAD_RESPONSE",
+                        "CLOUD_UNAVAILABLE",
+                        "SHOP_AUTH_REQUIRED",
+                        "SHOP_FAILED",
+                        "JOB_FAILED"
+                      ]
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "\\S"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "trace_id"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "受控错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "INVALID_ARGUMENT",
+                        "CONFLICT",
+                        "NOT_FOUND",
+                        "FORBIDDEN",
+                        "PERIOD_NOT_AVAILABLE",
+                        "UNAVAILABLE",
+                        "BAD_RESPONSE",
+                        "CLOUD_UNAVAILABLE",
+                        "SHOP_AUTH_REQUIRED",
+                        "SHOP_FAILED",
+                        "JOB_FAILED"
+                      ]
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "\\S"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "trace_id"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "x-read-only": true
+      }
+    },
+    "/agent/online_gaps": {
+      "post": {
+        "operationId": "online_gaps",
+        "summary": "查看线上数据待补项，金额元，百分比为小数。按店铺列出可见数据中缺失的投放、计划、利润率或减免异常。未提供相关表权限时不推断缺失。",
         "requestBody": {
           "required": true,
           "content": {
@@ -18025,7 +19171,7 @@
     "/agent/online_compare": {
       "post": {
         "operationId": "online_compare",
-        "summary": "查看线上同比与环比，金额元，百分比为小数。",
+        "summary": "查看线上同比与环比，金额元，百分比为小数。同月询盘转化率按当月有效首询去重，多次签约只算一人。订单数与询盘数的比值另列。",
         "requestBody": {
           "required": true,
           "content": {
@@ -21211,6 +22357,8 @@
                       "approval",
                       "changes",
                       "slips",
+                      "cash_balance",
+                      "cash_pool",
                       "allocations",
                       "plans",
                       "budgets",
@@ -21229,9 +22377,10 @@
                       "online_seller",
                       "online_week",
                       "online_trend",
+                      "online_gaps",
                       "online_compare"
                     ],
-                    "description": "按表名取授权数据。daily=每日下单登记、inquiries=运营询盘、cash=财务回款、contracts=已审合同、follows=跟进明细、clients=客户档案、approval=订单审核队列、changes=合同调整、slips=历史群报单、allocations=回款分配、plans=销售目标、budgets=客户预算、details=汇总明细表、manager=艾总汇总表、insights=经营趋势、channels=渠道业绩、products=产品销售、drafts=我的录入草稿、ads=广告投放明细、ad_tools=广告工具对比、ad_stages=阶段询盘和成本、ad_plan=店铺费用与计划、ad_stores=广告消耗和目标完成率、online=店铺线上投入产出、online_seller=线上销售转化、online_week=线上周转化、online_trend=线上同期趋势、online_compare=线上同比与环比"
+                    "description": "按表名取授权数据。daily=每日下单登记、inquiries=运营询盘、cash=财务回款、contracts=已审合同、follows=跟进明细、clients=客户档案、approval=订单审核队列、changes=合同调整、slips=历史群报单、cash_balance=待分配余额核对、cash_pool=跨月待分配明细、allocations=回款分配、plans=销售目标、budgets=客户预算、details=汇总明细表、manager=艾总汇总表、insights=经营趋势、channels=渠道业绩、products=产品销售、drafts=我的录入草稿、ads=广告投放明细、ad_tools=广告工具对比、ad_stages=阶段询盘和成本、ad_plan=店铺费用与计划、ad_stores=广告消耗和目标完成率、online=店铺线上投入产出、online_seller=线上销售转化、online_week=线上周转化、online_trend=线上同期趋势、online_gaps=线上数据待补项、online_compare=线上同比与环比"
                   },
                   "columns": {
                     "type": "array",
@@ -21667,6 +22816,8 @@
                       "approval",
                       "changes",
                       "slips",
+                      "cash_balance",
+                      "cash_pool",
                       "allocations",
                       "plans",
                       "budgets",
@@ -21685,9 +22836,10 @@
                       "online_seller",
                       "online_week",
                       "online_trend",
+                      "online_gaps",
                       "online_compare"
                     ],
-                    "description": "按表名取授权数据。daily=每日下单登记、inquiries=运营询盘、cash=财务回款、contracts=已审合同、follows=跟进明细、clients=客户档案、approval=订单审核队列、changes=合同调整、slips=历史群报单、allocations=回款分配、plans=销售目标、budgets=客户预算、details=汇总明细表、manager=艾总汇总表、insights=经营趋势、channels=渠道业绩、products=产品销售、drafts=我的录入草稿、ads=广告投放明细、ad_tools=广告工具对比、ad_stages=阶段询盘和成本、ad_plan=店铺费用与计划、ad_stores=广告消耗和目标完成率、online=店铺线上投入产出、online_seller=线上销售转化、online_week=线上周转化、online_trend=线上同期趋势、online_compare=线上同比与环比"
+                    "description": "按表名取授权数据。daily=每日下单登记、inquiries=运营询盘、cash=财务回款、contracts=已审合同、follows=跟进明细、clients=客户档案、approval=订单审核队列、changes=合同调整、slips=历史群报单、cash_balance=待分配余额核对、cash_pool=跨月待分配明细、allocations=回款分配、plans=销售目标、budgets=客户预算、details=汇总明细表、manager=艾总汇总表、insights=经营趋势、channels=渠道业绩、products=产品销售、drafts=我的录入草稿、ads=广告投放明细、ad_tools=广告工具对比、ad_stages=阶段询盘和成本、ad_plan=店铺费用与计划、ad_stores=广告消耗和目标完成率、online=店铺线上投入产出、online_seller=线上销售转化、online_week=线上周转化、online_trend=线上同期趋势、online_gaps=线上数据待补项、online_compare=线上同比与环比"
                   },
                   "columns": {
                     "type": "array",
@@ -38001,6 +39153,8 @@
                           "list_approvals",
                           "list_adjustments",
                           "list_deal_slips",
+                          "cash_balance",
+                          "list_cash_pool",
                           "list_allocations",
                           "sales_targets",
                           "customer_budgets",
@@ -38019,6 +39173,7 @@
                           "online_seller_conversion",
                           "online_weekly",
                           "online_trend",
+                          "online_gaps",
                           "online_compare",
                           "accio_workbook_check",
                           "accio_ad_monitor",

@@ -47,6 +47,10 @@ async def probe(token):
                 assert not response.isError,name
                 return response.structuredContent["data"]
             assert (await call('ad_monitor',month='2027-09'))['title']=='店铺投放'
+            assert (await call('cash_balance',month='2027-09'))['total']==1
+            assert (await call('list_cash_pool',month='2027-09'))['title']=='跨月待分配'
+            assert (await call('online_gaps',month='2027-09'))['total']>0
+            assert (await call('sales_details',month='2027-09',customer_id='C08'))['total']==1
             assert (await call('sales_summary',month="2027-09"))['net_sales']=='486000.00'
             assert (await call('inquiry_summary',month="2027-09"))['effective']==5
             orders=await call('list_orders',month="2027-09")

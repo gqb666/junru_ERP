@@ -14,7 +14,7 @@ from .core import *
 from .models import *
 
 log=logging.getLogger("junru")
-BUILD="3.0.2"
+BUILD="3.0.3"
 PUBLIC=config.ROOT/'web'/'dist'
 HOST="127.0.0.1:"+str(config.WEB_PORT)
 UI_ORIGIN="http://"+HOST

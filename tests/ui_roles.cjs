@@ -27,7 +27,14 @@ const state=async(month='2027-09')=>{
 }
 async function shot(title){
  if(!output)return
- await page.mouse.move(0,0)
+ if(output&&!await page.locator('dialog[open]').count()){
+   const toast=page.locator('.toast:not(.bad)')
+   if(await toast.isVisible()){
+    await toast.getByRole('button',{name:'关闭提示'}).click({timeout:900}).catch(()=>{})
+    await toast.waitFor({state:'hidden',timeout:3400})
+   }
+  }
+  await page.mouse.move(0,0)
  await page.evaluate(()=>document.fonts.ready)
  const filename=path.join(output,title+'.jpg')
  await page.screenshot({path:filename,type:'jpeg',quality:91,animations:'disabled',caret:'hide'})
@@ -259,6 +266,13 @@ async function run(){
    assert(!((await main.innerText()).includes('¥ -0')))
    assert(await main.locator('table.payments').evaluate(t=>t.scrollWidth<=t.clientWidth+2&&t.parentElement.scrollWidth<=t.parentElement.clientWidth+2))
    await viewport('角色-财务手机')
+   await main.getByRole('textbox',{name:/付款方、客户/}).fill('')
+   await main.getByRole('tab',{name:'跨月待分配'}).click()
+   await show(main.getByLabel('跨月余额核对'))
+   await main.getByRole('tab',{name:/月末 .*笔/}).click()
+   await show(main.getByText(/按所选月末查看/))
+   assert.equal(oct.cash_balance.opening+oct.cash_balance.movement,oct.cash_balance.closing)
+   await viewport('角色-财务跨月余额')
    console.log('OK  October cash allocated to September contract')
 
    const mg=await login('B01','经营总览')

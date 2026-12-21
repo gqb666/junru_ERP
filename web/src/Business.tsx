@@ -72,32 +72,46 @@ export function Cash(){
  const {data:d,show,staff,can}=useApp()
  const [q,search]=useState(''),[tab,set]=useState('all')
  const rows=d.payments.filter(p=>p.posted_on.slice(0,7)===d.month)
- const current=tab==='pool'?d.payments.filter(p=>p.available>0):rows.filter(p=>tab==='all'||(tab==='refund'?p.amount<0:p.amount>0))
+ const [mode,period]=useState('current'),history=tab==='pool'&&mode==='closing'
+ const current=tab==='pool'?d.payments.filter(p=>(history?p.closing_available||0:p.available)>0):rows.filter(p=>tab==='all'||(tab==='refund'?p.amount<0:p.amount>0))
  const contracts=new Map(d.cash_orders.map(o=>[o.id,o]))
  const visible=current.filter(p=>isMatch(q,p.number,p.payer,...p.splits.flatMap(a=>{
   const o=contracts.get(a.sale_id);return [o?.number,o?.unit,o?.name]
  })))
  const s=d.totals
- const balance=sum(d.payments,p=>p.available)
+ const balances=d.cash_balance
+ const balance=balances?.current??sum(d.payments,p=>p.available)
  return <>
  <PageTitle title="财务回款" period sub={can('receipt')?undefined:'只读'}>{can('receipt')&&<Btn variant="primary" onClick={()=>show('newReceipt')}><Plus size={17}/>登记到账</Btn>}</PageTitle>
  <div className="metrics">
   <Metric title="本月净到账" value={s.net_received} icon={<Wallet size={17}/>} note="含本月退款" stat={'¥ '+cash(-sum(rows.filter(p=>p.amount<0),r=>r.amount))} onClick={()=>set('all')}/>
   <Metric title="本月已分配" theme="blue" value={s.allocated} icon={<ListChecks size={17}/>} note="本月未分配净额" stat={'¥ '+cash(s.unassigned)} onClick={()=>set('all')}/>
-  <Metric title="待分配余额" theme="amber" value={balance} icon={<Clock3 size={17}/>} note="含历史待分配" stat={d.payments.filter(p=>p.available>0).length+' 笔'} onClick={()=>set('pool')}/>
+  <Metric title="当前待分配余额" theme="amber" value={balance} icon={<Clock3 size={17}/>} note="全部月份" stat={d.payments.filter(p=>p.available>0).length+' 笔'} onClick={()=>{period('current');set('pool')}}/>
  </div>
  <section className="card"><div className="tabbar"><Tabs value={tab} on={set} items={[['all','全部流水'],['cash','收款'],['refund','退款'],['pool','跨月待分配']]}/><Protected/></div>
+ {tab==='pool'&&balances&&<div className="cash-balance-panel">
+   <div className="balance-equation" aria-label="跨月余额核对">
+    <span>期初余额<b>¥ {cash(balances.opening)}</b></span>
+    <i>{balances.movement<0?'−':'+'}</i>
+    <span>本月净{balances.movement<0?'减少':'增加'}<b>¥ {cash(Math.abs(balances.movement))}</b></span>
+    <i>=</i>
+    <span>月末待分配<b>¥ {cash(balances.closing)}</b></span>
+   </div>
+   <Tabs small value={mode} on={period} items={[['current','当前 '+balances.current_count+' 笔'],['closing',d.month+' 月末 '+balances.closing_count+' 笔']]}/>
+  </div>}
  <div className="table-tools cash-search"><Find value={q} on={search} placeholder="付款方、客户、流水号或合同号"/><span className="muted">{visible.length} 笔流水</span></div>
+ {history&&<div className="cash-balance-note">按所选月末查看。后续月份的退款会改变当前余额，实际可分配金额以流水详情为准。</div>}
  <Table id="payments" rows={visible} rowKey={p=>p.id} onRow={p=>show('receipt',p.id)} columns={[
   {title:'到账日',render:p=><time>{p.posted_on}</time>,sort:p=>p.posted_on},
   {title:'付款方 / 流水号',render:p=><Pair head={p.payer} sub={<><span className="mobile-cash-date">{p.posted_on.slice(5)} · </span>{p.number}</>}/>},
   {title:'关联合同',render:p=>p.splits.length?(contracts.get(p.splits[0].sale_id)?.number||'—')+(p.splits.length>1?' 等 '+p.splits.length+' 笔':''):'—'},
-  {title:'流水金额',amount:true,sort:p=>p.amount,render:p=><b className={p.amount<0?'orange':''}>{cash(p.amount)}</b>},
-  {title:'已分配',amount:true,calc:true,render:p=>cash(sum(p.splits,a=>a.amount))},
-  {title:'可分配',amount:true,calc:true,render:p=>cash(p.available)},
-  {title:'状态',cl:'status-col',render:p=><StateTag>{p.amount<0?'退款':p.available?'待分配':p.refundable===0?'已退清':'已分配'}</StateTag>},
+  {title:tab==='pool'?history?'月末待分配':'当前待分配':'流水金额',amount:true,sort:p=>tab==='pool'?history?p.closing_available||0:p.available:p.amount,
+   render:p=><b className={p.amount<0?'orange':''}>{cash(tab==='pool'?history?p.closing_available||0:p.available:p.amount)}</b>},
+  {title:tab==='pool'?'原收款':'已分配',amount:true,calc:true,render:p=>cash(tab==='pool'?p.amount:sum(p.splits,a=>a.amount))},
+  {title:tab==='pool'?(history?'当前待分配':'月末待分配'):'可分配',amount:true,calc:true,render:p=>cash(tab==='pool'&&!history?p.closing_available||0:p.available)},
+  {title:history?'当前状态':'状态',cl:'status-col',render:p=><StateTag>{p.amount<0?'退款':p.available?'待分配':p.refundable===0?'已退清':'已分配'}</StateTag>},
   {title:'',render:()=><ChevronRight size={15}/>,cl:'chev-col'}]}
- empty={<Empty title={tab==='pool'?'没有待分配的收款':'当前月份没有匹配的流水'}/>}/>
+ empty={<Empty title={tab==='pool'?(history?'所选月末没有待分配的收款':'当前没有待分配的收款'):'当前月份没有匹配的流水'}/>}/>
  </section><div className="footline"><span><Info size={14}/>按到账日统计，选择原流水可以登记退款</span><span>金额单位为元</span></div>
  </>
 }

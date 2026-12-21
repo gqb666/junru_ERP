@@ -120,7 +120,7 @@ def test_catalog_reflects_token_scope_and_revocation(web):
     assert not available(owner["token"],401)
     web.use("F01")
     cash=web.post("agent/token",dict(label="财务",days=1,allow_draft=False))
-    assert set(available(cash["token"]))=={"list_payments","cash_summary","get_payment","list_allocations"}
+    assert set(available(cash["token"]))=={"list_payments","cash_summary","get_payment","list_allocations","cash_balance","list_cash_pool"}
     assert set(available(cash["token"]))=={t["id"] for t in web.state()["mcp_catalog"] if t["mode"]=="业务查询"}
     agent(web,cash["token"],"list_orders",403,month=PERIOD)
 
