@@ -46,6 +46,38 @@ class Sample:
             if name==merchant_tools.SELLER:return dict(success=True,data=dict(value=self.rows[shop]["seller"]))
             self.calls.append(d)
             if self.problem:raise commerce.fault(self.problem)
+            if name=="1688_query_shop_data":
+                assert d["args"]["dataSource"]=="AD" and d["args"]["apiPath"] in ("/ad/customer","/ad/item","/ad/item/searchKeyword","/ad/crowd")
+                q=d["args"]["params"]
+                day=q["startDate"];i=int(shop[-1])
+                base={"统计时间":day,"计划名称":"消防水箱 · 精准推广","解决方案名称":"实力展示","广告产品分类，按BP页面展示分类":"搜索推广",
+                      "计划类型":1,"解决方案类型":2,"预算":200,"曝光量":500*i,"点击量":25*i,"消耗金额/元":60.12*i,
+                      "询盘数量":3*i,"成交金额":990*i,"成交数量":i,"线索数量":3*i,
+                      "收藏商品数量":1,"加入购物车数量":2,"旺旺询盘数":3*i,"表单询盘数":0,"电话询盘数":0,
+                      "seller_user_id":"sensitive","buyer_name":"hidden","phone":"13800000000","secret":"hidden"}
+                path=d["args"]["apiPath"]
+                if path=="/ad/customer":
+                    out=[base,base|{"计划名称":"保温工程 · 场景推广","预算":120,"消耗金额/元":15.31*i,"曝光量":400*i,"点击量":10*i,"询盘数量":0,"成交金额":0,"成交数量":0},
+                         base|{"计划名称":"消防水箱 · 精准推广","预算":100,"消耗金额/元":20.02*i,"曝光量":100*i,"点击量":5*i,"询盘数量":1,"成交金额":0,"成交数量":0}]
+                elif path=="/ad/item":
+                    out=[base|{"商品ID":123456789012345678+k,"商品标题":"模拟不锈钢保温水箱 "+str(k+1)} for k in range(31)]
+                elif path=="/ad/item/searchKeyword":
+                    out=[base|{"关键词":word,"商品ID":int(q.get("offer_id","9876543210"))} for word in ("保温水箱","水箱供应商","不锈钢储水箱")]
+                else:
+                    out=[base|{"计划ID/解决方案ID":123456789012345678,"解决方案ID":206,"ID类型":q["id_type"],"标签类型":q["tag_type"],
+                         "标签名字":"江苏" if q["tag_type"]=="prov" else "新买家","曝光pv":100,"点击pv":12,"消耗":23.45,"询盘uv":8}]
+                return {"data":out,"success":True}
+            if name=="get_traffic_structure":
+                return {"date_range":{"start":"2026-12-14","end":"2026-12-20"},"traffic":{"sources":[
+                    {"name":"搜索","cate":"市场","visitors":300*int(shop[-1]),"ratio":.6},{"name":"首页推荐","cate":"市场","visitors":200,"ratio":.4}],
+                    "top_search_keywords":[{"keyword":"消防水箱","visitors":36}],"new_visitor_ratio":.66,"bounce_rate":.23,"avg_page_per_visit":3.4}}
+            if name=="get_traffic_trend":
+                return [{"日期":"202612"+str(i),"uv":i*7,"pv":i*12,"UVCTR":6} for i in range(13,21)]
+            if name=="get_core_metrics":
+                return dict(core_metrics=[dict(metric_name="访客数",metric_code="visitor",my_value=123,peer_avg=100)],trend={})
+            if name=="get_traffic_overview":return [{"period":"当日","ds":d["args"]["query_date"].replace("-",""),"uv":11,"pv":92},{"period":"前一天","ds":"20261201","uv":1000}]
+            if name=="get_channel_traffic":
+                return [{"period":"当日","ds":d["args"]["query_date"].replace("-",""),"广告渠道点击":5,"搜索渠道uv":8,"广告渠道uv":3}]
             if name==merchant_tools.PRODUCTS:
                 return [dict(total_item_cnt=320+int(shop[-1]),total_uv=5702,total_buyer_cnt=72,total_pay_amt=138500,
                     has_sales_cnt=100,low_sales_cnt=62,mid_sales_cnt=21,high_sales_cnt=17,phone="sensitive",sellerId=12)]

@@ -113,6 +113,110 @@ def scope_for(u,store):
     need(b and not b.get("stale"),"此店铺尚未授权。",403,"FORBIDDEN")
     return [u.id,u.auth_version,u.role,b["ref"],b["updated"]]
 
+# Each page and its download refer to the very same result. Only the current
+# authenticated session and the same active shop bindings can use the handle.
+from collections import OrderedDict
+from threading import RLock
+import time
+from agent import merchant
+from . import store_analytics as analytics
+
+SNAPSHOTS=OrderedDict()
+SNAPSHOT_LOCK=RLock()
+MAX_BYTES=32*1024*1024
+
+def snapshot_scope(req,u,stores,action):
+    need(ai_access.permitted(u,"shop_1688_"+action),"当前项目不可见。",403,"FORBIDDEN")
+    return config.hash_body([owner(req,u),[scope_for(u,n) for n in stores],action])
+
+def save_snapshot(stamp,stores,report):
+    from .models import uid
+    key=uid()
+    blob=config.serialize(report).encode("utf8")
+    need(len(blob)<=12*1024*1024,"结果过大，请缩短日期范围。")
+    with SNAPSHOT_LOCK:
+        cutoff=time.monotonic()
+        for old in list(SNAPSHOTS):
+            if SNAPSHOTS[old][0]<cutoff:SNAPSHOTS.pop(old)
+        while SNAPSHOTS and (len(SNAPSHOTS)>=160 or sum(len(i[-1]) for i in SNAPSHOTS.values())+len(blob)>MAX_BYTES):
+            SNAPSHOTS.popitem(last=False)
+        SNAPSHOTS[key]=(cutoff+900,stamp,stores,report["action"],blob)
+    return key
+
+def recall(req,u,key):
+    import json
+    need(type(key) is str and len(key)<=64,"查询编号无效。")
+    with SNAPSHOT_LOCK:entry=SNAPSHOTS.get(key)
+    need(entry and entry[0]>time.monotonic(),"查询结果已过期，请重新查询。",409,"CONFLICT")
+    _,stamp,stores,action,blob=entry
+    need(stamp==snapshot_scope(req,u,stores,action),"登录或授权已变化，请重新查询。",403,"FORBIDDEN")
+    return json.loads(blob)
+
+@router.post("/analytics")
+def analytics_page(req:Request,d:dict):
+    only(d,("action","args","snapshot","limit","offset"))
+    paging={"offset":d.get("offset",0),"limit":d.get("limit",25)}
+    need(type(paging["offset"]) is int and 0<=paging["offset"]<=20000 and type(paging["limit"]) is int and 1<=paging["limit"]<=50,"分页范围有误。")
+    with db.Session() as s:
+        u=allow_preview(req,s)
+        if "snapshot" in d:
+            need("action" not in d and "args" not in d,"请重新查询。")
+            data=recall(req,u,d["snapshot"])
+            return analytics.slice_result(data,paging)|{"snapshot":d["snapshot"]}
+        key=choice(d.get("action"),merchant.SPECS,"查询项目")
+        args=d.get("args",{})
+        need(isinstance(args,dict) and key not in merchant.DIRECT and not {"offset","limit"}.intersection(args),"请核对查询条件。")
+        try:analytics.check("shop_1688_"+key,args)
+        except ValueError:raise Rule("请核对店铺和查询条件。") from None
+        private=u.role=="owner"
+        stores=analytics.compare_shops(args,private) if key in merchant.COMPARE else [analytics.store_name(args["store"],private)]
+        if key in merchant.COMPARE:args={**args,"stores":stores}
+        stamp=snapshot_scope(req,u,stores,key)
+    result=analytics.run(key,args,private=private,full=True)
+    with db.Session.begin() as s:
+        u=allow_preview(req,s)
+        need(stamp==snapshot_scope(req,u,stores,key),"授权已更新，请重新查询。",403,"FORBIDDEN")
+        trace(s,u,"Accio 实查",key,f"{len(stores)} 家店铺")
+        token=save_snapshot(stamp,stores,result)
+    return analytics.slice_result(result,paging)|{"snapshot":token}
+
+@router.post("/analytics/export")
+def analytics_file(req:Request,d:dict):
+    from .grids import Table
+    from . import excel
+    from .work_api import attachment
+    only(d,("snapshot",))
+    with db.Session() as s:
+        u=allow_preview(req,s)
+        ai_access.require_flag(u,"files")
+        result=recall(req,u,d.get("snapshot"))
+    cols=result["columns"]
+    values=result["rows"]
+    title=result["title"]
+    scope=result["store"]
+    if "店铺" not in cols:
+        cols=["店铺",*cols]
+        values=[[scope,*r] for r in values]
+        result["formats"].insert(0,"s")
+    detail=Table("accio_analysis",title,cols,values,result["formats"],[""]*len(cols))
+    notes=[["来源","Accio · 1688 实查"],["店铺",scope],["查询时间",result["at"]],["统计期间",result["window"]],
+           ["总行数",result["total"]],["统计说明",result["note"]]]
+    notes.extend([[row["label"]+{"¥":"（元）","%":"（比例）"}.get(row["format"],""),row["value"]] for row in result["summary"]])
+    intro=excel.custom(["项目","内容"],notes,"取数说明")
+    chart=None
+    if result["action"] in ("ad_trend","traffic_trend","ad_compare") and len(values)>1:
+        axis="店铺" if result["action"]=="ad_compare" else "日期"
+        y="访客UV" if result["action"]=="traffic_trend" else "消耗"
+        if all(isinstance(r[cols.index(y)],(float,int)) for r in values):
+            chart=excel.chart_data(detail,"bar",axis,y,title+" · "+y)
+    blob=excel.workbook([detail,intro],result["window"],False,chart=chart)
+    with db.Session.begin() as s:
+        u=allow_preview(req,s)
+        ai_access.require_flag(u,"files")
+        recall(req,u,d["snapshot"])
+        trace(s,u,"导出 Accio 实查",result["action"],title)
+    return attachment(blob,title+".xlsx",excel.MIME)
+
 @router.post("/preview")
 def preview(req:Request,d:dict):
     import time

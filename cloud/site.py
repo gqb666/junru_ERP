@@ -24,7 +24,6 @@ DB="junru-trial-db";CALC="junru-trial-python";WEB="junru-trial-web"
 PORT=17321
 LABEL="junru.workspace=private-trial"
 BASE="python:3.11-slim"
-SKILL="shop-77b2adddaa33c3c8b77f48962c9e1256f468228b"
 USER="1000:1000"
 SAFE=["--pull=never","--security-opt","no-new-privileges","--log-opt","max-size=5m","--log-opt","max-file=2"]
 APP=["--user",USER,"--read-only","--cap-drop=ALL","--tmpfs=/tmp:rw,noexec,nosuid,size=64m,mode=1777",
@@ -78,13 +77,6 @@ def build_ui():
            "node:22-slim","npm","run","build")
     if not (web/"dist"/"index.html").is_file():raise RuntimeError("UI build missing")
 
-def verify_shops():
-    docker("run","--rm",*SAFE,"--network=none","--user",USER,"--read-only","--cap-drop=ALL","--pids-limit=18",
-        "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=20m,mode=1777","--memory=260m","-e","JUNRU_VALIDATE=offline",
-        "-v",f"{ROOT}/extras:/opt/worker/extras:ro","-v",f"{ROOT}/packages/vendor:/opt/worker/packages/vendor:ro",
-        "-v",f"{ROOT}/{SKILL}:/opt/worker/{SKILL}:ro","-v",f"{REL}/agent/merchant.py:/opt/worker/merchant.py:ro",
-        "-v",f"{REL}/cloud/verify_merchants.py:/opt/verify_merchants.py:ro",BASE,"python","-IB","/opt/verify_merchants.py")
-
 def start_sandbox():
     docker("run","-d",*common(CALC),"--network=none","--read-only","--cap-drop=ALL","--cap-add=SETUID",
         "--cap-add=SETGID","--cap-add=CHOWN","--cap-add=DAC_OVERRIDE","--cap-add=KILL","--pids-limit=18","--cpus=.75",
@@ -109,10 +101,6 @@ def update_worker():
     if target.exists() and current.is_file():
         previous=SITE/"releases"/current.read_text().strip()/"cloud"/"runner.py"
         if not previous.is_file() or previous.read_bytes()!=target.read_bytes():raise RuntimeError("Review worker changes before updating")
-    catalog=ROOT/("merchant-"+REV+".next")
-    shutil.copyfile(REL/"agent"/"merchant.py",catalog)
-    catalog.chmod(0o600)
-    os.replace(catalog,ROOT/"merchant.py")
     pending=ROOT/("runner-"+REV+".next")
     shutil.copyfile(REL/"cloud"/"runner.py",pending)
     pending.chmod(0o700)
@@ -140,10 +128,7 @@ def start_connector():
 
 def start_web():
     docker("run","-d",*common(WEB),*APP,"-v",f"{SITE}/ingress:/srv/ingress","-v",f"{BRIDGE}/ipc:/srv/connect:ro","--network=host","--memory=1g","--pids-limit=150",
-        "-v",f"{SITE}/socket:/srv/channel:ro","-v",f"{SITE}/skill-socket:/srv/tasks:ro","-v",f"{ROOT}/bind:/opt/worker/bind",
-        "-v",f"{ROOT}/extras:/opt/worker/extras:ro","-v",f"{ROOT}/packages/vendor:/opt/worker/packages/vendor:ro",
-        "-v",f"{REL}/agent/merchant.py:/opt/worker/merchant.py:ro",
-        "-v",f"{ROOT}/{SKILL}:/opt/worker/{SKILL}:ro","-v",f"{REL}/cloud/runner.py:/opt/worker/runner.py:ro",
+        "-v",f"{SITE}/socket:/srv/channel:ro","-v",f"{SITE}/skill-socket:/srv/tasks:ro",
         BASE,"python","-B","-m","backend.app",quiet=True)
 
 def ready():
@@ -164,7 +149,6 @@ def main():
     sys.path.insert(0,str(REL/"cloud"))
     from install_native import install
     offline_source=install(ROOT)
-    verify_shops()
     provision()
     build_ui()
     (BRIDGE/"ipc").mkdir(parents=True,mode=0o700,exist_ok=True)

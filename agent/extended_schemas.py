@@ -129,29 +129,24 @@ def register(add,obj,text,nullable,array,ident,day,month,money,num,limit):
             "。可传 dataset 或 columns 与等宽 rows。只保存到本人文件区。",inp,meta)
     add("run_python","仅在用户请求计算或运行脚本时使用。云端隔离 Python 3 标准库，输入 data 是解析后的 data_json，用 print 输出。无网络、无系统文件访问。",
         obj(dict(code=text(12000),data_json=text(64000)),["data_json"]),obj(dict(stdout={"type":"string","maxLength":48000},engine=text(40))))
-    add("list_1688_stores","查看实体店铺及配置状态，不读取密钥。君如联营已停用，历史分析用 online_by_source 或 ad_spend_by_source。",obj({}),obj(dict(total=num,items=array(obj(dict(store=text(64),status=text(30))),100))))
+    add("list_1688_stores","按当前账号列出 1688 实体店和智能体查询状态。店铺数据只经 Accio 获取，君如联营仅限历史台账。",obj({}),obj(dict(total=num,items=array(obj(dict(store=text(64),status=text(40))),100))))
+    stats=array(obj(dict(label=text(60),value=scalar,format=enum("s","¥","%","#"))),16)
+    report=obj(dict(store=text(100),action=text(60),at=text(52),window=text(120),title=text(84),note={"type":"string","maxLength":640},
+                    columns=fields,formats=array(enum("s","¥","%","#"),80),rows=cells,total=num,offset=num,
+                    more={"type":"boolean"},summary=stats))
     for name,title in SHOP.items():
         if name.startswith("list"):continue
         key=name.removeprefix("shop_1688_")
-        params=dict(store=text(64));required=["store"]
-        opts=merchant.options(key)
-        if opts["date"]:params["date"]=day;required.append("date")
-        if opts["item"]:
-            params["item"]={"type":"string","pattern":"^[0-9]{1,23}$","description":"1688 商品数字 ID"};required.append("item")
-        if opts["keyword"]:params["keyword"]=text(50)
-        if opts["required"]:required.append("keyword")
-        if opts["days"]:params["days"]={"type":"integer","enum":opts["days"]}
-        if opts["device"]:params["device"]=enum("ALL","PC","WIRELESS")
-        tip=" 按 CRM 最近咨询时间查客户数，含老客，不是有效新询盘。" if key=="crm_inquiries" else ""
-        if key=="traffic_trend":tip=" date 为统计截止日，优先昨日。"
-        add(name,title+"，只读查询已授权店铺。"+tip,
-            optional(params,required),obj(dict(store=text(64),days=num,device=text(20),at=text(50),report_json=text(48000),date=day),["date"]))
+        params,required=merchant.properties(key,day)
+        traditional=obj(dict(store=text(64),days=num,device=text(20),at=text(50),report_json=text(48000),date=day),["date"])
+        add(name,title+"。Accio 实查。"+merchant.SPECS[key].details,
+            optional(params,required),traditional if key in merchant.DIRECT else report)
     guide=dict(id=text(96),title=text(80),summary={"type":"string","maxLength":240},category=text(60),
                mode=enum("guide","mapped","dependency","published"),tools=array(text(90),100))
     add("search_skills","按关键词检索获准使用的企业技能和 Accio 工作流。dependency 表示依赖外部工具，不代表已经执行。",
         optional(dict(query=text(80),**page)),obj(dict(total=num,items=array(obj(guide)))))
     add("load_skill","加载已授权技能的步骤与可用工具，用于分析参考。不要执行原环境命令，权限与数据范围以本系统为准。",
-        obj(dict(id=text(96))),obj(guide|dict(guide={"type":"string","maxLength":8000})))
+        optional(dict(id=text(96),offset={**num,"description":"正文起始字符，分段续读时传上一段 offset 加正文长度"}),["id"]),obj(guide|dict(guide={"type":"string","maxLength":8000},offset=num,total=num,more={"type":"boolean"},provider_tools=array(text(128),120)),["provider_tools"]))
     request={**text(96),"pattern":"^[a-zA-Z0-9_-]{8,96}$"}
     receipt=obj(dict(draft_id=ident,status=text(32),replayed={"type":"boolean"}))
     add("create_inquiry_draft","起草运营的六字段询盘。仅生成待确认草稿，不会分配客户。",obj(dict(

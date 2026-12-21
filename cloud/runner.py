@@ -1,6 +1,5 @@
 """Junru Linux worker. Transport accepts one JSON request, never a shell command."""
 from pathlib import Path
-import datetime
 import json
 import os
 import re
@@ -11,13 +10,6 @@ import sys
 import time
 
 ROOT=Path(__file__).resolve().parent
-if (ROOT/"merchant.py").is_file():
-    sys.path.insert(0,str(ROOT))
-    import merchant
-else:
-    sys.path.insert(0,str(ROOT.parent))
-    from agent import merchant
-SKILL=ROOT/merchant.folder("metrics")
 MAX_INPUT=196608
 MAX_ARCHIVE=7*1024*1024
 MAX_OUTPUT=48000
@@ -53,7 +45,7 @@ def compute(job):
     code=job.get("code")
     if not isinstance(code,str) or not 1<=len(code)<=12000:return fail("INVALID_CODE")
     name="junru-job-"+secrets.token_hex(12)
-    # The host has no mounts in the job, including the CLI, its AKs or the Docker socket.
+    # No host files or Docker socket are mounted in this job.
     program="""import json,sys
 req=json.load(sys.stdin)
 scope={"data":req.get("data"),"__name__":"__main__"}
@@ -79,74 +71,6 @@ except Exception as error:
         return answer
     return dict(ok=True,stdout=answer,engine="cloud-python",network=False)
 
-def sanitize_report(data,depth=0):
-    if depth>10:return None
-    if isinstance(data,dict):
-        return {k:sanitize_report(v,depth+1) for k,v in data.items() if isinstance(k,str) and len(k)<=128 and not re.search(
-            r"(?i)(?:token|secret|authorization|password|cookie|phone|mobile|address|email|login.?id|member.?id|buyer.?id|account.?id|access.?key|^ak$|nick|buyer.?name|receiver|contact|dialogue|real.?name|^chat$|merchant.?id|order.?id|trade.?id|buyer.?login|评价内容|买家姓名|姓名|昵称|联系方式|手机号|电话|地址|账号|旺旺号)",k)}
-    if isinstance(data,list):return [sanitize_report(v,depth+1) for v in data[:120]]
-    if isinstance(data,str):
-        if re.search(r"(?i)(?:https?://|[a-zA-Z0-9_-]{48,}|(?<![0-9])1[3-9][0-9]{9}(?![0-9])|@)",data):return None
-        return data[:300]
-    return data
-
-def execute_read(job,base,env):
-    action=job["action"]
-    spec=merchant.SPECS[action]
-    try:args=merchant.argv(job)
-    except (ValueError,TypeError,KeyError):return fail("INVALID_PERIOD")
-    cli=ROOT/merchant.folder(action)/"cli.py"
-    if not cli.is_file():return fail("CLI_UNAVAILABLE")
-    if spec.vendor not in (merchant.CORE,merchant.MARKET):
-        os.environ.update(AGENT_WORK_ROOT=str(base),HOME=str(base),OPENCLAW_CONFIG_DIR=str(base))
-        sys.path.insert(0,str(SKILL/"scripts"))
-        from capabilities.configure.service import check_existing_config
-        ok,ak,_=check_existing_config()
-        if not ok:return fail("SHOP_AUTH_REQUIRED")
-        env["ALI_1688_AK"]=ak
-    env["PYTHONPATH"]=str(ROOT/"packages"/"vendor")
-    return bounded([sys.executable,"-B",str(cli),*args],b"",19,env,base)
-
-def store_job(job):
-    ref=job.get("store_key","")
-    if not re.fullmatch(r"[a-z0-9_-]{8,48}",ref):return fail("INVALID_STORE")
-    # Credentials are stored by the vendor's own library under an isolated per-store root.
-    base=ROOT/"bind"/ref
-    settings=base/"workspace"/".1688-AK"/".ak_store.json"
-    if job["action"]=="bind":
-        base.mkdir(mode=0o700,exist_ok=True,parents=True)
-        os.environ.update(HOME=str(base),AGENT_WORK_ROOT=str(base),OPENCLAW_CONFIG_DIR=str(base))
-        sys.path.insert(0,str(SKILL/"scripts"))
-        from capabilities.configure.service import configure_ak,validate_ak
-        ak=job.get("ak")
-        if not isinstance(ak,str) or len(ak)>2048 or not validate_ak(ak)[0]:return fail("INVALID_AK")
-        if not configure_ak(ak)[0]:return fail("CONFIG_FAILED")
-        settings.chmod(0o600)
-        return dict(ok=True,configured=settings.exists())
-    if job["action"]=="status":return dict(ok=True,configured=settings.is_file(),installed=(SKILL/"cli.py").exists())
-    if job["action"]=="disconnect":
-        settings.unlink(missing_ok=True)
-        return dict(ok=True,configured=False)
-    if not settings.is_file():return fail("SHOP_AUTH_REQUIRED")
-    env={"HOME":str(base),"AGENT_WORK_ROOT":str(base),"OPENCLAW_CONFIG_DIR":str(base),
-         "PATH":"/usr/bin:/bin","LANG":"C.UTF-8","PYTHONUTF8":"1","PYTHONDONTWRITEBYTECODE":"1"}
-    output=execute_read(job,base,env)
-    if isinstance(output,dict):return output
-    try:
-        result=json.loads(output)
-        if not result.get("success"):return fail("SHOP_REQUEST_FAILED")
-        data=result["data"]
-        if isinstance(data,dict) and list(data)==["data"]:data=data["data"]
-        if isinstance(data,list):data={"items":data}
-        if not isinstance(data,dict):return fail("BAD_RESULT")
-        if job["action"]=="crm_inquiries":
-            count=data.get("recordCount")
-            if type(count) is not int or count<0:return fail("BAD_RESULT")
-            data={"当日咨询客户数":count,"口径":"按 CRM 最近咨询时间筛选，含老客，不等于有效新询盘"}
-        else:data=sanitize_report(data)
-        return dict(ok=True,data=data,at=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"))
-    except (ValueError,KeyError,TypeError):return fail("BAD_RESULT")
-
 def approved(raw):
     import socket
     with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as client:
@@ -164,8 +88,7 @@ def dispatch(raw):
     if len(raw)>MAX_INPUT and not (action=="approved" and job.get("entry")=="workbook"):return fail("SIZE_LIMIT")
     if action=="python":return compute(job)
     if action=="approved":return approved(raw)
-    if action=="health":return dict(ok=True,version=1,cli=(SKILL/"cli.py").exists(),image=(ROOT/"image-id").exists())
-    if action in (*merchant.SPECS,"bind","status","disconnect"):return store_job(job)
+    if action=="health":return dict(ok=True,version=2,compute=(ROOT/"image-id").exists())
     return fail("UNKNOWN_ACTION")
 
 def main():

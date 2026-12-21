@@ -152,16 +152,14 @@ def test_cloud_and_store_scope_checked(web,monkeypatch):
     calls=[]
     def run(job):
         calls.append(job)
-        if job["action"]=="bind":return dict(ok=True,configured=True)
-        if job["action"]=="python":return dict(stdout="42",engine="cloud-python")
-        return dict(ok=True,at="2027-09-15",data={"visitor":30})
+        assert job["action"]=="python"
+        return dict(stdout="42",engine="cloud-python")
     monkeypatch.setattr(cloud,'request',run)
-    secret=uid()
-    web.post("work/bind",dict(store=SHOP,ak=secret))
-    report=agent(web,tok,"shop_1688_metrics",store=SHOP)
-    assert json.loads(report["report_json"])=={"visitor":30} and secret not in json.dumps(web.state())
+    assert web.c.post('/api/work/bind',json={}).status_code in (404,405)
+    agent(web,tok,"shop_1688_metrics",409,store=SHOP)
+    assert not calls
     assert agent(web,tok,"run_python",code="print(42)")["stdout"]=="42"
-    assert calls[0]["store_key"]==calls[1]["store_key"]
+    assert len(calls)==1 and calls[0]["action"]=="python"
     web.use("F01")
     web.post("work/tool",dict(tool="run_python",args=dict(code="print(1)")),403)
     web.post("work/tool",dict(tool="shop_1688_metrics",args=dict(store=SHOP)),403)
@@ -206,25 +204,16 @@ def test_guide_library_permissions_and_merchant_flow(web,provider,monkeypatch):
     provider.reply(fn("ad_monitor",month=M));provider.reply("本月尚无投放记录。")
     r=ask(web,"广告消耗",skill="guide:ad-spend-planner")
     assert r["skill"]=="投放分析" and "核对成本。" in provider.requests[0]["messages"][0]["content"]
-    assert provider.tools(0)=={"ad_monitor","draw_chart","create_workbook","write_file"}
+    assert provider.tools(0)=={"ad_monitor","draw_chart","create_workbook","write_file","load_skill"}
     assert "agent" not in provider.facts()[0]["data"]
     web.use("F01")
     assert web.c.get("/api/work/playbooks").status_code==403
     post(web,skill="guide:ad-spend-planner",status=403)
 
-def test_dates_and_read_only_official_commands(web,monkeypatch):
-    tok=issued(web,"shop")
-    secret=uid();jobs=[]
-    def request(job):
-        jobs.append(job)
-        if job["action"]=="bind":return dict(ok=True,configured=True)
-        return dict(ok=True,at="2026-12-19",data=dict(today=dict(spend=35,clicks=15,inquiries=4)))
-    monkeypatch.setattr(cloud,"request",request)
-    web.post("work/bind",dict(store=SHOP,ak=secret))
-    result=agent(web,tok,"shop_1688_daily_ads",date="2026-12-18",store=SHOP)
-    assert result["days"]==1 and result["date"]=="2026-12-18" and json.loads(result["report_json"])["today"]["spend"]==35
-    assert jobs[-1]["date"]=="2026-12-18"
-    agent(web,tok,"shop_1688_title",store=SHOP,item="123456")
-    assert jobs[-1]["item"]=="123456"
-    agent(web,tok,"shop_1688_product",422,store=SHOP,item="product name")
-    assert "1688_enroll_submit_item" not in TOOLS
+def test_removed_store_keys_never_reach_cloud_worker(web,monkeypatch):
+    from cloud import runner
+    for op in ("bind","disconnect","status","daily_ads","metrics"):
+        assert runner.dispatch(json.dumps({"action":op}).encode())==dict(ok=False,error="UNKNOWN_ACTION")
+    for tool in ("shop_1688_daily_ads","shop_1688_title","1688_enroll_submit_item"):
+        assert tool not in TOOLS
+    agent(web,issued(web,"shop"),"shop_1688_product",422,store=SHOP,item="product name")

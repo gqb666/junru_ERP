@@ -59,7 +59,7 @@ def provider_index(value):
             return token.id,u.id
     token=verify()
     from .merchant_tools import catalog as directory
-    items=[dict(name=t["name"],mode=t["mode"]) for t in directory().values()]
+    items=[dict(name=t["name"],mode=t["mode"],store_scoped=t["scoped"],description=t["description"][:160]) for t in directory().values()]
     need(verify()==token,"令牌权限已更新。",403,"FORBIDDEN")
     return dict(items=items)
 
@@ -135,6 +135,10 @@ def handle(s,token,u,tool,args):
             permitted=set(catalog_for(u,token.allow_draft,scopes(u,token)))
             for item in result["items"] if tool=="search_skills" else [result]:
                 item["tools"]=[name for name in item["tools"] if name in permitted]
+                if item.get("provider_tools"):
+                    from .playbooks import methods
+                    directory=methods()
+                    item["provider_tools"]=[n for n in item["provider_tools"] if n in directory and ("read_accio_tool" if directory[n]["mode"]=="read" else "request_accio_action") in permitted and (not directory[n]["scoped"] or "shop" in scopes(u,token))]
                 if item["mode"]=="mapped" and not item["tools"]:item["mode"]="dependency"
         return result
     if "end" in args and "start" not in args:

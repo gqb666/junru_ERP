@@ -82,7 +82,7 @@ def run(s,u,tool,args):
     if tool in ("search_skills","load_skill"):
         from . import playbooks
         if tool=="search_skills":return playbooks.list_for(s,u,args.get("query",""),args.get("offset",0),args.get("limit",10))
-        return playbooks.one(s,u,args["id"])
+        return playbooks.read_page(s,u,args["id"],args.get("offset",0))
     if tool=="list_files":
         files=artifacts.listing(u);i=args.get("offset",0)
         return dict(items=[artifacts.public(x) for x in files[i:i+args.get("limit",10)]],total=len(files))
@@ -103,8 +103,7 @@ def run(s,u,tool,args):
         result=cloud.request(dict(action="python",code=args["code"],data=data))
         return dict(stdout=result["stdout"],engine=result["engine"])
     if tool=="list_1688_stores":
-        rows=[dict(store=r["store"],status=("Accio 商品概况及交易、流量、买家日报" if r.get("shared") else
-            "已配置店铺 AK" if r["updated"] else "未向智能体开放")) for r in cloud.visible_stores(u) if r["native"] or r["shared"]]
+        rows=[dict(store=r["store"],status=("Accio 已开放 · 广告、流量、商品、交易" if r.get("shared") else "未向智能体开放")) for r in cloud.visible_stores(u) if r["ledger"] or r["shared"]]
         return dict(total=len(rows),items=rows)
     if tool in SHOP:
         return cloud.query(u,tool.removeprefix("shop_1688_"),args)

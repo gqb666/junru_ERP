@@ -109,7 +109,7 @@ class ConversationScope:
         prev=self.previous
         prior=[{k:v for k,v in args.items() if k in ("channel","category","product","online","group_by","status",
                "kind","offset","limit","payment_status","stage","bucket","assigned","converted","review","date_basis","entry_scope")}|
-               {"tool":name} for name,args in prev.get("calls",[])[-4:]]
+               {"tool":name} | ({k:v for k,v in args.items() if k in ("store","stores","days","date","start","end","plan","solution","keyword","item","device","tag","dimension")} if name in SHOP else {}) for name,args in prev.get("calls",[])[-4:]]
         return dict(periods=prev.get("periods") or [date_args(prev,self.month)],last_rows=prev.get("rows",[]),
                     subjects=[KINDS[k] for k in defined_targets(prev)],last_queries=prior,
                     pending=[{"candidate":i,"kind":KINDS[r["kind"]],"matches_reply":self.matches_detail(r)}
@@ -256,6 +256,15 @@ class ConversationScope:
             if "store" in props and "store" not in f and mode=="continue":
                 last=next((a.get("store") for n,a in reversed(self.calls or self.previous.get("calls",[])) if (n in SHOP or n in REPORTS or n=="read_accio_tool" or n.startswith("accio_")) and a.get("store")),None)
                 if last:f["store"]=last
+            if name in SHOP and mode=="continue":
+                history=self.previous.get("calls",[])+self.calls
+                last=next((v for t,v in reversed(history) if t in SHOP and t!="list_1688_stores"),{})
+                if "start" in props and not ({"start","end"}&set(f)) and last.get("start") and last.get("end"):
+                    f.update(start=last["start"],end=last["end"])
+                if "date" in props and "date" not in f and last.get("date"):f["date"]=last["date"]
+                if f.get("store") and f["store"]==last.get("store") and f.get("offset") and history[-1][0]==name:
+                    for k,v in last.items():
+                        if k in props and k not in ("offset","limit"):f.setdefault(k,v)
             check(name,f)
             return f
         if name in REPORTS and "store" in props and not f.get("store") and mode=="continue" and not raw.get("seller"):

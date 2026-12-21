@@ -17,7 +17,7 @@ def main():
     profile=dict(host_id=args.host_id,directory=args.directory,port=args.port,bearer=getpass.getpass("Netcatty connection: "))
     try:
         state=asyncio.run(cloud.exchange(b'{"action":"health"}',profile))
-        if not state.get("ok") or not state.get("cli"):raise ValueError()
+        if not state.get("ok") or not (state.get("compute") or state.get("version")==1 and state.get("image")):raise ValueError()
     except Exception as exc:
         while hasattr(exc,"exceptions"):exc=exc.exceptions[0]
         raise SystemExit("Worker not ready: "+type(exc).__name__)

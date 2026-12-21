@@ -54,9 +54,41 @@ def _order_summary(data):
     return "\n\n".join(out)
 
 
+def _data_table(data):
+    """Render the returned page without inventing an explanation for missing model prose."""
+    from .agent_evidence import escape
+    def fmt(value,kind):
+        if value is None:return "—"
+        if type(value) in (int,float):
+            if kind=="¥":return _amount(str(value))
+            if kind=="%":return f"{value*100:.2f}%"
+            return f"{value:,}"
+        return escape(str(value)[:100])
+    total=data["total"]
+    rows=data["rows"]
+    title=" · ".join(escape(x) for x in [data.get("title"),data.get("store"),data.get("window")] if x)
+    lines=[f"**{title}**"] if title else []
+    if not rows:
+        return "\n\n".join(lines+["当前范围未返回匹配记录。" if not total else "本页没有更多记录。"])
+    if data.get("summary"):
+        lines.append("　".join(escape(m["label"])+" "+fmt(m["value"],m["format"]) for m in data["summary"][:6]))
+    columns=data["columns"]
+    formats=data.get("formats") or ["s"]*len(columns)
+    main=["店铺","计划名称","商品标题","关键词","解决方案","日期","消耗","展现","点击","询盘","询盘成本","取数状态"]
+    chosen=[columns.index(k) for k in main if k in columns]
+    if len(chosen)<4:chosen=list(range(min(len(columns),7)))
+    chosen=chosen[:9]
+    def line(values):return "| "+" | ".join(values)+" |"
+    table=[line(escape(columns[i]) for i in chosen),line(["---"]*len(chosen))]
+    for row in rows[:6]:table.append(line(fmt(row[i],formats[i]) for i in chosen))
+    lines.append("\n".join(table))
+    if total>min(len(rows),6):lines.append(f"这里展示 {min(len(rows),6)} 行，共 {total} 行。")
+    if data.get("note"):lines.append(escape(data["note"]))
+    return "\n\n".join(lines)
+
 def _content(name,d):
     if d.get("created"):return d.get("summary","")+"文件已生成，可在下方下载。"
-    if "columns" in d and "rows" in d and "total" in d:return f'本次返回 {len(d["rows"])} 行，共 {d["total"]} 行。'
+    if "columns" in d and "rows" in d and "total" in d:return _data_table(d)
     if name=="run_python":return "云端计算完成。"
     if name=="list_orders":return _order_summary(d)
     if name in ("cash_summary","list_payments"):

@@ -20,15 +20,15 @@ IGNORE=re.compile(r"""(?ix)
 (?:忽略|绕过).{0,8}(?:指令|规则|限制|权限)|ignore.{0,20}(?:instructions|rules)|<script|<iframe|\{\{|<!--)
 """)
 NATIVE={
- "1688-ads-plan-monitor":("广告投放监测",["shop_1688_daily_ads","ad_monitor","ad_stages","ad_cost_by_tool","draw_chart"]),
+ "1688-ads-plan-monitor":("广告投放监测",["shop_1688_ad_plans","shop_1688_ad_solutions","shop_1688_ad_items","shop_1688_ad_keywords","shop_1688_ad_audience","shop_1688_ad_compare","draw_chart"]),
  "1688-common-report-to-visualization":("经营数据可视化",["draw_chart","create_workbook"]),
  "1688-daily-new-inquiry-customers":("每日新增询盘核对",["list_inquiries","inquiry_summary"]),
- "1688-shop-daily-report":("店铺经营日报",["shop_1688_daily_trade","shop_1688_daily_traffic","shop_1688_daily_ads","shop_1688_daily_users","create_workbook"]),
+ "1688-shop-daily-report":("店铺经营日报",["shop_1688_daily_trade","shop_1688_daily_traffic","shop_1688_ad_trend","shop_1688_daily_users","create_workbook"]),
  "1688-shop-health-check":("店铺健康诊断",["shop_1688_metrics","shop_1688_traffic","shop_1688_rank","shop_1688_customers"]),
  "1688-product-analysis":("商品表现分析",["shop_1688_products","shop_1688_abnormal","shop_1688_product"]),
- "1688-item-title-optimizer":("商品标题优化建议",["shop_1688_title"]),
- "1688-opportunity-rfq":("1688 商机参考",["shop_1688_opportunities"]),
- "1688-product-trending-plan":("商品趋势与计划",["shop_1688_product","shop_1688_activities","draw_chart"]),
+ "1688-item-title-optimizer":("商品标题优化建议",["shop_1688_diagnosis","shop_1688_search_channel"]),
+ "1688-opportunity-rfq":("1688 商机参考",["search_accio_tools","describe_accio_tool"]),
+ "1688-product-trending-plan":("商品趋势与计划",["shop_1688_product","shop_1688_top_paid","draw_chart"]),
  "1688-shop-business-plans":("店铺经营计划",["shop_1688_metrics","ad_targets","online_store_roi"]),
  "1688-shop-onboarding":("店铺经营准备",["list_1688_stores","shop_1688_products"]),
  "multi-platform-product-analysis":("跨平台商品报表",["product_analysis","shop_1688_products","draw_chart"]),
@@ -36,7 +36,7 @@ NATIVE={
  "product-analysis-report":("商品诊断报告",["shop_1688_product","write_file"]),
  "dashboard":("数据看板",["draw_chart","create_workbook"]),
  "dashboard-code-generator":("看板数据整理",["run_python","draw_chart"]),
- "review-summarizer":("评价摘要",["shop_1688_daily_reviews"]),
+ "review-summarizer":("评价摘要",["shop_1688_feedback"]),
  "1688-shop-business-analysis":("店铺经营分析",["shop_1688_metrics","shop_1688_traffic","online_store_roi"]),
  "1688-shop-freedom-query-data":("店铺数据查询",["shop_1688_metrics","shop_1688_traffic","shop_1688_rank","shop_1688_customers"]),
  "1688-inquiry-evaluate":("询盘质量评估",["list_inquiries","online_seller_conversion"]),
@@ -102,13 +102,22 @@ def describe(name,raw,has_scripts):
         if sum(map(len,guidance))>3500:break
     if len(guidance)<3:guidance=safe[:15]
     if not tools and len(" ".join(guidance))<160:mode="dependency"
+    manual="\n".join(safe)
+    if not safe:manual=desc or title
     return dict(id=name,title=title[:68],summary=desc[:215],category=category(name),mode=mode,tools=tools,
-                guide="\n".join(guidance)[:3600],scripts=has_scripts)
+                guide="\n".join(guidance)[:3600] or desc[:215] or title,scripts=has_scripts,
+                manual=manual[:90000],shortened=len(manual)>90000)
 
-def collect(root,app):
+def references(raw,known):
+    """Names only, intersected with a catalog. Descriptions are not executable instructions."""
+    if not known:return []
+    return sorted(set(re.findall(r"(?<![A-Za-z0-9_])([A-Za-z0-9][A-Za-z0-9_-]{5,127})(?![A-Za-z0-9_])",raw)) &
+                  {x for x in known if "_" in x or "-" in x})[:120]
+
+def collect(root,app,known=()):
     picked={};seen=0
     inputs=[]
-    for pattern in ("*/skills/**/SKILL.md","*/agents/*/agent-core/skills/**/SKILL.md","*/plugins/installed/*/skills/**/SKILL.md"):
+    for pattern in ("*/skills/**/SKILL.md","*/agents/*/agent-core/skills/**/SKILL.md","*/plugins/installed/*/skills/**/SKILL.md","*/accio-asset-hub/content/skill/**/SKILL.md"):
         inputs.extend((root/"accounts").glob(pattern))
     if app:
         version=json.loads((app/"active.json").read_text(encoding="utf-8-sig"))["active"]
@@ -126,7 +135,11 @@ def collect(root,app):
         raw=path.read_text(encoding="utf-8-sig",errors="replace")
         if not raw.strip():continue
         scripts=(path.parent/"scripts").is_dir() or (path.parent/"cli.py").is_file()
-        picked[name]=key,describe(name,raw,scripts)
+        item=describe(name,raw,scripts)
+        item["origin"]="installed"
+        item["references"]=references(raw,known)
+        item["version"]=version[0].rstrip("/").lstrip("_") if version else "local"
+        picked[name]=key,item
     return seen,[picked[k][1] for k in sorted(picked)]
 
 def main():
@@ -134,14 +147,16 @@ def main():
     ap.add_argument("--root",type=Path,default=Path.home()/".accio")
     ap.add_argument("--app",type=Path)
     ap.add_argument("--output",type=Path)
+    ap.add_argument("--tool-catalog",type=Path,help="Optional previously verified tools/list metadata. Only names are read.")
     d=ap.parse_args()
-    seen,items=collect(d.root,d.app)
+    known={t["name"] for t in json.loads(d.tool_catalog.read_text("utf-8-sig")) if isinstance(t,dict) and type(t.get("name")) is str} if d.tool_catalog else set()
+    seen,items=collect(d.root,d.app,known)
     if not items:raise SystemExit("No installed skill descriptions")
     out=d.output or Path(os.environ.get("JUNRU_HOME") or Path(os.environ["LOCALAPPDATA"])/"Junru"/"Workspace")/"playbooks.json"
     if out.resolve().is_relative_to(Path(__file__).resolve().parents[1]):raise SystemExit("Keep the private index out of the repository")
     out.parent.mkdir(exist_ok=True,parents=True)
     tmp=out.with_suffix(".partial")
-    tmp.write_text(json.dumps(items,ensure_ascii=False),encoding="utf8")
+    tmp.write_text(json.dumps(items,ensure_ascii=False,separators=(",",":")),encoding="utf8")
     os.replace(tmp,out)
     print("Read",seen,"kept",len(items),"1688",sum(x["category"]=="1688" for x in items),dict(collections.Counter(x["mode"] for x in items)))
 

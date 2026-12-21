@@ -9,80 +9,23 @@ from agent.extended_schemas import SHOP
 from agent.toolkit import TOOLS,check
 from backend import cloud,playbooks,db
 from backend.models import Workspace
-from cloud import runner,install_more,install_shop,workbook_review
+from cloud import runner,workbook_review
 from test_worktools import SHOP as STORE,issued
 from test_identity import agent
 from test_agent import provider,fn,ask
 
-def test_all_declared_actions_have_pinned_cli_and_matching_schema():
-    assert len(merchant.SPECS)==39
-    assert merchant.REVISIONS=={merchant.CORE:install_shop.REV,**{k:v["rev"] for k,v in install_more.MANIFEST.items()}}
+def test_shop_contract_has_no_raw_provider_or_legacy_control(web):
     assert set(SHOP)=={"list_1688_stores",*("shop_1688_"+k for k in merchant.SPECS)}
-    for k,op in merchant.SPECS.items():
-        flags=merchant.options(k)
-        payload={"store":STORE}
-        if flags["days"]:payload["days"]=30
-        if flags["item"]:payload["item"]="12345"
-        if flags["keyword"]:payload["keyword"]="管道"
-        if flags["device"]:payload["device"]="WIRELESS"
-        if flags["date"]:payload["date"]="2027-09-30"
-        tool="shop_1688_"+k
-        check(tool,payload)
-        assert set(payload)==set(TOOLS[tool]["inputSchema"]["properties"])
-        line=merchant.argv(dict(action=k,**payload))
-        assert line[0]==op.command and all(not x.startswith("-") for x in line[2::2])
-        assert not any(part in op.command for part in ("submit","configure","attr_add","apply","oauth","publish"))
-    assert merchant.argv(dict(action="product",item="42"))==["alibaba.1688.get.offer.data","--offer_id","42"]
-    assert merchant.argv(dict(action="abnormal",device="WIRELESS"))[-1]=="APP"
-    assert merchant.argv(dict(action="trade_index",device="WIRELESS"))[-1]=="WIRELESS"
-    assert merchant.argv(dict(action="traffic_trend",date="2027-03-01"))[-2:]==["--days","7"]
-    with pytest.raises(ValueError):merchant.argv(dict(action="product_search",keyword="--help"))
-    with pytest.raises(ValueError):merchant.argv(dict(action="top_paid",days=1))
-
-def test_crm_never_returns_customer_rows_or_contact_info(tmp_path,monkeypatch):
-    args=merchant.argv(dict(action="crm_inquiries",date="2026-12-31"))
-    filters=json.loads(args[args.index("--filters")+1])
-    assert [x["value"] for x in filters]==["2026-12-31 00:00:00","2027-01-01 00:00:00"]
-    assert [x["op"] for x in filters]==[">=","<"]
-    assert "--raw" not in args
-    monkeypatch.setattr(runner,"ROOT",tmp_path)
-    base=tmp_path/"bind"/"store-example"/"workspace"/".1688-AK"
-    base.mkdir(parents=True);(base/".ak_store.json").touch()
-    result=dict(recordCount=7,items=[dict(buyer_nick="用户代称",phone="不要显示")])
-    monkeypatch.setattr(runner,"execute_read",lambda *a:json.dumps(dict(success=True,data=result)))
-    data=runner.store_job(dict(action="crm_inquiries",store_key="store-example"))["data"]
-    assert data["当日咨询客户数"]==7 and "items" not in data and "不要显示" not in str(data)
-    result["recordCount"]=-1
-    assert not runner.store_job(dict(action="crm_inquiries",store_key="store-example"))["ok"]
-
-def test_store_coverage_and_token_capabilities(web,monkeypatch):
-    events=[]
-    def request(job):
-        if job["action"]=="bind":return dict(configured=True)
-        events.append(job)
-        return dict(ok=True,data=dict(values=[1,2]),at="2026-12-08T09:00:00+08:00")
-    monkeypatch.setattr(cloud,"request",request)
-    web.post("work/bind",dict(store=STORE,ak="DemoStoreForSimulatedTestingOnly0000"))
-    token=issued(web,"shop")
     state=web.state()
-    assert len(state["work"]["store_actions"])==39
-    assert all(x["category"] for x in state["mcp_catalog"])
-    for row in state["work"]["store_actions"]:
-        k=row["id"]
-        args={"store":STORE}
-        if row["date"]:args["date"]="2026-12-19"
-        if row["days"]:args["days"]=30
-        if row["item"]:args["item"]="1354"
-        if row["keyword"]:args["keyword"]="测试"
-        if row["device"]:args["device"]="PC"
-        data=agent(web,token,"shop_1688_"+k,**args)
-        assert events[-1]["action"]==k
-        assert data["days"]==(30 if row["days"] else 1 if row["date"] else 0)
-        assert json.loads(data["report_json"])["values"]==[1,2]
-    agent(web,token,"shop_1688_traffic_trend",422,store=STORE,date="2026-11-31")
-    agent(web,token,"shop_1688_product_search",422,store=STORE,keyword="--help")
-    agent(web,token,"shop_1688_crm_inquiries",422,store=STORE,date="2026-12-08",filters="[]")
-    assert len(events)==39
+    assert {a["id"] for a in state["work"]["store_actions"]}==set(merchant.SPECS)
+    for k,op in merchant.SPECS.items():
+        tool="shop_1688_"+k
+        schema=TOOLS[tool]["inputSchema"]
+        assert "store" in schema["required"] or k in merchant.COMPARE
+        assert not {"ak","body","params","apiPath","dataSource","shop_id","loginId","command","provider"}&set(schema["properties"])
+        assert TOOLS[tool]["annotations"]["readOnlyHint"] and TOOLS[tool]["annotations"]["openWorldHint"]
+        assert not any(x in op.provider for x in ("submit","delete","apply","execute","update","oauth","publish"))
+        with pytest.raises(ValueError):check(tool,{"store":STORE,"connectorId":"wrong"})
     web.use("F01")
     assert not web.state()["work"]["store_actions"]
 
@@ -93,7 +36,7 @@ def test_skill_discovery_respects_actual_token_grant(web,monkeypatch):
     a=issued(web,"playbooks");b=issued(web,"shop","playbooks")
     assert not agent(web,a,"load_skill",id=key)["tools"]
     approved=agent(web,b,"load_skill",id=key)
-    assert "shop_1688_crm_inquiries" in approved["tools"] and approved["mode"]=="mapped"
+    assert "shop_1688_customers" in approved["tools"] and approved["mode"]=="mapped"
     assert not agent(web,a,"search_skills",query=key)["items"][0]["tools"]
     assert not row["tools"]
 

@@ -158,6 +158,8 @@ class Turn:
 
     def resolve_sync(self,name,raw):
         need(name in self.allowed and name in acl.TOOL_RIGHTS,"当前账号或技能不能使用此工具。",403,"FORBIDDEN")
+        if self.skill and self.skill_id.startswith("guide:") and name in ("read_accio_tool","request_accio_action"):
+            need(raw.get("name") in self.skill.get("provider_tools",[]),"该工具不属于所选工作流。",403,"FORBIDDEN")
         if name in ATTACHED:
             need(self.file_id and not ({"file_id","inquiry_file_id"}&set(raw)),"请先附上本轮要读取的文件",403,"FORBIDDEN")
             args=dict(raw,file_id=self.file_id)
@@ -185,7 +187,7 @@ class Turn:
             u=self.verify(s)
             need(tool in acl.allowed_tools(u),"数据权限已收回",403)
             value=gateway.handle(s,None,u,tool,args)
-            return wrap(tool,"mysql-test" if db.use_mysql() else "demo",value,trace_id)
+            return wrap(tool,"business-api" if tool in SHOP or tool=="read_accio_tool" else "mysql-test" if db.use_mysql() else "demo",value,trace_id)
 
     async def execute(self,tool,args,trace_id):
         try:return await anyio.to_thread.run_sync(self.execute_sync,tool,args,trace_id)
@@ -254,7 +256,7 @@ def prepare(s,req,d):
     allowed=acl.allowed_tools(u) if "query" in flags else set()
     if skill and not skill["builtin"]:
         permitted=set(skill["tools"])
-        if selection.startswith("guide:"):permitted.update({"read_file","write_file","create_workbook","draw_chart"})
+        if selection.startswith("guide:"):permitted.update({"read_file","write_file","create_workbook","draw_chart","load_skill"})
         allowed.intersection_update(permitted)
     allowed.difference_update({"list_files","download_file"})
     file_id=d.get("file_id","")
@@ -356,6 +358,8 @@ class Timeline:
 
 def describe(plan,name,args):
     if name in NATIVE:return "云端技能 · "+(args.get("date") or args.get("month") or "本轮附件")
+    if name in SHOP and name!="list_1688_stores":
+        return " · ".join(x for x in [args.get("store") or "已授权店铺对比",args.get("plan"),args.get("solution"),args.get("keyword")] if x)
     if name in EXTRA:return args.get("store") or ("隔离容器" if name=="run_python" else "授权工作区")
     pieces=[]
     if plan.target:pieces.append(plan.target["label"])
@@ -378,7 +382,8 @@ def outcome(name,d):
     if name in NATIVE:return "工作簿已生成"
     if name in FILES:return "已读取附件" if name=="read_file" else "已保存到我的文件"
     if name=="run_python":return "云端计算完成"
-    if name in SHOP and name!="list_1688_stores":return "已取回该店铺的授权数据"
+    if name in SHOP and "rows" in d:return f'{d["window"]} · {d["total"]} 条记录'
+    if name in SHOP and name!="list_1688_stores":return "已取回店铺的授权数据"
     if name=="sales_summary":return "已审 "+str(d["approved_orders"])+" 笔，销售净额 "+d["net_sales"]+" 元"
     if name=="list_orders":
         result=f'{d["total"]} 笔订单，已审 {d["approved_count"]} 笔，待审 {d["pending_count"]} 笔，退回 {d["rejected_count"]} 笔'
@@ -523,6 +528,7 @@ async def generate(turn):
                         if state.blocked:allow=False
                     executed.append(name)
                     remembered={k:v for k,v in args.items() if k in ("store","days","device","dataset","month","date")} if name in EXTRA else args
+                    if name in SHOP:remembered=dict(args)
                     state.calls.append((name,remembered))
                     result=dict(tool=name,success=True,data=delivered)
                     if state.target and name not in EXTRA:

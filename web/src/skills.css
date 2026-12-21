@@ -92,3 +92,8 @@
  .skill-library .page-title .actions .btn svg{display:none}
  .skill-tools>div{grid-template-columns:1fr}
 }
+
+.jr-origin-stats{display:flex;align-items:center;gap:10px 22px;flex-wrap:wrap;padding:16px 20px;border-bottom:1px solid var(--soft-line);font-size:13px;color:var(--muted)}
+.jr-origin-stats>span:first-child{display:inline-flex;align-items:center;gap:8px;color:var(--teal-dark);font-weight:600}
+.jr-origin-stats time{margin-left:auto}
+@media(max-width:640px){.jr-origin-stats{padding:12px 14px;gap:8px 16px}.jr-origin-stats time{margin-left:0;width:100%}}

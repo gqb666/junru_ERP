@@ -2,6 +2,7 @@
 from sqlalchemy import select
 from agent.extended_schemas import REPORTS,EXTRA,SCOPES,NATIVE_RIGHTS
 from . import permissions
+from agent.merchant import AD_TOOLS
 from .core import ROLES, need, only, require, trace, rights
 from .models import User
 
@@ -69,7 +70,7 @@ def permitted(u,tool):
                 and (NATIVE_RIGHTS[tool] is None or NATIVE_RIGHTS[tool] in rights(u)))
     if key=="playbooks":return configured(u,"playbooks") and configured(u,"library")
     if key=="accio":return configured(u,key) and (tool!="read_accio_tool" or ("view_online" in rights(u) and configured(u,"shop")))
-    if key=="shop":return "view_online" in rights(u) and configured(u,"shop")
+    if key=="shop":return "view_online" in rights(u) and configured(u,"shop") and (tool not in AD_TOOLS or "view_ads" in rights(u))
     if key in ("files","compute"):return configured(u,key)
     return key in rights(u)
 
@@ -81,6 +82,7 @@ def allowed_tools(u):
     extra.update(k for k in ("details","manager") if levels[k]!="hidden")
     result={k for k,r in TOOL_RIGHTS.items() if r in grants or r in extra}
     if "shop" not in extra:result.discard("read_accio_tool")
+    if "view_ads" not in grants:result.difference_update(AD_TOOLS)
     if {"files","playbooks"}<=extra:
         result.update(k for k,r in NATIVE_RIGHTS.items() if r is None or r in grants)
     return result

@@ -1,7 +1,7 @@
 
 """Minimal model evidence and clickable sources are different representations."""
 from __future__ import annotations
-import re
+import json,re
 from .ai_access import TOOL_NAMES
 from agent.extended_schemas import REPORTS,FILES,SHOP,NATIVE,COMMERCE
 
@@ -99,6 +99,13 @@ class Evidence:
             elif k in SAFE and not isinstance(v,(list,dict)):result[k]=v
         return result
 
+    def store_facts(self,data):
+        # Keep actual rows intact. Never cut JSON, average rates, or turn page counts into totals.
+        rows=data["rows"][:10]
+        while len(rows)>1 and len(json.dumps(rows,ensure_ascii=False))>7500:rows=rows[:-1]
+        return data|dict(rows=rows,more=data.get("more",False) or len(rows)<len(data["rows"]),
+                         source="Accio · 1688 实查",shown=len(rows))
+
     def record(self,tool,args,data,base):
         date=data.get("as_of") or data.get("end") or data.get("posted_on") or args.get("month") or base
         if tool in ("load_skill","search_skills"):
@@ -120,12 +127,16 @@ class Evidence:
             if tool=="search_accio_tools":
                 return {**data,"items":[dict(name=t["name"],description=t["description"][:110],mode=t["mode"]) for t in data["items"][:12]]}
             if tool=="describe_accio_tool":return {**data,"schema_json":data["schema_json"][:5500]}
-            if tool=="read_accio_tool":return {**data,"report_json":data["report_json"][:8000]}
+            if tool=="read_accio_tool":
+                payload=json.loads(data["report_json"])
+                if "rows" in payload:return self.store_facts(payload)
+                return data
             return data
         if tool in SHOP:
             self.sources.append(dict(title=TOOL_NAMES[tool],tool=tool,month=date[:7],route="stores"))
             if tool=="list_1688_stores":return data
-            return {**data,"report_json":data["report_json"][:8500],"truncated":len(data["report_json"])>8500}
+            if "rows" in data:return self.store_facts(data)
+            return data|dict(source="Accio · 1688 实查")
         if tool in REPORTS:
             from .grids import private_role
             route=REPORTS[tool][2]

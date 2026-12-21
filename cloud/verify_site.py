@@ -60,7 +60,7 @@ def verify():
             data=c.get("/api/state?month=2027-09").raise_for_status().json()
             assert data["work"]["cloud"]=="server"
             tools={t["id"] for t in data["mcp_catalog"]}
-            assert {"draw_chart","write_file","run_python","shop_1688_metrics","create_workbook","ad_monitor","online_store_roi"}<=tools
+            assert {"draw_chart","write_file","run_python","shop_1688_ad_compare","shop_1688_ad_plans","shop_1688_ad_items","shop_1688_traffic","create_workbook","ad_monitor","online_store_roi"}<=tools
             assert {"ad_spend_by_source","online_by_source","search_accio_tools","read_accio_tool","request_accio_action"}<=tools
             assert len(data["work"]["stores"])>=3
             connection=c.get("/api/commerce/state").raise_for_status().json()
@@ -75,7 +75,7 @@ def verify():
             print("Excel and isolated cloud Python passed.")
             verify_offline()
             health=request({"action":"health"})
-            assert health["cli"]
-            print("1688 CLI installed. No live store query.")
+            assert health["compute"]
+            print("Accio-only analytics ready. No merchant data in release checks.")
         finally:c.post("/api/session/logout",json={}).raise_for_status()
 if __name__=="__main__":verify()

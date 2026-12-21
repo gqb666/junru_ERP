@@ -1,6 +1,6 @@
 """Authenticated exports, files and approved cloud actions for the browser."""
 from urllib.parse import quote
-from fastapi import APIRouter, Request, Response, UploadFile, File
+from fastapi import BackgroundTasks, APIRouter, Request, Response, UploadFile, File
 from . import auth,db,artifacts,config,excel,cloud,grids,worktools,ai_access,admin,permissions
 from .core import need,only,period,trace,require,txt,Rule,day
 from .models import Workspace
@@ -16,7 +16,7 @@ def attachment(blob,name,mime):
 def runtime(u):
     flags=ai_access.flags(u)
     return dict(cloud=cloud.mode() if {"compute","shop","playbooks"}&flags else "offline",
-        store_actions=[merchant.options(k) for k in merchant.SPECS] if "shop" in flags else [],
+        store_actions=[merchant.options(k) for k in merchant.SPECS if ai_access.permitted(u,"shop_1688_"+k)] if "shop" in flags else [],
         stores=cloud.visible_stores(u) if "shop" in flags else [],
         datasets=[dict(id=k,title=grids.TITLES[k]) for k in TABS if grids.can_table(u,k)] if "files" in flags else [])
 
@@ -89,7 +89,7 @@ def columns(req:Request,d:dict):
 def work(req:Request,d:dict):
     only(d,("tool","args"))
     tool=d.get("tool");args=d.get("args")
-    need(tool in ("write_file","draw_chart","create_workbook","run_python","shop_1688_metrics",
+    need(tool in ("write_file","draw_chart","create_workbook","run_python",
                   *SHOP,*NATIVE),"不支持的操作")
     try:check(tool,args)
     except ValueError:raise Rule("请检查输入项和表头格式") from None
@@ -104,21 +104,54 @@ def work(req:Request,d:dict):
         trace(s,u,"使用工作工具",tool,result.get("kind",""))
     return result
 
-@router.post("/bind")
-def bind(req:Request,d:dict):
-    with db.write() as (s,ws):return cloud.authorize(s,auth.current(req,s),d)
+def can_sync(u):
+    from .core import rights
+    return u.role in ("owner","admin") and "admin" in rights(u) and {"library","skill_create","playbooks"}<=ai_access.flags(u)
 
 @router.get("/playbooks")
 def playbook_list(req:Request):
     from . import playbooks
-    with db.Session() as s:return playbooks.list_for(s,auth.current(req,s),limit=1000,include_native=False)
+    with db.Session() as s:
+        u=auth.current(req,s)
+        result=playbooks.list_for(s,u,limit=5000,include_native=False)
+        return result|playbooks.inventory()|dict(can_sync=can_sync(u))
+
+@router.get("/skill-sync")
+def check_sync(req:Request):
+    from . import accio_library
+    with db.Session() as s:need(can_sync(auth.current(req,s)),"没有更新技能目录的权限。",403)
+    return accio_library.status()
+
+@router.post("/skill-sync")
+def sync_library(req:Request,d:dict,background:BackgroundTasks):
+    from . import accio_library
+    only(d,())
+    with db.Session() as s:
+        u=auth.current(req,s)
+        need(can_sync(u),"请由有技能新增权限的管理员更新目录。",403)
+        actor=u.id
+    def verify():
+        with db.Session() as s:
+            user=auth.current(req,s)
+            need(user.id==actor and can_sync(user),"权限已变更，未更新技能目录。",403)
+    def refresh():
+        try:
+            result=accio_library.sync(verify)
+            with db.Session.begin() as s:
+                from .models import User
+                trace(s,s.get(User,actor),"更新 Accio 技能","官方目录",f"{result['total']} 项，更新 {result['changed']} 项")
+        except Rule:pass
+    need(not accio_library.LOCK.locked(),"技能目录正在更新。",409)
+    background.add_task(refresh)
+    return {"phase":"fetching"}
 
 @router.get("/playbooks/{name}")
 def playbook_view(req:Request,name:str):
     from . import playbooks
     with db.Session() as s:
         row=playbooks.one(s,auth.current(req,s),name,False)
-        return row|dict(guide=playbooks.prompt(row))
+        record=playbooks.index()[name]
+        return row|dict(guide=playbooks.prompt(row),manual=record.get("manual",row["guide"]),shortened=record.get("shortened",False))
 
 @router.post("/ad-preview")
 def ad_preview(req:Request,month:str,store:str,sheet:str="",file:UploadFile=File(...)):

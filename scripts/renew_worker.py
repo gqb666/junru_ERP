@@ -37,7 +37,7 @@ def verify_update(raw):
     current=config.read_secret(path)
     profile={**current,"bearer":key,"port":port or current["port"]}
     res=asyncio.run(asyncio.wait_for(cloud.exchange(b'{"action":"health"}',profile),65))
-    if res.get("ok") is not True or not res.get("cli"):raise RuntimeError()
+    if res.get("ok") is not True or not (res.get("compute") or res.get("version")==1 and res.get("image")):raise RuntimeError()
     stage=path.with_name("worker-"+secrets.token_hex(12)+".protected")
     try:
         config.write_private(stage,config.serialize(profile).encode("utf-8"))

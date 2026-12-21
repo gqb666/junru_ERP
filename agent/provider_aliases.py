@@ -4,6 +4,10 @@ import hashlib
 import re
 from jsonschema import Draft202012Validator
 from mcp import types
+if __package__:
+    from . import merchant
+else:
+    import merchant
 
 SIZE=96
 NAME=re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
@@ -23,18 +27,22 @@ def prepare(rows,allowed):
             raise ValueError("BAD_RESPONSE")
         mode="info"
         if category=="read" and METHODS["read"] in allowed:mode="read"
-        if category=="review" and METHODS["request"] in allowed and ("1688" not in name or METHODS["read"] in allowed):mode="request"
+        scoped="1688" in name or bool(row.get("store_scoped"))
+        if category=="review" and METHODS["request"] in allowed and (not scoped or METHODS["read"] in allowed):mode="request"
         alias=public_name(mode,name)
         if alias in result:raise ValueError("BAD_RESPONSE")
-        result[alias]=(mode,name)
+        result[alias]=(mode,name,scoped,str(row.get("description",""))[:164])
     return result
 
-def schema(mode,name):
+def schema(mode,name,scoped=False):
     props={}
     required=[]
     if mode in ("request","read"):
         props["store"]={"type":"string","minLength":1,"maxLength":64,"description":"工作区内已授权店铺名称"}
-        if mode=="read" or "1688" in name:required.append("store")
+        if mode=="read" or scoped or "1688" in name:required.append("store")
+    if mode=="read" and name in merchant.ALIAS:
+        spec=merchant.alias_fields(name)
+        props.update(spec["properties"]);required.extend(spec["required"])
     if mode=="read" and "_daily_report_" in name:
         props["query_date"]={"type":"string","format":"date","description":"平台统计日期 YYYY-MM-DD"}
         required.append("query_date")
@@ -45,19 +53,19 @@ def schema(mode,name):
     return dict(type="object",properties=props,additionalProperties=False,required=required)
 
 def descriptor(alias,entry):
-    mode,name=entry
+    mode,name,scoped,detail=entry
     description={
-        "read":"按已绑定店铺查询汇总指标。",
+        "read":"按已绑定店铺查询，支持说明中列出的筛选项。",
         "request":"仅提交一笔待确认申请。负责人在君如协同核对前不会执行。先用 describe_accio_tool 查看业务参数。",
         "info":"只显示工具说明和业务参数，不能发起平台操作。"
     }[mode]
-    return types.Tool(name=alias,description=name+" · "+description,inputSchema=schema(mode,name),
+    return types.Tool(name=alias,description=(detail or name)+" · "+description,inputSchema=schema(mode,name,scoped),
         annotations=types.ToolAnnotations(readOnlyHint=mode!="request",destructiveHint=False,
                                           idempotentHint=True,openWorldHint=True))
 
 def translate(entry,args):
-    mode,name=entry
-    if not Draft202012Validator(schema(mode,name)).is_valid(args):raise ValueError("INVALID_ARGUMENT")
+    mode,name,scoped,detail=entry
+    if not Draft202012Validator(schema(mode,name,scoped)).is_valid(args):raise ValueError("INVALID_ARGUMENT")
     if mode=="info":return METHODS[mode],dict(name=name)
     if mode=="request":return METHODS[mode],dict(name=name,**args)
     import json

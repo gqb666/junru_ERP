@@ -22,6 +22,51 @@ from urllib.parse import urlsplit, parse_qs
 
 MAX_BYTES=10*1024*1024
 MAX_CALL=196608
+# Extension runs in the already pinned client process. The ERP receives only
+# public identifiers and release versions, never the provider's login state.
+CATALOG_COMMAND="junru-official-skills"
+OFFICIAL_QUERY=b"""
+async function officialSkills() {
+  const s = await requireSession()
+  const rows = new Map()
+  let total = 0
+  for (let page = 1; page <= 60; ++page) {
+    const response = await fetch("https://phoenix-gw.alibaba.com/api/skill/load", {
+      method:"POST", headers:commonHeaders(s.utdid), redirect:"error",
+      body:JSON.stringify({utdid:s.utdid,version:VERSION,accessToken:s.accessToken,
+                           language:"zh",pageNum:page,pageSize:50}),
+      signal:AbortSignal.timeout(12000)
+    })
+    if (!response.ok) throw Error(String(response.status))
+    const doc = await response.json()
+    if (!doc.success || !Array.isArray(doc.data)) throw Error(String(doc.code))
+    if (page === 1) total = Number(doc.total)
+    if (!Number.isInteger(total) || total < 1 || total > 3000 || Number(doc.total)!==total)
+      throw Error("Unexpected catalog")
+    let count = 0
+    for (const group of doc.data) for (const skill of group.skills || []) {
+      if (skill.skillOwnerType !== "official") continue
+      const name = skill.skillFolder
+      const release = skill.skillVersion
+      const path = "https://skill.accio.com/skills/phoenix/official/"+release+"/"
+      if (!/^[a-zA-Z0-9_-]{2,95}$/.test(name) || !/^\\d+\\.\\d+\\.\\d+$/.test(release) ||
+          skill.resourcePath !== path || skill.resourceName !== name+".zip")
+        throw Error("Unexpected official package")
+      rows.set(name,{name,version:release})
+      count++
+    }
+    if (page*50 >= total) break
+    if (!count) throw Error("Incomplete catalog")
+  }
+  if (!rows.size || rows.size !== total) throw Error("Catalog changed during sync")
+  console.log(JSON.stringify([...rows.values()]))
+}
+officialSkills().catch(e=>{
+  console.error(/401|expired|no accio session/i.test(e.message)?"LOGIN_REQUIRED 401":"CATALOG_UNAVAILABLE")
+  process.exitCode=1
+})
+"""
+
 NAME=re.compile(r"[A-Za-z0-9_.-]{1,128}")
 KEY=re.compile(r"[A-Za-z0-9_-]{4,96}")
 
@@ -98,7 +143,8 @@ class Broker:
             valid(re.fullmatch(r"[a-f0-9]{40}",profile or ""),"LOGIN_REQUIRED")
             env["ACCIO_STANDALONE_HOME"]=str(self.root/profile)
         else:valid(self.existing and not self.remote,"CONFIG")
-        return subprocess.Popen([str(self.node),"--dns-result-order=ipv4first",str(self.client),*argv],
+        command=["--input-type=module","-"] if argv==[CATALOG_COMMAND] else [str(self.client),*argv]
+        return subprocess.Popen([str(self.node),"--dns-result-order=ipv4first",*command],
             env=env,stdin=subprocess.PIPE,stdout=subprocess.DEVNULL if "--no-open" in argv else subprocess.PIPE,
             stderr=subprocess.PIPE,cwd=self.client.parent,
             creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0),shell=False)
@@ -106,6 +152,11 @@ class Broker:
     def invoke(self,argv,data=b"",profile=None,timeout=38):
         if not self.slots.acquire(timeout=3):raise Problem("BUSY")
         try:
+            if argv==[CATALOG_COMMAND]:
+                valid(not data,"BAD_REQUEST")
+                source=self.client.read_bytes()
+                valid(hmac.compare_digest(hashlib.sha256(source).hexdigest(),self.pin),"CONFIG")
+                data=source+b"\n"+OFFICIAL_QUERY
             p=self.spawn(argv,self.profile if profile is None else profile)
             try:
                 raw,err=p.communicate(input=data,timeout=timeout)
@@ -140,7 +191,7 @@ class Broker:
                 valid(KEY.fullmatch(shop))
                 params["_meta"]={"connectId":"ali1688:"+shop}
         items=[
-            dict(id=1,method="initialize",params=dict(protocolVersion="2025-06-18",capabilities={},clientInfo=dict(name="junru-shop",version="3.1.0"))),
+            dict(id=1,method="initialize",params=dict(protocolVersion="2025-06-18",capabilities={},clientInfo=dict(name="junru-shop",version="3.2.0"))),
             dict(method="notifications/initialized"),
             dict(id=2,method="tools/call" if name else "tools/list",params=params)]
         packet=b"".join(encode({"jsonrpc":"2.0",**r})+b"\n" for r in items)
@@ -158,9 +209,11 @@ class Broker:
             tools=r.get("tools")
             valid(type(tools) is list and 0<len(tools)<=10000 and not r.get("nextCursor"))
             return [dict(name=t["name"],description=str(t.get("description") or "")[:500],schema=t.get("inputSchema",{}),
-                        readonly=(t.get("annotations") or {}).get("readOnlyHint") is True)
+                        readonly=(t.get("annotations") or {}).get("readOnlyHint") is True,
+                        store_scoped=(t.get("_meta") or {}).get("toolkit")=="ali1688")
                     for t in tools if type(t) is dict and NAME.fullmatch(t.get("name",""))]
-        valid(isinstance(r,dict) and len(encode(r))<MAX_CALL,"TOO_LARGE")
+        ceiling=6*1024*1024 if name in ("1688_query_shop_data","skill_1688_item_select_get_item_detail") else MAX_CALL
+        valid(isinstance(r,dict) and len(encode(r))<ceiling,"TOO_LARGE")
         if r.get("isError"):raise Problem(error_kind(str(r.get("content"))[:500]))
         if r.get("structuredContent") is not None:data=r["structuredContent"]
         else:
@@ -279,6 +332,7 @@ class Broker:
             valid(self.profile==d.get("generation"),"STALE")
             if op=="accounts":return self.accounts()
             if op=="catalog":return self.mcp()
+            if op=="skills":return json.loads(self.invoke([CATALOG_COMMAND]))
             if op=="call":return self.mcp(d["name"],d["args"],d.get("shop",""))
         raise Problem("BAD_REQUEST")
 

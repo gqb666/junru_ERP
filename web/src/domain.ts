@@ -59,7 +59,7 @@ export interface ChartData{title:string;kind:'line'|'bar'|'pie';x:string;y:strin
 export interface WorkProduct{file_id:string;name:string;kind:string;size:number}
 export interface Snapshot{
  site:'cloud'|'desktop';public?:boolean
- work:{store_actions:{id:string;group:string;title:string;days:number[];date:boolean;device:boolean;item:boolean;keyword:boolean;required:boolean}[];cloud:'server'|'netcatty'|'offline';stores:{store:string;updated:string;status:string;native?:boolean;connected?:boolean;shared?:boolean}[];datasets:{id:string;title:string}[]}
+ work:{store_actions:{id:string;group:string;title:string;fields:string[];hint:string}[];cloud:'server'|'netcatty'|'offline';stores:{store:string;updated:string;status:string;ledger?:boolean;connected?:boolean;shared?:boolean}[];datasets:{id:string;title:string}[]}
  cash_balance?:{month:string;opening:number;movement:number;closing:number;closing_count:number;current:number;current_count:number}
  ad_tools?:string[];ad_stores?:string[]
  ad_monitor?:{has_archive:boolean;breakdown:AnyRow[];totals:AnyRow;plans:AnyRow[];stores:AnyRow[];tools:AnyRow[];stages:AnyRow[];rows:AnyRow[]}

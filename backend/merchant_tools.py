@@ -6,13 +6,14 @@ from . import commerce as c,config
 from .core import Rule,need,choice,datestr
 from .models import now,uid
 from .store_sources import PROGRAMS
+from agent import merchant
 
 PRODUCTS="skill_1688_item_select_get_item_overview"
 SELLER="is_current_user_seller"
 COUNT="skill_1688_item_select_get_shop_data"
 DAILY={"daily_"+t:"skill_1688_shop_daily_report_get_"+t+"_data" for t in ("trade","traffic","user")}
 DIRECT={"products":PRODUCTS,"daily_users":DAILY["daily_user"],"daily_traffic":DAILY["daily_traffic"],"daily_trade":DAILY["daily_trade"]}
-READS={*DIRECT.values(),SELLER,COUNT}
+READS={*DIRECT.values(),*merchant.ALIAS,SELLER,COUNT}
 LABELS={"has_sales_cnt":"动销商品数","low_sales_cnt":"低销量商品数","mid_sales_cnt":"中销量商品数",
         "high_sales_cnt":"高销量商品数","total_item_cnt":"商品总数","total_pay_amt":"支付金额（平台原值）",
         "total_uv":"访客数","total_buyer_cnt":"买家数","itm_cnt_1d":"近一日商品数"}
@@ -56,7 +57,7 @@ def catalog(refresh=False):
             need(name not in result,"工具目录返回了重名项目，请稍后刷新。",503)
             # Descriptions are untrusted display text. Never bind routing, permissions or links from them.
             result[name]=dict(name=name,description=safe_text(t["description"],400) or name,mode=permission(name),
-                              hint=t["readonly"] is True,schema=t["schema"])
+                              hint=t["readonly"] is True,schema=t["schema"],scoped=bool(t.get("store_scoped")) or "1688" in name or name in READS)
         need(result,"当前账户还没有可用工具。",409)
         CACHE.update(generation=gen,until=time.monotonic()+600,tools=result)
         return result
@@ -99,7 +100,7 @@ def projected_schema(obj,depth=0):
 
 def describe(name):
     tool=entry(name)
-    schema=projected_schema(tool["schema"])
+    schema=merchant.alias_fields(name) if name in merchant.ALIAS else projected_schema(tool["schema"])
     val=config.serialize(schema)
     if len(val)>30000:
         val=config.serialize(dict(required=schema.get("required",[])[:60],fields=list(schema.get("properties",{}))[:100],truncated=True))
@@ -136,7 +137,24 @@ def metrics(name,data):
     need(values and len(config.serialize(values))<32000,"平台没有返回可核对的经营指标。",409,"SHOP_FAILED")
     return values
 
+def read_named(name,store,params,private=False):
+    from . import store_analytics
+    schema=merchant.alias_fields(name)
+    need(Draft202012Validator(schema).is_valid(params),"请按工具说明填写店铺查询条件。")
+    options=params.copy()
+    action=options.pop("section",None) or options.pop("ranking",None) or merchant.ALIAS[name]
+    need(merchant.SPECS[action].provider==name,"不能更换平台接口。",403)
+    report=store_analytics.run(action,dict(store=store,**options),private=private)
+    raw=config.serialize(report)
+    while len(raw)>32000 and len(report["rows"])>1:
+        report["rows"].pop()
+        report["more"]=True
+        raw=config.serialize(report)
+    need(len(raw)<=32000,"请减少每页行数。")
+    return dict(store=report["store"],name=name,at=report["at"],report_json=raw)
+
 def read(name,store,params,private=False):
+    if name in merchant.ALIAS:return read_named(name,store,params,private)
     need(name in READS,"此工具需单独审核。",403,"FORBIDDEN")
     need(store not in PROGRAMS,"君如联营已停用，请在历史来源明细核对。")
     choice(store,c.alias_names(private),"店铺")
@@ -208,7 +226,7 @@ def stage(user,token,name,params,store,key_id):
     t=entry(name)
     need(t["mode"]=="review","授权和系统工具须走专用入口。已开通的只读工具请直接查询。",403,"FORBIDDEN")
     if store:choice(store,c.alias_names(),"店铺")
-    need("1688" not in name or store,"需要选择已授权的 1688 店铺。")
+    need(not t["scoped"] or store,"需要选择已授权的 1688 店铺。")
     if store:need(c.authorized(store),"店铺尚未开放智能体权限。",403,"FORBIDDEN")
     # Validate local schema fragments only. No remote references or untrusted regex execution.
     schema=projected_schema(t["schema"])
@@ -308,6 +326,9 @@ def run(user,token,name,args):
         return receipt(item)
     params=normalized_args(args.get("arguments_json","{}"))
     if name=="read_accio_tool":
+        from . import ai_access
+        action=merchant.ALIAS.get(args["name"])
+        if action:need(ai_access.permitted(user,"shop_1688_"+action),"当前项目不可见。",403,"FORBIDDEN")
         return read(args["name"],args["store"],params)
     need(name=="request_accio_action","不支持的调用。",404,"NOT_FOUND")
     return stage(user,token,args["name"],params,args.get("store",""),args["request_id"])

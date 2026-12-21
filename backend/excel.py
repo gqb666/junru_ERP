@@ -99,7 +99,7 @@ def workbook(tables,month,trial=True,chart=None):
         ws.page_setup.orientation="landscape";ws.page_setup.fitToWidth=1;ws.page_setup.fitToHeight=0
         ws.page_margins=PageMargins(left=.3,right=.3,top=.45,bottom=.45)
         preset=PRESETS.get(t.key)
-        if chart and len(tables)==1:preset=(chart["kind"],chart["x"],chart["y"])
+        if chart and (len(tables)==1 or t is tables[0] and t.key=="accio_analysis"):preset=(chart["kind"],chart["x"],chart["y"])
         if preset and t.rows and len(t.rows)<=120 and all(k in t.columns for k in preset[1:]):
             kind,x,y=preset;ix=t.columns.index(x)+1;iy=t.columns.index(y)+1
             if any(r[iy-1]!=None for r in t.rows):
