@@ -35,7 +35,7 @@ function AboutChat(){
   <div>
    <b>{model.model}</b>
    <p>本次对话由 {model.endpoint} 处理，使用当前问题、最近六轮对话和已启用的技能。</p>
-   {shop?<p>仅查已开放的 Accio 店铺。询盘按店内账号去重，查询明细会向当前模型提供买家 ID。查询聊天记录时会按需提供对话原文，可能含联系方式。会话与业务聊天分开保存。</p>:can('query')&&<p>默认查询 {month}。可直接说月份和对象。仅按本人权限查表，发送必要数字与脱敏明细。</p>}
+   {shop?<p>仅查已授权的 1688 店铺。询盘按店内买家去重，查询明细会向当前模型提供旺旺账号。查询聊天记录时会按需提供对话原文，可能含联系方式。会话与业务聊天分开保存。</p>:can('query')&&<p>默认查询 {month}。可直接说月份和对象。仅按本人权限查表，发送必要数字与脱敏明细。</p>}
    {model.plaintext&&<p className="chat-warning">当前服务使用 HTTP 明文连接，请勿发送敏感信息。</p>}
    <p>每次提问最多请求模型 4 次。新对话会重置上下文。</p>
    {can('library')&&<p>输入 / 使用已授权的技能。</p>}
@@ -110,7 +110,7 @@ export function Chat(){
   api<{items:{id:string;title:string;summary:string;mode:string}[]}>('chat/1688/skills').then(r=>{
     if(active)choices(r.items.map(s=>({id:'guide:'+s.id,name:s.title,
       description:s.mode==='mapped'?s.summary:'仅参考方法 · '+s.summary})))
-  }).catch(()=>{if(active)notice('Accio 技能目录暂时无法加载',true)})
+  }).catch(()=>{if(active)notice('店铺技能暂时无法加载',true)})
   return()=>{active=false}
  },[shop,d.shop_chat_scope])
  const skills:Option[]=shop?storeSkills:can('library')?d.skills.filter(s=>s.usable):[]

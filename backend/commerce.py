@@ -28,8 +28,8 @@ RUNTIME="commerce-client.protected"
 INDEX="commerce-index.enc"
 ERRORS={
     "CONFIG":"连接组件尚未安装或版本已变化，请管理员核对。",
-    "LOGIN_REQUIRED":"Accio 尚未登录或授权已过期，请管理员重新授权。",
-    "UNREACHABLE":"暂时连不上 Accio。请检查网络，稍后重试。",
+    "LOGIN_REQUIRED":"平台账号尚未登录或授权已过期，请管理员重新授权。",
+    "UNREACHABLE":"暂时无法连接店铺服务。请检查网络，稍后重试。",
     "BAD_LINK":"服务返回了无法验证的授权链接，已停止跳转。",
     "BAD_CALLBACK":"登录回调已失效，请回到君如协同重新发起。",
     "BAD_RESPONSE":"服务返回的数据不完整，未更改绑定。",

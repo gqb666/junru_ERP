@@ -307,7 +307,7 @@ function AccessEditor({live}:{live:Policy}){
      {!enabled.length&&<p>暂无可用助手</p>}
      {canSee('chat')&&<div className="aa-preview-row"><MessagesSquare size={17}/>业务聊天
       <span className="aa-badge">{canSee('query')?'可查授权数据':'仅普通对话'}</span></div>}
-     {canSee('shop_chat')&&<div className="aa-preview-row"><MessagesSquare size={17}/>1688 智能体<span className="aa-badge">Accio 店铺</span></div>}
+     {canSee('shop_chat')&&<div className="aa-preview-row"><MessagesSquare size={17}/>1688 智能体<span className="aa-badge">授权店铺</span></div>}
      {canSee('library')&&<>
       <div className="aa-preview-row"><Blocks size={17}/>技能库
        {canSee('skill_create')&&<span className="aa-badge">新增技能</span>}

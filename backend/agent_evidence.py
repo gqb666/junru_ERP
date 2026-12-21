@@ -104,7 +104,7 @@ class Evidence:
         rows=data["rows"][:50 if data.get("action")=="inquiry_messages" else 10]
         while len(rows)>1 and len(json.dumps(rows,ensure_ascii=False))>7500:rows=rows[:-1]
         fact=data|dict(rows=rows,more=data.get("more",False) or len(rows)<len(data["rows"]),
-                       source="Accio · 1688 实查",shown=len(rows))
+                       source="1688 店铺实查",shown=len(rows))
         if fact["more"]:fact["next_offset"]=data.get("offset",0)+len(rows)
         return fact
 
@@ -146,8 +146,12 @@ class Evidence:
                     if args.get("buyer_id"):source["buyer"]=args["buyer_id"]
             self.sources.append(source)
             if tool=="list_1688_stores":return data
-            if "rows" in data:return self.store_facts(data)
-            return data|dict(source="Accio · 1688 实查")
+            if "rows" in data:
+                facts=self.store_facts(data)
+                if tool=="shop_1688_inquiry_details" and data["columns"][0]=="旺旺账号":
+                    source["buyers"]=list(dict.fromkeys(row[0] for row in facts["rows"]))
+                return facts
+            return data|dict(source="1688 店铺实查")
         if tool in REPORTS:
             from .grids import private_role
             route=REPORTS[tool][2]

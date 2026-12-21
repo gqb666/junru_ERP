@@ -65,7 +65,7 @@ def provider_index(value):
 
 def tool_category(name):
     from agent.merchant import SPECS
-    if name in COMMERCE:return "Accio · 工具目录"
+    if name in COMMERCE:return "平台工具目录"
     if name.startswith("shop_1688_"):return "1688 · "+SPECS[name[10:]].group
     if name in REPORTS:
         return {"clients":"客户跟进","approval":"订单审核","sales":"销售台账","deals":"成交表","cash":"财务回款",
@@ -82,7 +82,7 @@ def capabilities(u):
     names=ai_access.TOOL_NAMES | DRAFTS | {WRITE:"起草订单","get_order_draft":"查看本令牌的草稿"}
     return [dict(id=k,title=names[k],description=TOOLS[k]["description"],category=tool_category(k),required=TOOLS[k]["inputSchema"].get("required",[]),
                  fields=list(TOOLS[k]["inputSchema"]["properties"]),
-                 draft=k in (WRITE,"get_order_draft",*DRAFTS),mode=next(({"accio":"Accio 连接","native":"云端技能","playbooks":"技能检索","files":"个人文件","compute":"云端计算","shop":"1688 店铺","intake":"运营草稿"}[f] for f,v in SCOPES.items() if k in v),"订单草稿" if k in (WRITE,"get_order_draft") else "业务查询")) for k in catalog_for(u,True,SCOPES)]
+                 draft=k in (WRITE,"get_order_draft",*DRAFTS),mode=next(({"accio":"平台工具","native":"云端技能","playbooks":"技能检索","files":"个人文件","compute":"云端计算","shop":"1688 店铺","intake":"运营草稿"}[f] for f,v in SCOPES.items() if k in v),"订单草稿" if k in (WRITE,"get_order_draft") else "业务查询")) for k in catalog_for(u,True,SCOPES)]
 
 
 def handle(s,token,u,tool,args):

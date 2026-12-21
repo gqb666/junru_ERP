@@ -5,6 +5,7 @@ masked facts released to the model for this turn; the usual reference checks
 also apply when this is saved or reopened.
 """
 from decimal import Decimal
+import re
 
 
 def _amount(value):
@@ -76,15 +77,20 @@ def _data_table(data):
     formats=data.get("formats") or ["s"]*len(columns)
     main=["店铺","计划名称","商品标题","关键词","解决方案","日期","消耗","展现","点击","询盘","询盘成本","取数状态"]
     if data.get("action")=="inquiry_compare":main=["店铺","已核买家","平台询盘数","对话买家","CRM 买家","取数状态"]
-    if data.get("action")=="inquiry_details":main=["买家ID","买家","首条消息","末条消息","买家消息","店铺回复","商品卡片ID","来源"]
-    if data.get("action")=="inquiry_messages":main=["买家ID","时间","发言方","发言人","原文"]
+    if data.get("action")=="inquiry_details":main=["旺旺账号","买家","首条消息","末条消息","买家消息","店铺回复","商品卡片ID","来源"]
+    if data.get("action")=="inquiry_messages":main=["旺旺账号","时间","发言方","发言人","原文"]
     chosen=[columns.index(k) for k in main if k in columns]
     if len(chosen)<4:chosen=list(range(min(len(columns),7)))
     chosen=chosen[:9]
     def line(values):return "| "+" | ".join(values)+" |"
     table=[line(escape(columns[i]) for i in chosen),line(["---"]*len(chosen))]
     for row in rows[:6]:
-        table.append(line(escape(row[i]) if columns[i]=="原文" else fmt(row[i],formats[i]) for i in chosen))
+        def cell(i):
+            if columns[i]=="原文":return escape(row[i])
+            if columns[i]=="旺旺账号" and isinstance(row[i],str) and not re.search(r"[\x60|]",row[i]):
+                return "`"+row[i]+"`"
+            return fmt(row[i],formats[i])
+        table.append(line(cell(i) for i in chosen))
     lines.append("\n".join(table))
     if total>min(len(rows),6):lines.append(f"这里展示 {min(len(rows),6)} 行，共 {total} 行。")
     if data.get("note"):lines.append(escape(data["note"]))

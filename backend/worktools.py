@@ -103,7 +103,7 @@ def run(s,u,tool,args):
         result=cloud.request(dict(action="python",code=args["code"],data=data))
         return dict(stdout=result["stdout"],engine=result["engine"])
     if tool=="list_1688_stores":
-        rows=[dict(store=r["store"],status=("Accio 已开放 · 广告、流量、商品、交易" if r.get("shared") else "未向智能体开放")) for r in cloud.visible_stores(u) if r["ledger"] or r["shared"]]
+        rows=[dict(store=r["store"],status=("已开放 · 广告、流量、商品、交易" if r.get("shared") else "未向智能体开放")) for r in cloud.visible_stores(u) if r["ledger"] or r["shared"]]
         return dict(total=len(rows),items=rows)
     if tool in SHOP:
         return cloud.query(u,tool.removeprefix("shop_1688_"),args)

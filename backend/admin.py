@@ -218,6 +218,11 @@ AUDIT_SOURCE={
     }.items() for name in names.split()
 }
 
+# Present historical event names alongside current ones without rewriting the audit log.
+_EVENT_LABELS={"发起 Accio 登录":"发起平台登录","完成 Accio 登录":"完成平台登录",
+               "核对 Accio 操作":"核对平台操作","Accio 实查":"查询店铺数据",
+               "导出 Accio 实查":"导出店铺数据","更新 Accio 技能":"更新扩展技能"}
+
 def settings(s,u):
     result=dict(providers=[],rules=[],usage=[],audit=[],tokens=[])
     if "admin" in rights(u):
@@ -230,6 +235,7 @@ def settings(s,u):
         levels=access(u)
         for i in s.scalars(records):
             item=attrs(i,"id event at actor_id target detail")
+            item["event"]=_EVENT_LABELS.get(i.event,i.event)
             source=AUDIT_SOURCE.get(i.event)
             if levels.get(source)=="hidden" or (i.event=='查看联系电话' and "hidden" in (levels["clients"],levels["inquiries"])):
                 item.update(target="",detail="")

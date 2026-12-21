@@ -63,9 +63,9 @@ export function BuyerID({id}:{id:string}){
   try{await copy(id);fail(false);mark(true)}catch{fail(true)}
  }
  return <div className="inquiry-id">
-  <span>买家 ID</span><code dir="ltr">{id}</code>
-  <IconBtn label={copied?'已复制买家 ID':'复制买家 ID'} onClick={save}>{copied?<Check size={15}/>:<Copy size={15}/>}</IconBtn>
-  {failed&&<small>请选中 ID 手动复制</small>}
+  <span>旺旺账号</span><code dir="ltr">{id}</code>
+  <IconBtn label={copied?'已复制旺旺账号':'复制旺旺账号'} onClick={save}>{copied?<Check size={15}/>:<Copy size={15}/>}</IconBtn>
+  {failed&&<small>请选中账号手动复制</small>}
  </div>
 }
 
@@ -92,7 +92,7 @@ export function BuyerMessages({snapshot,buyer,messageTime}:{snapshot:string;buye
   box.scrollTop+=target.getBoundingClientRect().top-box.getBoundingClientRect().top-Math.max(0,(box.clientHeight-target.offsetHeight)/2)
  },[body,locate])
  return <div className="store-chat-preview">
-  <div><strong>询盘对话</strong>{body&&<small>{body.original?'Accio 原文':'已遮挡常见联系方式'} · {needle?messages.length+' / ':''}{body.messages.length} 条</small>}</div>
+  <div><strong>询盘对话</strong>{body&&<small>{!body.original&&'已遮挡常见联系方式 · '}{needle?messages.length+' / ':'共 '}{body.messages.length} 条消息</small>}</div>
   {newVersion&&<div className="ui-update" role="status">当前对话来自旧版页面。<Btn variant="link" onClick={()=>location.reload()}>刷新到新版</Btn></div>}
   {error?<FormError value={error}/>:!body?<Spin/>:<>
    {body.messages.length>8&&<Input type="search" aria-label="搜索聊天内容" placeholder="搜索内容、发言人或时间" value={query} on={search}/>}
@@ -123,7 +123,7 @@ function ShopConversations({scope}:{scope:Scope}){
    const ids:string[]=[],times:string[]=[]
    let offset=0
    while(active){
-    if(page.columns[0]!=='买家ID')throw Error('当前账号未开放原文，请刷新后核对权限。')
+    if(page.columns[0]!=='旺旺账号')throw Error('当前账号未开放原文，请刷新后核对权限。')
     for(const row of page.rows)if(row[page.columns.indexOf('来源')]!=='仅 CRM'){
      ids.push(String(row[0]))
      const first=row[page.columns.indexOf('首条消息')]

@@ -6,9 +6,9 @@
 .inquiry-switch button:disabled{opacity:.4}
 .inquiry-id{background:#f4f8fa;border-radius:8px;padding:6px 10px;font-size:13px}
 .inquiry-id span{color:var(--muted);flex:none}
-.inquiry-id code{overflow-wrap:anywhere;user-select:all;line-height:1.5;flex:1;min-width:0}
+.inquiry-id code{font-family:inherit;font-size:14px;font-weight:600;overflow-wrap:anywhere;user-select:all;line-height:1.5;flex:1;min-width:0}
 .store-table[data-original] td:first-child{max-width:none;white-space:normal}
-.store-table[data-original] .store-name{white-space:normal;text-overflow:clip;overflow-wrap:anywhere;line-height:1.45;width:clamp(130px,32vw,252px);max-width:100%;font:500 13px/1.45 Consolas,monospace}
+.store-table[data-original] .store-name{white-space:normal;text-overflow:clip;overflow-wrap:anywhere;line-height:1.45;width:clamp(130px,32vw,252px);max-width:100%;font-family:inherit;font-size:14px;font-weight:600}
 .store-chat-preview{border-top:1px solid var(--soft-line);margin-top:14px;padding-top:16px}
 .store-chat-preview input{margin-top:10px}
 .store-chat-preview>div:first-child{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}

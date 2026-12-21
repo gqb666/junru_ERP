@@ -88,7 +88,7 @@ function ResultTable({value,busy,more,drill,back,download}:{value:Result;busy:bo
  const lead=(!all&&value.action.startsWith('ad_')&&first.length>=6)?first:headers
  const visible=!all&&value.action==='ad_plans'?lead.filter(h=>h.name!=='成交金额'):lead.length>11&&!all&&value.action.startsWith('ad_')?lead.filter(h=>!['广告产品','成交金额'].includes(h.name)||h.i===0):lead
  const inquiry=value.action==='inquiry_details'
- const original=inquiry&&value.columns[0]==='买家ID'
+ const original=inquiry&&value.columns[0]==='旺旺账号'
  const cost=value.columns.indexOf('消耗')
  const peak=Math.max(...value.rows.map(r=>Number(r[cost])||0),0)
  const format=(i:number,row:Cell[])=>field(row[i],value.formats[i])
@@ -199,7 +199,7 @@ function Analytics({data,can,go,tab}:Pick<ReturnType<typeof useApp>,'data'|'can'
        const r=await api<Result>('commerce/analytics',{action:which,args,limit:['ad_trend','traffic_trend'].includes(which)?50:25})
        if(seq!==sequence.current)return
        if(firstTime){
-        if(r.action!=='inquiry_details'||r.columns[0]!=='买家ID')throw Error('当前账号没有这家店铺的原文权限。')
+        if(r.action!=='inquiry_details'||r.columns[0]!=='旺旺账号')throw Error('当前账号没有这家店铺的原文权限。')
         const matches=r.rows.filter(row=>row[r.columns.indexOf('首条消息')]===firstTime)
         if(matches.length===1&&!r.more&&!r.offset&&r.window===form.date&&r.store===form.store&&!r.note.includes('对话不全')){
          r.openRow=matches[0]
@@ -271,10 +271,10 @@ function Analytics({data,can,go,tab}:Pick<ReturnType<typeof useApp>,'data'|'can'
  const compareKey=spec?.group==='广告投放'?'ad_compare':spec?.group==='店铺流量'?'source_compare':spec?.group==='店铺询盘'?'inquiry_compare':''
  if(compareKey&&actions.some(x=>x.id===compareKey))storeOptions.unshift(['all','全部店铺 · '+shops.length+' 家'])
  return <div className="store-desk">
-   <PageTitle title="1688 店铺" sub="Accio">
+   <PageTitle title="1688 店铺">
     {can('admin')&&<Btn onClick={()=>go('connections')}><Store size={16}/>管理平台连接</Btn>}
    </PageTitle>
-   {!shops.length||!spec?<section className="card"><Empty title="没有可查询的店铺" help={can('admin')?'在平台连接中登录 Accio 并核对商家。':'请联系超级管理员确认店铺查询权限。'} action={can('admin')?<Btn variant="primary" onClick={()=>go('connections')}>连接 Accio</Btn>:undefined}/></section>:
+   {!shops.length||!spec?<section className="card"><Empty title="没有可查询的店铺" help={can('admin')?'前往平台连接，完成授权并核对商家。':'请联系超级管理员确认店铺查询权限。'} action={can('admin')?<Btn variant="primary" onClick={()=>go('connections')}>去授权</Btn>:undefined}/></section>:
    <section className="card store-surface">
     <div className="tabbar"><Tabs items={groups.map(x=>[x,x])} value={spec.group} on={group=>{
        const primary=group==='广告投放'?'ad_compare':group==='店铺流量'?'source_compare':group==='店铺询盘'?'inquiry_compare':''
@@ -309,7 +309,7 @@ function Analytics({data,can,go,tab}:Pick<ReturnType<typeof useApp>,'data'|'can'
       {can('files')&&<Btn busy={busy==='xlsx'} onClick={()=>void download()}><FileSpreadsheet size={15}/>导出本次结果</Btn>}</div>
       <div className="jr-live-data">{compact(JSON.parse(legacy.report_json)).map(x=><div key={x.label}><small>{x.label}</small><b>{field(x.value,'#')}</b></div>)}</div></>:
      !err&&<div className="store-intro"><ChartNoAxesCombined size={33}/><h3>{compare?shops.join(' · '):f.store}</h3>
-        <p>{spec.id==='inquiry_details'&&can('shop_chat')?'按店铺和日期核对买家 ID、消息数与接待情况。点击「看对话」查看当天的聊天记录。':spec.hint||'选择条件后查询本店的'+spec.title+'。'}</p></div>}
+        <p>{spec.id==='inquiry_details'&&can('shop_chat')?'按店铺和日期核对旺旺账号、消息数与接待情况。点击「看对话」查看当天的聊天记录。':spec.hint||'选择条件后查询本店的'+spec.title+'。'}</p></div>}
    </section>}
   </div>
 }

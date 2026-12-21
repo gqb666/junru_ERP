@@ -16,7 +16,7 @@ function ProviderMethods({rows}:{rows:Method[]}){
  const visible=rows.filter(x=>isMatch(term,x.name,x.title))
  const groups=[['read','直接查询'],['review','需超级管理员确认']] as const
  return <details className="jr-instructions">
-   <summary>关联的 Accio 工具 · {rows.length} 项</summary>
+   <summary>关联的平台工具 · {rows.length} 项</summary>
    <div className="jr-guide-methods">
     {rows.length>8&&<Find value={term} on={filter} placeholder="搜索工具名称或用途"/>}
     {groups.map(([mode,title])=>{
@@ -85,7 +85,7 @@ export function Playbooks({back}:{back:()=>void}){
  }
  const n=(k:string)=>(items||[]).filter(x=>kind(x)===k).length
  return <div className="skill-library">
-  <PageTitle title="Accio Work 技能" sub={items?items.length+' 项':''}>{catalog?.can_sync&&<Btn disabled={busy} busy={pending} onClick={()=>void syncNow()}>{!pending&&<RefreshCw size={15}/>}
+  <PageTitle title="扩展技能" sub={items?items.length+' 项':''}>{catalog?.can_sync&&<Btn disabled={busy} busy={pending} onClick={()=>void syncNow()}>{!pending&&<RefreshCw size={15}/>}
      {pending?sync?.total?'正在同步 '+sync.completed+' / '+sync.total:'读取目录…':'同步官方技能'}</Btn>}<Btn onClick={back}><ArrowLeft size={15}/>返回技能库</Btn></PageTitle>
   {!selected&&<FormError value={err}/>}
   {items?<section className="card">
@@ -103,7 +103,7 @@ export function Playbooks({back}:{back:()=>void}){
     </div>
    </div>
    <Table rows={available} rowKey={r=>r.id} id="guide-list" limit={30} onRow={r=>void peek(r)} empty={<Empty title={items.length?'没有匹配的技能':'当前环境还没有扩展技能'}/>} columns={[
-     {title:'技能',render:r=><div className="jr-guide-title"><strong>{r.title}</strong><small>{r.id}{['both','official'].includes(catalog?.sources[r.id]?.origin||'')?' · 云端':''}</small></div>},
+     {title:'技能',render:r=><div className="jr-guide-title"><strong>{r.title}</strong><small>{['both','official'].includes(catalog?.sources[r.id]?.origin||'')?'云端技能':'已导入'}</small></div>},
      {title:'分类',render:r=>r.category},
      {title:'可用范围',render:r=><StateTag tone={r.mode==='mapped'?'green':r.mode==='guide'?'blue':'gray'}>{modes[kind(r)]}</StateTag>},
      {title:'用途',render:r=><div className="jr-guide-summary">{r.summary}</div>},
@@ -122,6 +122,7 @@ export function Playbooks({back}:{back:()=>void}){
    {!!selected.method_details?.length&&<ProviderMethods rows={selected.method_details}/>}
    <details className="jr-instructions">
     <summary>{selected.shortened?'使用说明（节选）':'使用说明'}</summary>
+    <code>{selected.id}</code>
     <pre className="jr-content jr-guide-preview">{selected.manual||selected.summary}</pre>
    </details>
    <FormError value={err}/>

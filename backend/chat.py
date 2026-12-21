@@ -68,6 +68,7 @@ def visible_messages(s,u,docs,scope,shop=False):
             msg.update(answer="上次没有生成有效答复，可以重新查询。",retryable=True,sources=[],prior={},steps=[])
             msg.pop("masked",None)
             msg.pop("aliases",None)
+        if shop:shop_agent.buyer_links(msg)
         messages.append((doc,msg))
         for kind,key in msg.get("references",[]):keys.setdefault(kind,set()).add(key)
     visible=set()
@@ -240,6 +241,7 @@ class Turn:
                  skill=self.skill["name"] if self.skill else "",steps=steps,
                  references=sorted(evidence.refs),prior=state_data,model=self.model,
                  binding=self.policy,masked=masked[:2800],aliases=aliases)
+        if self.shop:shop_agent.buyer_links(msg)
         encrypted=config.encrypt(config.serialize(msg))
         need(len(encrypted)<64000,"回复过长，未保存，请缩小查询范围。")
         with db.write() as (s,ws):
@@ -280,7 +282,7 @@ def prepare(s,req,d,shop=False):
     allowed=acl.allowed_tools(u) if "query" in flags else set()
     if shop:
         allowed=shop_agent.allowed(u)
-        need(not d.get("file_id"),"1688 智能体只读取已授权的 Accio 数据。",403,"FORBIDDEN")
+        need(not d.get("file_id"),"1688 智能体只读取已授权的店铺数据。",403,"FORBIDDEN")
         if skill:allowed.intersection_update(set(skill["tools"])|shop_agent.SHEETS|{"load_skill","list_1688_stores"})
     elif skill and not skill["builtin"]:
         permitted=set(skill["tools"])

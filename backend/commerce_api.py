@@ -43,12 +43,12 @@ def start(req:Request,d:dict):
     with db.Session() as s:actor=owner(req,current(req,s))
     kind=choice(d.get("kind"),("login","store"),"连接方式")
     # Only the account login uses the desktop client’s registered localhost callback.
-    need(kind=="store" or not public_edge.public(req),"请在管理电脑上打开「打开云端店铺授权.cmd」完成 Accio 登录。",409,"PRIVATE_CALLBACK")
+    need(kind=="store" or not public_edge.public(req),"请在管理电脑上打开「打开云端店铺授权.cmd」完成平台登录。",409,"PRIVATE_CALLBACK")
     result=c.rpc("start",kind=kind,owner=actor)
     dest=urlsplit(result["url"])
     origin=("www.accio.com","/login") if kind=="login" else ("member.1688.com","/auth/oauth2/authorize")
     need(dest.scheme=="https" and (dest.netloc,dest.path)==origin,"授权页面地址不正确。",403)
-    record(req,"发起 Accio 登录" if kind=="login" else "发起 1688 新增授权")
+    record(req,"发起平台登录" if kind=="login" else "发起 1688 新增授权")
     return {k:result[k] for k in ("kind","flow","url")}
 
 @router.post("/poll")
@@ -59,7 +59,7 @@ def poll(req:Request,d:dict):
     need(flow.isascii() and flow.isalnum(),"授权编号无效。")
     result=c.rpc("cancel" if d.get("cancel") is True else "poll",owner=actor,flow=flow)
     if result["status"]=="done":
-        record(req,"完成 Accio 登录" if result["kind"]=="login" else "完成 1688 授权")
+        record(req,"完成平台登录" if result["kind"]=="login" else "完成 1688 授权")
         try:c.sync(auto=True)
         except Rule:return dict(status="done",message="登录已完成，请点击「同步授权」重新核对店铺。")
     return dict(status=result["status"])
@@ -100,7 +100,7 @@ def approve(req:Request,d:dict):
     with db.Session() as s:
         u=current(req,s)
         result=provider.decide(s,u,d.get("id"),d.get("approve"))
-    record(req,"核对 Accio 操作",result["name"]+" · "+result["state"])
+    record(req,"核对平台操作",result["name"]+" · "+result["state"])
     return result
 
 def allow_preview(req,s):
@@ -174,7 +174,7 @@ def inquiry_preview(req:Request,d:dict):
     only(d,("snapshot","buyer"))
     with db.Session() as s:
         u=allow_preview(req,s)
-        result=recall(req,u,d.get("snapshot"),buyer=txt(d.get("buyer"),"买家ID",200))
+        result=recall(req,u,d.get("snapshot"),buyer=txt(d.get("buyer"),"买家",200))
         if result.get("original"):
             for i,msg in enumerate(result["messages"]):
                 if inquiry_images.is_image(msg["text"]):msg["image_index"]=i
@@ -183,7 +183,7 @@ def inquiry_preview(req:Request,d:dict):
 @router.post("/analytics/conversation/image")
 def inquiry_image(req:Request,d:dict):
     only(d,("snapshot","buyer","index"))
-    buyer=txt(d.get("buyer"),"买家ID",200)
+    buyer=txt(d.get("buyer"),"买家",200)
     index=d.get("index")
     def selected():
         with db.Session() as s:
@@ -221,7 +221,7 @@ def analytics_page(req:Request,d:dict):
     with db.Session.begin() as s:
         u=allow_preview(req,s)
         need(stamp==snapshot_scope(req,u,stores,key)[0],"授权已更新，请重新查询。",403,"FORBIDDEN")
-        trace(s,u,"Accio 实查",key,f"{len(stores)} 家店铺")
+        trace(s,u,"查询店铺数据",key,f"{len(stores)} 家店铺")
         token=save_snapshot(stamp,stores,result,previews)
     return analytics.slice_result(result,paging)|{"snapshot":token}
 
@@ -244,7 +244,7 @@ def analytics_file(req:Request,d:dict):
         values=[[scope,*r] for r in values]
         result["formats"].insert(0,"s")
     detail=Table("accio_analysis",title,cols,values,result["formats"],[""]*len(cols))
-    notes=[["来源","Accio · 1688 实查"],["店铺",scope],["查询时间",result["at"]],["统计期间",result["window"]],
+    notes=[["来源","1688 店铺实查"],["店铺",scope],["查询时间",result["at"]],["统计期间",result["window"]],
            ["总行数",result["total"]],["统计说明",result["note"]]]
     notes.extend([[row["label"]+{"¥":"（元）","%":"（比例）"}.get(row["format"],""),row["value"]] for row in result["summary"]])
     intro=excel.custom(["项目","内容"],notes,"取数说明")
@@ -259,7 +259,7 @@ def analytics_file(req:Request,d:dict):
         u=allow_preview(req,s)
         ai_access.require_flag(u,"files")
         recall(req,u,d["snapshot"])
-        trace(s,u,"导出 Accio 实查",result["action"],title)
+        trace(s,u,"导出店铺数据",result["action"],title)
     return attachment(blob,title+".xlsx",excel.MIME)
 
 @router.post("/preview")

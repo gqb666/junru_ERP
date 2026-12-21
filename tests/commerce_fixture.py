@@ -1,4 +1,5 @@
 """Deterministic isolated MCP fixture, no provider accounts or network activity."""
+import base64
 from backend import commerce,merchant_tools
 from backend.models import uid
 
@@ -87,7 +88,8 @@ class Sample:
                 return [{"日期":"20261220","当日询盘数":{"1":6,"2":5,"3":4}[shop[-1]]}]
             if name in ("inquiry_data_batch_query","customer_list"):
                 qty={"1":5,"2":5,"3":3}[shop[-1]]
-                keys=[f"LOGINID_private_buyer_{j}+fixture/==" for j in range(1,qty+1)]
+                names=["云海采购01","testBuyer_02","青禾工程采购","远山设备_4","东辰商贸05"][:qty]
+                keys=["LOGINID_"+base64.b64encode(n.encode("utf8")).decode("ascii")+"_LOGINID" for n in names]
                 if name=="customer_list":
                     filters=d["args"]["filters"]
                     assert [x["op"] for x in filters]==[">=","<"] and all(x["field"]=="last_inquiry_time" for x in filters)

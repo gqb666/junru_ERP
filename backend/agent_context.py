@@ -304,7 +304,7 @@ class ConversationScope:
                            and f.get("date")==last.get("date") and history[-1][0]==name)
                 if (name in INQUIRY_TOOLS and f.get("offset") and last.get("buyer_id")
                         and f.get("view","messages")=="messages" and not {"buyer_id","buyer_index"}&f.keys()):
-                    need(same_page,"翻看同一买家的消息时，请核对店铺、日期和买家ID。")
+                    need(same_page,"翻看同一买家的消息时，请核对店铺、日期和旺旺账号。")
                     f.update(view="messages",buyer_id=last["buyer_id"])
                 if same_page and f.get("view",last.get("view"))==last.get("view"):
                     for k,v in last.items():
@@ -323,13 +323,17 @@ class ConversationScope:
                 if when not in self.dates:self.dates.append(when)
             if "buyer_index" in f:
                 number=f.pop("buyer_index")
-                need(type(number) is int and not f.get("buyer_id"),"买家行号与买家ID只能选一个。")
+                need(type(number) is int and not f.get("buyer_id"),"买家行号与旺旺账号只能选一个。")
                 store=f.get("store")
                 need(isinstance(store,str),"请先选择买家所在店铺。")
                 page=self.buyer_page(name,f)
                 need(1<=number<=len(page),"请先核对该店当天的买家明细和行号。")
                 f["buyer_id"]=page[number-1]
             if shop_detail:
+                if "buyer_id" in f:
+                    from .wangwang import account
+                    f["buyer_id"]=account(f["buyer_id"])
+                    need(f["buyer_id"],"请使用完整的旺旺账号。")
                 maximum=props["limit"]["maximum"] if f.get("view")=="messages" else PAGE
                 f["limit"]=min(f.get("limit",maximum),maximum)
             check(name,f,catalog=catalog)

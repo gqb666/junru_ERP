@@ -119,7 +119,7 @@ def sync(authorize=None):
         change(checked=previous.get("checked",""))
         gen=commerce.generation()
         packages=commerce.rpc("skills",generation=gen)
-        need(isinstance(packages,list) and 0<len(packages)<=3000,"Accio 未返回完整技能目录。",409)
+        need(isinstance(packages,list) and 0<len(packages)<=3000,"平台未返回完整技能目录。",409)
         wanted={}
         for row in packages:
             name=row["name"]

@@ -121,7 +121,7 @@ def visible_stores(u):
     for name in commerce.alias_names(private=u.role=="owner"):
         link=commerce.authorized(name,private=u.role=="owner")
         active=bool(link and not link.get("stale"))
-        status="未连接" if not link else "授权待核对" if not active else "Accio 已授权" if link["shared"] else "已关联"
+        status="未连接" if not link else "授权待核对" if not active else "已授权" if link["shared"] else "已关联"
         rows.append(dict(store=name,ledger=name in SHOP_NAMES,status=status,updated=link["updated"] if link else "",
                          connected=active,shared=bool(active and link["shared"])))
     return rows

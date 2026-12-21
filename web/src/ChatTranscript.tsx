@@ -36,14 +36,14 @@ function tableLabels(){
  return (tree:Root)=>visit(tree)
 }
 const htmlPlugins=[tableLabels]
-const MessageBody=memo(function MessageBody({text,streaming,onBuyer}:{text:string;streaming:boolean;onBuyer?:(id:string)=>void}){
+const MessageBody=memo(function MessageBody({text,streaming,onBuyer,buyers}:{text:string;streaming:boolean;buyers?:string[];onBuyer?:(id:string)=>void}){
  // Keep a partially received table row out of the rendered table.
  const lastLine=text.lastIndexOf('\n')+1
  const markdown=streaming&&text.slice(lastLine).trimStart().startsWith('|')?text.slice(0,lastLine):text
  return <div className="chat-markdown">
   <Markdown skipHtml allowedElements={mdTags} unwrapDisallowed remarkPlugins={mdPlugins} rehypePlugins={htmlPlugins}
    components={{
-    code:({children})=>onBuyer&&typeof children==='string'&&/^LOGINID_[\w+/=-]{1,192}$/.test(children)?
+    code:({children})=>onBuyer&&typeof children==='string'&&buyers?.includes(children)?
      <button type="button" className="inquiry-id-link" title="查看这位买家的聊天记录" onClick={()=>onBuyer(children)}><code>{children}</code></button>:<code>{children}</code>,
     table:({children,node})=><div className="chat-table" tabIndex={0}><table data-stack={node?.properties.dataStack==='yes'?'yes':undefined}>{children}</table></div>
    }}>
@@ -84,7 +84,9 @@ export function Answer({message:m,attempt,locked,retry}:{message:Message;attempt
  const inquiry=sources.find(s=>s.route==='stores'&&s.tab?.startsWith('inquiry:'))
  const [selectedBuyer,openBuyer]=useState('')
  const historyEnabled=!!inquiry&&route==='agent1688'&&can('shop')&&can('view_inquiries')
- const detailTabs=new Set(sources.filter(s=>s.tool==='shop_1688_inquiry_details').map(s=>s.tab))
+ const details=sources.filter(s=>s.tool==='shop_1688_inquiry_details')
+ const detailTabs=new Set(details.map(s=>s.tab))
+ const buyers=historyEnabled&&!streaming&&detailTabs.size===1?details.flatMap(s=>s.buyers||[]):undefined
  const products=can('files')&&can('query')?m.sources.filter(s=>s.file_id):[]
  async function copyText(){
   try{await copy(m.answer);notice('已复制')}catch{notice('复制失败，请选中回复手动复制',true)}
@@ -99,7 +101,7 @@ export function Answer({message:m,attempt,locked,retry}:{message:Message;attempt
    content={m.answer} contentRender={()=><div className={'chat-reply'+(fresh.current?' chat-fresh':'')}>
     {(streaming||!!steps.length)&&<AgentSteps steps={steps} live={streaming&&!answering} answering={answering}
       startedAt={attempt?.startedAt} replyMs={attempt?.replyMs} stopped={!!attempt?.stopped} error={!!attempt?.error}/>}
-    {m.answer&&<MessageBody text={m.answer} streaming={streaming} onBuyer={historyEnabled&&!streaming&&detailTabs.size===1?openBuyer:undefined}/>}
+    {m.answer&&<MessageBody text={m.answer} streaming={streaming} buyers={buyers} onBuyer={buyers?.length?openBuyer:undefined}/>}
     {products.map(s=><FileCard key={s.file_id} item={{file_id:s.file_id!,name:s.title,kind:s.file_kind||'txt',size:0}}/>)}
     {attempt?.error&&<Notice kind="error">{attempt.error}</Notice>}
     {attempt?.stopped&&<small>已停止生成</small>}

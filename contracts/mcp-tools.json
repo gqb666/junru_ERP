@@ -5453,7 +5453,7 @@
     },
     {
       "name": "search_accio_tools",
-      "description": "分页检索当前 Accio 全量工具目录，query 可省略。read 可按店铺读取，review 需人工确认，managed 仅专用入口。hint 只是服务声明。目录不代表账号已授权。",
+      "description": "分页检索平台工具目录，query 可省略。read 可按店铺读取，review 需人工确认，managed 仅专用入口。hint 只是服务声明。目录不代表账号已授权。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -10053,7 +10053,7 @@
     },
     {
       "name": "accio_ad_monitor",
-      "description": "用已审核的 Accio 脚本，按月、可选店铺，汇总可见的广告监测表，生成含点击成本、转化率和询盘成本公式的 Excel。仅在需要制表时使用。",
+      "description": "用已审核的云端脚本，按月、可选店铺，汇总可见的广告监测表，生成含点击成本、转化率和询盘成本公式的 Excel。仅在需要制表时使用。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -11272,7 +11272,7 @@
     },
     {
       "name": "list_1688_stores",
-      "description": "按当前账号列出 1688 实体店和智能体查询状态。店铺数据只经 Accio 获取，君如联营仅限历史台账。",
+      "description": "按当前账号列出 1688 实体店和智能体查询状态。仅查已授权的 1688 店铺，君如联营仅限历史台账。",
       "inputSchema": {
         "type": "object",
         "properties": {},
@@ -11353,7 +11353,7 @@
     },
     {
       "name": "shop_1688_ad_plans",
-      "description": "1688 投放计划。Accio 实查。按实际计划名称、分类和标签查预算、展现、点击、消耗、询盘成本与成交。相同名称跨预算分档，逐条核对用 ad_records。",
+      "description": "1688 投放计划。1688 店铺实查。按实际计划名称、分类和标签查预算、展现、点击、消耗、询盘成本与成交。相同名称跨预算分档，逐条核对用 ad_records。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -11606,7 +11606,7 @@
     },
     {
       "name": "shop_1688_ad_compare",
-      "description": "1688 各店广告对比。Accio 实查。比较各店广告消耗、曝光、点击率、询盘成本、成交和消耗最高的计划。默认全部已开放店铺，各店独立取数。",
+      "description": "1688 各店广告对比。1688 店铺实查。比较各店广告消耗、曝光、点击率、询盘成本、成交和消耗最高的计划。默认全部已开放店铺，各店独立取数。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -11840,7 +11840,7 @@
     },
     {
       "name": "shop_1688_ad_matrix",
-      "description": "1688 各店投放明细。Accio 实查。一次比较三家或指定多家店的具体方案、计划、广告产品、花费与询盘。按店内排名交替显示，同名预算档位合并。",
+      "description": "1688 各店投放明细。1688 店铺实查。一次比较三家或指定多家店的具体方案、计划、广告产品、花费与询盘。按店内排名交替显示，同名预算档位合并。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -12098,7 +12098,7 @@
     },
     {
       "name": "shop_1688_ad_solutions",
-      "description": "1688 推广方案。Accio 实查。看广告产品分类、解决方案名称与类型的投放效果。下钻计划用 ad_plans。",
+      "description": "1688 推广方案。1688 店铺实查。看广告产品分类、解决方案名称与类型的投放效果。下钻计划用 ad_plans。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -12351,7 +12351,7 @@
     },
     {
       "name": "shop_1688_ad_records",
-      "description": "1688 计划逐日明细。Accio 实查。保留平台的每条投放记录、日期和预算，同名同日也不合并，可按原计划名或标签核对。",
+      "description": "1688 计划逐日明细。1688 店铺实查。保留平台的每条投放记录、日期和预算，同名同日也不合并，可按原计划名或标签核对。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -12604,7 +12604,7 @@
     },
     {
       "name": "shop_1688_ad_trend",
-      "description": "1688 投放趋势。Accio 实查。按天核对投放、点击、消耗、询盘与转化，可指定具体方案和计划。",
+      "description": "1688 投放趋势。1688 店铺实查。按天核对投放、点击、消耗、询盘与转化，可指定具体方案和计划。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -12843,7 +12843,7 @@
     },
     {
       "name": "shop_1688_ad_items",
-      "description": "1688 推广商品。Accio 实查。从方案或计划下钻至商品 ID、标题、展现、点击、询盘、线索和成交。",
+      "description": "1688 推广商品。1688 店铺实查。从方案或计划下钻至商品 ID、标题、展现、点击、询盘、线索和成交。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -13101,7 +13101,7 @@
     },
     {
       "name": "shop_1688_ad_keywords",
-      "description": "1688 付费引流词。Accio 实查。按商品 ID 和搜索词看曝光、点击、广告花费和转化；上游不含计划归属，不推断。",
+      "description": "1688 付费引流词。1688 店铺实查。按商品 ID 和搜索词看曝光、点击、广告花费和转化；上游不含计划归属，不推断。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -13341,7 +13341,7 @@
     },
     {
       "name": "shop_1688_ad_audience",
-      "description": "1688 投放人群。Accio 实查。按计划 ID 或解决方案 ID 及人群类型查曝光、点击、询盘 UV、消耗和归因转化，不能把不同标签相加。",
+      "description": "1688 投放人群。1688 店铺实查。按计划 ID 或解决方案 ID 及人群类型查曝光、点击、询盘 UV、消耗和归因转化，不能把不同标签相加。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -13584,7 +13584,7 @@
     },
     {
       "name": "shop_1688_ad_regions",
-      "description": "1688 投放地域。Accio 实查。按计划和省份查看消耗、曝光、点击、支付和线索。",
+      "description": "1688 投放地域。1688 店铺实查。按计划和省份查看消耗、曝光、点击、支付和线索。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -13815,7 +13815,7 @@
     },
     {
       "name": "shop_1688_ad_waste",
-      "description": "1688 有消耗无询盘。Accio 实查。对计划、商品或付费词按区间汇总，筛选有消耗且询盘为零的对象。未返回询盘量的记录不判为零。",
+      "description": "1688 有消耗无询盘。1688 店铺实查。对计划、商品或付费词按区间汇总，筛选有消耗且询盘为零的对象。未返回询盘量的记录不判为零。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -14081,7 +14081,7 @@
     },
     {
       "name": "shop_1688_source_compare",
-      "description": "1688 各店流量对比。Accio 实查。各店对比来源、跳失率、浏览深度、新访客占比和主要引流词。来源 UV 不可去重相加。",
+      "description": "1688 各店流量对比。1688 店铺实查。各店对比来源、跳失率、浏览深度、新访客占比和主要引流词。来源 UV 不可去重相加。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -14305,7 +14305,7 @@
     },
     {
       "name": "shop_1688_channel_compare",
-      "description": "1688 各店渠道对照。Accio 实查。同一个统计日对照各店访客、搜索与广告流量、广告展现、点击、引导买家，只使用指定日期。",
+      "description": "1688 各店渠道对照。1688 店铺实查。同一个统计日对照各店访客、搜索与广告流量、广告展现、点击、引导买家，只使用指定日期。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -14521,7 +14521,7 @@
     },
     {
       "name": "shop_1688_traffic",
-      "description": "1688 流量来源。Accio 实查。按具体入口查来源、访客与占比，含搜索、推荐、站外和其他入口。",
+      "description": "1688 流量来源。1688 店铺实查。按具体入口查来源、访客与占比，含搜索、推荐、站外和其他入口。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -14746,7 +14746,7 @@
     },
     {
       "name": "shop_1688_traffic_keywords",
-      "description": "1688 进店搜索词。Accio 实查。按近 1、7、30 天和设备看搜索词访客。",
+      "description": "1688 进店搜索词。1688 店铺实查。按近 1、7、30 天和设备看搜索词访客。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -14971,7 +14971,7 @@
     },
     {
       "name": "shop_1688_traffic_overview",
-      "description": "1688 全店流量对照。Accio 实查。当日、前一日、上周及去年同期的访客和浏览量。",
+      "description": "1688 全店流量对照。1688 店铺实查。当日、前一日、上周及去年同期的访客和浏览量。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -15181,7 +15181,7 @@
     },
     {
       "name": "shop_1688_traffic_trend",
-      "description": "1688 访客逐日趋势。Accio 实查。以 date 为截止日，严格截取近 7 或 30 个自然日。",
+      "description": "1688 访客逐日趋势。1688 店铺实查。以 date 为截止日，严格截取近 7 或 30 个自然日。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -15398,7 +15398,7 @@
     },
     {
       "name": "shop_1688_channel_traffic",
-      "description": "1688 搜索与广告渠道。Accio 实查。按日期对比搜索访客、广告访客、展现、点击和广告引导买家。",
+      "description": "1688 搜索与广告渠道。1688 店铺实查。按日期对比搜索访客、广告访客、展现、点击和广告引导买家。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -15608,7 +15608,7 @@
     },
     {
       "name": "shop_1688_ad_channel",
-      "description": "1688 广告流量诊断。Accio 实查。广告曝光、点击、CPC 与消耗。具体投放方案用 ad_plans。",
+      "description": "1688 广告流量诊断。1688 店铺实查。广告曝光、点击、CPC 与消耗。具体投放方案用 ad_plans。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -15818,7 +15818,7 @@
     },
     {
       "name": "shop_1688_search_channel",
-      "description": "1688 搜索词表现。Accio 实查。进店关键词近 7 天展现、访客与环比，保留平台实际日期。",
+      "description": "1688 搜索词表现。1688 店铺实查。进店关键词近 7 天展现、访客与环比，保留平台实际日期。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -16034,7 +16034,7 @@
     },
     {
       "name": "shop_1688_recommend_channel",
-      "description": "1688 推荐渠道。Accio 实查。推荐流量、点击和访客。",
+      "description": "1688 推荐渠道。1688 店铺实查。推荐流量、点击和访客。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -16244,7 +16244,7 @@
     },
     {
       "name": "shop_1688_products",
-      "description": "1688 商品概况。Accio 实查。",
+      "description": "1688 商品概况。1688 店铺实查。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -16340,7 +16340,7 @@
     },
     {
       "name": "shop_1688_items",
-      "description": "1688 商品表现。Accio 实查。按商品 ID 或标题核对入选商品的展现、访客、支付、加购、推广和退款。",
+      "description": "1688 商品表现。1688 店铺实查。按商品 ID 或标题核对入选商品的展现、访客、支付、加购、推广和退款。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -16562,7 +16562,7 @@
     },
     {
       "name": "shop_1688_product_search",
-      "description": "1688 店内商品搜索。Accio 实查。通过关键词找本店商品，返回商品 ID、标题、状态和报价。",
+      "description": "1688 店内商品搜索。1688 店铺实查。通过关键词找本店商品，返回商品 ID、标题、状态和报价。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -16778,7 +16778,7 @@
     },
     {
       "name": "shop_1688_product",
-      "description": "1688 单品表现。Accio 实查。按商品 ID 查询销售、访客与异常情况。",
+      "description": "1688 单品表现。1688 店铺实查。按商品 ID 查询销售、访客与异常情况。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -16987,7 +16987,7 @@
     },
     {
       "name": "shop_1688_diagnosis",
-      "description": "1688 单品诊断。Accio 实查。按商品 ID 查看诊断指标和优化项，不执行修改。",
+      "description": "1688 单品诊断。1688 店铺实查。按商品 ID 查看诊断指标和优化项，不执行修改。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -17196,7 +17196,7 @@
     },
     {
       "name": "shop_1688_price",
-      "description": "1688 SKU 报价。Accio 实查。仅查询商品规格和价格，不调整报价。",
+      "description": "1688 SKU 报价。1688 店铺实查。仅查询商品规格和价格，不调整报价。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -17405,7 +17405,7 @@
     },
     {
       "name": "shop_1688_stock",
-      "description": "1688 SKU 库存。Accio 实查。按 SKU 查询库存与在售数量。",
+      "description": "1688 SKU 库存。1688 店铺实查。按 SKU 查询库存与在售数量。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -17614,7 +17614,7 @@
     },
     {
       "name": "shop_1688_abnormal",
-      "description": "1688 异常商品。Accio 实查。按设备查看重点关注商品及诊断原因。",
+      "description": "1688 异常商品。1688 店铺实查。按设备查看重点关注商品及诊断原因。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -17832,7 +17832,7 @@
     },
     {
       "name": "shop_1688_product_status",
-      "description": "1688 商品状态变化。Accio 实查。按统计日核对商品下架、搜索降权和影响。",
+      "description": "1688 商品状态变化。1688 店铺实查。按统计日核对商品下架、搜索降权和影响。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -18042,7 +18042,7 @@
     },
     {
       "name": "shop_1688_top_paid",
-      "description": "1688 成交金额排行。Accio 实查。包含商品 ID、标题、曝光、访客、支付、拉新及复购。",
+      "description": "1688 成交金额排行。1688 店铺实查。包含商品 ID、标题、曝光、访客、支付、拉新及复购。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -18266,7 +18266,7 @@
     },
     {
       "name": "shop_1688_top_visitors",
-      "description": "1688 访客数排行。Accio 实查。包含商品 ID、标题、曝光、访客、支付、拉新及复购。",
+      "description": "1688 访客数排行。1688 店铺实查。包含商品 ID、标题、曝光、访客、支付、拉新及复购。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -18490,7 +18490,7 @@
     },
     {
       "name": "shop_1688_top_new",
-      "description": "1688 拉新买家排行。Accio 实查。包含商品 ID、标题、曝光、访客、支付、拉新及复购。",
+      "description": "1688 拉新买家排行。1688 店铺实查。包含商品 ID、标题、曝光、访客、支付、拉新及复购。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -18714,7 +18714,7 @@
     },
     {
       "name": "shop_1688_top_repeat",
-      "description": "1688 复购买家排行。Accio 实查。包含商品 ID、标题、曝光、访客、支付、拉新及复购。",
+      "description": "1688 复购买家排行。1688 店铺实查。包含商品 ID、标题、曝光、访客、支付、拉新及复购。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -18938,7 +18938,7 @@
     },
     {
       "name": "shop_1688_metrics",
-      "description": "1688 经营指标与同行。Accio 实查。店铺核心指标、同行平均、同比及环比。",
+      "description": "1688 经营指标与同行。1688 店铺实查。店铺核心指标、同行平均、同比及环比。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -19156,7 +19156,7 @@
     },
     {
       "name": "shop_1688_trade_index",
-      "description": "1688 交易核心指标。Accio 实查。",
+      "description": "1688 交易核心指标。1688 店铺实查。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -19374,7 +19374,7 @@
     },
     {
       "name": "shop_1688_benchmark",
-      "description": "1688 行业流量对照。Accio 实查。",
+      "description": "1688 行业流量对照。1688 店铺实查。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -19584,7 +19584,7 @@
     },
     {
       "name": "shop_1688_rank",
-      "description": "1688 行业交易排名。Accio 实查。",
+      "description": "1688 行业交易排名。1688 店铺实查。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -19802,7 +19802,7 @@
     },
     {
       "name": "shop_1688_registered",
-      "description": "1688 已报名活动。Accio 实查。",
+      "description": "1688 已报名活动。1688 店铺实查。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -20011,7 +20011,7 @@
     },
     {
       "name": "shop_1688_daily_trade",
-      "description": "1688 成交与询盘。Accio 实查。",
+      "description": "1688 成交与询盘。1688 店铺实查。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -20114,7 +20114,7 @@
     },
     {
       "name": "shop_1688_daily_traffic",
-      "description": "1688 流量和跳出率。Accio 实查。",
+      "description": "1688 流量和跳出率。1688 店铺实查。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -20217,7 +20217,7 @@
     },
     {
       "name": "shop_1688_daily_users",
-      "description": "1688 新老买家支付。Accio 实查。",
+      "description": "1688 新老买家支付。1688 店铺实查。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -20320,7 +20320,7 @@
     },
     {
       "name": "shop_1688_inquiry_compare",
-      "description": "1688 各店询盘人数。Accio 实查。按日期对比授权店铺的去重买家账号和平台询盘数。问人数优先使用此项，默认全部店铺，不跨店去重。",
+      "description": "1688 各店询盘人数。1688 店铺实查。按日期对比授权店铺的去重买家账号和平台询盘数。问人数优先使用此项，默认全部店铺，不跨店去重。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -20536,7 +20536,7 @@
     },
     {
       "name": "shop_1688_inquiry_details",
-      "description": "1688 买家询盘明细。Accio 实查。按店铺和日期查每位买家的脱敏序号、首末发言时间、消息数、商品卡片、CRM 首次沟通日。不是转人工子集，不返回聊天原文和联系方式。",
+      "description": "1688 买家询盘明细。1688 店铺实查。按店铺和日期查每位买家的脱敏序号、首末发言时间、消息数、商品卡片、CRM 首次沟通日。不是转人工子集，不返回聊天原文和联系方式。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -20746,7 +20746,7 @@
     },
     {
       "name": "shop_1688_customers",
-      "description": "1688 新老客结构。Accio 实查。",
+      "description": "1688 新老客结构。1688 店铺实查。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -20965,7 +20965,7 @@
     },
     {
       "name": "shop_1688_regions",
-      "description": "1688 买家地域分布。Accio 实查。",
+      "description": "1688 买家地域分布。1688 店铺实查。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -21181,7 +21181,7 @@
     },
     {
       "name": "shop_1688_fulfillment",
-      "description": "1688 履约风险。Accio 实查。",
+      "description": "1688 履约风险。1688 店铺实查。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -21384,7 +21384,7 @@
     },
     {
       "name": "shop_1688_compliance",
-      "description": "1688 合规概况。Accio 实查。",
+      "description": "1688 合规概况。1688 店铺实查。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -21587,7 +21587,7 @@
     },
     {
       "name": "shop_1688_feedback",
-      "description": "1688 评价分布。Accio 实查。",
+      "description": "1688 评价分布。1688 店铺实查。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -21790,7 +21790,7 @@
     },
     {
       "name": "search_skills",
-      "description": "按关键词检索获准使用的企业技能和 Accio 工作流。dependency 表示依赖外部工具，不代表已经执行。",
+      "description": "按关键词检索获准使用的企业技能和扩展技能。dependency 表示依赖外部工具，不代表已经执行。",
       "inputSchema": {
         "type": "object",
         "properties": {

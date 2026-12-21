@@ -14,6 +14,7 @@ import unicodedata
 from . import commerce as c
 from . import store_analytics as sa
 from .core import datestr,day,need,Rule
+from .wangwang import account
 
 BATCH="inquiry_data_batch_query"
 DAILY="skill_1688_shop_daily_report_get_trade_data"
@@ -33,12 +34,6 @@ def valid(ok):
 def count(value):
     valid(type(value) is int and 0<=value<=10**7)
     return value
-
-def identity(x):
-    if not isinstance(x,str) or not 1<=len(x.strip())<=200:return ""
-    v=x.strip()
-    if not v.isprintable() or "*" in v or v.lower() in ("-","未知","匿名","null","none"):return ""
-    return v
 
 def decode(text):
     """Some responses contain a repr of a flat map. Only decode scalar tokens,
@@ -111,7 +106,7 @@ def conversations(link,stamp):
                 received+=len(raw.encode("utf8"))
                 if received>MAX_BYTES:return [],False
                 row=decode(raw)
-                buyer=identity(row.get("买家名"))
+                buyer=account(row.get("买家名"))
                 valid(buyer and sa.iso(row.get("日期"))==stamp and type(row.get("对话")) is str)
                 parts[idx].append((offset,item["dialogueComplete"],buyer,row["对话"]))
             except (Rule,TypeError,UnicodeError):complete=False
@@ -157,7 +152,7 @@ def customers(link,stamp):
         for row in page["data"]:
             if not isinstance(row,dict):complete=False;continue
             t=date_time(row.get("lastInquiryTime"))
-            buyer=identity(row.get("buyerNick"))
+            buyer=account(row.get("buyerNick"))
             if not buyer or buyer in out or not t or t.date().isoformat()!=stamp:
                 complete=False;continue
             first=date_time(row.get("first_chat_time"))
@@ -295,12 +290,12 @@ def compare(args,private):
     if all(x.trade is not None for x in records):totals.append(sa.metric("平台询盘数",sum(x.trade for x in records)))
     return sa.table(cols,[i.row() for i in records],stamp,note,totals)
 
-ID_NOTE="买家ID 为 Accio 返回的原始账号标识，LOGINID_ 开头的值按原样使用，不能推断旺旺昵称。"
+ID_NOTE="旺旺账号可复制到旺旺搜索。首末时间按买家发言统计。"
 
 def details(link,name,args,previews=None,*,original=False):
     stamp=scope_date(args["date"])
     result=collect(link,name,stamp,previews is not None,original=original)
-    cols=[("买家ID" if original else "买家","s"),("首条消息","s"),("末条消息","s"),("买家消息","#"),("店铺回复","#"),
+    cols=[("旺旺账号" if original else "买家","s"),("首条消息","s"),("末条消息","s"),("买家消息","#"),("店铺回复","#"),
           ("商品卡片ID","s"),("CRM 首次沟通日","s"),("来源","s"),("CRM 最后询盘","s")]
     rows=[]
     def first(k):
@@ -315,8 +310,8 @@ def details(link,name,args,previews=None,*,original=False):
                                  original=original,complete=result.chat_ok)
     summary=[sa.metric("已核买家",result.known),sa.metric("平台询盘数",result.trade),
              sa.metric("有商品卡片",sum(bool(b.cards) for b in result.buyers.values()) if result.chat_ok else None)]
-    note=(result.status+"。"+BASE_NOTE+" 首末时间按买家发言，商品仅取明确发送的卡片。"+
-          (ID_NOTE if original else "编号仅在本店当日结果内有效。对话内容仅在站内授权查看。"))
+    note=(result.status+"。"+BASE_NOTE+" 商品仅取明确发送的卡片。"+
+          (ID_NOTE if original else "首末时间按买家发言。编号仅在本店当日结果内有效。对话内容仅在站内授权查看。"))
     if not result.ready:note+=" 本次取数不完整，已核买家仅为已确认范围。"
     if result.known is None:
         raise Rule("买家对话和 CRM 未返回完整明细，不能判定为零。请稍后重试。",409,"SHOP_FAILED")
@@ -331,7 +326,9 @@ def message_report(link,name,args):
     """
     stamp=scope_date(args["date"])
     target=args.get("buyer_id")
-    if target is not None:need(identity(target)==target and target,"请使用完整的买家ID。")
+    if target is not None:
+        target=account(target)
+        need(target,"请使用完整的旺旺账号。")
     chats,complete=conversations(link,stamp)
     c.verify_snapshot(link)
     messages=[]
@@ -345,7 +342,7 @@ def message_report(link,name,args):
         raise Rule("该日对话未能完整读取，请稍后重试。",409,"SHOP_FAILED")
     # The normal analytics text formatter clips cells at 220 characters.
     # Page long messages by segment instead, preserving every character.
-    cols=[("买家ID","s"),("时间","s"),("发言方","s"),("发言人","s"),("消息序号","#"),("分段","s"),("原文","s")]
+    cols=[("旺旺账号","s"),("时间","s"),("发言方","s"),("发言人","s"),("消息序号","#"),("分段","s"),("原文","s")]
     rows=[]
     for n,(at,buyer,msg) in enumerate(messages,1):
         line=msg["text"]
@@ -354,7 +351,7 @@ def message_report(link,name,args):
         for part in range(count):
             rows.append([buyer,at,msg["actor"],msg["speaker"],n,f"{part+1}/{count}",line[part*size:(part+1)*size]])
     note="按时间排列，连续分段按消息序号拼接。"+ID_NOTE
-    if not messages:note="该店当日未返回匹配的对话，请核对买家ID和日期。仅有 CRM 的客户不一定有对话。"
+    if not messages:note="该店当日未返回匹配的对话，请核对旺旺账号和日期。仅有 CRM 的客户不一定有对话。"
     if not complete:note="对话未取全，仅显示已核实部分。"+note
     data=sa.table(cols,[],stamp,note,[sa.metric("消息数",len(messages))])
     data.update(rows=rows,total=len(rows),action="inquiry_messages",title="询盘聊天记录",store=name,at=sa.now())

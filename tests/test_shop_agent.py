@@ -16,7 +16,7 @@ from test_skill_grants import grant
 DAY="2026-12-20"
 COMPARE="shop_1688_inquiry_compare"
 DETAIL="shop_1688_inquiry_details"
-BUYER="LOGINID_private_buyer_1+fixture/=="
+BUYER="云海采购01"
 SRC="/api/chat/1688/"
 STORE="commerce/analytics"
 
@@ -32,7 +32,7 @@ def shop(web,text="查询一下2026.12.20的询盘人数",status=200,**args):
     return events[-1]|dict(events=events)
 
 def safe(data):
-    for private in ("private_buyer_","private_staff","13800000000","请问有现货","lastInquiryTime","buyerNick","sample-shop-"):
+    for private in ("private_buyer_","云海采购","青禾工程采购","LOGINID_","private_staff","13800000000","请问有现货","lastInquiryTime","buyerNick","sample-shop-"):
         assert private not in str(data),private
 
 @pytest.fixture
@@ -150,7 +150,8 @@ def test_separate_threads_mcp_model_permissions_and_followup(web,platform,provid
     assert reply["type"]=="done" and reply["sources"][0]["tab"]=="inquiry:"+DAY+":1688君如"
     data=provider.facts()[0]["data"]
     assert data["total"]==5 and data["window"]==DAY and data["rows"][0][1:5]==["08:15:08","08:15:09",2,1]
-    assert data["columns"][0]=="买家ID" and data["rows"][0][0]==BUYER
+    assert data["columns"][0]=="旺旺账号" and data["rows"][0][0]==BUYER
+    assert "LOGINID_" not in str(data) and "Accio" not in str(data)
     assert "13800000000" not in str(provider.requests)
     safe([r,reply])
     h=web.c.get(SRC+"history").json()["threads"]
@@ -208,8 +209,8 @@ def test_authorized_snapshot_originals_and_external_aliases(web,platform):
     r=web.post(STORE,dict(action="inquiry_details",args=dict(date=DAY,store=STORES[0]),limit=2))
     assert r["more"] and r["total"]==5
     page=web.post(STORE,dict(snapshot=r["snapshot"],offset=2))
-    assert r["columns"][0]=="买家ID" and r["rows"][0][0]==BUYER
-    assert page["rows"][0][0]=="LOGINID_private_buyer_3+fixture/=="
+    assert r["columns"][0]=="旺旺账号" and r["rows"][0][0]==BUYER
+    assert page["rows"][0][0]=="青禾工程采购"
     assert "13800000000" not in str([page,r])
     endpoint=STORE+"/conversation"
     args=dict(snapshot=r["snapshot"],buyer=r["rows"][0][0])
@@ -223,6 +224,8 @@ def test_authorized_snapshot_originals_and_external_aliases(web,platform):
     sheet=load_workbook(BytesIO(wb.content)).active
     assert BUYER in str(list(sheet.values)) and "13800000000" not in str(list(sheet.values))
     assert sheet.max_row==8
+    assert "旺旺账号" in str(list(sheet.values))
+    assert not any(word in str(list(tab.values)) for tab in sheet.parent for word in ("LOGINID_","Accio"))
     web.use("P01")
     web.post(endpoint,args,403)
     web.launch()
@@ -234,7 +237,7 @@ def test_store_and_agent_keep_source_phone_and_address_text(web,platform,provide
     platform.message_examples=True
     web.use(user)
     table=web.post(STORE,dict(action="inquiry_details",args=dict(date=DAY,store=STORES[0])))
-    assert table["columns"][0]=="买家ID"
+    assert table["columns"][0]=="旺旺账号"
     buyer=table["rows"][2][0]
     data=web.post(STORE+"/conversation",dict(snapshot=table["snapshot"],buyer=buyer))
     assert data["original"] and data["complete"] and not data["truncated"]
@@ -397,7 +400,7 @@ def test_1688_only_original_inquiry_ids_and_chat_followup(web,platform,provider,
     history=web.c.get(SRC+"history").json()["threads"][0]["messages"]
     assert history[1]["answer"].endswith("13800000000。")
     assert not web.c.get("/api/chat/history").json()["threads"]
-    provider.reply(fn(DETAIL,view="messages",buyer_id="LOGINID_missing"))
+    provider.reply(fn(DETAIL,view="messages",buyer_id="没有此买家"))
     provider.reply("未匹配。")
     assert shop(web,"另一个买家的记录",thread_id=first["thread_id"])["type"]=="done"
     data=provider.facts()[0]["data"]
@@ -431,7 +434,7 @@ def test_buyer_row_is_bound_to_originating_shop_day_and_page(web,platform,provid
     provider.reply("展示了本页两个买家。")
     ref=shop(web)
     buyer=provider.facts()[0]["data"]["rows"][0][0]
-    assert buyer=="LOGINID_private_buyer_3+fixture/=="
+    assert buyer=="青禾工程采购"
     provider.reply(fn(DETAIL,view="messages",buyer_index=1))
     provider.reply("已核对聊天。")
     r=shop(web,"第一位聊了什么？",thread_id=ref["thread_id"])
@@ -476,16 +479,16 @@ def test_consecutive_buyer_followups_keep_page_and_message_filter(web,platform,p
 def test_inquiry_ambiguous_store_and_changed_scope_do_not_widen_chat():
     from backend.agent_context import ConversationScope
     from backend.shop_agent import CATALOG
-    last=[(DETAIL,dict(date=DAY,store=store,buyer_ids=["LOGINID_test"])) for store in STORES[:2]]
+    last=[(DETAIL,dict(date=DAY,store=store,buyer_ids=["会员_测试01"])) for store in STORES[:2]]
     scope=ConversationScope("第一位聊了什么","2026-12",dict(calls=last))
     with pytest.raises(Rule,match="店铺"):
         scope.resolve(DETAIL,dict(buyer_index=1),None,catalog=CATALOG)
-    assert scope.resolve(DETAIL,dict(store=STORES[0],buyer_index=1),None,catalog=CATALOG)["buyer_id"]=="LOGINID_test"
+    assert scope.resolve(DETAIL,dict(store=STORES[0],buyer_index=1),None,catalog=CATALOG)["buyer_id"]=="会员_测试01"
     # Prior releases could store an explicit ID without a view flag.
-    last=[(DETAIL,dict(date=DAY,store=STORES[0],buyer_id="LOGINID_test"))]
+    last=[(DETAIL,dict(date=DAY,store=STORES[0],buyer_id="会员_测试01"))]
     scope=ConversationScope("再看下一条","2026-12",dict(calls=last))
     more=dict(view="messages",offset=1)
-    assert scope.resolve(DETAIL,more,None,catalog=CATALOG)["buyer_id"]=="LOGINID_test"
+    assert scope.resolve(DETAIL,more,None,catalog=CATALOG)["buyer_id"]=="会员_测试01"
     for changed in (dict(store=STORES[1]),dict(date="2026-12-19")):
         with pytest.raises(Rule,match="核对店铺"):
             scope.resolve(DETAIL,more|changed,None,catalog=CATALOG)

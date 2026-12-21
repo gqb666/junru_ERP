@@ -19,6 +19,14 @@ const modes:Record<Mode,string>={read:'只读查询',review:'需确认',managed:
 function State({mode}:{mode:Mode}){
  return <StateTag tone={mode==='read'?'green':mode==='review'?'amber':'gray'}>{modes[mode]}</StateTag>
 }
+// Keep exact API names and upstream text in the technical details.
+function catalogLabel(name:string,description:string){
+ const neutral=description.replace(/accio(?:[ -]?work)?/ig,'平台')
+ if(!/accio/i.test(name))return [name,neutral]
+ const short=neutral.split(/[。；：:\n]/).find(part=>part.trim().length>=4)?.trim()
+ return [short?.slice(0,42)||'平台工具',neutral]
+}
+
 function Directory(){
  const [q,setQ]=useState(''),[mode,choose]=useState(''),[offset,skip]=useState(0),[version,bump]=useState(0)
  const [data,set]=useState<Catalog>(),[loading,wait]=useState(true),[err,fail]=useState(''),[tool,view]=useState<Service>()
@@ -44,7 +52,7 @@ function Directory(){
  const schema=tool?.schema_json?JSON.parse(tool.schema_json):{}
  return <div className="jr-directory">
   <div className="jr-paths">
-   <label className="jr-search"><Search size={16}/><Input aria-label="搜索 Accio 工具" placeholder="输入业务关键词或工具名" value={q} maxLength={96} on={x=>{setQ(x);skip(0)}}/></label>
+   <label className="jr-search"><Search size={16}/><Input aria-label="搜索平台工具" placeholder="输入业务关键词或工具名" value={q} maxLength={96} on={x=>{setQ(x);skip(0)}}/></label>
    <Select aria-label="调用方式" value={mode} items={Object.entries(modes)} on={x=>{choose(x);skip(0)}} placeholder="全部方式"/>
    <Btn variant="ghost" disabled={loading} onClick={()=>{skip(0);bump(x=>x+1)}}><RefreshCw size={15}/>更新目录</Btn>
   </div>
@@ -55,9 +63,11 @@ function Directory(){
    <Btn aria-label="下一页工具" disabled={loading||offset+limit>=total} onClick={()=>skip(offset+limit)}><ChevronRight size={15}/></Btn></div></div>}
   {!data&&loading&&<div className="jr-fetch"><Spin/>正在同步平台目录</div>}
   {data&&!loading&&!total&&<Empty title="没有匹配的工具" help="换个关键词，或清除调用方式的筛选。"/>}
-  {data?.items.map(t=><button key={t.name} type="button" className="jr-tool-line" disabled={loading} onClick={()=>void details(t)}>
-    <span><b>{t.name}</b><small>{t.description}</small></span><State mode={t.mode}/><ChevronRight size={16}/>
-  </button>)}
+  {data?.items.map(t=>{
+   const [label,summary]=catalogLabel(t.name,t.description)
+   return <button key={t.name} type="button" className="jr-tool-line" disabled={loading} onClick={()=>void details(t)}>
+    <span><b>{label}</b>{label!==summary&&<small>{summary}</small>}</span><State mode={t.mode}/><ChevronRight size={16}/>
+  </button>})}
   {tool&&<WorkDialog title="工具详情" close={()=>view(undefined)}>
     <div className="jr-provider-detail">
      <State mode={tool.mode}/><b>{tool.name}</b><p>{tool.description}</p>
@@ -179,14 +189,14 @@ export function Connections(){
   <PageTitle title="平台连接">
     {connected&&<Btn disabled={locked} busy={busy==='sync'} onClick={()=>void perform('sync',{},'已核对平台授权')}><RefreshCw size={15}/>同步授权</Btn>}
     <Btn variant="primary" disabled={!model.available||locked} busy={busy==='store'||busy==='login'} onClick={()=>void start(connected?'store':'login')}>
-      {connected?<><Plus size={16}/>新增店铺</>:<><ArrowUpRight size={16}/>{model.expired?'重新授权':'登录 Accio'}</>}
+      {connected?<><Plus size={16}/>新增店铺</>:<><ArrowUpRight size={16}/>{model.expired?'重新授权':'连接平台'}</>}
     </Btn>
   </PageTitle>
   {!action&&!job&&!removal&&!loginGuide&&<FormError value={err}/>}
   <section className="card jr-account">
    <div className="jr-connection-summary">
     <div className="jr-provider-icon"><Link2 size={24}/></div>
-    <div className="jr-provider-title"><div><h3>Accio</h3><StateTag tone={connected?'green':'amber'}>{!model.available?'组件未安装':model.expired?'授权已过期':connected?'已连接':'待登录'}</StateTag></div>
+    <div className="jr-provider-title"><div><h3>店铺授权</h3><StateTag tone={connected?'green':'amber'}>{!model.available?'组件未安装':model.expired?'授权已过期':connected?'已连接':'待登录'}</StateTag></div>
      <small>{model.environment==='cloud'?<><Cloud size={14}/>云端独立授权</>:<><Monitor size={14}/>本机独立授权</>}
       {model.checked?' · 上次核对 '+when(model.checked):' · 使用官方页面登录'}</small></div>
     {connected&&<Btn disabled={locked} variant="ghost" onClick={()=>void start('login')}>重新授权</Btn>}
@@ -221,10 +231,10 @@ export function Connections(){
   </section>
   {tab==='accounts'&&<div className="jr-connection-foot"><ShieldCheck size={16}/>授权仅在当前环境生效。解除关联会停止君如协同的调用，平台授权仍可在原平台管理。
     {can('shop')&&<Btn variant="link" onClick={()=>go('stores')}>查看店铺数据 <ArrowUpRight size={14}/></Btn>}</div>}
-  {loginGuide&&<WorkDialog title="登录云端 Accio 账号" close={()=>{guide(false);fail('')}}>
+  {loginGuide&&<WorkDialog title="连接云端店铺" close={()=>{guide(false);fail('')}}>
     <div className="jr-provider-detail">
-      <p>在管理电脑上双击「打开云端店铺授权.cmd」，按提示登录 Accio。完成后回到这里刷新连接。</p>
-      <small>只有 Accio 账号登录需要管理电脑接收回调。日常查询和新增 1688 店铺都能直接在网页完成。</small>
+      <p>在管理电脑上双击「打开云端店铺授权.cmd」，在打开的官方页面完成登录。完成后回到这里刷新连接。</p>
+      <small>首次登录和重新授权需要管理电脑接收回调。日常查询和新增 1688 店铺都能直接在网页完成。</small>
       <FormError value={err}/>
       <div className="jr-form-buttons">
         <Btn disabled={!!busy} onClick={()=>{guide(false);fail('')}}>关闭</Btn>
@@ -238,7 +248,7 @@ export function Connections(){
   {removal&&<WorkDialog title="移除非商家授权" close={()=>{if(!busy){remove(undefined);fail('')}}}>
     <div className="jr-provider-detail">
       <b>{removal.company}　{removal.mask}</b>
-      <p>从君如协同移除，后续同步会跳过这个账号。此操作不更改 Accio 里的授权。</p>
+      <p>从君如协同移除，后续同步会跳过这个账号。原平台的授权保持不变。</p>
       <FormError value={err}/>
       <div className="jr-form-buttons"><Btn disabled={!!busy} onClick={()=>{remove(undefined);fail('')}}>取消</Btn><Btn variant="danger" busy={!!busy}
        onClick={()=>void perform('exclude',{version:model.version,ref:removal.ref},'已移除非商家账号')}>确认移除</Btn></div>
@@ -253,7 +263,7 @@ export function Connections(){
       </>:action.decision==='bind'?(eligible.length?<Field label="已授权的商家"><Select value={account} placeholder="请选择商家" on={pick} items={eligible.map(a=>[a.ref,a.company+'  '+a.mask])}/></Field>:<Notice>未找到匹配的商家。请先同步授权，或使用「新增店铺」登录商家账号。</Notice>):
       <><b>{action.shop.binding?.company}　{action.shop.binding?.mask}</b>
        {action.decision==='share'?(action.shared?<Notice kind="warn">开放后，有店铺权限的成员可以查看经营指标。已授权的 MCP 和业务聊天也能查询，聊天时会把相关指标发给配置的模型。</Notice>:<p>停止后，其他成员和智能体将不能查询这家店的经营数据。</p>):
-       <p>停止这家店的 Accio 查询，不影响其他店铺和已登记的历史数据。</p>}</>}
+       <p>停止查询这家店的经营数据，不影响其他店铺和已登记的历史数据。</p>}</>}
     <FormError value={err}/>
     <div className="jr-form-buttons"><Btn disabled={!!busy} onClick={()=>{act(undefined);fail('')}}>取消</Btn>
      <Btn busy={!!busy} variant={action.decision==='release'?'danger':'primary'} disabled={action.decision==='bind'&&!account||action.decision==='add'&&alias.trim().length<2}

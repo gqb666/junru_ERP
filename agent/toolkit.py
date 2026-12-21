@@ -107,11 +107,11 @@ for name in extra.WRITES:
     TOOLS[name]["annotations"].update(readOnlyHint=False,idempotentHint=name in extra.DRAFTS)
 for name in set(extra.COMMERCE)|set(extra.SHOP)|{"run_python"}:
     TOOLS[name]["annotations"]["openWorldHint"]=True
-ERR.update({"CONNECTOR_LOGIN_REQUIRED":"请管理员在平台连接页重新授权 Accio。","CONNECTOR_PENDING":"请等待授权完成。","CONNECTOR_TIMEOUT":"平台响应超时，请先核对结果。",
-            "CONNECTOR_CONFIG":"当前环境尚未连接 Accio。","CONNECTOR_STALE":"授权已变更，请重新核对。","CONNECTOR_PROVIDER_FAILED":"账号未获该能力或服务未完成请求。",
+ERR.update({"CONNECTOR_LOGIN_REQUIRED":"请管理员在平台连接页重新授权。","CONNECTOR_PENDING":"请等待授权完成。","CONNECTOR_TIMEOUT":"平台响应超时，请先核对结果。",
+            "CONNECTOR_CONFIG":"当前环境尚未连接店铺服务。","CONNECTOR_STALE":"授权已变更，请重新核对。","CONNECTOR_PROVIDER_FAILED":"账号未获该能力或服务未完成请求。",
             "CLOUD_UNAVAILABLE":"云端执行器暂不可用，请检查云端连接。",
             "SHOP_AUTH_REQUIRED":"请在平台连接核对店铺绑定和智能体查询开关。",
-            "RANK_UNAVAILABLE":"Accio 暂未提供该店的行业排名，可改查行业流量对照。","SHOP_FAILED":"Accio 未返回可核对的数据，请检查店铺权限、时间和筛选条件。","CONNECTOR_TOO_LARGE":"店铺明细过多，请缩短日期范围或指定单个商品。",
+            "RANK_UNAVAILABLE":"平台暂未提供该店的行业排名，可改查行业流量对照。","SHOP_FAILED":"平台未返回可核对的数据，请检查店铺权限、时间和筛选条件。","CONNECTOR_TOO_LARGE":"店铺明细过多，请缩短日期范围或指定单个商品。",
             "JOB_FAILED":"云端计算未完成，请核对脚本或缩小输入范围。"})
 def check(tool,values,output=False,*,catalog=None):
     registry=TOOLS if catalog is None else catalog
@@ -152,11 +152,11 @@ def write_contracts():
         "requestBody":{"required":True,"content":content(obj({}))},
         "responses":{"200":{"description":"外部目录","content":content(obj(dict(
             items=array(obj(dict(name=text(128),description=text(160),store_scoped={"type":"boolean"},mode={"type":"string","enum":["read","review","managed"]})),10000))))}},"x-read-only":True}}
-    spec={"openapi":"3.1.0","info":{"version":"3.3.5","title":"君如协同智能体工具网关"},
+    spec={"openapi":"3.1.0","info":{"version":"3.3.6","title":"君如协同智能体工具网关"},
         "servers":[{"url":"/api/v1"}],"security":[{"AgentGrant":[]}],
         "components":{"securitySchemes":{"AgentGrant":{"type":"http","scheme":"bearer"}}},"paths":ops}
     for file,value in (("agent-openapi.json",spec),("mcp-tools.json",{"tools":list(TOOLS.values())})):
-        (d/file).write_text(json.dumps(value,ensure_ascii=False,indent=2)+chr(10),encoding="utf8")
+        (d/file).write_text(json.dumps(value,ensure_ascii=False,indent=2)+chr(10),encoding="utf8",newline="\n")
 
 if __name__=="__main__":
     write_contracts()

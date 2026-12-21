@@ -82,7 +82,7 @@ export function Skills(){
  if(expanded&&can('playbooks'))return <Playbooks back={()=>browse(false)}/>
  return <div className="skill-library">
   <PageTitle title="技能库">
-   {can('playbooks')&&<Btn onClick={()=>browse(true)}>Accio Work 技能</Btn>}
+   {can('playbooks')&&<Btn onClick={()=>browse(true)}>扩展技能</Btn>}
    {create&&<>
     <Btn data-action="import-skill" onClick={()=>setAction({mode:'import'})}><FileUp size={16}/>导入 SKILL.md</Btn>
     <Btn variant="primary" data-action="create-skill" onClick={()=>setAction({mode:'new'})}><Plus size={17}/>新增技能</Btn>

@@ -95,7 +95,7 @@ def request(link,name,args):
         if e.code=="CONNECTOR_LOGIN_REQUIRED":c.invalidate()
         raise
     if isinstance(raw,dict) and (raw.get("success") is False or raw.get("errorMsg") or raw.get("isError") or raw.get("error")):
-        raise Rule("Accio 没有返回可核验的数据，请核对时间和店铺开通范围。",409,"SHOP_FAILED")
+        raise Rule("平台没有返回可核验的数据，请核对时间和店铺开通范围。",409,"SHOP_FAILED")
     if isinstance(raw,dict) and raw.get("success") is True and "data" in raw:return raw["data"]
     return raw
 
@@ -611,7 +611,7 @@ def run(action,args,*,private=False,full=False,previews=None,original=False):
             try:response=request(link,spec.provider,business_args(action,args))
             except Rule as e:
                 if action=="rank" and e.code in ("CONNECTOR_PROVIDER_FAILED","SHOP_FAILED"):
-                    raise Rule("Accio 暂未提供该店的行业排名，可改查「行业流量对照」。",409,"RANK_UNAVAILABLE") from None
+                    raise Rule("平台暂未提供该店的行业排名，可改查「行业流量对照」。",409,"RANK_UNAVAILABLE") from None
                 raise
             scope=args.copy()
             if any(x in spec.fields.split() for x in ("period","days")):scope.setdefault("days",7)

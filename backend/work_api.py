@@ -139,7 +139,7 @@ def sync_library(req:Request,d:dict,background:BackgroundTasks):
             result=accio_library.sync(verify)
             with db.Session.begin() as s:
                 from .models import User
-                trace(s,s.get(User,actor),"更新 Accio 技能","官方目录",f"{result['total']} 项，更新 {result['changed']} 项")
+                trace(s,s.get(User,actor),"更新扩展技能","官方目录",f"{result['total']} 项，更新 {result['changed']} 项")
         except Rule:pass
     need(not accio_library.LOCK.locked(),"技能目录正在更新。",409)
     background.add_task(refresh)
