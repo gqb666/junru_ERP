@@ -16,6 +16,7 @@ from test_skill_grants import grant
 DAY="2026-12-20"
 COMPARE="shop_1688_inquiry_compare"
 DETAIL="shop_1688_inquiry_details"
+BUYER="LOGINID_private_buyer_1+fixture/=="
 SRC="/api/chat/1688/"
 STORE="commerce/analytics"
 
@@ -149,7 +150,9 @@ def test_separate_threads_mcp_model_permissions_and_followup(web,platform,provid
     assert reply["type"]=="done" and reply["sources"][0]["tab"]=="inquiry:"+DAY+":1688君如"
     data=provider.facts()[0]["data"]
     assert data["total"]==5 and data["window"]==DAY and data["rows"][0][1:5]==["08:15:08","08:15:09",2,1]
-    safe([provider.requests,r,reply])
+    assert data["columns"][0]=="买家ID" and data["rows"][0][0]==BUYER
+    assert "13800000000" not in str(provider.requests)
+    safe([r,reply])
     h=web.c.get(SRC+"history").json()["threads"]
     assert len(h)==1 and len(h[0]["messages"])==2 and h[0]["id"]==thread
     safe(h)
@@ -181,7 +184,7 @@ def test_hidden_erp_actions_and_controls(web,platform,provider,installed):
     provider.reply(fn(DETAIL,store="君梦",date=DAY))
     provider.reply("已核对。")
     assert shop(web,skill="guide:"+installed)["type"]=="done"
-    safe(provider.requests)
+    assert BUYER in str(provider.requests) and "请问有现货" not in str(provider.requests)
     web.launch()
     apply(web,"manager",inquiries="hidden")
     web.use("B01")
@@ -197,7 +200,7 @@ def test_hidden_erp_actions_and_controls(web,platform,provider,installed):
     assert web.c.get(SRC+"history").status_code==403
 
 
-def test_snapshot_previews_never_in_mcp_or_excel(web,platform):
+def test_authorized_snapshot_originals_and_external_aliases(web,platform):
     token=allow3(web)
     response=agent(web,token,DETAIL,date=DAY,store="君如")
     safe(response)
@@ -205,16 +208,20 @@ def test_snapshot_previews_never_in_mcp_or_excel(web,platform):
     r=web.post(STORE,dict(action="inquiry_details",args=dict(date=DAY,store=STORES[0]),limit=2))
     assert r["more"] and r["total"]==5
     page=web.post(STORE,dict(snapshot=r["snapshot"],offset=2))
-    safe([page,r])
+    assert r["columns"][0]=="买家ID" and r["rows"][0][0]==BUYER
+    assert page["rows"][0][0]=="LOGINID_private_buyer_3+fixture/=="
+    assert "13800000000" not in str([page,r])
     endpoint=STORE+"/conversation"
     args=dict(snapshot=r["snapshot"],buyer=r["rows"][0][0])
     data=web.post(endpoint,args)
     assert len(data["messages"])==3 and "请问有现货" in str(data)
-    assert "13800000000" not in str(data) and "private_" not in str(data)
+    assert data["original"] and data["complete"] and not data["truncated"]
+    assert "13800000000" in str(data) and "商品标题" in data["messages"][0]["text"]
+    assert data["messages"][-1]["speaker"]=="客服"
     web.post(endpoint,args|dict(buyer="买家 42"),404)
     wb=web.c.post("/api/"+STORE+"/export",json=dict(snapshot=r["snapshot"])).raise_for_status()
     sheet=load_workbook(BytesIO(wb.content)).active
-    safe(list(sheet.values))
+    assert BUYER in str(list(sheet.values)) and "13800000000" not in str(list(sheet.values))
     assert sheet.max_row==8
     web.use("P01")
     web.post(endpoint,args,403)
@@ -248,6 +255,128 @@ def test_cursor_join_failures_and_no_message_execution(web,monkeypatch):
     assert not mi.conversations(seller,DAY)[1]
     for v in ("{'a': ['nested']}","{'a': 123, 'a': 4}",'{"a":1,"a":2}',"{'买家名': open('test')}"):
         with pytest.raises(Rule):mi.decode(v)
+
+
+@pytest.mark.parametrize("member",["U0","P01","B01"])
+def test_1688_only_original_inquiry_ids_and_chat_followup(web,platform,provider,member):
+    allow3(web)
+    if member!="U0":web.use(member)
+    provider.reply(fn(DETAIL,date=DAY,store="君如"))
+    provider.reply("第一个买家是 "+BUYER)
+    first=shop(web,"2026.12.20 君如询盘情况")
+    assert first["type"]=="done",first
+    view=next(item["function"] for item in provider.requests[0]["tools"] if item["function"]["name"]==DETAIL)
+    assert {"buyer_id","view"}<=set(view["parameters"]["properties"])
+    assert "脱敏序号" not in str(view)
+    assert BUYER==provider.facts()[0]["data"]["rows"][0][0]
+    assert "请问有现货" not in str(provider.requests)
+    provider.reply(fn(DETAIL,view="messages",buyer_id=BUYER))
+    provider.reply("买家问了库存，留的电话是 13800000000。")
+    second=shop(web,"第一位买家聊了什么？",thread_id=first["thread_id"])
+    assert second["type"]=="done",second
+    data=provider.facts()[0]["data"]
+    assert data["action"]=="inquiry_messages" and data["total"]==3
+    assert data["store"]=="1688君如" and data["window"]==DAY
+    assert all(row[0]==BUYER for row in data["rows"])
+    assert [row[3] for row in data["rows"]]==["买家","买家","客服"]
+    assert data["rows"][1][-1]=="请问有现货吗？电话 13800000000"
+    assert "private_staff" not in str(data) and "sample-shop-" not in str(data)
+    assert second["sources"][0]["buyer"]==BUYER
+    assert BUYER not in str(second["steps"]) and "13800000000" not in str(second["steps"])
+    history=web.c.get(SRC+"history").json()["threads"][0]["messages"]
+    assert history[1]["answer"].endswith("13800000000。")
+    assert not web.c.get("/api/chat/history").json()["threads"]
+    provider.reply(fn(DETAIL,view="messages",buyer_id="LOGINID_missing"))
+    provider.reply("未匹配。")
+    assert shop(web,"另一个买家的记录",thread_id=first["thread_id"])["type"]=="done"
+    data=provider.facts()[0]["data"]
+    assert not data["rows"] and "未返回匹配" in data["note"]
+
+
+def test_external_mcp_and_business_chat_cannot_request_originals(web,platform,provider):
+    token=allow3(web)
+    for extra in (dict(view="messages"),dict(buyer_id=BUYER),dict(original=True)):
+        agent(web,token,DETAIL,422,date=DAY,store=STORES[0],**extra)
+        web.post(STORE,dict(action="inquiry_details",args=dict(store=STORES[0],date=DAY,**extra)),422)
+    provider.reply(fn(DETAIL,date=DAY,store="君如"))
+    provider.reply("仅显示临时编号。")
+    business(web,"1688君如的询盘情况")
+    data=provider.facts()[0]["data"]
+    assert data["rows"][0][0]=="买家 01"
+    safe(data)
+    public=next(t["function"] for t in provider.requests[0]["tools"] if t["function"]["name"]==DETAIL)
+    assert not {"buyer_id","view"}&set(public["parameters"]["properties"])
+    calls=len(platform.calls)
+    provider.reply(fn(DETAIL,date=DAY,store="君如",view="messages"))
+    provider.reply("查询失败。")
+    business(web,"获取聊天原文")
+    assert len(platform.calls)==calls
+    safe(provider.requests)
+
+
+def test_buyer_row_is_bound_to_originating_shop_day_and_page(web,platform,provider):
+    allow3(web)
+    provider.reply(fn(DETAIL,date=DAY,store="君如",limit=2,offset=2))
+    provider.reply("展示了本页两个买家。")
+    ref=shop(web)
+    buyer=provider.facts()[0]["data"]["rows"][0][0]
+    assert buyer=="LOGINID_private_buyer_3+fixture/=="
+    provider.reply(fn(DETAIL,view="messages",buyer_index=1))
+    provider.reply("已核对聊天。")
+    r=shop(web,"第一位聊了什么？",thread_id=ref["thread_id"])
+    assert r["type"]=="done" and r["sources"][0]["buyer"]==buyer
+    assert all(row[0]==buyer for row in provider.facts()[0]["data"]["rows"])
+    calls=len(platform.calls)
+    for wrong in [dict(store="智洁"),dict(date="2026-12-19"),dict(buyer_id=BUYER),dict(buyer_index=4),dict(buyer_index=None)]:
+        provider.reply(fn(DETAIL,**(dict(view="messages",buyer_index=1)|wrong)))
+        provider.reply("请先核对明细。")
+        r=shop(web,"那第一位呢？",thread_id=ref["thread_id"])
+        assert r["type"]=="done" and not r["sources"]
+        assert len(platform.calls)==calls
+
+
+def test_snapshot_loses_original_access_on_agent_revocation(web,platform):
+    allow3(web)
+    req=dict(action="inquiry_details",args=dict(date=DAY,store=STORES[0]))
+    saved=web.post(STORE,req)
+    assert saved["rows"][0][0]==BUYER
+    grant(web,users={"U0":{"shop_chat":False}})
+    web.post(STORE,dict(snapshot=saved["snapshot"]),403)
+    web.post(STORE+"/conversation",dict(snapshot=saved["snapshot"],buyer=BUYER),403)
+    web.post(STORE+"/export",dict(snapshot=saved["snapshot"]),403)
+    masked=web.post(STORE,req)
+    assert masked["rows"][0][0]=="买家 01"
+    preview=web.post(STORE+"/conversation",dict(snapshot=masked["snapshot"],buyer="买家 01"))
+    assert not preview["original"] and "13800000000" not in str(preview)
+    web.post(STORE+"/conversation",dict(snapshot=masked["snapshot"],buyer=BUYER),404)
+    safe(masked)
+
+
+def test_long_chat_preserves_newlines_emoji_and_all_segments(monkeypatch):
+    from backend.agent_evidence import Evidence
+    line="  13900001111\n留言：ＡＢＣ🙂"+("产品尺寸"*1660)+"　"
+    body=f"{DAY} 08:00:00 买家："+line+"\n"+"\n".join(f"{DAY} 09:{i//60:02}:{i%60:02} 客服甲：回复 {i}" for i in range(130))
+    b=mi.Buyer()
+    b.add(body,DAY,True,original=True)
+    assert len(b.messages)==131 and not b.cut and b.messages[0]["text"]==line
+    monkeypatch.setattr(mi,"conversations",lambda *a:([(BUYER,body)],True))
+    monkeypatch.setattr(commerce,"verify_snapshot",lambda *a:None)
+    raw=[]
+    offset=0
+    while True:
+        data=mi.message_report({},"君如",dict(date=DAY,buyer_id=BUYER,offset=offset,limit=50))
+        page=Evidence().store_facts(data)
+        raw.extend(page["rows"])
+        assert page["summary"][0]["value"]==131
+        if not page["more"]:break
+        assert page["next_offset"]>offset
+        offset=page["next_offset"]
+    assert "".join(row[-1] for row in raw if row[4]==1)==line
+    assert raw[-1][-1]=="回复 129" and raw[-1][3]=="客服甲"
+    assert [row[4] for row in raw[3:]]==list(range(2,132))
+    monkeypatch.setattr(mi,"conversations",lambda *a:([(BUYER,body)],False))
+    assert "未取全" in mi.message_report({},"君如",dict(date=DAY))["note"]
+    with pytest.raises(Rule):mi.message_report({},"君如",dict(date=DAY,buyer_id="missing"))
 
 def test_dedup_inside_shop_does_not_discard_crm_only_buyers(monkeypatch):
     monkeypatch.setattr(mi,"trade_count",lambda *a:7)

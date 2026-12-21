@@ -123,6 +123,9 @@
 .chat-markdown :is(ol,ul){margin:6px 0;padding-left:1.6em}
 .chat-markdown li+li{margin-top:4px}
 .chat-markdown code{padding:2px 4px;border-radius:4px;background:#f1f5f7}
+.chat-markdown .inquiry-id-link{max-width:100%;text-align:left;color:var(--teal-dark);overflow-wrap:anywhere}
+.chat-markdown .inquiry-id-link code{background:#eaf6f4;white-space:normal}
+.chat-markdown .inquiry-id-link:hover code{text-decoration:underline;text-underline-offset:3px}
 .chat-markdown pre{border-radius:9px;max-width:100%;overflow:auto;background:#f4f7fa;padding:12px}
 .chat-markdown pre code{padding:0;background:none}
 .chat-markdown blockquote{padding:3px 14px;border-left:3px solid #95ccc4;color:#476479;margin:11px 0;background:#f6faf9}

@@ -101,10 +101,12 @@ class Evidence:
 
     def store_facts(self,data):
         # Keep actual rows intact. Never cut JSON, average rates, or turn page counts into totals.
-        rows=data["rows"][:10]
+        rows=data["rows"][:50 if data.get("action")=="inquiry_messages" else 10]
         while len(rows)>1 and len(json.dumps(rows,ensure_ascii=False))>7500:rows=rows[:-1]
-        return data|dict(rows=rows,more=data.get("more",False) or len(rows)<len(data["rows"]),
-                         source="Accio · 1688 实查",shown=len(rows))
+        fact=data|dict(rows=rows,more=data.get("more",False) or len(rows)<len(data["rows"]),
+                       source="Accio · 1688 实查",shown=len(rows))
+        if fact["more"]:fact["next_offset"]=data.get("offset",0)+len(rows)
+        return fact
 
     def record(self,tool,args,data,base):
         date=data.get("as_of") or data.get("end") or data.get("posted_on") or args.get("month") or base
@@ -138,6 +140,10 @@ class Evidence:
                 store=data["store"] if tool.endswith("_details") or len(args.get("stores",[]))==1 else ""
                 source.update(title=(store+" 询盘明细") if store else "各店询盘人数",period=data["window"],
                               month=data["window"][:7],tab="inquiry:"+data["window"]+":"+store)
+                source["stores"]=[store] if store else [r[0] for r in data["rows"]]
+                if data["action"]=="inquiry_messages":
+                    source["title"]=store+" 聊天记录"
+                    if args.get("buyer_id"):source["buyer"]=args["buyer_id"]
             self.sources.append(source)
             if tool=="list_1688_stores":return data
             if "rows" in data:return self.store_facts(data)

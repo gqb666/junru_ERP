@@ -1,4 +1,4 @@
-import {memo,useRef} from 'react'
+import {memo,useRef,useState} from 'react'
 import Markdown from 'react-markdown'
 import type {Root,Element,ElementContent} from 'hast'
 import remarkGfm from 'remark-gfm'
@@ -9,6 +9,7 @@ import {copy,noFilter,useApp,type ChatSource} from './domain'
 import {Btn,Mark,Notice} from './ui'
 import {pages} from './Shell'
 import AgentSteps from './AgentSteps'
+import {InquiryHistory} from './InquiryHistory'
 import type {Attempt,Message} from './useConversation'
 
 const mdTags=['p','h1','h2','h3','h4','h5','h6','ul','ol','li','strong','em','del','br','hr',
@@ -35,13 +36,17 @@ function tableLabels(){
  return (tree:Root)=>visit(tree)
 }
 const htmlPlugins=[tableLabels]
-const MessageBody=memo(function MessageBody({text,streaming}:{text:string;streaming:boolean}){
+const MessageBody=memo(function MessageBody({text,streaming,onBuyer}:{text:string;streaming:boolean;onBuyer?:(id:string)=>void}){
  // Keep a partially received table row out of the rendered table.
  const lastLine=text.lastIndexOf('\n')+1
  const markdown=streaming&&text.slice(lastLine).trimStart().startsWith('|')?text.slice(0,lastLine):text
  return <div className="chat-markdown">
   <Markdown skipHtml allowedElements={mdTags} unwrapDisallowed remarkPlugins={mdPlugins} rehypePlugins={htmlPlugins}
-   components={{table:({children,node})=><div className="chat-table" tabIndex={0}><table data-stack={node?.properties.dataStack==='yes'?'yes':undefined}>{children}</table></div>}}>
+   components={{
+    code:({children})=>onBuyer&&typeof children==='string'&&/^LOGINID_[\w+/=-]{1,192}$/.test(children)?
+     <button type="button" className="inquiry-id-link" title="查看这位买家的聊天记录" onClick={()=>onBuyer(children)}><code>{children}</code></button>:<code>{children}</code>,
+    table:({children,node})=><div className="chat-table" tabIndex={0}><table data-stack={node?.properties.dataStack==='yes'?'yes':undefined}>{children}</table></div>
+   }}>
    {markdown}
   </Markdown>
  </div>
@@ -77,6 +82,9 @@ export function Answer({message:m,attempt,locked,retry}:{message:Message;attempt
  const streaming=!!attempt&&!attempt.stopped&&!attempt.error
  const sources=can('query')?m.sources.filter(s=>!s.file_id):[]
  const inquiry=sources.find(s=>s.route==='stores'&&s.tab?.startsWith('inquiry:'))
+ const [selectedBuyer,openBuyer]=useState('')
+ const historyEnabled=!!inquiry&&route==='agent1688'&&can('shop')&&can('view_inquiries')
+ const detailTabs=new Set(sources.filter(s=>s.tool==='shop_1688_inquiry_details').map(s=>s.tab))
  const products=can('files')&&can('query')?m.sources.filter(s=>s.file_id):[]
  async function copyText(){
   try{await copy(m.answer);notice('已复制')}catch{notice('复制失败，请选中回复手动复制',true)}
@@ -91,12 +99,13 @@ export function Answer({message:m,attempt,locked,retry}:{message:Message;attempt
    content={m.answer} contentRender={()=><div className={'chat-reply'+(fresh.current?' chat-fresh':'')}>
     {(streaming||!!steps.length)&&<AgentSteps steps={steps} live={streaming&&!answering} answering={answering}
       startedAt={attempt?.startedAt} replyMs={attempt?.replyMs} stopped={!!attempt?.stopped} error={!!attempt?.error}/>}
-    {m.answer&&<MessageBody text={m.answer} streaming={streaming}/>}
+    {m.answer&&<MessageBody text={m.answer} streaming={streaming} onBuyer={historyEnabled&&!streaming&&detailTabs.size===1?openBuyer:undefined}/>}
     {products.map(s=><FileCard key={s.file_id} item={{file_id:s.file_id!,name:s.title,kind:s.file_kind||'txt',size:0}}/>)}
     {attempt?.error&&<Notice kind="error">{attempt.error}</Notice>}
     {attempt?.stopped&&<small>已停止生成</small>}
     {!streaming&&<div className="chat-meta">
      {inquiry&&can('shop')&&can('view_inquiries')&&<button type="button" className="chat-source" onClick={()=>go('stores',inquiry.tab)}><Table2 size={14}/>查看询盘明细<ArrowUpRight size={13}/></button>}
+     {historyEnabled&&<InquiryHistory sources={sources} selectedBuyer={selectedBuyer} reset={()=>openBuyer('')}/>}
      {sources.length>0&&<details className="chat-references">
       <summary>{sources.length} 条来源 <ChevronDown size={13}/></summary>
       <div className="chat-sources">{sources.map((s,i)=><SourceLink source={s} key={i}/>)}</div>

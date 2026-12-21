@@ -186,7 +186,7 @@ class Turn:
             return args
         if self.shop:
             shop_agent.check_output(name,raw)
-            return self.scope_state.resolve(name,raw,None)
+            return self.scope_state.resolve(name,raw,None,catalog=shop_agent.CATALOG)
         if self.directory is None:
             with db.Session() as s:
                 u=self.verify(s)
@@ -199,14 +199,16 @@ class Turn:
 
     def execute_sync(self,tool,args,trace_id):
         need(tool in self.allowed and tool in acl.TOOL_RIGHTS,"工具不可用",403)
-        check(tool,args)
+        check(tool,args,catalog=shop_agent.CATALOG if self.shop else TOOLS)
         with db.Session() as s:
             u=self.verify(s)
             need(tool in acl.allowed_tools(u),"数据权限已收回",403)
             if self.shop:
                 need(tool in shop_agent.allowed(u),"此工具未向 1688 智能体开放。",403,"FORBIDDEN")
                 shop_agent.check_output(tool,args)
-            if self.shop and tool in shop_agent.GUIDES:
+            if self.shop and tool==shop_agent.DETAIL:
+                value=shop_agent.inquiry(args)
+            elif self.shop and tool in shop_agent.GUIDES:
                 value=shop_agent.guide_call(u,tool,args)
             else:value=gateway.handle(s,None,u,tool,args)
             return wrap(tool,"business-api" if tool in SHOP or tool=="read_accio_tool" else "mysql-test" if db.use_mysql() else "demo",value,trace_id)
@@ -324,7 +326,7 @@ def prepare(s,req,d,shop=False):
 
 async def query_one(turn,name,args):
     # Leave the MCP cancellation scope before emitting anything to the browser.
-    async with create_connected_server_and_client_session(server.build(turn,False,turn.allowed),
+    async with create_connected_server_and_client_session(server.build(turn,False,turn.allowed,catalog=shop_agent.CATALOG if turn.shop else None),
                    read_timeout_seconds=timedelta(seconds=75)) as client:
         result=await client.call_tool(name,args)
     if result.isError:
@@ -410,7 +412,9 @@ def outcome(name,d):
     if name in FILES:return "已读取附件" if name=="read_file" else "已保存到我的文件"
     if name=="run_python":return "云端计算完成"
     if name=="shop_1688_inquiry_compare":return f'{d["window"]} · {d["total"]} 家店铺'
-    if name=="shop_1688_inquiry_details":return f'{d["window"]} · 已核 {d["total"]} 个买家账号' if d["total"] else d["note"].split("。")[0]
+    if name==shop_agent.DETAIL and d["action"]=="inquiry_messages":
+        return f'{d["window"]} · {d["summary"][0]["value"]} 条消息'
+    if name==shop_agent.DETAIL:return f'{d["window"]} · 已核 {d["total"]} 个买家账号' if d["total"] else d["note"].split("。")[0]
     if name in SHOP and "rows" in d:return f'{d["window"]} · {d["total"]} 条记录'
     if name in SHOP and name!="list_1688_stores":return "已取回店铺的授权数据"
     if name=="sales_summary":return "已审 "+str(d["approved_orders"])+" 笔，销售净额 "+d["net_sales"]+" 元"
@@ -558,6 +562,9 @@ async def generate(turn):
                     executed.append(name)
                     remembered={k:v for k,v in args.items() if k in ("store","days","device","dataset","month","date")} if name in EXTRA else args
                     if name in SHOP:remembered=dict(args)
+                    if turn.shop and name==shop_agent.DETAIL and data["action"]=="inquiry_details":
+                        # Resolve ordinal follow-ups against the page actually sent, never a fresh sort.
+                        remembered["buyer_ids"]=[row[0] for row in delivered["rows"]]
                     state.calls.append((name,remembered))
                     result=dict(tool=name,success=True,data=delivered)
                     if state.target and name not in EXTRA:

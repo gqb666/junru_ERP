@@ -4,6 +4,7 @@ import {api,asMsg,useApp,when,type AnyRow} from './domain'
 import {Btn,Empty,FormError,Input,PageTitle,Select,Spin,Tabs} from './ui'
 import {Chart} from './WorkChart'
 import {WorkDialog} from './Operations'
+import {BuyerID,BuyerMessages} from './InquiryHistory'
 import './store-analytics.css'
 
 type Form=Record<string,string>
@@ -78,28 +79,6 @@ function Trend({value}:{value:Result}){
  return <div className="store-trend"><Select value={key} aria-label="趋势指标" items={numeric} on={choose}/>
    <Chart key={key} chart={{title:value.title,kind:continuous&&points.length>1?'line':'bar',x:'日期',y:key,format:value.formats[index],points}}/></div>
 }
-type Excerpt={messages:{time:string;actor:string;text:string}[];truncated:boolean}
-function BuyerMessages({snapshot,buyer}:{snapshot:string;buyer:string}){
- const [body,show]=useState<Excerpt>()
- const [error,fail]=useState(''),[busy,wait]=useState(false)
- useEffect(()=>{
-   let active=true
-   wait(true)
-   api<Excerpt>('commerce/analytics/conversation',{snapshot,buyer}).then(v=>{if(active)show(v)})
-    .catch(e=>{if(active)fail(asMsg(e))}).finally(()=>{if(active)wait(false)})
-   return()=>{active=false}
- },[snapshot,buyer])
- return <div className="store-chat-preview">
-  <div><strong>询盘对话</strong><small>仅在站内查看 · 已遮挡常见联系方式</small></div>
-  {busy?<Spin/>:error?<FormError value={error}/>:<>
-   <ol aria-label="询盘对话">{body?.messages.map((m,i)=><li key={i} data-side={m.actor}>
-    <small>{m.actor}　{m.time}</small><p>{m.text}</p>
-   </li>)}</ol>
-   {body?.truncated&&<small>长消息已节选，可在 1688 核对全文。</small>}
-  </>}
- </div>
-}
-
 function ResultTable({value,busy,more,drill,back,download}:{value:Result;busy:boolean;more:(offset:number)=>void;drill:(row:Cell[])=>void;back?:()=>void;download?:(()=>void)}){
  const [all,toggle]=useState(false)
  const [detail,inspect]=useState<Cell[]>()
@@ -109,6 +88,7 @@ function ResultTable({value,busy,more,drill,back,download}:{value:Result;busy:bo
  const lead=(!all&&value.action.startsWith('ad_')&&first.length>=6)?first:headers
  const visible=!all&&value.action==='ad_plans'?lead.filter(h=>h.name!=='成交金额'):lead.length>11&&!all&&value.action.startsWith('ad_')?lead.filter(h=>!['广告产品','成交金额'].includes(h.name)||h.i===0):lead
  const inquiry=value.action==='inquiry_details'
+ const original=inquiry&&value.columns[0]==='买家ID'
  const cost=value.columns.indexOf('消耗')
  const peak=Math.max(...value.rows.map(r=>Number(r[cost])||0),0)
  const format=(i:number,row:Cell[])=>field(row[i],value.formats[i])
@@ -127,7 +107,7 @@ function ResultTable({value,busy,more,drill,back,download}:{value:Result;busy:bo
   {value.total>1&&!value.more&&!value.offset&&['ad_trend','traffic_trend'].includes(value.action)&&<Trend value={value}/>}
   {!value.total?<Empty title={inquiry?'未取得买家明细':'没有匹配的记录'} help={inquiry?'请查看下方的取数说明。':'可以换个统计周期或减少筛选条件。'}/>:<>
    <div ref={panel} className="store-scroll" role="region" aria-label={value.title+'表格'} tabIndex={0}>
-    <table className="store-table" data-inquiries={inquiry||value.action==='inquiry_compare'?'yes':undefined}>
+    <table className="store-table" data-original={original||undefined} data-inquiries={inquiry||value.action==='inquiry_compare'?'yes':undefined}>
      <thead><tr>{visible.map(({name,fmt})=><th key={name} className={fmt==='s'?'':'num'}>{name}</th>)}<th>明细</th></tr></thead>
      <tbody>{value.rows.map((r,ri)=>{
        const jump=nextStep(value,r)
@@ -146,8 +126,10 @@ function ResultTable({value,busy,more,drill,back,download}:{value:Result;busy:bo
    </div>
   </>}
   {value.note&&<p className="store-note">{value.note}</p>}
-  {detail&&<WorkDialog title={inquiry?String(detail[0])+' · 询盘记录':value.title+' · 明细'} close={()=>inspect(undefined)}>
+  {detail&&<WorkDialog title={original?'询盘记录':inquiry?String(detail[0])+' · 询盘记录':value.title+' · 明细'} close={()=>inspect(undefined)}>
     <p className="store-row-context">{value.store}　{value.window}</p>
+    {original&&<BuyerID id={String(detail[0])}/>}
+    {inquiry&&detail[value.columns.indexOf('来源')]==='仅 CRM'&&<p className="store-row-context">仅 CRM 有记录，平台未返回当天对话。</p>}
     {inquiry&&detail[value.columns.indexOf('来源')]!=='仅 CRM'&&<BuyerMessages snapshot={value.snapshot} buyer={String(detail[0])}/>}
     <dl className="store-detail">{headers.filter(h=>!inquiry||h.i!==0).map(({name,i})=><div key={name}><dt>{name}</dt><dd>{format(i,detail)}</dd></div>)}</dl>
      {nextStep(value,detail)&&<div className="jr-form-buttons"><Btn variant="primary" onClick={()=>{inspect(undefined);drill(detail)}}>{nextStep(value,detail)?.label}<ArrowRight size={15}/></Btn></div>}
@@ -318,7 +300,7 @@ function Analytics({data,can,go,tab}:Pick<ReturnType<typeof useApp>,'data'|'can'
       {can('files')&&<Btn busy={busy==='xlsx'} onClick={()=>void download()}><FileSpreadsheet size={15}/>导出本次结果</Btn>}</div>
       <div className="jr-live-data">{compact(JSON.parse(legacy.report_json)).map(x=><div key={x.label}><small>{x.label}</small><b>{field(x.value,'#')}</b></div>)}</div></>:
      !err&&<div className="store-intro"><ChartNoAxesCombined size={33}/><h3>{compare?shops.join(' · '):f.store}</h3>
-        <p>{spec.hint||'选择条件后查询本店的'+spec.title+'。'}</p></div>}
+        <p>{spec.id==='inquiry_details'&&can('shop_chat')?'按店铺和日期核对买家 ID、消息数与接待情况。点击「看对话」查看当天的聊天记录。':spec.hint||'选择条件后查询本店的'+spec.title+'。'}</p></div>}
    </section>}
   </div>
 }

@@ -23,11 +23,11 @@ TEMPORAL={"month","start","end"}
 WHO={"subject","candidate","scope","scope_quote"}
 
 
-def tool_definitions(allowed):
+def tool_definitions(allowed,*,catalog=TOOLS):
     """Model-specific compact schema. The actual MCP checks its full schema again."""
     out=[]
     for name in sorted(allowed):
-        tool=TOOLS[name]
+        tool=catalog[name]
         src=tool["inputSchema"]["properties"]
         props={}
         for k,v in src.items():
@@ -199,12 +199,14 @@ class ConversationScope:
         if "比较" in text or "比" in text or "上月" in text or "同期" in text:return
         raise Rule("工具日期与本轮指定月份不一致，请核对用户明确说出的月份后重试。",422,"CALENDAR_MISMATCH")
 
-    def resolve(self,name,raw,directory):
+    def resolve(self,name,raw,directory,*,catalog=TOOLS):
         need(isinstance(raw,dict),"参数应为对象")
-        props=TOOLS[name]["inputSchema"]["properties"]
+        props=catalog[name]["inputSchema"]["properties"]
         allowed=(set(props)-HIDDEN)|WHO
         need(set(raw)<=allowed,"该工具不支持指定字段，请检查工具定义。")
         f={k:v for k,v in raw.items() if k not in WHO and v is not None and v!=""}
+        if name in INQUIRY_TOOLS:
+            need(not ({"buyer_id","buyer_index"}&(raw.keys()-f.keys())),"请核对指定买家，不能使用空值。")
         if isinstance(f.get("number"),str) and f["number"] in self.aliases:
             ref=self.aliases[f["number"]]
             need(ref["type"]=="流水" and ref.get("key"),"流水引用不正确。")
@@ -272,8 +274,10 @@ class ConversationScope:
                         elif not last:
                             days={v["start"] for v in self.previous.get("periods",[]) if v.get("start") and v.get("start")==v.get("end")}
                             f["date"]=next(iter(days)) if len(days)==1 else str(date.fromisoformat(day())-timedelta(days=1))
-                if f.get("store") and f["store"]==last.get("store") and f.get("offset") and history[-1][0]==name:
+                if (f.get("store") and f["store"]==last.get("store") and f.get("offset") and history[-1][0]==name
+                        and f.get("date")==last.get("date") and f.get("view",last.get("view"))==last.get("view")):
                     for k,v in last.items():
+                        if k=="buyer_id" and "buyer_index" in f:continue
                         if k in props and k not in ("offset","limit"):f.setdefault(k,v)
             if name in INQUIRY_TOOLS and f.get("date"):
                 # Check an explicit day only after model tool selection.
@@ -286,7 +290,17 @@ class ConversationScope:
                 interval(when)
                 self._check_calendar(when)
                 if when not in self.dates:self.dates.append(when)
-            check(name,f)
+            if "buyer_index" in f:
+                number=f.pop("buyer_index")
+                need(type(number) is int and not f.get("buyer_id"),"买家行号与买家ID只能选一个。")
+                store=f.get("store")
+                need(isinstance(store,str),"请先选择买家所在店铺。")
+                page=next((v for t,v in reversed(self.previous.get("calls",[])+self.calls)
+                           if t==name and v.get("date")==f.get("date") and v.get("buyer_ids")
+                           and v["store"].removeprefix("1688")==store.removeprefix("1688")),None)
+                need(page and 1<=number<=len(page["buyer_ids"]),"请先核对该店当天的买家明细和行号。")
+                f.update(buyer_id=page["buyer_ids"][number-1],view="messages")
+            check(name,f,catalog=catalog)
             return f
         if name in REPORTS and "store" in props and not f.get("store") and mode=="continue" and not raw.get("seller"):
             previous=self.calls or self.previous.get("calls",[])

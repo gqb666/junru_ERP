@@ -1,5 +1,5 @@
-"""Read-only, day-scoped 1688 inquiry reconciliation. No buyer identifier or
-conversation text is part of an MCP result, stored chat or exported workbook.
+"""Read-only 1688 reconciliation. Only the 1688 assistant and its authorized
+store view may request original buyer IDs and transcripts. Default to aliases.
 """
 from __future__ import annotations
 import ast
@@ -184,7 +184,7 @@ class Buyer:
     bytes_left:int=18000
     cut:bool=False
 
-    def add(self,body,stamp,preview):
+    def add(self,body,stamp,preview,original=False):
         self.chat=True
         entries=list(MESSAGE.finditer(body))
         for i,entry in enumerate(entries):
@@ -192,16 +192,19 @@ class Buyer:
             at=entry[2]
             user=entry[3].strip()=="买家"
             (self.buyer_times if user else self.replies).append(at)
-            line=body[entry.end():entries[i+1].start() if i+1<len(entries) else None].strip()
+            line=body[entry.end():entries[i+1].start() if i+1<len(entries) else None].rstrip("\r\n")
+            if preview and original:
+                self.messages.append(dict(time=at,actor="买家" if user else "店铺",speaker=entry[3],
+                                          text=line or "[非文字消息]"))
             if user and (card:=CARD.search(line)):
                 try:
                     item,_=json.JSONDecoder().raw_decode(line[card.end():])
                     if (type(item) is dict and (k:=sa.code(item.get("商品id") or item.get("商品ID")))
                             and not re.fullmatch(r"1[3-9]\d{9}",k)):
                         self.cards[k]=True
-                        if preview:line="商品卡片 · "+(sa.label(item.get("商品标题"),95) or "未提供标题")
+                        if preview and not original:line="商品卡片 · "+(sa.label(item.get("商品标题"),95) or "未提供标题")
                 except (ValueError,RecursionError):pass
-            if not preview:continue
+            if not preview or original:continue
             if len(self.messages)>=100 or self.bytes_left<=0:self.cut=True;continue
             text=unicodedata.normalize("NFKC",line.encode("utf8","replace").decode("utf8"))
             text=REDUCT.sub("[已隐藏]",text)
@@ -254,12 +257,12 @@ class Report:
                 crm if self.crm_ok or crm else None,both if self.ready else None,
                 chats-both if self.ready else None,crm-both if self.ready else None,self.status]
 
-def collect(link,store,stamp,preview=False):
+def collect(link,store,stamp,preview=False,*,original=False):
     trade=safe_call(trade_count,link,stamp,None)
     chats,chat_ok=safe_call(conversations,link,stamp,([],False))
     crm,crm_ok=safe_call(customers,link,stamp,({},False))
     buyers=defaultdict(Buyer)
-    for key,message in chats:buyers[key].add(message,stamp,preview)
+    for key,message in chats:buyers[key].add(message,stamp,preview,original)
     for key,record in crm.items():buyers[key].crm=record
     c.verify_snapshot(link)
     return Report(store,trade,dict(buyers),chat_ok,crm_ok)
@@ -292,10 +295,12 @@ def compare(args,private):
     if all(x.trade is not None for x in records):totals.append(sa.metric("平台询盘数",sum(x.trade for x in records)))
     return sa.table(cols,[i.row() for i in records],stamp,note,totals)
 
-def details(link,name,args,previews=None):
+ID_NOTE="买家ID 为 Accio 返回的原始账号标识，LOGINID_ 开头的值按原样使用，不能推断旺旺昵称。"
+
+def details(link,name,args,previews=None,*,original=False):
     stamp=scope_date(args["date"])
-    result=collect(link,name,stamp,previews is not None)
-    cols=[("买家","s"),("首条消息","s"),("末条消息","s"),("买家消息","#"),("店铺回复","#"),
+    result=collect(link,name,stamp,previews is not None,original=original)
+    cols=[("买家ID" if original else "买家","s"),("首条消息","s"),("末条消息","s"),("买家消息","#"),("店铺回复","#"),
           ("商品卡片ID","s"),("CRM 首次沟通日","s"),("来源","s"),("CRM 最后询盘","s")]
     rows=[]
     def first(k):
@@ -303,15 +308,54 @@ def details(link,name,args,previews=None):
         return (min(buyer.buyer_times,default=buyer.crm[0] if buyer.crm else "99:99:99"),k)
     for n,k in enumerate(sorted(result.buyers,key=first),1):
         buyer=result.buyers[k]
-        label=f"买家 {n:02}"
+        label=k if original else f"买家 {n:02}"
         rows.append(buyer.row(label))
         if previews is not None and buyer.messages:
-            previews[label]=dict(messages=sorted(buyer.messages,key=lambda r:r["time"]),truncated=buyer.cut)
+            previews[label]=dict(messages=sorted(buyer.messages,key=lambda r:r["time"]),truncated=buyer.cut,
+                                 original=original,complete=result.chat_ok)
     summary=[sa.metric("已核买家",result.known),sa.metric("平台询盘数",result.trade),
              sa.metric("有商品卡片",sum(bool(b.cards) for b in result.buyers.values()) if result.chat_ok else None)]
-    note=(result.status+"。"+BASE_NOTE+" 编号仅在本店当日结果内有效。首末时间按买家发言，商品仅取明确发送的卡片。"
-          " 对话内容仅在站内授权查看。")
+    note=(result.status+"。"+BASE_NOTE+" 首末时间按买家发言，商品仅取明确发送的卡片。"+
+          (ID_NOTE if original else "编号仅在本店当日结果内有效。对话内容仅在站内授权查看。"))
     if not result.ready:note+=" 本次取数不完整，已核买家仅为已确认范围。"
     if result.known is None:
         raise Rule("买家对话和 CRM 未返回完整明细，不能判定为零。请稍后重试。",409,"SHOP_FAILED")
     return sa.table(cols,rows,stamp,note,summary)
+
+
+def message_report(link,name,args):
+    """One authorized shop/day. Never broaden a buyer filter on a miss.
+
+    Use the same cursor-validated history as the store dialog. The upstream
+    single-buyer shortcut does not carry segment/completeness metadata.
+    """
+    stamp=scope_date(args["date"])
+    target=args.get("buyer_id")
+    if target is not None:need(identity(target)==target and target,"请使用完整的买家ID。")
+    chats,complete=conversations(link,stamp)
+    c.verify_snapshot(link)
+    messages=[]
+    for buyer,body in chats:
+        if target is not None and target!=buyer:continue
+        record=Buyer()
+        record.add(body,stamp,True,original=True)
+        messages.extend((m["time"],buyer,m) for m in record.messages)
+    messages.sort(key=lambda x:(x[0],x[1]))
+    if not complete and not messages:
+        raise Rule("该日对话未能完整读取，请稍后重试。",409,"SHOP_FAILED")
+    # The normal analytics text formatter clips cells at 220 characters.
+    # Page long messages by segment instead, preserving every character.
+    cols=[("买家ID","s"),("时间","s"),("发言方","s"),("发言人","s"),("消息序号","#"),("分段","s"),("原文","s")]
+    rows=[]
+    for n,(at,buyer,msg) in enumerate(messages,1):
+        line=msg["text"]
+        size=2400
+        count=(len(line)+size-1)//size
+        for part in range(count):
+            rows.append([buyer,at,msg["actor"],msg["speaker"],n,f"{part+1}/{count}",line[part*size:(part+1)*size]])
+    note="按时间排列，连续分段按消息序号拼接。"+ID_NOTE
+    if not messages:note="该店当日未返回匹配的对话，请核对买家ID和日期。仅有 CRM 的客户不一定有对话。"
+    if not complete:note="对话未取全，仅显示已核实部分。"+note
+    data=sa.table(cols,[],stamp,note,[sa.metric("消息数",len(messages))])
+    data.update(rows=rows,total=len(rows),action="inquiry_messages",title="询盘聊天记录",store=name,at=sa.now())
+    return sa.slice_result(data,args)

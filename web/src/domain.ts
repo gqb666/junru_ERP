@@ -51,7 +51,7 @@ export interface Filter{owner:string;team:string;channel:string}
 export const noFilter:Filter={owner:'',team:'',channel:''}
 export interface Slip{ id:string;actor_id:string;version:number;origin:string;created_at:string;team:string;row:AnyRow;amount:number;gross:number|null;status:string;order_id?:string }
 export interface ChatStep {id:string;title:string;status:'running'|'done'|'error';detail?:string;tool?:string;duration_ms?:number;model_step?:boolean;caption?:string;summary?:string;reply_ms?:number}
-export interface ChatSource {title:string;file_id?:string;file_kind?:string;tool:string;month:string;period?:string;route?:Route;tab?:string;id?:string;kind?:'order'|'client'|'deal'|'receipt'|'inquiry'}
+export interface ChatSource {title:string;stores?:string[];buyer?:string;file_id?:string;file_kind?:string;tool:string;month:string;period?:string;route?:Route;tab?:string;id?:string;kind?:'order'|'client'|'deal'|'receipt'|'inquiry'}
 export interface ChatThread {id:string;title:string;updated_at:string;messages:{renderKey?:string;question:string;answer:string;retryable?:boolean;skill:string;sources:ChatSource[];model?:string;month?:string;steps?:ChatStep[]}[]}
 export interface Skill {id:string;name:string;description:string;content?:string;tools:string[];status:'草稿'|'已发布'|'已停用'|'回收站';version:number;builtin:boolean;author:string;can_delete:boolean;can_edit:boolean;can_manage:boolean;usable:boolean;reason?:string;updated_at?:string}
 export interface OutputFile{id:string;name:string;source:string;created:string;size:number;kind:string}

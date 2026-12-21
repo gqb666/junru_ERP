@@ -86,7 +86,7 @@ class Sample:
                 return [{"日期":"20261220","当日询盘数":{"1":6,"2":5,"3":4}[shop[-1]]}]
             if name in ("inquiry_data_batch_query","customer_list"):
                 qty={"1":5,"2":5,"3":3}[shop[-1]]
-                keys=["private_buyer_"+str(j) for j in range(1,qty+1)]
+                keys=[f"LOGINID_private_buyer_{j}+fixture/==" for j in range(1,qty+1)]
                 if name=="customer_list":
                     filters=d["args"]["filters"]
                     assert [x["op"] for x in filters]==[">=","<"] and all(x["field"]=="last_inquiry_time" for x in filters)

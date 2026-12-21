@@ -90,14 +90,22 @@ def mock_provider(chat_only=False,roles=False):
             if body.get("model") != "demo-1":
                 return self.reply(400, {"error": "Incorrect model assignment"})
             question=next((msg["content"] for msg in reversed(body["messages"]) if msg["role"]=="user"),None)
-            if roles and question in ("查询一下2026.12.20的询盘人数","1688君如的询盘详情","把9月各投放工具的消耗画个柱状图，给我 Excel。","附件中要核对哪个月？","生成九月广告监测表。"):
+            if roles and question in ("查询一下2026.12.20的询盘人数","1688君如的询盘详情","第一位买家聊了什么？","把9月各投放工具的消耗画个柱状图，给我 Excel。","附件中要核对哪个月？","生成九月广告监测表。"):
                 exposed={t["function"]["name"] for t in body.get("tools",[])}
                 results=[json.loads(m["content"]) for m in body["messages"] if m["role"]=="tool"]
                 msg={"role":"assistant","content":""}
                 def ask_tool(name,**payload):
                     assert name in exposed
                     msg["tool_calls"]=[dict(id="check_"+name,type="function",function={"name":name,"arguments":json.dumps(payload,ensure_ascii=False)})]
-                if question in ("查询一下2026.12.20的询盘人数","1688君如的询盘详情"):
+                if question=="第一位买家聊了什么？":
+                    buyer="LOGINID_private_buyer_1+fixture/=="
+                    if not results:ask_tool("shop_1688_inquiry_details",view="messages",buyer_index=1)
+                    else:
+                        data=results[0]["data"]
+                        assert data["action"]=="inquiry_messages" and len(data["rows"])==3
+                        assert all(r[0]==buyer for r in data["rows"])
+                        msg["content"]="买家 `"+buyer+"` 询问了库存。\n\n"+'\n\n'.join(f"{r[1]}　{r[3]}　{r[-1]}" for r in data["rows"][1:])
+                elif question in ("查询一下2026.12.20的询盘人数","1688君如的询盘详情"):
                     assert not {"inquiry_summary","list_inquiries","sales_summary","run_python"}&exposed
                     count=question.startswith("查询")
                     if not results:
@@ -105,13 +113,15 @@ def mock_provider(chat_only=False,roles=False):
                         else:ask_tool("shop_1688_inquiry_details",store="君如")
                     else:
                         data=results[0]["data"]
-                        assert "private_buyer" not in str(data) and data["window"]=="2026-12-20"
+                        assert data["window"]=="2026-12-20"
                         if count:
+                            assert "private_buyer" not in str(data)
                             assert data["summary"][0]["value"]==13
                             msg["content"]="12 月 20 日，三家店分别去重后合计 **13 个买家账号**，没有跨店去重。平台询盘数为 15。"
                         else:
                             assert data["total"]==5 and data["store"]=="1688君如"
-                            msg["content"]="**君如 · 12 月 20 日**\n\n按对话和 CRM 核对到 **5 个买家账号**，平台汇总的询盘数为 6。\n\n| 买家 | 首条消息 | 买家消息 | 店铺回复 |\n|---|---|---:|---:|\n"+"\n".join(f"| {r[0]} | {r[1]} | {r[3]} | {r[4]} |" for r in data["rows"])
+                            assert data["columns"][0]=="买家ID" and "13800000000" not in str(data)
+                            msg["content"]="**君如 · 12 月 20 日**\n\n按对话和 CRM 核对到 **5 个买家账号**，平台汇总的询盘数为 6。\n\n| 买家 ID | 首条消息 | 买家消息 | 店铺回复 |\n|---|---|---:|---:|\n"+"\n".join(f"| `{r[0]}` | {r[1]} | {r[3]} | {r[4]} |" for r in data["rows"])
                 elif question.startswith("生成九月"):
                     if not results:ask_tool("accio_ad_monitor",month="2027-09")
                     else:
