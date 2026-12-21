@@ -69,6 +69,26 @@ async def connect(client,profile):
                         raise RuntimeError("连接超时")
                 finally:await call("session_close",sessionId=sid)
 
+# The SSH tab may exist briefly before the remote command and SFTP channels are ready.
+# A retry creates an independent challenge and verifies the target again.
+RETRYABLE={"云端登录未就绪","登录信息未就绪","连接超时","terminal_execute","sftp_download","host_open","session_close","站点未就绪"}
+STOP_MESSAGES={"站点校验失败","主机身份不符","未配置云端试用转发","浏览器未打开"}
+def causes(error):
+    if hasattr(error,"exceptions"):
+        return [item for exc in error.exceptions for item in causes(exc)]
+    return [error]
+
+async def verified_entry(client,profile):
+    for attempt in range(2):
+        try:return await connect(client,profile)
+        except Exception as failure:
+            errors=causes(failure)
+            if attempt or not errors or not all(isinstance(e,(httpx.TimeoutException,httpx.NetworkError,TimeoutError))
+                 or isinstance(e,RuntimeError) and str(e) in RETRYABLE for e in errors):
+                raise
+            print("连接还没就绪，正在重新核对云端站点…")
+            await asyncio.sleep(1.25)
+
 async def main():
     p=argparse.ArgumentParser()
     p.add_argument("--check",action="store_true")
@@ -76,7 +96,7 @@ async def main():
     args=p.parse_args()
     profile=config.read_secret(config.HOME/cloud.PROFILE)
     async with httpx.AsyncClient(trust_env=False,base_url=ORIGIN,headers={"X-Junru":"workspace"},timeout=15) as client:
-        ticket=await connect(client,profile)
+        ticket=await verified_entry(client,profile)
         if args.check:
             (await client.post("/api/session/launch",json={"ticket":ticket})).raise_for_status()
             try:
@@ -91,6 +111,10 @@ async def main():
 if __name__=="__main__":
     try:asyncio.run(main())
     except Exception as e:
-        while hasattr(e,"exceptions"):e=e.exceptions[0]
-        print("云端连接未完成。请确认 Netcatty 正在运行，且试用转发已设置。",type(e).__name__)
+        errors=causes(e)
+        reason=next((str(x) for x in errors if type(x) is RuntimeError and str(x) in STOP_MESSAGES),"")
+        if reason:print(reason+"。请核对云端入口设置。")
+        elif any(isinstance(x,httpx.HTTPStatusError) and x.response.status_code==401 for x in errors):
+            print("连接授权已失效。请双击「重新连接云端.cmd」更新 Netcatty 授权。")
+        else:print("云端连接未完成。请确认 Netcatty 正在运行，且试用转发已设置。")
         raise SystemExit(1)
