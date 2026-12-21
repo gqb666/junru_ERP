@@ -73,7 +73,7 @@ def register(add,obj,text,nullable,array,ident,day,month,money,num,limit):
         if route=="ads":tips="广告询盘是投放工具报告量，区别于去重后的有效询盘。"
         if tab=="cash_balance":tips="期初加本月未分配净变动等于月末待分配。当前余额跨所有月份，含后来退款及分配。不能按客户推断未分配归属。"
         if tab=="cash_pool":tips="按原收款列出期初、月末或当前余额大于零的流水，含跨月退款。可操作余额只看当前待分配列。"
-        if tab=="products":tips="含往期已审合同本月生效的产品调整。当月业绩为签约净额加当月调整。"
+        if tab in ("products","details","manager","insights","channels"):tips="当月业绩为已审签约净额加当月生效的调整，含往期合同本月生效的调整。请勿重复加减。"
         if tab=="online_gaps":tips="按店铺列出可见数据中缺失的投放、计划、利润率或减免异常。未提供相关表权限时不推断缺失。"
         if tab=="clients":tips="客户档案为当前状态，不限获取月。"
         if tab=="drafts":tips="仅列本人草稿状态，不包含草稿正文。"

@@ -57,7 +57,7 @@ AD_META="¥ad_discount:广告减免 ¥platform_discount:平台减免 #phone_lead
 INQUIRY="#inquiries:线上询盘 #effective:有效询盘 #duplicates:重复询盘 #invalid:无效询盘 #pending:待核询盘 %invalid_rate:无效率 #phones:已获电话 %phone_rate:留电率"
 DEALS="#orders:已审订单 #first:首购单数 #repeat:复购单数 #unclassified:待分类 ¥sales:成交金额 ¥new_sales:首购金额 ¥profit:预估毛利 ¥new_profit:首购预估毛利 #missing_margin:缺利润率记录"
 COSTS="#target:目标询盘 #phone_leads:电话分配 #wangwang_leads:旺旺询盘 #platform_count:平台信息量 %progress:询盘完成率 ¥budget:广告预算 ¥spend:广告消耗 %budget_gap:预算偏差率 ¥platform_fee:平台基础费 ¥net_cost:减免后总费用 ¥ad_cost:平台广告询盘成本 ¥full_cost:含平台费询盘成本"
-STATS="¥sales:签约净额 #approved:已审笔数 #pending:待审笔数 ¥cash:到账分配 ¥signed_collected:本月签约已收 ¥due:期末未收 ¥target:目标 ¥sales_budget:销售预算 ¥cash_budget:回款预算 #inquiries:总询盘 #effective:有效询盘"
+STATS="¥sales:当月业绩 #approved:已审笔数 #pending:待审笔数 ¥cash:到账分配 ¥signed_collected:本月签约已收 ¥due:期末未收 ¥target:目标 ¥sales_budget:销售预算 ¥cash_budget:回款预算 #inquiries:总询盘 #effective:有效询盘 ¥signed:签约净额 ¥changes:当月调整"
 def can_table(u,k):
     if k not in TITLES:return False
     if k in ADMIN:return "admin" in rights(u)
@@ -148,7 +148,7 @@ def business(s,u,keys,month,filters=None):
             first={"details":"~client:客户 ~seller:销售","manager":"~seller:销售 ~team:分组","insights":"month:月份","channels":"channel:渠道"}[key]
             if key=="details" and f.get("customer_id"):
                 values=[r for r in values if r["customer_id"]==f["customer_id"]]
-            return make(first+" "+STATS,map(named,values))
+            return make(first+" "+STATS,(named(r)|{"signed":r["sales"]-r["changes"]} for r in values))
         if key=="plans":
             return make("month:月份 ~seller:销售 ¥target:销售目标", (named(x) for x in d["goals"] if x["month"]==month and matched(x)))
         if key=="budgets":

@@ -16,7 +16,7 @@ function Indicators(){
  const drill=(kind:string)=>can('view_orders')&&(kind!=='cash'||can('view_cash'))?()=>show('numbers',kind):undefined
  const open=d.orders.filter(o=>matchOrder(o,filter)&&o.due_end).length
  return <div className="metrics">
- <Metric title="本月签约额" icon={<TrendingUp size={18}/>} value={s.sales} note={can('view_goals')?'销售目标 '+compact(s.target):'已审核合同'} stat={can('view_goals')?pct(s.sales,s.target):s.approved+' 笔'} progress={can('view_goals')&&s.target?s.sales/s.target:undefined} onClick={drill('sales')}/>
+ <Metric title={s.changes!==0?"本月业绩（含调整）":"本月签约额"} icon={<TrendingUp size={18}/>} value={s.sales} note={can('view_goals')?'销售目标 '+compact(s.target):'已审核合同'} stat={can('view_goals')?pct(s.sales,s.target):s.approved+' 笔'} progress={can('view_goals')&&s.target?s.sales/s.target:undefined} onClick={drill('sales')}/>
  <Metric title="本月回款" theme="blue" icon={<Wallet size={17}/>} value={s.cash} note={can('view_budgets')?'回款预算 '+compact(s.cash_budget):'按到账月汇总'} stat={can('view_budgets')?pct(s.cash,s.cash_budget):null} progress={can('view_budgets')&&s.cash_budget?s.cash/s.cash_budget:undefined} onClick={drill('cash')}/>
  <Metric title="期末未收" theme="amber" icon={<Clock3 size={17}/>} value={s.due} note={can('view_orders')?'待收订单':'截至当月末'} stat={can('view_orders')?open+' 笔':null} onClick={drill('due')}/>
  </div>
@@ -75,7 +75,7 @@ export function Sales(){
  <span><BadgeCheck size={14}/>{tab==='daily'?'按签约月查看，已收截至本月末':'销售按签约月，回款按到账月'}</span>
  <span><span className="compact-protect"><Protected/></span>金额单位为元</span>
  </div>
- {s.changes!==0&&<div className="adjust-note"><Notice>签约额含本月生效调整 ¥{cash(s.changes)}{can('view_orders')?'，点击上方签约额查看明细。':''}</Notice></div>}
+ {s.changes!==0&&<div className="adjust-note"><Notice>本月签约 ¥{cash(s.sales-s.changes)}，本月调整 ¥{cash(s.changes)}。{can('view_orders')?'点击上方业绩查看明细。':''}</Notice></div>}
  </>
 }
 function MonthlyNote({table}:{table:string}){
@@ -174,19 +174,29 @@ function Manager({overview}:{overview:boolean}){
 function Channels(){
  const {data:d,show,can}=useApp()
  const rows=d.channels
+ const negative=d.products.some(k=>d.totals.products[k]<0)
+ const maxChange=Math.max(1,...d.products.map(k=>Math.abs(d.totals.products[k])))
+ const adjusted=rows.some(r=>r.changes!==0)
  return <div className="below-grid">
   <section className="card">
-   <div className="card-heading"><h3>签约来源</h3><span>按主渠道归集</span></div>
+   <div className="card-heading"><h3>{adjusted?'渠道业绩':'签约来源'}</h3><span>按主渠道归集</span></div>
    <Table rows={rows} rowKey={r=>r.channel} onRow={can('view_orders')?r=>show('numbers','sales',{channel:r.channel}):undefined} columns={[
     {title:'来源',render:r=><b>{r.channel}</b>},
     ...(can('view_inquiries')?[{title:'有效询盘',amount:true,render:(r:Stats)=>r.effective}]:[]),
     {title:'订单',amount:true,render:r=>r.approved},
-    {title:'签约额',amount:true,render:r=>cash(r.sales)},
-    {title:'销售占比',amount:true,render:r=>pct(r.sales,d.totals.sales)},
+    {title:adjusted?'当月业绩':'签约额',amount:true,render:r=>cash(r.sales)},
+    {title:adjusted?'其中调整':'销售占比',amount:true,render:r=>adjusted?cash(r.changes):pct(r.sales,d.totals.sales)},
    ]}/>
   </section>
-  <section className="card product-breakdown"><div className="card-heading"><h3>产品构成</h3><span>按净额</span></div>
-   {d.products.map(k=>{const n=d.totals.products[k];return <div className="bar-row" key={k}><div className="between"><b>{k}</b><span>¥ {cash(n)}</span></div><div className="track"><i style={{width:Math.max(0,Math.min(100,d.totals.sales?100*n/d.totals.sales:0))+'%'}}/></div></div>})}
+  <section className="card product-breakdown"><div className="card-heading"><h3>产品构成</h3><span>{negative?'左侧为负，右侧为正':'按净额'}</span></div>
+   {d.products.map(k=>{
+     const n=d.totals.products[k]
+     const extent=negative?50*Math.abs(n)/maxChange:Math.min(100,d.totals.sales?100*n/d.totals.sales:0)
+     return <div className={'bar-row'+(n<0?' reduction':'')} key={k}>
+      <div className="between"><b>{k}</b><span>¥ {cash(n)}</span></div>
+      <div className={'track'+(negative?' signed-track':'')}><i style={{width:extent+'%',marginLeft:negative?(n<0?50-extent:50)+'%':0}}/></div>
+     </div>
+   })}
    <div className="product-foot">{d.totals.approved} 笔已审，含 {d.totals.repeat} 笔复购</div>
   </section>
  </div>

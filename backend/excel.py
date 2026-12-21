@@ -17,9 +17,9 @@ MIME="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 CHARTS={"bar":BarChart,"line":LineChart,"pie":PieChart}
 FORMATS={"¥":'#,##0.00;[Red](#,##0.00);0.00',"#":'#,##0.####',"％":'0.00%',"%":'0.00%'}
 PRESETS={"ad_tools":("bar","投放工具","广告消耗"),"online_trend":("line","月份","成交金额"),
-         "insights":("line","月份","签约净额"),"products":("bar","产品","签约净额"),
-         "manager":("bar","销售","签约净额"),"plans":("bar","销售","销售目标"),
-         "channels":("bar","渠道","签约净额"),"online":("bar","店铺","成交金额")}
+         "insights":("line","月份","当月业绩"),"products":("bar","产品","当月业绩"),
+         "manager":("bar","销售","当月业绩"),"plans":("bar","销售","销售目标"),
+         "channels":("bar","渠道","当月业绩"),"online":("bar","店铺","成交金额")}
 
 def custom(columns,rows,title):
     need(isinstance(columns,list) and 1<=len(columns)<=40 and len(set(columns))==len(columns)

@@ -377,6 +377,12 @@ def main():
                             category="首购",amount="100.00",lines=[dict(product="管道",amount="100.00")]),"manual")
                 if args.workbench:
                     from backend.config import HOME
+                    from backend import finance
+                    from backend.models import Sale
+                    with db.write() as (s,ws):
+                        contract=s.get(Sale,"O09")
+                        finance.change_sale(s,s.get(User,"U0"),dict(id=contract.id,version=contract.version,direction="减少",
+                            effective_on="2027-10-01",amount="1065.43",reason="模拟调整"))
                     catalog=[dict(id="ad-spend-planner",title="广告预算规划",summary="对照广告预算和实际投入",
                         mode="mapped",category="广告营销",guide="核对当前店铺的投放消耗。",tools=["ad_monitor"])]
                     from openpyxl import Workbook

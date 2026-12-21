@@ -162,3 +162,9 @@
 .other-months button{display:flex;align-items:center;gap:7px;white-space:nowrap;background:white;border:1px solid var(--line);border-radius:8px;font-size:13px;padding:5px 9px;color:var(--ink)}
 .other-months b{font-weight:600;color:var(--orange)}
 .other-months button:hover{color:var(--teal-dark);border-color:#a4cec8}
+
+.product-breakdown .signed-track{position:relative;overflow:visible}
+.product-breakdown .signed-track:after{position:absolute;content:'';left:50%;width:1px;top:-3px;bottom:-3px;background:#668092}
+.product-breakdown .signed-track i{transition:width .32s var(--ease),margin-left .32s var(--ease)}
+.product-breakdown .reduction .signed-track i{background:#bc5c39}
+.product-breakdown .reduction .between span{color:#a44425}

@@ -38,6 +38,20 @@ def test_product_net_is_recognized_in_adjustment_month(web):
     assert round(sum(r[-1] for r in product["rows"]),2)==float(agent(web,token,"sales_summary",month="2027-10")["net_sales"])
     doc=load_workbook(BytesIO(web.c.post("/api/work/export",json={"module":"sales","month":"2027-10"}).content))
     assert round(sum(row[-1] for row in list(doc["产品销售"].values)[3:]),2)==-1065.43
+    product_sheet=doc["产品销售"]
+    assert product_sheet["E3"].value=="当月业绩"
+    series=product_sheet._charts[0].series[0]
+    assert series.tx.strRef.f=="'产品销售'!E3"
+    assert series.val.numRef.f.startswith("'产品销售'!$E$4")
+    for name in ("sales_details","manager_summary","channel_analysis","business_trend"):
+        result=agent(web,token,name,month="2027-10")
+        rows=[dict(zip(result["columns"],r)) for r in result["rows"]]
+        period_rows=[r for r in rows if r.get("月份","2027-10")=="2027-10"]
+        assert sum(r["签约净额"] for r in period_rows)==0
+        assert round(sum(r["当月调整"] for r in period_rows),2)==-1065.43
+        assert round(sum(r["当月业绩"] for r in period_rows),2)==-1065.43
+    assert doc["艾总汇总表"]["C3"].value=="当月业绩"
+    assert doc["艾总汇总表"]._charts[0].series[0].tx.strRef.f=="'艾总汇总表'!C3"
 
 def report(records,stores,orders=None,grants=None):
     leads=[dict(store=shop,owner_id="Seller1",date=M+"-03",status="有效",phone_mask="") for shop in stores]
