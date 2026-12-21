@@ -58,7 +58,7 @@ export interface OutputFile{id:string;name:string;source:string;created:string;s
 export interface ChartData{title:string;kind:'line'|'bar'|'pie';x:string;y:string;format:string;points:{label:string;value:number}[]}
 export interface WorkProduct{file_id:string;name:string;kind:string;size:number}
 export interface Snapshot{
- site:'cloud'|'desktop'
+ site:'cloud'|'desktop';public?:boolean
  work:{store_actions:{id:string;group:string;title:string;days:number[];date:boolean;device:boolean;item:boolean;keyword:boolean;required:boolean}[];cloud:'server'|'netcatty'|'offline';stores:{store:string;updated:string;status:string;native?:boolean;connected?:boolean;shared?:boolean}[];datasets:{id:string;title:string}[]}
  cash_balance?:{month:string;opening:number;movement:number;closing:number;closing_count:number;current:number;current_count:number}
  ad_tools?:string[];ad_stores?:string[]

@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from 'react'
-import {ArrowUpRight,Check,ChevronLeft,ChevronRight,Cloud,Link2,Monitor,Plus,RefreshCw,Search,ShieldCheck,Store} from 'lucide-react'
+import {ArrowUpRight,Check,ChevronLeft,ChevronRight,Cloud,Link2,Link2Off,Monitor,MoreHorizontal,Plus,RefreshCw,Search,ShieldCheck,Store} from 'lucide-react'
 import {api,asMsg,useApp,when,type AnyRow} from './domain'
-import {Btn,Empty,Field,FormError,Input,Notice,PageTitle,Select,Spin,StateTag,Tabs} from './ui'
+import {Btn,Empty,Field,FormError,Input,Notice,PageTitle,Select,Spin,StateTag,Tabs,useAway} from './ui'
 import {WorkDialog} from './Operations'
 import './connections.css'
 
@@ -69,6 +69,24 @@ function Directory(){
  </div>
 }
 
+function ShopActions({shop,disabled,share,connected,edit}:{shop:Merchant;disabled:boolean;share:boolean;connected:boolean;edit:(shop:Merchant,d:Action['decision'])=>void}){
+ const [open,set]=useState(false)
+ const area=useAway(open,()=>set(false))
+ const bound=shop.binding
+ return <div className="jr-shop-actions">
+   {connected&&(!bound||bound.stale)&&<Btn variant="soft" disabled={disabled} onClick={()=>edit(shop,'bind')}>关联店铺</Btn>}
+   {bound&&<>
+    {share&&<button type="button" className="jr-shop-switch" role="switch" aria-label={shop.store+' 智能体查询'} aria-checked={bound.shared}
+      disabled={disabled||!bound.shared&&(!connected||bound.stale)} onClick={()=>edit(shop,'share')}>
+       <span>智能体查询</span><i aria-hidden="true"/></button>}
+    <div className="jr-shop-pop" ref={area}>
+      <button type="button" className="jr-more" aria-label={shop.store+' 更多操作'} aria-expanded={open} disabled={disabled} onClick={()=>set(v=>!v)}><MoreHorizontal size={18}/></button>
+      {open&&<div className="jr-popup-actions"><button type="button" onClick={()=>{set(false);edit(shop,'release')}}><Link2Off size={15}/>解除关联</button></div>}
+    </div>
+   </>}
+ </div>
+}
+
 function openWindow(){
  const tab=window.open('about:blank','_blank')
  if(tab){
@@ -84,6 +102,8 @@ export function Connections(){
  const key='jr-provider-'+data.identity.id
  const [model,set]=useState<Status>(),[tab,select]=useState('accounts'),[busy,wait]=useState(''),[err,fail]=useState('')
  const [action,act]=useState<Action>(),[account,pick]=useState(''),[job,review]=useState<Job>()
+ const [removal,remove]=useState<Account>()
+ const [loginGuide,guide]=useState(false)
  const [confirmed,confirm]=useState(false),[alias,label]=useState('')
  const [flow,watch]=useState<Flow|undefined>(()=>{
    try{const f=JSON.parse(sessionStorage.getItem(key)||'null')
@@ -120,6 +140,7 @@ export function Connections(){
  },[flow])
  async function start(kind:Flow['kind']){
    if(busy||flow)return
+   if(data.public&&kind==='login'){fail('');guide(true);return}
    const popup=openWindow()
    fail('');wait(kind)
    try{
@@ -137,7 +158,7 @@ export function Connections(){
    try{
      const r=await api('commerce/'+name,payload)
      if(name==='poll')done()
-     act(undefined);review(undefined);await load(true);notice(name==='review'?r.summary:message)
+     act(undefined);review(undefined);remove(undefined);await load(true);notice(name==='review'?r.summary:message)
    }catch(e){fail(asMsg(e));if(name==='poll')done();void load().catch(()=>{})}
    finally{wait('')}
  }
@@ -161,7 +182,7 @@ export function Connections(){
       {connected?<><Plus size={16}/>新增店铺</>:<><ArrowUpRight size={16}/>{model.expired?'重新授权':'登录 Accio'}</>}
     </Btn>
   </PageTitle>
-  {!action&&!job&&<FormError value={err}/>}
+  {!action&&!job&&!removal&&!loginGuide&&<FormError value={err}/>}
   <section className="card jr-account">
    <div className="jr-connection-summary">
     <div className="jr-provider-icon"><Link2 size={24}/></div>
@@ -183,17 +204,13 @@ export function Connections(){
    </div>
    {tab==='accounts'&&<>
     {model.shops.map(s=><div key={s.store} className="jr-connection-row">
-      <div className="jr-shop-brand"><Store size={19}/><div><b>{s.store}</b></div></div>
-      <div className="jr-connection-identity">{s.binding?<><span>{s.binding.company}</span><small>{s.binding.mask} · {s.binding.stale||!connected?'需要核对授权':s.binding.shared?'已向授权成员和智能体开放':'仅负责人预览'}</small></>:<span className="muted">尚未关联商家</span>}</div>
-      <div className="actions">
-       {s.binding&&<>
-        {can('shop')&&data.identity.role==='owner'&&!s.binding.stale&&connected&&<Btn variant="link" disabled={locked} onClick={()=>edit(s,'share')}>{s.binding.shared?'停止共享':'开放查询'}</Btn>}
-        <Btn disabled={locked} variant="ghost" onClick={()=>edit(s,'release')}>解除关联</Btn></>}
-       {connected&&(!s.binding||s.binding.stale)&&<Btn variant="soft" disabled={locked} onClick={()=>edit(s,'bind')}>关联店铺</Btn>}
-      </div>
+      <div className="jr-shop-brand"><span className="jr-shop-sign"><Store size={18}/></span><b>{s.store}</b></div>
+      <div className="jr-connection-identity">{s.binding?<><span>{s.binding.company}</span><small>{s.binding.mask}{(s.binding.stale||!connected)&&' · 需要核对授权'}</small></>:<span className="muted">尚未关联商家</span>}</div>
+      <ShopActions shop={s} disabled={locked} share={can('shop')&&data.identity.role==='owner'} connected={connected} edit={edit}/>
     </div>)}
     {free.length>0&&<div className="jr-unused"><b>未关联的授权</b>{free.map(a=><div key={a.ref}><span>{a.company}　{a.mask}</span>
       <small>{a.seller===false?'非商家账号，无法绑定':a.seller?a.suggested?'可能对应 '+a.suggested:'待选择店铺':'暂未核实身份'}</small>
+      {a.seller===false&&<Btn variant="ghost" disabled={locked} onClick={()=>{fail('');remove(a)}}>移除</Btn>}
       {a.seller&&connected&&<Btn variant="link" disabled={locked} onClick={()=>{pick(a.ref);label('');fail('');act({shop:{store:'1688',binding:null},decision:'add',shared:false})}}>关联为新店</Btn>}</div>)}</div>}
    </>}
    {tab==='catalog'&&(connected?<Directory/>:<Empty title="登录后同步可用工具" help="支持按业务关键词、工具名及调用方式筛选。"/>)}
@@ -204,15 +221,38 @@ export function Connections(){
   </section>
   {tab==='accounts'&&<div className="jr-connection-foot"><ShieldCheck size={16}/>授权仅在当前环境生效。解除关联会停止君如协同的调用，平台授权仍可在原平台管理。
     {can('shop')&&<Btn variant="link" onClick={()=>go('stores')}>查看店铺数据 <ArrowUpRight size={14}/></Btn>}</div>}
+  {loginGuide&&<WorkDialog title="登录云端 Accio 账号" close={()=>{guide(false);fail('')}}>
+    <div className="jr-provider-detail">
+      <p>在管理电脑上双击「打开云端店铺授权.cmd」，按提示登录 Accio。完成后回到这里刷新连接。</p>
+      <small>只有 Accio 账号登录需要管理电脑接收回调。日常查询和新增 1688 店铺都能直接在网页完成。</small>
+      <FormError value={err}/>
+      <div className="jr-form-buttons">
+        <Btn disabled={!!busy} onClick={()=>{guide(false);fail('')}}>关闭</Btn>
+        <Btn variant="primary" busy={!!busy} onClick={async()=>{
+          wait('check');fail('')
+          try{await load(true);guide(false)}catch(e){fail(asMsg(e))}finally{wait('')}
+        }}>刷新连接</Btn>
+      </div>
+    </div>
+   </WorkDialog>}
+  {removal&&<WorkDialog title="移除非商家授权" close={()=>{if(!busy){remove(undefined);fail('')}}}>
+    <div className="jr-provider-detail">
+      <b>{removal.company}　{removal.mask}</b>
+      <p>从君如协同移除，后续同步会跳过这个账号。此操作不更改 Accio 里的授权。</p>
+      <FormError value={err}/>
+      <div className="jr-form-buttons"><Btn disabled={!!busy} onClick={()=>{remove(undefined);fail('')}}>取消</Btn><Btn variant="danger" busy={!!busy}
+       onClick={()=>void perform('exclude',{version:model.version,ref:removal.ref},'已移除非商家账号')}>确认移除</Btn></div>
+    </div>
+   </WorkDialog>}
   {action&&<WorkDialog title={action.shop.store+' · '+(action.decision==='share'?action.shared?'开放查询':'停止共享':action.decision==='add'?'关联为新店':action.decision==='bind'?'关联商家':'解除关联')} close={()=>{if(!busy){act(undefined);fail('')}}}>
     <div className="jr-provider-detail">
      {action.decision==='add'?<>
        <b>{selected?.company}　{selected?.mask}</b>
        <Field label="店铺简称" hint="例如华东二店。保存后在 1688 实查中显示。"><Input aria-label="店铺简称" maxLength={26} value={alias} on={label} placeholder="输入店铺简称"/></Field>
-       <Notice>仅为已核实商家建立独立查询入口，不会导入订单或改动历史台账。新店默认仅负责人可预览。</Notice>
+       <Notice>仅为已核实商家建立独立查询入口，不会导入订单或改动历史台账。新店默认关闭共享。</Notice>
       </>:action.decision==='bind'?(eligible.length?<Field label="已授权的商家"><Select value={account} placeholder="请选择商家" on={pick} items={eligible.map(a=>[a.ref,a.company+'  '+a.mask])}/></Field>:<Notice>未找到匹配的商家。请先同步授权，或使用「新增店铺」登录商家账号。</Notice>):
       <><b>{action.shop.binding?.company}　{action.shop.binding?.mask}</b>
-       {action.decision==='share'?(action.shared?<Notice kind="warn">开放后，有店铺权限的成员可以查看经营指标。已授权的 MCP 和业务聊天也能查询，聊天时会把相关指标发给配置的模型。</Notice>:<p>停止后，只有工作区负责人可以预览这家店的 Accio 数据。</p>):
+       {action.decision==='share'?(action.shared?<Notice kind="warn">开放后，有店铺权限的成员可以查看经营指标。已授权的 MCP 和业务聊天也能查询，聊天时会把相关指标发给配置的模型。</Notice>:<p>停止后，其他成员和智能体将不能查询这家店的经营数据。</p>):
        <p>停止这家店的 Accio 查询，不影响其他店铺和已登记的历史数据。</p>}</>}
     <FormError value={err}/>
     <div className="jr-form-buttons"><Btn disabled={!!busy} onClick={()=>{act(undefined);fail('')}}>取消</Btn>

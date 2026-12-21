@@ -231,7 +231,7 @@ def settings_table(s,u,key,view):
             b=row.get("binding")
             state="未绑定" if not b else "需核对" if b.get("stale") or info["expired"] else "已绑定"
             return dict(store=row["store"],status=state,
-                        access=("已授权角色" if b.get("shared") else "负责人预览") if state=="已绑定" else "",
+                        access=("已授权角色" if b.get("shared") else "未共享") if state=="已绑定" else "",
                         updated=b["updated"] if b else "")
         return table(key,"~store:店铺 status:状态 access:权限范围 updated:变更时间",map(detail,info["shops"]))
     if key=="stores":

@@ -157,7 +157,7 @@ export function Access(){
  <div className="info-body">
  <p>用项目内的 <code>agent/server.py --backend api</code> 启动标准输入输出服务。为客户端设置以下环境变量。</p>
  <div className="codebox"><code>JUNRU_API_BASE={location.origin}/api/v1<br/>JUNRU_API_TOKEN=填写创建后显示的令牌</code><Btn variant="ghost" onClick={()=>copy(location.origin+'/api/v1').then(()=>notice('已复制 API 地址')).catch(()=>notice('请手动复制地址',true))}><Clipboard size={15}/>复制地址</Btn></div>
- {d.site==='cloud'&&<p>此地址经本机专用通道访问云端试用站。部署在其他电脑或服务器上的客户端需要使用各自能访问的工作区地址。</p>}
+ {d.site==='cloud'&&!d.public&&<p>此地址经本机专用通道访问云端试用站。部署在其他电脑或服务器上的客户端需要使用各自能访问的工作区地址。</p>}
  {can('accio')&&<p>为令牌勾选「Accio」后，外部 MCP 客户端可翻页发现平台工具。若客户端一次加载所有工具，可加 <code>--compact-catalog</code> 按需检索。</p>}
  <Notice>工具清单随表权限和令牌更新。请先选定同名客户，再用客户编号查订单和回款。起草的订单需本人在「录入草稿」里核对确认。</Notice>
  </div></section>

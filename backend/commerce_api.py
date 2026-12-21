@@ -2,12 +2,12 @@
 from urllib.parse import urlsplit
 from fastapi import APIRouter,Request
 from fastapi.responses import HTMLResponse
-from . import auth,config,commerce as c,merchant_tools as provider,db,ai_access
+from . import auth,config,public_edge,commerce as c,merchant_tools as provider,db,ai_access
 from .core import Rule,need,only,choice,trace,txt
 
 router=APIRouter(prefix="/api/commerce")
 def owner(req,u):
-    return config.sign("auth-window",u.id+":"+req.cookies.get(auth.COOKIE,""))
+    return config.sign("auth-window",u.id+":"+(auth.cookie_val(req) or ""))
 
 def current(req,s):
     u=auth.current(req,s)
@@ -42,6 +42,8 @@ def start(req:Request,d:dict):
     only(d,("kind",))
     with db.Session() as s:actor=owner(req,current(req,s))
     kind=choice(d.get("kind"),("login","store"),"连接方式")
+    # Only the account login uses the desktop client’s registered localhost callback.
+    need(kind=="store" or not public_edge.public(req),"请在管理电脑上打开「打开云端店铺授权.cmd」完成 Accio 登录。",409,"PRIVATE_CALLBACK")
     result=c.rpc("start",kind=kind,owner=actor)
     dest=urlsplit(result["url"])
     origin=("www.accio.com","/login") if kind=="login" else ("member.1688.com","/auth/oauth2/authorize")
@@ -61,6 +63,15 @@ def poll(req:Request,d:dict):
         try:c.sync(auto=True)
         except Rule:return dict(status="done",message="登录已完成，请点击「同步授权」重新核对店铺。")
     return dict(status=result["status"])
+
+@router.post("/exclude")
+def exclude(req:Request,d:dict):
+    only(d,("ref","version"))
+    with db.Session() as s:
+        current(req,s)
+        c.exclude_nonmerchant(d.get("ref"),d.get("version"))
+    record(req,"移除未关联的非商家账号")
+    return state(req)
 
 @router.post("/manage")
 def manage(req:Request,d:dict):

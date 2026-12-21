@@ -167,9 +167,12 @@ def stable_identity(a):
 
 def sync(auto=False):
     gen=generation()
-    with LOCK:stamp=load().get("version")
+    with LOCK:
+        prior=load()
+        stamp=prior.get("version")
+        excluded=set(prior.get("excluded",[]))
     try:
-        records=accounts(gen)
+        records={k:a for k,a in accounts(gen).items() if config.sign("removed-account",k) not in excluded}
         for a in records.values():
             try:a["seller"]=seller(gen,a)
             except Rule as e:
@@ -204,9 +207,24 @@ def sync(auto=False):
                 if len(possible)!=1 or name in saved:continue
                 if any(val["ref"]==possible[0]["ref"] for val in saved.values()):continue
                 saved[name]=record(possible[0])
-        current=dict(generation=gen,version=uid(),stores=saved,accounts=by_ref,blocked=sorted(blocked),checked=now(),expired=False)
+        current=dict(generation=gen,version=uid(),stores=saved,accounts=by_ref,excluded=sorted(excluded),blocked=sorted(blocked),checked=now(),expired=False)
         save(current)
         return current
+
+def exclude_nonmerchant(ref,version):
+    """Disconnect one explicitly selected non-seller locally, never a linked merchant."""
+    with LOCK:
+        idx=load()
+        need(isinstance(ref,str) and idx.get("version")==version,"授权已变化，请刷新。",409,"CONFLICT")
+        a=idx.get("accounts",{}).get(ref)
+        need(a and a.get("seller") is False,"仅可移除已核实的非商家账号。")
+        need(not any(b["ref"]==ref for b in idx["stores"].values()),"该授权仍在使用，请先核对店铺。",409)
+        excluded=set(idx.get("excluded",[]))
+        excluded.add(config.sign("removed-account",a["key"]))
+        idx["accounts"].pop(ref)
+        idx.update(excluded=sorted(excluded),version=uid())
+        save(idx)
+    return True
 
 def public_status():
     current=status()

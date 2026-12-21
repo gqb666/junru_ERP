@@ -10,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.exceptions import RequestValidationError
 from sqlalchemy.exc import SQLAlchemyError,IntegrityError,OperationalError
 from . import operations,admin,assistant,auth,config,db,extract,finance,gateway,reports,trading,deals,slips,shops,permissions,matching,ai_access,skills,chat
+from . import public_edge
 from .core import *
 from .models import *
 
@@ -33,24 +34,33 @@ def fail(message,status=400,code="INVALID_ARGUMENT",trace=None):
 
 @app.middleware("http")
 async def protect(req:Request,call_next):
-    if req.url.path=="/auth/callback" and req.method=="GET":
+    req.state.public_site=public_edge.recognized(req.headers)
+    public=public_edge.public(req)
+    if req.url.path=="/auth/callback" and req.method=="GET" and not req.headers.get("x-junru-edge"):
         from starlette.concurrency import run_in_threadpool
         return await run_in_threadpool(commerce_api.callback,req)
-    if req.headers.get('host')!=HOST:return fail("请通过本机工作区入口访问",403)
+    if not public and (req.headers.get("host")!=HOST or "x-junru-edge" in req.headers):
+        return fail("请使用已配置的工作区入口。",403)
     path=req.url.path
+    if public and not public_edge.permitted(path):return fail("此入口不提供该操作。",404,"NOT_FOUND")
+    if public and req.headers.get("origin") and req.headers["origin"]!="https://"+public_edge.HOST:
+        return fail("访问来源不符",403)
     if req.method not in ("GET","HEAD"):
         if req.method!="POST":return fail("请求方式不支持",405)
         origin=req.headers.get("origin")
-        if origin and origin!=UI_ORIGIN:return fail("访问来源不符",403)
+        if public:
+            if not path.startswith("/api/v1/agent/") and origin!="https://"+public_edge.HOST:
+                return fail("请从本站发起操作。",403)
+        elif origin and origin!=UI_ORIGIN:return fail("访问来源不符",403)
         if path.startswith("/api/v1/agent/"):
-            if origin:return fail("智能体仅限本机 MCP 连接",403)
+            if origin:return fail("请在已授权的 MCP 客户端内调用",403)
         elif req.headers.get('x-junru')!="workspace":return fail("缺少请求标识",403)
         size=req.headers.get("content-length","")
         if not size.isdigit() or len(size)>9 or int(size)>7300000:return fail("请求过大或缺少长度",413)
         if path not in ('/api/assistant/read-file','/api/work/upload','/api/work/ad-preview') and "application/json" not in req.headers.get("content-type",""):
             return fail("请求格式应为 JSON",415)
     if path.startswith("/api/") and req.headers.get("sec-fetch-site") in ('cross-site','same-site'):
-        return fail("请返回本机工作区",403)
+        return fail("请返回当前工作区",403)
     try:res=await call_next(req)
     except Exception as exc:
         ref=uid()
@@ -83,9 +93,11 @@ async def db_error(req,e):
     return fail("数据库暂不可用，请保留输入，稍后刷新核对",503,"UNAVAILABLE",ref)
 
 @app.get("/api/health")
-def health(challenge:str=''):
+def health(req:Request,challenge:str=''):
     with db.Session()as s:
         w=get(s,Workspace,"main")
+        if public_edge.public(req):
+            return dict(ok=True,app="junru-workspace",version=BUILD,site=SITE,public=True,trial=w.options.get("trial",True))
         return dict(ok=True,app="junru-workspace",version=BUILD,site=SITE,storage="mysql-test" if db.use_mysql()else "sqlite-sample",
             trial=w.options.get("trial",True),proof=config.sign("service",challenge) if re.fullmatch(r"[a-z0-9]{32}",challenge) else "")
 
@@ -149,7 +161,7 @@ def state(req:Request,month:str='',owner:str='',team:str='',channel:str=''):
         view.update(access=access(u),notes=permissions.notes(u,chosen),identity=reports.attrs(u,'id username name role department_id team')|dict(has_password=bool(u.pw_hash)),
             roles=ROLES,rights=sorted(grants),products=PRODUCTS,platforms=CHANNELS,order_channels=ORDER_CHANNELS,
             buckets=BUCKETS,stages=STAGES,deal_sources=deals.STORES if grants.intersection({"deals","view_inquiries","order"}) else {},today=day(),workspace={k:ws.options[k] for k in ("name","show_month","trial") if k in ws.options},revision=ws.revision,
-            site=SITE,storage="mysql-test" if db.use_mysql()else "sqlite-sample",model=info,
+            site=SITE,public=public_edge.public(req),storage="mysql-test" if db.use_mysql()else "sqlite-sample",model=info,
             departments=[reports.attrs(i,"id name version enabled")for i in s.scalars(select(Department))],
             slips=slips.view(s,u),drafts=assistant.pending(s,u),**admin.settings(s,u))
         return view

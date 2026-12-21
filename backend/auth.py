@@ -1,4 +1,4 @@
-"""Single-process loopback login. All sessions and used launch tickets expire."""
+"""Separate public and private sessions. All sessions and used launch tickets expire."""
 from __future__ import annotations
 import secrets,time,hmac,re
 from threading import RLock
@@ -8,9 +8,21 @@ from .core import *
 from .models import User
 from .config import sign
 from .admin import verifies
-from . import db,config
+from . import db,config,public_edge
 
 COOKIE="junru"+str(config.WEB_PORT)
+EDGE_COOKIE="__Host-junru"
+
+def cookie_name(req):return EDGE_COOKIE if public_edge.public(req) else COOKIE
+
+def cookie_val(req):return req.cookies.get(cookie_name(req))
+
+def session_key(req):return (public_edge.public(req),cookie_val(req))
+
+def cookie_opts(req):
+    secure=public_edge.public(req)
+    return dict(httponly=True,samesite="strict",path="/" if secure else "/api",secure=secure)
+
 TTL=12*3600
 _lock=RLock()
 _sessions={}
@@ -34,31 +46,32 @@ def consume(ticket):
         _used[tag]=now+75
 
 def logout(req,res):
-    with _lock:_sessions.pop(req.cookies.get(COOKIE),None)
-    res.delete_cookie(COOKIE,httponly=True,samesite="strict",path="/api")
+    with _lock:_sessions.pop(session_key(req),None)
+    res.delete_cookie(cookie_name(req),**cookie_opts(req))
 
 def establish(req,res,u):
     now=time.time();cookie=secrets.token_urlsafe(36)
     with _lock:
         for k in list(_sessions):
             if _sessions[k][2]<now:del _sessions[k]
-        _sessions.pop(req.cookies.get(COOKIE),None)
-        _sessions[cookie]=(u.id,u.auth_version,now+TTL)
-    res.set_cookie(COOKIE,cookie,max_age=TTL,httponly=True,samesite="strict",path="/api")
-    return dict(id=u.id,must_change=u.must_change)
+        _sessions.pop(session_key(req),None)
+        _sessions[public_edge.public(req),cookie]=(u.id,u.auth_version,now+TTL)
+    res.set_cookie(cookie_name(req),cookie,max_age=TTL,**cookie_opts(req))
+    return dict(id=u.id,must_change=public_edge.password_due(req,u))
 
 def current(req,s,allow_change=False):
-    with _lock:data=_sessions.get(req.cookies.get(COOKIE))
+    with _lock:data=_sessions.get(session_key(req))
     need(data and time.time()<=data[2],'请登录后继续',401,'UNAUTHENTICATED')
     u=s.get(User,data[0])
     need(u and u.enabled and u.auth_version==data[1],"登录状态已改变，请重新登录",401,'UNAUTHENTICATED')
-    need(not u.must_change or allow_change,'请先更新首次登录密码',428,'NEW_PASSWORD')
+    need(allow_change or not public_edge.password_due(req,u),'请先更新首次登录密码',428,'NEW_PASSWORD')
     return u
 
 def authenticate(s,payload):
     username=txt(payload.get('username'),'登录名',60).lower()
     now=time.time()
     with _lock:
+        need(len(_failures)<2000 or username in _failures or any(x and x[-1]<now-180 for x in _failures.values()),'尝试过多，请稍后再试',429)
         for k in list(_failures):
             if _failures[k] and _failures[k][-1]<now-180:del _failures[k]
         bad=[t for t in _failures.get(username,[]) if t>now-120]

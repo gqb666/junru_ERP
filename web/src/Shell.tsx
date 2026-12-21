@@ -169,7 +169,7 @@ export function Palette(){
 
 export function Login({must,problem,onSuccess}:{must:boolean;problem:string;onSuccess:()=>Promise<void>}){
  const [site,setSite]=useState('')
- useEffect(()=>{let current=true;void api('health').then(r=>{if(current)setSite(r.site)}).catch(()=>{});return()=>{current=false}},[])
+ useEffect(()=>{let current=true;void api('health').then(r=>{if(current)setSite(r.public?'public':r.site)}).catch(()=>{});return()=>{current=false}},[])
  const [username,setUsername]=useState(''),[pw,setPw]=useState(''),[next,setNext]=useState(''),[error,setError]=useState(problem),[busy,start]=useState(false)
  async function enter(e:React.FormEvent){
   e.preventDefault();if(busy)return
@@ -182,11 +182,11 @@ export function Login({must,problem,onSuccess}:{must:boolean;problem:string;onSu
  }
  return <div className="login-page"><div className="login-box">
  <section className="login-brand"><div className="brand"><Mark/>君如协同</div><h2>金城二部</h2><p>运营 · 销售 · 财务</p><img src="/plant.svg" alt=""/></section>
- <form onSubmit={enter}><h1>{must?'更新登录密码':'登录工作区'}</h1><p>{must?'首次使用请更改临时密码。':site==='cloud'?'云端工作区 · 独立测试环境':site==='desktop'?'本机工作区 · 独立测试环境':'独立测试环境'}</p>
+ <form onSubmit={enter}><h1>{must?'更新登录密码':'登录工作区'}</h1><p>{must?'首次使用请更改临时密码。':site==='public'?'云端工作区 · 公网登录':site==='cloud'?'云端工作区 · 独立测试环境':site==='desktop'?'本机工作区 · 独立测试环境':'独立测试环境'}</p>
  {!must&&<Field label="登录名"><Input value={username} on={setUsername} autoComplete="username" placeholder="输入员工账号" required autoFocus/></Field>}
  <Field label={must?'临时密码':'密码'}><Input type="password" value={pw} on={setPw} autoComplete="current-password" required placeholder={must?'输入管理员设置的临时密码':'输入登录密码'}/></Field>
  {must&&<Field label="新密码"><Input type="password" value={next} on={setNext} autoComplete="new-password" required placeholder="至少 10 个字符"/></Field>}
  <FormError value={error}/><Btn variant="primary" type="submit" busy={busy}>{must?'保存并进入':'登录'}</Btn>
- <div className="login-tip">{must?<Btn variant="link" onClick={async()=>{await api('session/logout',{});location.reload()}}>返回登录</Btn>:site==='cloud'?<>请使用云端工作区开通的员工账号。<br/>管理员也可使用「打开云端君如.cmd」。</>:site==='desktop'?<>本机负责人可双击项目目录下的<br/><b>「打开君如.cmd」</b>直接进入。</>:null}</div>
+ <div className="login-tip">{must?<Btn variant="link" onClick={async()=>{await api('session/logout',{});location.reload()}}>返回登录</Btn>:site==='public'?<>请使用管理员开通的员工账号。<br/>首次登录后请设置个人密码。</>:site==='cloud'?<>请使用云端工作区开通的员工账号。<br/>管理员也可使用「打开云端君如.cmd」。</>:site==='desktop'?<>本机负责人可双击项目目录下的<br/><b>「打开君如.cmd」</b>直接进入。</>:null}</div>
  </form></div></div>
 }

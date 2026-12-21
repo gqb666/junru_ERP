@@ -407,3 +407,16 @@ def test_add_another_seller_and_keep_deliberate_unbind(web,platform):
     assert after["shops"][0]["binding"] is None
     web.post("commerce/manage",dict(store=name,decision="release",version=after["version"]))
     assert len(screen(web)["shops"])==3
+
+def test_remove_nonmerchant_and_do_not_reimport_on_refresh_or_login(web,platform):
+    d=login(web)
+    buyer=next(a["ref"] for a in d["accounts"] if not a["seller"])
+    shop=next(a["ref"] for a in d["accounts"] if a["seller"])
+    web.post("commerce/exclude",dict(version=d["version"],ref=shop),422)
+    result=web.post("commerce/exclude",dict(version=d["version"],ref=buyer))
+    assert len(result["accounts"])==3 and buyer not in str(result)
+    web.post("commerce/exclude",dict(version=d["version"],ref=buyer),409)
+    for phase in (web.post("commerce/sync",{}),login(web)):
+        assert len(phase["accounts"])==3 and all(r["seller"] for r in phase["accounts"])
+        assert len([s for s in phase["shops"] if s["binding"]])==3
+    assert len(platform.rows)==4
