@@ -150,6 +150,8 @@ async def invoke(turn,records,allow_tools):
         tools=definitions(turn) if native and can_choose else None
         final=bool(records) and not can_choose and (turn.requests>=MAX_REQUESTS-1 or turn.summarize or repairing)
         prompt=final_messages(turn,records) if final else messages(turn,records,plain=turn.transport!="native")
+        if can_choose:
+            prompt[0]["content"]+="\n把相互独立的只读查询放在同一轮，每项分别写明店铺、对象和日期，系统会按成员设置并行处理。需要上一项结果才能确定参数的查询，以及绘图、制表，等拿到结果后再请求。"
         if tools and not repairing:
             prompt[0]["content"]+=("\n调用工具前，若支持同时输出公开文字，可先用单独一行「【进度】」加一句面向用户的简短操作说明，"
                 "例如「【进度】先核对订单，再查看到账记录。」，以换行符结束。只说明操作，不含推理、参数、姓名或金额。"

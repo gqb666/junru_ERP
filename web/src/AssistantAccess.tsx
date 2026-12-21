@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState,type ReactNode} from 'react'
+import {Gauge,Minus,Plus} from 'lucide-react'
 import {Blocks,ChartColumn,Check,ChevronDown,ChevronRight,CircleCheck,CirclePlus,ClipboardList,Eye,EyeOff,FilePenLine,Inbox,LockKeyhole,MessagesSquare,Plug,RotateCcw,Save,Search,ShieldCheck,Table2,Trash2,UsersRound,X,type LucideIcon} from 'lucide-react'
 import {ApiError,asMsg,isMatch,Role,Snapshot,Staff,useApp} from './domain'
 import {Btn,Empty,Find,IconBtn,PageTitle} from './ui'
@@ -8,7 +9,7 @@ type Policy=NonNullable<Snapshot['assistant_policy']>
 type Feature=Policy['features'][number]
 type Row=Record<string,boolean>
 type Mode='role'|'user'
-type Draft={base:Policy;roles:Record<string,Row>;users:Record<string,Row>}
+type Draft={base:Policy;roles:Record<string,Row>;users:Record<string,Row>;queries:Record<string,number>}
 type Target={id:string;role:Role;person?:Staff}
 type Popup='preview'|'overview'|'pick'
 const icons:Record<string,LucideIcon>={
@@ -51,7 +52,15 @@ function evaluate(policy:Policy,role:Role,member?:Staff){
  })
 }
 
-function emptyDraft(base:Policy):Draft{return {base,roles:{},users:{}}}
+function emptyDraft(base:Policy):Draft{return {base,roles:{},users:{},queries:{}}}
+function hasEdits(d:Draft){return [d.roles,d.users,d.queries].some(rows=>Object.keys(rows).length>0)}
+function concurrency(p:Policy,id:string){return p.concurrency.users[id]??p.concurrency.default}
+function stageQueries(d:Draft,id:string,value:number){
+ const queries={...d.queries}
+ if(concurrency(d.base,id)===value)delete queries[id]
+ else queries[id]=value
+ return {...d,queries}
+}
 function stage(draft:Draft,mode:Mode,id:string,row:Row):Draft{
  const section=mode==='role'?'roles':'users'
  const changed={...draft[section]}
@@ -105,23 +114,30 @@ function AccessEditor({live}:{live:Policy}){
  const roleId=roles.includes(selected)?selected:roles[0]
  const person=personal?(staff.get(memberId)??roleMembers(roleId)[0]??users[0]):undefined
  const role=person?.role??roleId,id=person?.id??role
+ const {default:standard,maximum}=policy.concurrency
+ const queryCount=(key:string)=>draft?.queries[key]??concurrency(base,key)
+ const slots=queryCount(id)
+ const validSlots=(v:number)=>Number.isInteger(v)&&v>=1&&v<=maximum
+ const invalid=draft&&Object.keys(draft.queries).find(key=>!validSlots(draft.queries[key]))
  const row=person?policy.users[id]||{}:policy.roles[role]
  const original=person?base.users[id]||{}:base.roles[role]
  const choice=person?.name||d.roles[role]
  const allRoles=roles.map(role=>({id:role,role}))
  const allPeople=users.map(person=>({id:person.id,role:person.role,person}))
  const overrides=(uid:string)=>Object.keys(policy.users[uid]??{}).length
+ const customized=(uid:string)=>overrides(uid)>0||queryCount(uid)!==standard
  const exceptions=roleMembers(role).filter(u=>overrides(u.id)).length
  const groups=Array.from(new Set(policy.features.map(f=>f.group)))
  const effective=evaluate(policy,role,person)
  const allowEdit=live.manageable.includes(role)&&(!personal||!!person)
  const stale=!!draft&&!saving&&(conflict||live.version!==base.version||
    live.features.length!==base.features.length||live.features.some((f,i)=>f.id!==base.features[i].id)||
-   Object.keys(draft.users).some(key=>!staff.has(key)||!live.manageable.includes(staff.get(key)!.role)))
+   [...Object.keys(draft.users),...Object.keys(draft.queries)].some(key=>!staff.has(key)||!live.manageable.includes(staff.get(key)!.role)))
  const disabled=stale||saving||!allowEdit
  const count=draft?Object.entries(draft.roles).reduce((n,[key,value])=>n+different(base,base.roles[key as Role],value).length,0)
-  +Object.entries(draft.users).reduce((n,[key,value])=>n+different(base,base.users[key],value).length,0):0
+  +Object.entries(draft.users).reduce((n,[key,value])=>n+different(base,base.users[key],value).length,0)+Object.keys(draft.queries).length:0
  const affected=draft?users.filter(u=>{
+  if(u.id in draft.queries)return true
   if(!draft.roles[u.role]&&!draft.users[u.id])return false
   const previous=evaluate(base,u.role,u)
   return evaluate(policy,u.role,u).some((item,index)=>previous[index].enabled!==item.enabled)
@@ -159,7 +175,12 @@ function AccessEditor({live}:{live:Policy}){
  function update(next:Row){
   if(disabled)return
   const edit=stage(draft??emptyDraft(live),mode,id,next)
-  setDraft(Object.keys(edit.roles).length||Object.keys(edit.users).length?edit:null)
+  setDraft(hasEdits(edit)?edit:null)
+ }
+ function setSlots(value:number){
+  if(disabled||!person)return
+  const edit=stageQueries(draft??emptyDraft(live),person.id,value)
+  setDraft(hasEdits(edit)?edit:null)
  }
  function setFeature(key:string,value:'inherit'|'show'|'hide'){
   const next={...row}
@@ -189,16 +210,21 @@ function AccessEditor({live}:{live:Policy}){
     merged=stage(merged,mode,key,next)
    }
   }
-  const pending=Object.keys(merged.users).length||Object.keys(merged.roles).length
+  for(const [key,value] of Object.entries(draft.queries)){
+   const member=staff.get(key)
+   if(!member||!live.manageable.includes(member.role)){skipped=true;continue}
+   merged=stageQueries(merged,key,value)
+  }
+  const pending=hasEdits(merged)
   setDraft(pending?merged:null)
   flag(false)
   notice(skipped?'已跳过失效或无权修改的项目，请重新核对':pending?'已载入最新设置，请核对标记的修改后再保存':'已同步最新权限')
  }
  async function save(){
-  if(!draft||saving||stale)return
+  if(!draft||saving||stale||invalid)return
   setSaving(true)
   try{
-   await submit('assistant_policy',{version:base.version,roles:draft.roles,users:draft.users})
+   await submit('assistant_policy',{version:base.version,roles:draft.roles,users:draft.users,query_concurrency:draft.queries})
    undo()
   }catch(error){
    if(error instanceof ApiError&&error.status===409){flag(true);await refresh()}
@@ -209,7 +235,7 @@ function AccessEditor({live}:{live:Policy}){
   const items:Target[]=(overview||personal?allPeople:allRoles).filter(t=>matches(t,q))
   return items.length?items.map(target=>{
    const u=target.person,key=target.id
-   const changed=u?draft?.users[key]:draft?.roles[key]
+   const changed=u?draft?.users[key]||draft?.queries[key]!==undefined:draft?.roles[key]
    const enabled=overview&&u?evaluate(policy,u.role,u).filter(item=>item.enabled):[]
    return <button type="button" className="aa-subject" key={key} data-subject={key} aria-pressed={overview?undefined:key===id}
      onClick={()=>{if(overview)setSearch('');select(target)}}>
@@ -217,8 +243,8 @@ function AccessEditor({live}:{live:Policy}){
     <span className="aa-identity"><b>{u?.name||d.roles[target.role]}{changed&&<i className="aa-dot" aria-label="有修改" role="img"/>}</b>
      {u&&<small>{d.roles[u.role]} · {u.team||department.get(u.department_id)}{!u.enabled&&' · 已停用'}</small>}
     </span>
-    {overview?<span className="aa-names">{enabled.map(item=>item.feature.title).join('、')||'无可用功能'}</span>:
-     <span className="aa-count">{u?(overrides(key)>0&&<small>单设</small>):roleMembers(target.role).length+' 人'}</span>}
+    {overview?<span className="aa-names">并发 {queryCount(key)||'—'} · {enabled.map(item=>item.feature.title).join('、')||'无可用功能'}</span>:
+     <span className="aa-count">{u?<span className={customized(key)?'aa-blocked':''}>并发 {queryCount(key)||'—'}</span>:roleMembers(target.role).length+' 人'}</span>}
     {live.manageable.includes(target.role)?<ChevronRight size={14}/>:<LockKeyhole size={14}/>}
    </button>
   }):<p className="aa-none">无匹配结果</p>
@@ -236,7 +262,7 @@ function AccessEditor({live}:{live:Policy}){
     </div>
     <div className="aa-directory">
      <Find value={search} on={setSearch} placeholder={personal?'搜索姓名、部门或角色':'搜索角色'}/>
-     <small>{personal?users.length+' 名成员 · '+users.filter(u=>overrides(u.id)).length+' 人单独设置':roles.length+' 个角色'}</small>
+     <small>{personal?users.length+' 名成员 · '+users.filter(u=>customized(u.id)).length+' 人单独设置':roles.length+' 个角色'}</small>
      <div className="aa-list" key={mode}>{picker(search)}</div>
     </div>
     <button type="button" id="assistant-subject" aria-label={personal?'选择成员':'选择角色'} onClick={()=>showPopup('pick')}>
@@ -256,6 +282,21 @@ function AccessEditor({live}:{live:Policy}){
       <Btn id="preview" variant="soft" className="sm" onClick={()=>showPopup('preview')}><Eye size={15}/>{personal?'预览员工界面':'预览角色界面'}</Btn>
      </div>
     </div>
+    {person&&<div className="aa-concurrency">
+     <div className="aa-desc"><Gauge size={17}/><div>
+      <b>并发查询数{draft?.queries[id]!==undefined&&<i className="aa-dot" role="img" aria-label="已修改"/>}</b>
+      <small id="query-hint">可设 1–{maximum}，业务聊天与 1688 智能体共用。店铺连接共 3 路，繁忙时排队。</small>
+     </div></div>
+     <div className="actions">
+      <div className="aa-stepper">
+       <button type="button" aria-label="减少并发数" disabled={disabled||slots<=1} onClick={()=>setSlots(slots-1)}><Minus size={15}/></button>
+       <input aria-label="并发查询数" aria-describedby="query-hint" type="number" inputMode="numeric" min={1} max={maximum} step={1}
+        aria-invalid={!validSlots(slots)} disabled={disabled} value={slots||''} onChange={e=>setSlots(Number(e.target.value))}/>
+       <button type="button" aria-label="增加并发数" disabled={disabled||slots>=maximum} onClick={()=>setSlots(slots+1)}><Plus size={15}/></button>
+      </div>
+      <Btn variant="link" className="sm" disabled={disabled||slots===standard} onClick={()=>setSlots(standard)}>恢复默认 {standard}</Btn>
+     </div>
+    </div>}
     <div className="aa-headings"><span>功能</span><span>{personal?'个人设置':'角色默认'}</span><span>实际权限</span></div>
     {groups.map(group=><section className="aa-group" key={group}>
      {group&&<h3 className="aa-group-title">{group}
@@ -288,12 +329,12 @@ function AccessEditor({live}:{live:Policy}){
      })}
     </section>)}
     <div className="aa-footer">
-     <div aria-live="polite">{stale?<b>权限已更新，请重新核对</b>:draft?<b>{count} 处修改 · {affected} 人受影响</b>:
+     <div aria-live="polite">{stale?<b>权限已更新，请重新核对</b>:invalid?<b>{staff.get(invalid)?.name}的并发数须为 1 至 {maximum} 的整数</b>:draft?<b>{count} 处修改 · {affected} 人受影响</b>:
       <span className="inline"><CircleCheck size={15}/>已同步</span>}</div>
      <div className="actions">
       {draft&&<Btn variant="ghost" disabled={saving} onClick={undo}>撤销修改</Btn>}
       {stale?<Btn variant="primary" onClick={reconcile}>重新核对</Btn>:
-       <Btn variant="primary" id="save" disabled={!draft} busy={saving} onClick={save}><Save size={16}/>保存设置</Btn>}
+       <Btn variant="primary" id="save" disabled={!draft||!!invalid} busy={saving} onClick={save}><Save size={16}/>保存设置</Btn>}
      </div>
     </div>
    </section>

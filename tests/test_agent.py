@@ -288,10 +288,12 @@ def test_live_activity_current_step_append_then_reply_then_persist(web,provider)
     assert notes[0]["id"]==notes[1]["id"] and notes[1]["id"]!=notes[2]["id"]
     assert [e["text"] for e in notes]==["先查签约","的订单。","比对到账记录"]
     ticks=[e["step"] for e in events if e["type"]=="step" and e["step"].get("tool")]
-    assert [(s["tool"],s["status"]) for s in ticks]==[
-        ("list_orders","running"),("list_orders","done"),("list_payments","running"),("list_payments","done")]
-    assert ticks[0]["id"]==ticks[1]["id"] and ticks[2]["id"]==ticks[3]["id"]
-    assert ticks[0]["caption"]=="核对订单" and ticks[2]["caption"]=="核对回款"
+    assert [(s["tool"],s["status"]) for s in ticks[:2]]==[("list_orders","running"),("list_payments","running")]
+    assert ticks[0]["id"]!=ticks[1]["id"]
+    assert ticks[0]["caption"]=="核对订单" and ticks[1]["caption"]=="核对回款"
+    for step in ticks[:2]:
+        assert [(s["tool"],s["status"]) for s in ticks if s["id"]==step["id"]]==[
+            (step["tool"],"running"),(step["tool"],"done")]
     marker=next(i for i,e in enumerate(events) if e["type"]=="reply")
     assert events[marker]["duration_ms"]==result["steps"][-1]["reply_ms"]>0
     assert events[marker+1]["type"]=="delta"

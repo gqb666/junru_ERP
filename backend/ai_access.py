@@ -4,6 +4,8 @@ from agent.extended_schemas import REPORTS,EXTRA,SCOPES,NATIVE_RIGHTS
 from . import permissions
 from agent.merchant import AD_TOOLS,INQUIRY_TOOLS
 SHOP_CHAT_ROLES=frozenset(("owner","ops","manager"))
+DEFAULT_QUERY_CONCURRENCY=3
+MAX_QUERY_CONCURRENCY=60
 from .core import ROLES, need, only, require, trace, rights
 from .models import User
 
@@ -63,6 +65,10 @@ def default_grant(role,key):
 
 def settings(u):
     return permissions.workspace(u).options.get("assistants",{})
+
+def query_concurrency(u):
+    """Scheduling only. This must not affect grants or the history fingerprint."""
+    return settings(u).get("query_concurrency",{}).get(u.id,DEFAULT_QUERY_CONCURRENCY)
 
 def configured(u,key):
     if key=="shop_chat" and u.role not in SHOP_CHAT_ROLES:return False
@@ -170,13 +176,15 @@ def editor(s,u,catalog):
         if not member.enabled:why={k:"账号已停用" for k in roles[member.role]}
         user_limits[member.id]=why
         users[member.id]={k:v for k,v in p.get("users",{}).get(member.id,{}).items() if k in roles[member.role]}
-    return dict(version=p.get("version",0),features=features,defaults=defaults,roles=roles,users=users,
+    concurrency=dict(default=DEFAULT_QUERY_CONCURRENCY,maximum=MAX_QUERY_CONCURRENCY,
+                     users={k:v for k,v in p.get("query_concurrency",{}).items() if k in users})
+    return dict(version=p.get("version",0),features=features,defaults=defaults,roles=roles,users=users,concurrency=concurrency,
                 manageable=permissions.manageable(u),limits=limits,user_limits=user_limits)
 
 def save(s,u,d):
     from .skills import catalog
     require(u,"admin")
-    only(d,("version","roles","users"))
+    only(d,("version","roles","users","query_concurrency"))
     spec=editor(s,u,catalog(s))
     need(type(d.get("version")) is int and d["version"]==spec["version"],"助手权限或技能已更新，请重新核对",409,"STALE_VERSION")
     ws=permissions.workspace(u)
@@ -205,6 +213,21 @@ def save(s,u,d):
             result[key]={k:v for k,v in result.get(key,{}).items() if k not in titles}|row
             if not result[key]:result.pop(key)
         updated[scope]=result
+    edits=d.get("query_concurrency",{})
+    need(isinstance(edits,dict),"请按成员设置并发查询数")
+    limits=dict(p.get("query_concurrency",{}))
+    for key,value in edits.items():
+        member=s.get(User,key) if isinstance(key,str) else None
+        need(member and member.role in spec["manageable"],"不能修改此成员的并发数",403,"FORBIDDEN")
+        need(type(value) is int and 1<=value<=MAX_QUERY_CONCURRENCY,
+             f"并发查询数应为 1 至 {MAX_QUERY_CONCURRENCY} 的整数")
+        previous=limits.get(key,DEFAULT_QUERY_CONCURRENCY)
+        if previous==value:continue
+        if value==DEFAULT_QUERY_CONCURRENCY:limits.pop(key,None)
+        else:limits[key]=value
+        trace(s,u,"调整助手并发查询数",key,f"{member.name} · {previous} → {value}")
+        changes+=1
+    updated["query_concurrency"]=limits
     need(changes,"没有需要保存的更改")
     ws.options={**ws.options,"assistants":updated}
-    return dict(version=updated["version"],message=f"已保存 {changes} 项助手权限")
+    return dict(version=updated["version"],message=f"已保存 {changes} 项助手设置" if edits else f"已保存 {changes} 项助手权限")

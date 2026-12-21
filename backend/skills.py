@@ -59,7 +59,7 @@ def legacy_scope(u,flags,items):
 def snapshot(s,u,info):
     flags=acl.flags(u,info)
     items=catalog(s) if "library" in flags or "admin" in rights(u) else []
-    data=dict(assistant_rights=sorted(flags),chat_scope=scope(u,flags,items),skills=visible(u,flags,items),
+    data=dict(assistant_rights=sorted(flags),query_concurrency=acl.query_concurrency(u),chat_scope=scope(u,flags,items),skills=visible(u,flags,items),
               skill_tools=[dict(id=k,title=v) for k,v in acl.TOOL_NAMES.items()
                            if "library" in flags and (k in acl.allowed_tools(u) or "admin" in rights(u))])
     if "shop_chat" in flags:

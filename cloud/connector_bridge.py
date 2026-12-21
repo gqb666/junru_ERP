@@ -17,6 +17,7 @@ import socketserver
 import subprocess
 import sys
 import threading
+from contextlib import contextmanager
 import time
 from urllib.parse import urlsplit, parse_qs
 
@@ -119,6 +120,28 @@ def check_url(url,kind,port):
         valid(cb.scheme=="https" and cb.netloc=="phoenix-gw.alibaba.com" and cb.path=="/api/mcp/ali1688/callback" and not cb.fragment,"BAD_LINK")
     return state
 
+READ_METHODS=frozenset("""
+is_current_user_seller customer_list inquiry_data_batch_query
+get_ad_channel_detail get_channel_traffic get_core_metrics get_customer_profile
+get_industry_benchmark get_item_diagnosis_context get_product_status get_recommend_channel_detail
+get_search_channel_detail get_traffic_overview get_traffic_structure get_traffic_trend
+get_transaction_ranking offer_query_for_trade query_offer_price seller_activity_registered_info
+seller_customer_business_province seller_import_abnormal_offer seller_top_offer seller_trade_code_index
+skill_1688_item_select_get_item_detail skill_1688_item_select_get_item_overview
+skill_1688_shop_daily_report_get_trade_data skill_1688_shop_daily_report_get_traffic_data
+skill_1688_shop_daily_report_get_user_data tool_search_offer_by_keyword tool_shop_health_check
+""".split())
+READ_SLOTS=3
+
+def shared_read(d):
+    if d["op"]=="accounts":return True
+    if d["op"]!="call" or not d.get("shop"):return False
+    if d.get("name")=="1688_query_shop_data":
+        args=d.get("args",{})
+        return args.get("dataSource")=="AD" and args.get("apiPath") in (
+            "/ad/customer","/ad/item","/ad/item/searchKeyword","/ad/crowd")
+    return d.get("name") in READ_METHODS
+
 class Broker:
     def __init__(self,node,client,pin,root,remote=False,existing=False):
         self.node=Path(node).resolve()
@@ -129,7 +152,9 @@ class Broker:
         self.existing=existing
         self.root.mkdir(parents=True,exist_ok=True,mode=0o700)
         self.lock=threading.RLock()
-        self.slots=threading.BoundedSemaphore(3)
+        self.slots=threading.BoundedSemaphore(READ_SLOTS)
+        self.gate=threading.Condition()
+        self.readers=self.writers=0
         self.live=None
         self.active=self.root/"selected"
         self.profile=self.active.read_text(encoding="ascii").strip() if self.active.is_file() else ("desktop" if existing else "")
@@ -191,7 +216,7 @@ class Broker:
                 valid(KEY.fullmatch(shop))
                 params["_meta"]={"connectId":"ali1688:"+shop}
         items=[
-            dict(id=1,method="initialize",params=dict(protocolVersion="2025-06-18",capabilities={},clientInfo=dict(name="junru-shop",version="3.3.9"))),
+            dict(id=1,method="initialize",params=dict(protocolVersion="2025-06-18",capabilities={},clientInfo=dict(name="junru-shop",version="3.4.0"))),
             dict(method="notifications/initialized"),
             dict(id=2,method="tools/call" if name else "tools/list",params=params)]
         packet=b"".join(encode({"jsonrpc":"2.0",**r})+b"\n" for r in items)
@@ -319,10 +344,37 @@ class Broker:
             self.clear()
             return dict(status="done",kind=f["kind"],generation=self.profile)
 
+    @contextmanager
+    def access(self,read):
+        # Prevent authorization changes and non-read calls from overlapping
+        # readers. A waiting writer takes priority over newly arriving reads.
+        with self.gate:
+            if read:
+                valid(self.gate.wait_for(lambda:not self.writers and self.readers<READ_SLOTS,12),"BUSY")
+                self.readers+=1
+            else:
+                self.writers+=1
+                if not self.gate.wait_for(lambda:not self.readers,12):
+                    self.writers-=1
+                    self.gate.notify_all()
+                    raise Problem("BUSY")
+        try:
+            yield
+        finally:
+            with self.gate:
+                if read:self.readers-=1
+                else:self.writers-=1
+                self.gate.notify_all()
+
     def dispatch(self,d):
         op=d["op"]
         if op=="status":
             return dict(available=self.client.is_file() and self.node.is_file(),configured=bool(self.profile),generation=self.profile)
+        with self.access(shared_read(d)):
+            return self._dispatch(d)
+
+    def _dispatch(self,d):
+        op=d["op"]
         if op=="start":return self.begin(d["kind"],d["owner"])
         if op in ("poll","cancel"):return self.progress(d["owner"],d["flow"],op=="cancel")
         if op=="callback":return self.callback(d["query"])
@@ -330,10 +382,11 @@ class Broker:
         with self.lock:
             valid(not self.live or self.live["expires"]<time.monotonic(),"PENDING")
             valid(self.profile==d.get("generation"),"STALE")
-            if op=="accounts":return self.accounts()
             if op=="catalog":return self.mcp()
             if op=="skills":return json.loads(self.invoke([CATALOG_COMMAND]))
-            if op=="call":return self.mcp(d["name"],d["args"],d.get("shop",""))
+            if op=="call" and not shared_read(d):return self.mcp(d["name"],d["args"],d.get("shop",""))
+        if op=="accounts":return self.accounts()
+        if op=="call":return self.mcp(d["name"],d["args"],d.get("shop",""))
         raise Problem("BAD_REQUEST")
 
     def respond(self,d):

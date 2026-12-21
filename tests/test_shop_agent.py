@@ -293,8 +293,9 @@ def test_shop_executes_sixty_and_summarizes_without_losing_results(web,platform,
     assert len(result["sources"])==len([s for s in result["steps"] if s.get("tool")])==60
     saved=web.c.get(SRC+"history").json()["threads"][0]["messages"][0]
     assert saved["steps"]==result["steps"] and "部分请求尚未执行" in saved["answer"]
-    assert [call["args"]["params"]["startDate"] for call in platform.calls]==[
-        (date.fromisoformat(DAY)-timedelta(days=i)).strftime("%Y%m%d") for i in range(60)]
+    stamps=[date.fromisoformat(DAY)-timedelta(days=i) for i in range(60)]
+    assert sorted(call["args"]["params"]["startDate"] for call in platform.calls)==sorted(d.strftime("%Y%m%d") for d in stamps)
+    assert [step["summary"].split(" · ")[1] for step in saved["steps"] if step.get("tool")]==[str(d) for d in stamps]
 
 
 def test_authorized_snapshot_originals_and_external_aliases(web,platform):

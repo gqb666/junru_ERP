@@ -16,7 +16,7 @@ function LiveClock({start}:{start:number}){
 }
 
 function stepText(s:ChatStep,active:boolean){
- if(s.status==='error')return s.detail||s.title
+ if(s.status==='error')return s.tool?s.title:s.detail||s.title
  if(s.caption)return s.status==='done'&&s.reply_ms?s.caption.replace(/^正在/,'已'):s.caption
  if(s.tool)return s.title
  if(s.title==='核对会话权限'){
@@ -44,14 +44,14 @@ const Activity=memo(function Activity({step:s,live,answering,stopped}:{step:Chat
  const icon=s.tool&&!running&&!error&&!interrupted?<ToolIcon name={s.tool}/>:<Icon size={14} className={running?'is-loading':''}/>
  const resolved=answering&&s.status==='running'&&!stopped
  const lead=resolved?'正在输出答复':title
- const hint=s.summary?.split('，')[0]||s.detail
+ const hint=running?s.summary:s.summary?.split('，')[0]||s.detail
  return <li className={'agent-row'+(running?' running':'')+(error?' step-error':'')} data-tool={s.tool} data-status={interrupted?'stopped':resolved?'answer':s.status}>
   {s.tool?
    <details className="agent-tool">
     <summary>
      <span className="agent-line-icon">{icon}</span>
      <span className="agent-line-title">{lead}</span>
-     {!running&&!interrupted&&!error&&hint&&<span className="agent-outcome">{hint}</span>}
+     {!interrupted&&hint&&<span className="agent-outcome">{hint}</span>}
      <ChevronRight size={13} className="agent-more"/>
     </summary>
     <div className="agent-tool-info">
@@ -84,8 +84,9 @@ const AgentSteps=memo(function AgentSteps({steps,live,answering,stopped,error,st
    s.detail?.startsWith('模型选择 · ')&&steps[i+1]?.tool))
  const elapsed=replyMs??steps.find(s=>s.reply_ms!==undefined)?.reply_ms??steps.reduce((n,s)=>n+(s.duration_ms||0),0)
  const replying=answering&&startedAt!==undefined&&!stopped&&!error
- const heading=live?'思考中':stopped?'已停止':failed?'查看执行记录':replying?'正在回复':'已完成'
- const summary=tools?tools+' 次查询':''
+ const concurrent=steps.filter(s=>s.tool&&s.status==='running').length
+ const heading=live?(concurrent>1?concurrent+' 项并行查询':'思考中'):stopped?'已停止':failed?'查看执行记录':replying?'正在回复':'已完成'
+ const summary=tools&&!(live&&concurrent>1&&concurrent===tools)?tools+' 次查询':''
  return <div className={'agent-steps'+(live?' is-live':'')+(failed?' has-error':'')} data-phase={live?'processing':stopped?'stopped':failed?'failed':replying?'replying':'complete'}>
   <button type="button" className="agent-toggle" aria-expanded={open} aria-controls={id} title={open?'收起执行过程':'查看执行过程'}
    onClick={()=>setManual({live,open:!open})}>

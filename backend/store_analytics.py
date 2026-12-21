@@ -9,6 +9,7 @@ from . import commerce as c,config
 from .models import now
 from .core import need,Rule,datestr,day
 from .store_sources import PROGRAMS
+from .query_runtime import by_store
 
 # Commercial dimension strings, never a raw merchant response, enter a result.
 def label(value,width=150):
@@ -317,6 +318,38 @@ def period_of(raw,args):
     if "days" in args:return f'平台近 {args["days"]} 天'
     return "平台统计周期"
 
+def search_terms(link,raw,args):
+    """Some stores return the traffic breakdown without its optional keywords.
+    The dedicated search report has only a seven-day, all-device view.
+    Preserve its own cutoff, never label older rows as the requested dates.
+    """
+    traffic=raw.get("traffic") if isinstance(raw,dict) else None
+    if not isinstance(traffic,dict) or traffic.get("top_search_keywords") is not None:
+        return named("traffic_keywords",raw,args)
+    period=period_of(raw,args)
+    cols=[("搜索词","s"),("访客","#")]
+    def missing():
+        return table(cols,[],period,"平台未提供这个周期和设备的进店搜索词，不能判定为零。付费引流词另计。")
+    dates=raw.get("date_range") or {}
+    end=iso(dates.get("end") or dates.get("end_date"))
+    if args["days"]!=7 or args.get("device","ALL")!="ALL" or not end:return missing()
+    try:
+        rows=get_list(request(link,m.SPECS["search_channel"].provider,dict(query_date=end)))
+    except Rule as e:
+        if e.code in ("SHOP_FAILED","CONNECTOR_PROVIDER_FAILED"):return missing()
+        raise
+    last=max((d for r in rows if (d:=iso(r.get("日期"))) and d<=end),default=None)
+    if not last:return missing()
+    values=[]
+    for row in rows:
+        if iso(row.get("日期"))!=last:continue
+        word=label(row.get("进店关键词"))
+        if word and matches(word,args.get("keyword")):values.append([word,row.get("近7天访客数")])
+    note="来源为搜索词表现，按进店词统计访客，和付费引流词分开。"
+    if last!=end:note=f"所查流量截至 {end}，搜索词仅更新至 {last}，单独列示，不能与所查期间合并。"+note
+    if not values:note="未返回匹配的进店搜索词。"+note
+    return table(cols,values,"近7天，截至 "+last,note)
+
 def project(raw,cols,period,note="",summary=None):
     def lookup(row,key):
         if callable(key):return key(row)
@@ -480,9 +513,8 @@ def breakdown(action,args,private):
         period=datestr(args["date"])
         cols=[("店铺","s"),("访客UV","#"),("浏览PV","#"),("搜索访客","#"),("搜索展现","#"),("广告访客","#"),
               ("广告展现","#"),("广告点击","#"),("广告点击率","%"),("广告引导买家","#"),("取数状态","s")]
-    batches=[];links=[];all_rows=[];complete=True
-    for name in shops:
-        group=[]
+    def read_shop(name):
+        group=[];matched=[]
         try:
             link=authorized(name,private)
             if ads:
@@ -493,7 +525,7 @@ def breakdown(action,args,private):
                 for dims,items in buckets.items():
                     values=ad_metrics(items)
                     group.append([name,*dims,*(values[k] for k,_,_ in KEY_METRICS[:12]),"已核对"])
-                    all_rows.extend(items)
+                    matched.extend(items)
                 order_by(group,position,sort)
             else:
                 def single(tool):
@@ -507,15 +539,19 @@ def breakdown(action,args,private):
                     group.append([name,shop.get("uv"),shop.get("pv"),traffic.get("搜索渠道uv"),
                         traffic.get("搜索渠道品和店的曝光次数"),traffic.get("广告渠道uv"),views,clicks,ratio(clicks,views),
                         traffic.get("广告引导的买家数"),"已核对" if shop and traffic else "部分返回"])
-            c.verify_snapshot(link);links.append(link)
+            c.verify_snapshot(link)
             if not group:raise Rule("无匹配记录",409,"EMPTY")
+            return group,link,matched
         except Rule as e:
             if e.code in ("CONFLICT","CONNECTOR_STALE","CONNECTOR_LOGIN_REQUIRED"):raise
             status="无匹配记录" if e.code=="EMPTY" else "未开放" if e.code=="SHOP_AUTH_REQUIRED" else "未能取数"
-            group=[[name]+[None]*(len(cols)-2)+[status]]
-            complete=False
+            return [[name]+[None]*(len(cols)-2)+[status]],None,[]
+    batches=[];all_rows=[];complete=True
+    for group,link,matched in by_store(shops,read_shop):
+        if link:c.verify_snapshot(link)
+        else:complete=False
         batches.append(group)
-    for link in links:c.verify_snapshot(link)
+        all_rows.extend(matched)
     # Round-robin by rank prevents a high-spending shop from filling the first page.
     output=[rows[n] for n in range(max(map(len,batches))) for rows in batches if len(rows)>n]
     note=("店内按计划名、方案和广告产品汇总，同名的预算档位合并。每家先展示第 1 项，再依次展示第 2 项。"
@@ -538,8 +574,7 @@ def compare(action,args,private):
         period=f"近 {args.get('days',7)} 天"
         cols=[("店铺","s"),("主要流量入口","s"),("入口访客","#"),("搜索访客","#"),("新访客占比","%"),
               ("跳失率","%"),("平均访问页数","#"),("主要搜索词","s"),("统计期间","s"),("取数状态","s")]
-    rows=[];links=[];matched=[];partial=False
-    for store in stores:
+    def read_shop(store):
         try:
             link=authorized(store,private)
             if ad:
@@ -564,15 +599,18 @@ def compare(action,args,private):
                 organic=next((r.get("visitors") for r in sources if r.get("name")=="搜索"),None)
                 row=[store,label(first.get("name")),first.get("visitors"),organic,data.get("new_visitor_ratio"),
                      data.get("bounce_rate"),data.get("avg_page_per_visit"),label(word.get("keyword")),period_of(raw,args)]
-            c.verify_snapshot(link);links.append(link)
-            if ad:matched.extend(raw)
-            rows.append(row+["已核对"])
+            c.verify_snapshot(link)
+            return row+["已核对"],link,raw if ad else []
         except Rule as e:
             if e.code in ("CONFLICT","CONNECTOR_STALE","CONNECTOR_LOGIN_REQUIRED"):raise
             error="无匹配记录" if e.code=="EMPTY" else "未开放" if e.code in ("SHOP_AUTH_REQUIRED","FORBIDDEN") else "未能取数"
-            partial=True
-            rows.append([store]+[None]*(len(cols)-2)+[error])
-    for link in links:c.verify_snapshot(link)
+            return [store]+[None]*(len(cols)-2)+[error],None,[]
+    rows=[];matched=[];partial=False
+    for row,link,raw in by_store(stores,read_shop):
+        if link:c.verify_snapshot(link)
+        else:partial=True
+        rows.append(row)
+        matched.extend(raw)
     summary=[]
     if ad:
         k=args.get("sort","spend")
@@ -615,7 +653,8 @@ def run(action,args,*,private=False,full=False,previews=None,original=False):
                 raise
             scope=args.copy()
             if any(x in spec.fields.split() for x in ("period","days")):scope.setdefault("days",7)
-            try:data=named(action,response,scope)
+            try:
+                data=search_terms(link,response,scope) if action=="traffic_keywords" else named(action,response,scope)
             except (AttributeError,TypeError,KeyError,IndexError,ValueError):
                 raise Rule("当前店铺的指标格式有变化，暂时无法核对。",409,"SHOP_FAILED") from None
         c.verify_snapshot(link)

@@ -19,7 +19,7 @@ import {ChatWelcome} from './ChatWelcome'
 const overlayWidth='(max-width: 1080px)'
 
 function AboutChat(){
- const {data:{model},chatMonth:month,can,route}=useApp()
+ const {data:{model,query_concurrency},chatMonth:month,can,route}=useApp()
  const shop=route==='agent1688'
  const ref=useRef<HTMLDetailsElement>(null)
  useEffect(()=>{
@@ -38,6 +38,7 @@ function AboutChat(){
    {shop?<p>仅查已授权的 1688 店铺。询盘按店内买家去重，查询明细会向当前模型提供旺旺账号。查询聊天记录时会按需提供对话原文，可能含联系方式。会话与业务聊天分开保存。</p>:can('query')&&<p>默认查询 {month}。可直接说月份和对象。仅按本人权限查表，发送必要数字与脱敏明细。</p>}
    {model.plaintext&&<p className="chat-warning">当前服务使用 HTTP 明文连接，请勿发送敏感信息。</p>}
    <p>每次提问可请求模型 60 轮、执行工具 60 次。新对话会重置上下文。</p>
+   {can('query')&&<p>{query_concurrency===1?'当前逐个执行查询。':`两个聊天入口共用 ${query_concurrency} 个并发查询名额。`}{shop&&'店铺连接共 3 路。'}有先后依赖的任务按序执行。</p>}
    {can('library')&&<p>输入 / 使用已授权的技能。</p>}
   </div>
  </details>

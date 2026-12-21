@@ -416,6 +416,9 @@ def main():
         async def paced_query(turn,name,params):
             if turn.text=="2027年9月云川环保科技的订单和回款情况":
                 await asyncio.sleep(.65)
+            if turn.shop and turn.text.startswith("帮我诊断一下三家店铺") and name in (
+                "shop_1688_ad_compare","shop_1688_ad_matrix","shop_1688_source_compare"):
+                await asyncio.sleep(1.4)
             return await query(turn,name,params)
         chat.query_one=paced_query
         env = os.environ.copy()

@@ -275,12 +275,13 @@ def compare(args,private):
     shops=sa.compare_shops(args,private)
     cols=[("店铺","s"),("已核买家","#"),("平台询盘数","#"),("对话买家","#"),("CRM 买家","#"),
           ("两边均有","#"),("仅对话","#"),("仅 CRM","#"),("取数状态","s")]
-    records=[];links=[]
-    for name in shops:
+    def read_shop(name):
         link=sa.authorized(name,private)
-        records.append(collect(link,name,stamp))
-        links.append(link)
-    for link in links:c.verify_snapshot(link)
+        return collect(link,name,stamp),link
+    records=[]
+    for record,link in sa.by_store(shops,read_shop):
+        c.verify_snapshot(link)
+        records.append(record)
     complete=all(i.ready for i in records)
     note=BASE_NOTE
     if len(shops)>1:note+=" 各店分别去重后相加，未跨店去重。"

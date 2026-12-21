@@ -2,7 +2,8 @@
 No user credentials, raw database access, or mutating tools are delegated to a model.
 """
 import asyncio,base64,json,re,zlib
-from dataclasses import dataclass
+from contextlib import aclosing
+from dataclasses import dataclass,field
 from datetime import timedelta
 from typing import Any
 import anyio
@@ -15,7 +16,7 @@ from agent.toolkit import TOOLS, check, wrap
 from . import admin,ai_access as acl,auth,config,db,gateway,skills
 from .core import Rule,get,need,only,period,trace,txt,in_team,day
 from .models import Draft,User,Sale,Customer,Inquiry,Payment,uid
-from . import tool_scope,finance,agent_flow,agent_result,shop_agent
+from . import tool_scope,finance,agent_flow,agent_result,shop_agent,query_runtime
 from .agent_context import ConversationScope,KINDS
 from .agent_evidence import Evidence,KEYS
 from .chat_protocol import contains_packet
@@ -178,6 +179,7 @@ class Turn:
     file_id:str=""
     shop:bool=False
     shop_names:tuple=()
+    concurrency:int=acl.DEFAULT_QUERY_CONCURRENCY
     summarize:bool=False
     partial:bool=False
 
@@ -229,6 +231,10 @@ class Turn:
             need(tool in acl.allowed_tools(u),"数据权限已收回",403)
             if self.shop:
                 need(tool in shop_agent.allowed(u),"此工具未向 1688 智能体开放。",403,"FORBIDDEN")
+            if tool in SHOP:
+                # All shop ACLs have been loaded. Return the SQL connection
+                # before the potentially long merchant network calls.
+                s.commit()
             if self.shop and tool==shop_agent.DETAIL:
                 value=shop_agent.inquiry(args)
             elif self.shop and tool in shop_agent.GUIDES:
@@ -346,7 +352,7 @@ def prepare(s,req,d,shop=False):
     evidence=Evidence(aliases)
     return Turn(req,u.id,scope,text,base,previous,thread,last_id,key,policy,selection,skill,allowed,
         ConversationScope(text,base,previous,aliases=evidence.values),evidence,memory,ROLES[u.role],trial,model["model"],file_id=file_id,shop=shop,
-        shop_names=tuple(shop_agent.shops()) if shop else ())
+        shop_names=tuple(shop_agent.shops()) if shop else (),concurrency=acl.query_concurrency(u))
 
 
 async def query_one(turn,name,args):
@@ -369,23 +375,25 @@ class Timeline:
     """Only concrete operations and their verified outcomes enter the public trace."""
     def __init__(self):
         self.steps=[]
-        self.since=0
+        self.since={}
         self.started=asyncio.get_running_loop().time()
 
-    def begin(self,title,detail="",tool=None,*,caption="",model=False):
-        self.since=asyncio.get_running_loop().time()
+    def begin(self,title,detail="",tool=None,*,caption="",model=False,summary=""):
         row=dict(id=str(len(self.steps)+1),title=title,detail=detail,status="running")
+        self.since[row["id"]]=asyncio.get_running_loop().time()
         if tool:row["tool"]=tool
         if caption:row["caption"]=caption
+        if summary:row["summary"]=summary
         if model:row["model_step"]=True
         self.steps.append(row)
         return event("step",step=row)
 
-    def finish(self,detail="",failed=False,*,summary=""):
-        row=self.steps[-1]
-        elapsed=asyncio.get_running_loop().time()-self.since
+    def finish(self,detail="",failed=False,*,summary="",step=None):
+        row=step if step is not None else self.steps[-1]
+        elapsed=asyncio.get_running_loop().time()-self.since.pop(row["id"])
         row.update(status="error" if failed else "done",duration_ms=max(1,round(elapsed*1000)))
         if detail:row["detail"]=detail
+        row.pop("summary",None)
         if summary:row["summary"]=summary
         return event("step",step=row)
 
@@ -439,10 +447,15 @@ def outcome(name,d):
     if name=="shop_1688_inquiry_compare":return f'{d["window"]} · {d["total"]} 家店铺'
     if name==shop_agent.DETAIL and d["action"]=="inquiry_messages":
         return f'{d["window"]} · {d["summary"][0]["value"]} 条消息'
-    if name==shop_agent.DETAIL:return f'{d["window"]} · 已核 {d["total"]} 个买家账号' if d["total"] else d["note"].split("。")[0]
+    if name==shop_agent.DETAIL:
+        store=d["store"].removeprefix("1688")
+        status=" · 对话未取全" if "对话不全" in d["note"] else ""
+        return f'{store} · {d["window"]} · 已核 {d["total"]} 个买家账号{status}' if d["total"] else d["note"].split("。")[0]
     if name in SHOP and "rows" in d:
         store=d.get("store","")
         prefix=store.removeprefix("1688")+" · " if store and "、" not in store else ""
+        if not d["total"] and d.get("note","").startswith("平台未提供"):
+            return prefix+d["window"]+" · 平台未提供"
         return f'{prefix}{d["window"]} · {d["total"]} 条记录'
     if name in SHOP and name!="list_1688_stores":return "已取回店铺的授权数据"
     if name=="sales_summary":return "已审 "+str(d["approved_orders"])+" 笔，销售净额 "+d["net_sales"]+" 元"
@@ -461,6 +474,130 @@ def outcome(name,d):
     if name=="get_payment":return f'已核对 {len(d["splits"])} 份合同分摊'
     return f'匹配 {d.get("total",0)} 条'
 
+
+
+@dataclass
+class Query:
+    name:str
+    raw:dict
+    title:str
+    caption:str
+    args:dict=field(default_factory=dict)
+    detail:str=""
+    targets:dict=field(default_factory=dict)
+    step:dict|None=None
+    data:dict|None=None
+    error:Exception|None=None
+    repair:bool=False
+
+
+def independent(item):
+    """Only adjacent reads with a known scope may overlap. A lookup, page,
+    buyer reference, calculation, file or write always forms a barrier."""
+    name=item["name"];raw=item["arguments"]
+    if raw.get("offset") or raw.get("scope","continue")!="continue":return ""
+    if name in SHOP:
+        if "buyer_index" in raw or raw.get("view")=="messages" or "buyer_id" in raw:return ""
+        props=TOOLS[name]["inputSchema"]["properties"]
+        if any(key in props and not raw.get(key) for key in ("store","date")):return ""
+        if "start" in props and not (raw.get("start") and raw.get("end")):
+            # All such calls inherit the same range, including the default
+            # seven days. Do not combine with an explicit date change.
+            return "default_ads" if not (raw.get("start") or raw.get("end")) else ""
+        return "shop"
+    if name in {"sales_summary","inquiry_summary","cash_summary","receivables","list_payments",
+                "list_orders","list_deals","list_inquiries"} and not raw.get("status"):
+        return "ledger"
+    return ""
+
+
+def groups(pending,limit):
+    batch=[];kind=""
+    for item in pending:
+        key=independent(item)
+        # A repeated order query may inherit the previous date basis.
+        if batch and (not key or key!=kind or limit==1 or
+                      item["name"]=="list_orders" and any(q["name"]=="list_orders" for q in batch)):
+            yield batch
+            batch=[]
+        batch.append(item)
+        kind=key
+    if batch:yield batch
+
+
+async def dispatch_queries(turn,jobs):
+    """Each task owns a separate MCP session. Only the stream task publishes
+    progress and mutates the conversation, in particular the buyer row map."""
+    if not jobs:return
+    events=asyncio.Queue()
+    pending=iter(jobs)
+    stop=False
+    # A long batch should not put dozens of tickets ahead of another member.
+    workers=min(len(jobs),turn.concurrency)
+    if jobs[0].name in SHOP:workers=min(workers,query_runtime.STORE_SLOTS)
+    async def read():
+        nonlocal stop
+        for job in pending:
+            if stop:return
+            try:
+                async with query_runtime.slot(turn.actor,turn.concurrency,job.name in SHOP):
+                    if stop:return
+                    events.put_nowait((job,True))
+                    if not job.error:
+                        job.data=await query_one(turn,job.name,job.args)
+                        await anyio.to_thread.run_sync(turn.checkpoint)
+            except Exception as exc:
+                job.error=exc
+                if not isinstance(exc,(ValueError,Rule)) or isinstance(exc,Rule) and exc.status in (401,403):
+                    stop=True
+            finally:
+                events.put_nowait((job,False))
+
+    tasks=[asyncio.create_task(read()) for _ in range(workers)]
+    try:
+        remaining=len(jobs)
+        while remaining:
+            job,started=await events.get()
+            if not started:
+                remaining-=1
+                if job.error and not isinstance(job.error,(Rule,ValueError)):raise job.error
+                if isinstance(job.error,Rule) and job.error.status in (401,403):raise job.error
+            yield job,started
+    finally:
+        for task in tasks:
+            if not task.done():task.cancel()
+        with anyio.CancelScope(shield=True):
+            await asyncio.gather(*tasks,return_exceptions=True)
+
+
+def record_query(turn,job,executed):
+    """Commit results in the order requested, not in response-time order."""
+    state=turn.scope_state
+    name,args,data=job.name,job.args,job.data
+    if job.error:
+        reason=job.error.message if isinstance(job.error,Rule) else "该工具的参数不完整或不符合要求，请核对条件。"
+        result=dict(tool=name,success=False,error=reason)
+        if isinstance(job.error,Rule) and job.error.code=="AMBIGUOUS":
+            result["candidates"]=turn.evidence.candidates(state.choices)
+        return result,""
+    delivered=turn.evidence.record(name,args,data,turn.month)
+    if state.choices and (name=="find_subjects" or name=="search_customers" and args.get("query")):
+        delivered["candidates"]=turn.evidence.candidates(state.choices)
+    executed.append(name)
+    remembered={k:v for k,v in args.items() if k in ("store","days","device","dataset","month","date")} if name in EXTRA else args
+    if name in SHOP:remembered=dict(args)
+    if turn.shop and name==shop_agent.DETAIL:
+        if data["action"]=="inquiry_details":
+            remembered["buyer_ids"]=[row[0] for row in delivered["rows"]]
+        else:
+            remembered["buyer_ids"]=state.buyer_page(name,args)
+    state.calls.append((name,remembered))
+    result=dict(tool=name,success=True,data=delivered)
+    subject=""
+    if job.targets and name not in EXTRA:
+        result["scope"]=KINDS[next(k for k in ("order","customer","seller") if k in job.targets)]
+        subject=" · ".join(turn.evidence.tag(KINDS[k],r["label"],r["id"]) for k,r in job.targets.items())
+    return result,subject
 
 
 async def generate(turn):
@@ -564,73 +701,69 @@ async def generate(turn):
             yield log.finish("模型选择 · "+"、".join(selected))
             reused=covered=False
             before=len(records)
-            for item in pending:
-                if len(seen)>=agent_flow.MAX_CALLS:
-                    turn.partial=True
-                    break
-                name=item["name"];raw=item["arguments"]
-                title="查找业务对象" if name=="find_subjects" else "查询"+acl.TOOL_NAMES[name]
-                if name in EXTRA:title=acl.TOOL_NAMES[name]
-                args={};repair=False;subject=""
-                try:
-                    args=await anyio.to_thread.run_sync(turn.resolve_sync,name,raw)
-                    signature=(name,config.serialize(args))
-                    if signature in seen:
-                        reused=True
-                        continue
-                    if agent_result.covered_status(name,args,records):
-                        reused=covered=True
-                        continue
-                    seen.add(signature)
-                    if args.get("date_basis")=="entered":title="查询录单记录"
-                    yield log.begin(title,"核对条件与可见范围",name,caption=item["caption"])
-                    data=await query_one(turn,name,args)
-                    await anyio.to_thread.run_sync(turn.checkpoint)
-                    detail=describe(state,name,args)
-                    delivered=evidence.record(name,args,data,turn.month)
-                    if name=="find_subjects" or name=="search_customers" and args.get("query"):
-                        rows=data["items"] if name=="find_subjects" else [
-                            turn.directory.get("customer",row["customer_id"]) for row in data["items"]]
-                        state.bind_search(rows,data["total"])
-                        if not state.blocked:detail=KINDS[state.target["kind"]]+" · "+state.target["label"]
-                        if state.choices:delivered["candidates"]=evidence.candidates(state.choices)
-                        if state.blocked:allow=False
-                    executed.append(name)
-                    remembered={k:v for k,v in args.items() if k in ("store","days","device","dataset","month","date")} if name in EXTRA else args
-                    if name in SHOP:remembered=dict(args)
-                    if turn.shop and name==shop_agent.DETAIL:
-                        # A message page does not replace the table used by "the next buyer".
-                        if data["action"]=="inquiry_details":
-                            remembered["buyer_ids"]=[row[0] for row in delivered["rows"]]
+            for group in groups(pending,turn.concurrency):
+                jobs=[]
+                for item in group:
+                    if len(seen)>=agent_flow.MAX_CALLS:
+                        turn.partial=True
+                        break
+                    name=item["name"]
+                    title="查找业务对象" if name=="find_subjects" else "查询"+acl.TOOL_NAMES[name]
+                    if name in EXTRA:title=acl.TOOL_NAMES[name]
+                    job=Query(name,item["arguments"],title,item["caption"])
+                    try:
+                        args=await anyio.to_thread.run_sync(turn.resolve_sync,name,job.raw)
+                        signature=(name,config.serialize(args))
+                        if signature in seen:
+                            reused=True
+                            continue
+                        if agent_result.covered_status(name,args,records):
+                            reused=covered=True
+                            continue
+                        seen.add(signature)
+                        job.args=args
+                        job.targets=state.targets.copy()
+                        job.detail=describe(state,name,args)
+                        if args.get("date_basis")=="entered":job.title="查询录单记录"
+                    except (ValueError,Rule) as exc:
+                        if isinstance(exc,Rule) and exc.status in (401,403):raise
+                        job.error=exc
+                    jobs.append(job)
+                async with aclosing(dispatch_queries(turn,jobs)) as stream:
+                    async for job,started in stream:
+                        if started:
+                            store=job.args.get("store","")
+                            hint=next((s.removeprefix("1688") for s in turn.shop_names if store in (s,s.removeprefix("1688"))),"")
+                            frame=log.begin(job.title,"核对条件与可见范围",job.name,caption=job.caption,summary=hint)
+                            job.step=log.steps[-1]
+                            yield frame
+                        elif job.error:
+                            exc=job.error
+                            code=exc.code if isinstance(exc,Rule) else "INVALID_ARGUMENT"
+                            reason=exc.message if isinstance(exc,Rule) else "该工具的参数不完整或不符合要求，请核对条件。"
+                            job.repair=code in ("CALENDAR_MISMATCH","ALIAS_MISMATCH","BASIS_MISMATCH") and not any(
+                                r["result"].get("error")==reason for r in records)
+                            if code=="AMBIGUOUS":yield log.finish("同名对象，等待用户说明",step=job.step)
+                            elif job.repair:yield log.finish("已要求模型核对查询条件",step=job.step)
+                            else:yield log.finish(reason,True,step=job.step)
+                            if not job.repair:
+                                state.blocked=True
+                                allow=False
                         else:
-                            remembered["buyer_ids"]=state.buyer_page(name,args)
-                    state.calls.append((name,remembered))
-                    result=dict(tool=name,success=True,data=delivered)
-                    if state.target and name not in EXTRA:
-                        result["scope"]=KINDS[state.target["kind"]]
-                        subject=" · ".join(evidence.tag(KINDS[k],r["label"],r["id"]) for k,r in state.targets.items())
-                    summary=outcome(name,data)
-                    yield log.finish(detail+" · "+summary,summary=summary)
-                except (ValueError,Rule) as exc:
-                    if isinstance(exc,Rule) and exc.status in (401,403):raise
-                    if not log.pending:yield log.begin(title,"核对条件与可见范围",name)
-                    code=exc.code if isinstance(exc,Rule) else "INVALID_ARGUMENT"
-                    reason=exc.message if isinstance(exc,Rule) else "该工具的参数不完整或不符合要求，请核对条件。"
-                    result=dict(tool=name,success=False,error=reason)
-                    repair=code in ("CALENDAR_MISMATCH","ALIAS_MISMATCH","BASIS_MISMATCH") and not any(
-                        r["result"].get("error")==reason for r in records)
-                    if code=="AMBIGUOUS":
-                        result["candidates"]=evidence.candidates(state.choices)
-                        yield log.finish("同名对象，等待用户说明")
-                    elif repair:yield log.finish("已要求模型核对查询条件")
-                    else:
-                        yield log.finish(reason,True)
-                    if not repair:
-                        state.blocked=True
-                        allow=False
-                records.append(dict(tool=name,args=raw,id=f"jr_{round_no}_{len(records)}",round=round_no,result=result,
-                    resolved=args,subject=subject,title=title,repairable=repair,filter_label=args.get("status","")))
-                if not allow:break
+                            if job.name=="find_subjects" or job.name=="search_customers" and job.args.get("query"):
+                                rows=job.data["items"] if job.name=="find_subjects" else [
+                                    turn.directory.get("customer",row["customer_id"]) for row in job.data["items"]]
+                                state.bind_search(rows,job.data["total"])
+                                job.targets=state.targets.copy()
+                                if state.blocked:allow=False
+                                else:job.detail=KINDS[state.target["kind"]]+" · "+state.target["label"]
+                            summary=outcome(job.name,job.data)
+                            yield log.finish(job.detail+" · "+summary,summary=summary,step=job.step)
+                for job in jobs:
+                    result,subject=record_query(turn,job,executed)
+                    records.append(dict(tool=job.name,args=job.raw,id=f"jr_{round_no}_{len(records)}",round=round_no,result=result,
+                        resolved=job.args,subject=subject,title=job.title,repairable=job.repair,filter_label=job.args.get("status","")))
+                if not allow or turn.partial:break
             if reused and len(records)==before:
                 yield log.begin("核对查询范围")
                 yield log.finish("本轮结果已覆盖查询条件，未重复查表")
@@ -655,12 +788,14 @@ async def generate(turn):
         yield event("done",thread_id=turn.thread,sources=evidence.sources,skill=turn.skill["name"] if turn.skill else "",
                     model=turn.model,steps=log.steps,month=turn.month)
     except Rule as exc:
-        if log.pending:yield log.finish(exc.message,True)
+        for step in log.steps:
+            if step["status"]=="running":yield log.finish(exc.message,True,step=step)
         yield event("error",message=exc.message)
     except Exception as exc:
         import logging
         logging.getLogger("junru").warning("chat incomplete (%s)",type(exc).__name__)
-        if log.pending:yield log.finish("此步骤未完成",True)
+        for step in log.steps:
+            if step["status"]=="running":yield log.finish("此步骤未完成",True,step=step)
         yield event("error",message="本次对话未完成，请稍后重试。")
     finally:RUNNING.discard(turn.run_key)
 
