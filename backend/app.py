@@ -15,7 +15,7 @@ from .core import *
 from .models import *
 
 log=logging.getLogger("junru")
-BUILD="3.3.0"
+BUILD="3.3.1"
 PUBLIC=config.ROOT/'web'/'dist'
 SITE="cloud" if os.environ.get("JUNRU_CLOUD_SITE")=="1" else "desktop"
 HOST="127.0.0.1:"+str(config.WEB_PORT)
@@ -132,7 +132,7 @@ def launch(req:Request,res:Response,d:dict):
     auth.consume(d.get("ticket"))
     with db.Session()as s:
         u=get(s,User,"U0")
-        need(u.enabled and u.role=="owner","工作区负责人未启用",403)
+        need(u.enabled and u.role=="owner","超级管理员未启用",403)
         return auth.establish(req,res,u)
 
 @app.post("/api/session/logout")

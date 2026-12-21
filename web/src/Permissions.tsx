@@ -102,7 +102,7 @@ export function Permissions(){
       <h2>{d.roles[role]}<small>{members(role)} 人</small></h2>
       <Select className="perm-picker" aria-label="选择角色" value={role} on={id=>choose(id as Role)}
        items={roles.map(id=>[id,d.roles[id]+' · '+members(id)+' 人'+(changes?.rows[id]?'（有修改）':'')])}/>
-      <p>{editable?scope:'该角色的权限仅工作区负责人可修改。'}</p>
+      <p>{editable?scope:'该角色的权限仅超级管理员可修改。'}</p>
      </div>
      {editable&&<div className="perm-actions">
       <Select aria-label="批量设置" value="" placeholder="批量设置" disabled={disabled} on={bulk} items={levels.map(l=>[l.id,'全部'+l.label])}/>

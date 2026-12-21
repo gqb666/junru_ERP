@@ -64,7 +64,7 @@ export interface Snapshot{
  ad_tools?:string[];ad_stores?:string[]
  ad_monitor?:{has_archive:boolean;breakdown:AnyRow[];totals:AnyRow;plans:AnyRow[];stores:AnyRow[];tools:AnyRow[];stages:AnyRow[];rows:AnyRow[]}
  online?:{has_archive:boolean;breakdown:AnyRow[];gaps:{store:string;code:string;issue:string;effect:string;next:string}[];totals:AnyRow;stores:AnyRow[];sellers:AnyRow[];weeks:AnyRow[];trend:AnyRow[];comparisons:AnyRow[];sources:{inquiries:boolean;ads:boolean;contracts:boolean}}
- assistant_policy?:{version:number;features:{id:string;title:string;help:string;group:string;action:boolean;needs_query?:boolean}[];defaults:Record<Role,Record<string,boolean>>;roles:Record<Role,Record<string,boolean>>;users:Record<string,Record<string,boolean>>;manageable:Role[];limits:Record<Role,Record<string,string>>;user_limits:Record<string,Record<string,string>>}
+ assistant_policy?:{version:number;features:{id:string;title:string;help:string;group:string;action:boolean;needs_query?:boolean;allowed_roles?:Role[]}[];defaults:Record<Role,Record<string,boolean>>;roles:Record<Role,Record<string,boolean>>;users:Record<string,Record<string,boolean>>;manageable:Role[];limits:Record<Role,Record<string,string>>;user_limits:Record<string,Record<string,string>>}
  mcp_catalog?:{id:string;title:string;description:string;fields:string[];required?:string[];category?:string;draft:boolean;mode?:string}[]
  assistant_rights:Right[];skills:Skill[];skill_tools:{id:string;title:string}[];chat_scope:string;shop_chat_scope?:string
  access:Record<string,Level>

@@ -44,13 +44,59 @@ def installed(tmp_path,monkeypatch):
     monkeypatch.setattr(playbooks,"index",lambda:docs)
     return first
 
+def test_super_admin_keeps_all_modules_and_the_new_agent(web,platform,provider):
+    from backend import ai_access
+    from agent.toolkit import TOOLS
+    with db.Session.begin() as s:
+        admin=s.get(User,"U0")
+        admin.username="admin"
+        admin.name="本机管理员"
+    web.use("U0")
+    data=web.state()
+    assert data["identity"]["username"]=="admin"
+    assert data["identity"]["name"]==data["roles"]["owner"]=="超级管理员"
+    assert len(data["access"])==15 and set(data["access"].values())=={"edit"}
+    assert set(data["permissions"]["manageable"])==set(data["roles"])
+    assert set(data["assistant_policy"]["manageable"])==set(data["roles"])
+    assert ai_access.BASE_KEYS<=set(data["assistant_rights"])
+    assert {t["id"] for t in data["mcp_catalog"]}==set(TOOLS)
+    assert {"admin","agent","order","approve","inquiry","inquiry_review","draft","verify_contracts","receipt"}<=set(data["rights"])
+    assert "shop_chat" not in data["assistant_policy"]["limits"]["owner"]
+    assert not data["assistant_policy"]["roles"]["admin"]["shop_chat"]
+    assert all(i["usable"] for i in data["skills"] if i["status"]=="已发布")
+    assert web.c.get("/api/commerce/state").json()["can_review"]
+    allow3(web)
+    provider.reply(fn(COMPARE,date=DAY))
+    provider.reply("各店已核对。")
+    assert shop(web)["type"]=="done"
+    assert len(web.c.get(SRC+"history").json()["threads"])==1
+    assert not web.c.get("/api/chat/history").json()["threads"]
+    web.use("P01")
+    assert not web.c.get(SRC+"history").json()["threads"]
+    assert "admin" not in web.state()["rights"]
+
+def test_role_is_not_derived_from_display_or_login_name(web,provider):
+    with db.Session.begin() as s:
+        s.get(User,"U0").username="primary"
+        s.add(User(id="ADM",name="超级管理员",username="admin",role="admin",department_id="management",team="技术组"))
+    web.use("ADM")
+    data=web.state()
+    assert data["roles"][data["identity"]["role"]]=="系统管理员"
+    assert set(data["access"].values())=={"hidden"}
+    assert "shop_chat" not in data["assistant_rights"]
+    assert "owner" not in data["permissions"]["manageable"]
+    assert web.c.get(SRC+"history").status_code==403
+    assert web.c.get(SRC+"skills").status_code==403
+    assert not web.c.get("/api/commerce/state").json()["can_review"]
+    shop(web,status=403)
+
 def test_role_whitelist_even_with_direct_calls_and_individual_override(web,provider,installed):
     with db.Session.begin() as s:
         s.add(User(id="ADM",name="管理员测试",username="test-super",role="admin",department_id="management",team="管理"))
     for user in ("S01","L01","F01","ADM","U0","P01","B01"):
         if user=="U0":web.launch()
         else:web.use(user)
-        ok=user in ("P01","B01")
+        ok=user in ("U0","P01","B01")
         snapshot=web.state()
         assert ("shop_chat" in snapshot["assistant_rights"])==ok
         assert ("shop_chat_scope" in snapshot)==ok

@@ -87,7 +87,7 @@ export const ChatWelcome=memo(function ChatWelcome(){
  const description=useMemo(()=>{
    if(!shop)return welcomeLine(data,chatMonth)
    const names=data.work.stores.filter(x=>x.connected&&x.shared).map(x=>x.store.replace(/^1688/,''))
-   return names.length?'Accio  ·  '+names.join('  /  '):'暂无已开放的店铺，请联系负责人'
+   return names.length?'Accio  ·  '+names.join('  /  '):'暂无已开放的店铺，请联系超级管理员'
  },[data,chatMonth,shop])
  const [greeting]=useState(()=>pickGreeting(shop))
  useEffect(()=>{try{sessionStorage.setItem(lastKey,greeting)}catch{}},[greeting])

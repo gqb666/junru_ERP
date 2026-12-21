@@ -395,6 +395,7 @@ def main():
                         s.flush()
                         for key in ("S01","S02","P01","L01","F01","B01","A01","U0"):
                             usr=s.get(User,key)
+                            if key=="U0":usr.username="admin"
                             secret=secrets.token_urlsafe(22)
                             usr.pw_hash=admin.check_password(secret)
                             usr.must_change=False

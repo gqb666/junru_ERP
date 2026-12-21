@@ -3,14 +3,14 @@ from sqlalchemy import select
 from agent.extended_schemas import REPORTS,EXTRA,SCOPES,NATIVE_RIGHTS
 from . import permissions
 from agent.merchant import AD_TOOLS,INQUIRY_TOOLS
-SHOP_CHAT_ROLES=frozenset(("ops","manager"))
+SHOP_CHAT_ROLES=frozenset(("owner","ops","manager"))
 from .core import ROLES, need, only, require, trace, rights
 from .models import User
 
 BASE = [
  ("entry","智能录单助手","合同、询盘与历史群报单","助手"),
  ("chat","业务聊天","独立会话与历史消息","助手"),
- ("shop_chat","1688 智能体","仅运营和管理层可用，独立会话，只查已授权的 Accio 店铺","助手"),
+ ("shop_chat","1688 智能体","超级管理员、运营和管理层可用，仅查已授权的 Accio 店铺","助手"),
  ("query","聊天内查数","调用只读 MCP 工具","助手"),
  ("library","技能库","查看、选择与自动加载技能","助手"),
  ("skill_create","新增技能","新建或导入技能草稿","技能库管理"),
@@ -18,7 +18,7 @@ BASE = [
  ("playbooks","扩展技能目录","检索技能，按表和个人文件权限运行已审核的云端技能","工作工具"),
  ("files","个人文件和图表","读取本人文件、制作工作簿与图表","工作工具"),
  ("compute","云端 Python","隔离执行，禁用网络，仅使用本次传入数据","工作工具"),
- ("accio","Accio 工具目录","检索平台工具。读店铺还需店铺权限，业务操作逐次由负责人确认","工作工具"),
+ ("accio","Accio 工具目录","检索平台工具。读店铺还需店铺权限，业务操作逐次由超级管理员确认","工作工具"),
  ("shop","1688 店铺分析","读取授权店铺的经营数据，不自动投放","工作工具"),
  ("external","MCP 接入","外部令牌与工具调用","外部工具"),
 ]
@@ -54,8 +54,12 @@ for role in ("owner","sales","ops","leader","finance","manager"):ENABLED[role].a
 for role in ("owner","ops","manager"):
     ENABLED[role].update({"shop","marketing","shop_report","playbooks"})
 ENABLED["owner"].add("compute")
-ENABLED["owner"].discard("shop_chat")
 for role in SHOP_CHAT_ROLES:ENABLED[role].add("shop_chat")
+
+def default_grant(role,key):
+    # The protected workspace role is never granted by a login name.
+    # New published skill IDs are not part of the static BASE list.
+    return key in ENABLED[role] or (role=="owner" and key.startswith("skill_"))
 
 def settings(u):
     return permissions.workspace(u).options.get("assistants",{})
@@ -65,7 +69,7 @@ def configured(u,key):
     data=settings(u)
     role=data.get("roles",{}).get(u.role,{})
     user=data.get("users",{}).get(u.id,{})
-    return user.get(key,role.get(key,key in ENABLED[u.role]))
+    return user.get(key,role.get(key,default_grant(u.role,key)))
 
 def permitted(u,tool):
     key=TOOL_RIGHTS.get(tool)
@@ -130,9 +134,10 @@ def editor(s,u,catalog):
     entries=BASE[:-1]+[(i['id'],i['name'],i['description'][:65],"业务技能") for i in active]+BASE[-1:]
     features=[dict(id=k,title=t,help=h,group=g,action=k in ("skill_create","skill_delete")) for k,t,h,g in entries]
     for feature in features:
+        if feature["id"]=="shop_chat":feature["allowed_roles"]=sorted(SHOP_CHAT_ROLES)
         if feature["group"]=="业务技能":
             feature["needs_query"]=any(x["tools"] for x in active if x["id"]==feature["id"])
-    defaults={r:{k:k in ENABLED[r] for k,_,_,_ in entries} for r in ROLES}
+    defaults={r:{k:default_grant(r,k) for k,_,_,_ in entries} for r in ROLES}
     roles={r:{k:p.get("roles",{}).get(r,{}).get(k,v) for k,v in values.items()} for r,values in defaults.items()}
     limits={}
     for r,levels in permissions.matrix(permissions.workspace(u)).items():
@@ -143,7 +148,7 @@ def editor(s,u,catalog):
         available.update({"files","compute","playbooks","accio"})
         if "view_online" in available:available.add("shop")
         else:blocked["shop"]="需开放线上数据分析表"
-        if r not in SHOP_CHAT_ROLES:blocked["shop_chat"]="仅运营和管理层可用"
+        if r not in SHOP_CHAT_ROLES:blocked["shop_chat"]="仅超级管理员、运营和管理层可用"
         elif "shop" in blocked:blocked["shop_chat"]=blocked["shop"]
         available.update(k for k in ("details","manager") if levels[k]!="hidden")
         tools={k for k,v in TOOL_RIGHTS.items() if v in available}
@@ -189,7 +194,7 @@ def save(s,u,d):
             need(role in spec["manageable"],"不能修改此角色或成员",403,"FORBIDDEN")
             need(isinstance(row,dict) and set(row)<=set(titles) and all(type(v) is bool for v in row.values()),"功能或权限有误")
             if scope=="roles":need(set(row)==set(titles),"角色权限不完整，请刷新")
-            need(not row.get("shop_chat") or role in SHOP_CHAT_ROLES,"1688 智能体仅限运营和管理层。",403,"FORBIDDEN")
+            need(not row.get("shop_chat") or role in SHOP_CHAT_ROLES,"1688 智能体仅限超级管理员、运营和管理层。",403,"FORBIDDEN")
             original=spec[scope][key]
             for k,title in titles.items():
                 if original.get(k)==row.get(k):continue

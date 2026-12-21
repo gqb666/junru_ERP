@@ -79,7 +79,7 @@ def manage(req:Request,d:dict):
     with db.Session() as s:
         u=current(req,s)
         if d.get("decision")=="share" and d.get("shared") is True:
-            need(u.role=="owner" and ai_access.permitted(u,"shop_1688_products"),"请工作区负责人开放数据查询。",403,"FORBIDDEN")
+            need(u.role=="owner" and ai_access.permitted(u,"shop_1688_products"),"请超级管理员开放数据查询。",403,"FORBIDDEN")
         need(all(isinstance(d.get(k,""),str) for k in ("store","ref","version","decision")),"请核对店铺和操作。")
         name=c.manage(d.get("store"),d.get("version"),d.get("decision"),d.get("ref",""),d.get("shared",False))
     record(req,{"share":"更新店铺查询范围","release":"解除平台关联","bind":"关联平台商家","add":"新增实查店铺"}[d["decision"]],name)

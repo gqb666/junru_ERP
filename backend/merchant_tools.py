@@ -274,7 +274,7 @@ def validate_owner(s,i):
 def decide(s,approver,request_id,approve):
     from . import ai_access
     c.require_manager(approver)
-    need(approver.role=="owner" and ai_access.permitted(approver,"request_accio_action"),"请工作区负责人复核操作。",403,"FORBIDDEN")
+    need(approver.role=="owner" and ai_access.permitted(approver,"request_accio_action"),"请超级管理员复核操作。",403,"FORBIDDEN")
     need(type(approve) is bool and isinstance(request_id,str),"请明确确认或拒绝。")
     with c.LOCK:
         jobs=pending()

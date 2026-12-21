@@ -56,7 +56,7 @@ def descriptor(alias,entry):
     mode,name,scoped,detail=entry
     description={
         "read":"按已绑定店铺查询，支持说明中列出的筛选项。",
-        "request":"仅提交一笔待确认申请。负责人在君如协同核对前不会执行。先用 describe_accio_tool 查看业务参数。",
+        "request":"仅提交一笔待确认申请。超级管理员在君如协同核对前不会执行。先用 describe_accio_tool 查看业务参数。",
         "info":"只显示工具说明和业务参数，不能发起平台操作。"
     }[mode]
     return types.Tool(name=alias,description=(detail or name)+" · "+description,inputSchema=schema(mode,name,scoped),

@@ -73,7 +73,7 @@ def register(add,obj,text,nullable,array,ident,day,month,money,num,limit):
         obj(dict(name=action_name)),obj(dict(**meta_fields,schema_json=text(32767))))
     add("read_accio_tool","按 name 和绑定的店铺读取已核准的经营指标。arguments_json 是业务参数对象的 JSON 字符串。不得填写登录或连接参数。",
         optional(action_params,["name","store"]),obj(dict(store=text(64),name=action_name,at=text(50),report_json=text(32767))))
-    add("request_accio_action","只在用户明确要求操作时申请。参数用 arguments_json 传 JSON 对象，1688 工具必须选店铺。生成待负责人确认的申请，未执行，不可视为成功。request_id 用于防止重复提交。",
+    add("request_accio_action","只在用户明确要求操作时申请。参数用 arguments_json 传 JSON 对象，1688 工具必须选店铺。生成待超级管理员确认的申请，未执行，不可视为成功。request_id 用于防止重复提交。",
         optional(dict(**action_params,request_id={**text(96),"pattern":"^[a-zA-Z0-9_-]{8,96}$"}),["name","request_id"]),action_state)
     add("get_accio_action","只核对当前用户在同一入口提交的申请，不会执行或重试。",obj(dict(id=ident)),action_state)
     for name,(tab,grant,route,title) in REPORTS.items():

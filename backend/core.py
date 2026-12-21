@@ -10,7 +10,7 @@ from .config import sign,encrypt, decrypt
 from .permissions import access,rights
 
 CST=timezone(timedelta(hours=8))
-ROLES={"owner":"工作区负责人","admin":"系统管理员","manager":"管理层","leader":"销售组长","sales":"销售","ops":"运营","finance":"财务"}
+ROLES={"owner":"超级管理员","admin":"系统管理员","manager":"管理层","leader":"销售组长","sales":"销售","ops":"运营","finance":"财务"}
 PRODUCTS=("方形","圆形","管道","外购")
 CHANNELS=("1688","百度","抖音","小红书","微信推广","其他推广渠道")
 ORDER_CHANNELS=CHANNELS+("线下开发","待定")

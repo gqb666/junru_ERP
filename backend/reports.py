@@ -10,7 +10,12 @@ from .models import *
 from . import db
 
 def attrs(obj,fields):
-    return {k:getattr(obj,k) for k in fields.split()}
+    values={k:getattr(obj,k) for k in fields.split()}
+    # Show a consistent label on both sites for the original seed display name.
+    # Do not rewrite custom names, login names or historical records.
+    if isinstance(obj,User) and obj.role=="owner" and values.get("name") in ("本机管理员","工作区负责人"):
+        values["name"]=ROLES["owner"]
+    return values
 
 def month_end(month):
     return month+"-"+str(monthrange(*map(int,month.split('-')))[1])

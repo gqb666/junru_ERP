@@ -9,7 +9,7 @@ def initialize(s):
     for id_,name in [('sales','金城二部'),('ops','运营部'),('finance','财务部'),('management','管理部')]:
         s.add(Department(id=id_,name=name))
     s.flush()
-    staff=[('U0','owner','本机管理员','management','管理组','owner'),
+    staff=[('U0','owner','超级管理员','management','管理组','owner'),
            ('S01','linxiao','林晓','sales','一组','sales'),('S02','fangqing','方晴','sales','二组','sales'),
            ('S03','zhouyang','周扬','sales','一组','sales'),('P01','zhouning','周宁','ops','运营组','ops'),
            ('F01','chenjia','陈佳','finance','财务组','finance'),('L01','xujingli','徐经理','sales','一组','leader'),

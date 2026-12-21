@@ -283,7 +283,7 @@ function Analytics({data,can,go,tab}:Pick<ReturnType<typeof useApp>,'data'|'can'
    <PageTitle title="1688 店铺" sub="Accio">
     {can('admin')&&<Btn onClick={()=>go('connections')}><Store size={16}/>管理平台连接</Btn>}
    </PageTitle>
-   {!shops.length||!spec?<section className="card"><Empty title="没有可查询的店铺" help={can('admin')?'在平台连接中登录 Accio 并核对商家。':'请联系负责人确认店铺查询权限。'} action={can('admin')?<Btn variant="primary" onClick={()=>go('connections')}>连接 Accio</Btn>:undefined}/></section>:
+   {!shops.length||!spec?<section className="card"><Empty title="没有可查询的店铺" help={can('admin')?'在平台连接中登录 Accio 并核对商家。':'请联系超级管理员确认店铺查询权限。'} action={can('admin')?<Btn variant="primary" onClick={()=>go('connections')}>连接 Accio</Btn>:undefined}/></section>:
    <section className="card store-surface">
     <div className="tabbar"><Tabs items={groups.map(x=>[x,x])} value={spec.group} on={group=>{
        const primary=group==='广告投放'?'ad_compare':group==='店铺流量'?'source_compare':group==='店铺询盘'?'inquiry_compare':''

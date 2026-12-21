@@ -247,7 +247,7 @@ function AccessEditor({live}:{live:Policy}){
     <div className="aa-heading">
      <div>
       <h2>{choice}<span className="aa-badge">{person?d.roles[role]+' · '+(person.team||department.get(person.department_id)||'未分组'):roleMembers(role).length+' 人'}</span></h2>
-      <small>{allowEdit?scope:'仅工作区负责人可修改该对象的权限。'}</small>
+      <small>{allowEdit?scope:'仅超级管理员可修改该对象的权限。'}</small>
      </div>
      <div className="actions">
       {allowEdit&&<Btn id="inheritAll" variant="ghost" className="sm" onClick={()=>update(personal?{}:policy.defaults[role])} disabled={disabled||atDefault}>
@@ -276,7 +276,7 @@ function AccessEditor({live}:{live:Policy}){
         {personal&&<button type="button" disabled={disabled} data-setting="inherit" aria-pressed={setting==='inherit'} onClick={()=>setFeature(k,'inherit')}>跟随角色</button>}
         {([false,true] as const).map(value=>{
          const key=value?'show':'hide',Symbol=f.action?value?Check:X:value?Eye:EyeOff
-         return <button type="button" key={key} disabled={disabled||(k==='shop_chat'&&value&&!['ops','manager'].includes(role))} data-setting={key} aria-pressed={setting===key} onClick={()=>setFeature(k,key)}>
+         return <button type="button" key={key} disabled={disabled||(value&&!!f.allowed_roles&&!f.allowed_roles.includes(role))} data-setting={key} aria-pressed={setting===key} onClick={()=>setFeature(k,key)}>
           <Symbol size={14}/>{labels(f,value)}
          </button>
         })}

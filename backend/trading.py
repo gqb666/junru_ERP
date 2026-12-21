@@ -83,7 +83,7 @@ def review_inquiry(s,u,d):
         parent=get(s,Inquiry,d.get("first_id"))
         need(parent.id!=item.id and parent.status=="有效" and parent.date<=item.date,"请选择更早的有效首询")
         need(visible_inquiry(u,parent),"无权关联",403)
-        need(parent.owner_id==item.owner_id or u.role=='owner',"跨销售负责人需由负责人核对")
+        need(parent.owner_id==item.owner_id or u.role=='owner',"跨销售人员的询盘需要超级管理员核对")
         item.first_id=parent.id
         # 不能合并或删除已有历史的企业。跨渠道先关联询盘，临时空档案可安全归位。
         if item.customer_id!=parent.customer_id and item.owner_id==parent.owner_id:
@@ -142,7 +142,7 @@ def transfer(s,u,d):
     c=by_owner(s,u,Customer,d.get("customer_id"));check_version(c,d.get("version"))
     who=salesman(s,u,d.get("owner_id"))
     need(who.id!=c.owner_id,"请选择其他跟进人")
-    need(who.team==c.team or u.role=="owner","跨组移交须由工作区负责人在双方确认后办理")
+    need(who.team==c.team or u.role=="owner","跨组移交须由超级管理员在双方确认后办理")
     if who.team!=c.team:need(d.get('agreed') is True,'请先取得转出组和接收组的确认')
     old=c.owner_id
     memo=txt(d.get('reason'),'移交原因',180)

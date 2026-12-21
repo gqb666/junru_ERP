@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "version": "3.3.0",
+    "version": "3.3.1",
     "title": "君如协同智能体工具网关"
   },
   "servers": [
@@ -11403,7 +11403,7 @@
     "/agent/request_accio_action": {
       "post": {
         "operationId": "request_accio_action",
-        "summary": "只在用户明确要求操作时申请。参数用 arguments_json 传 JSON 对象，1688 工具必须选店铺。生成待负责人确认的申请，未执行，不可视为成功。request_id 用于防止重复提交。",
+        "summary": "只在用户明确要求操作时申请。参数用 arguments_json 传 JSON 对象，1688 工具必须选店铺。生成待超级管理员确认的申请，未执行，不可视为成功。request_id 用于防止重复提交。",
         "requestBody": {
           "required": true,
           "content": {

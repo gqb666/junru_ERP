@@ -14,7 +14,7 @@ type Method={name:string;title:string;mode:'read'|'review';scoped:boolean}
 function ProviderMethods({rows}:{rows:Method[]}){
  const [term,filter]=useState('')
  const visible=rows.filter(x=>isMatch(term,x.name,x.title))
- const groups=[['read','直接查询'],['review','需负责人确认']] as const
+ const groups=[['read','直接查询'],['review','需超级管理员确认']] as const
  return <details className="jr-instructions">
    <summary>关联的 Accio 工具 · {rows.length} 项</summary>
    <div className="jr-guide-methods">
@@ -114,7 +114,7 @@ export function Playbooks({back}:{back:()=>void}){
    {selected.tools.includes('accio_workbook_check')?<WorkbookCheck/>:hasProgram(selected.tools)?<NativeTask tools={selected.tools}/>:<>
     <p className="jr-method-summary">{selected.summary}</p>
     {selected.mode==='dependency'&&<Notice>这项技能需要其他应用或账号。你可以先在聊天中准备资料、核对步骤。</Notice>}
-    {selected.method_details?.some(m=>m.mode==='review')&&<Notice>{selected.id==='1688-ai-product-publish'?'保存草稿和正式上架要分别确认。':'涉及外部平台的操作，需由负责人逐次确认。'}</Notice>}
+    {selected.method_details?.some(m=>m.mode==='review')&&<Notice>{selected.id==='1688-ai-product-publish'?'保存草稿和正式上架要分别确认。':'涉及外部平台的操作，需由超级管理员逐次确认。'}</Notice>}
     {selected.tools.length>0&&<details className="jr-instructions"><summary>可用的业务工具 · {selected.tools.length} 项</summary>
      <div className="skill-tool-tags">{selected.tools.map(k=><span key={k}>{tools.get(k)||k}</span>)}</div>
     </details>}

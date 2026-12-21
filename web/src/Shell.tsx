@@ -92,13 +92,20 @@ function Sidebar({close}:{close:()=>void}){
 function Profile(){
  const {data:d,show,logout}=useApp(),[visible,set]=useState(false),ref=useAway(visible,()=>set(false))
  const me=d.identity
- const display=d.site==='cloud'&&me.role==='owner'&&me.name==='本机管理员'?'工作区负责人':me.name
+ const display=me.name
+ const levels=Object.values(d.access)
+ const editable=levels.filter(level=>level==='edit').length
+ const assistants=(['entry','chat','shop_chat'] as const).filter(id=>d.assistant_rights.includes(id)).length
  return <div className="profile" ref={ref}>
    <button type="button" className="profile-btn" aria-label="个人菜单" aria-expanded={visible} onClick={()=>set(!visible)}>
     <span className="avatar">{me.role==='owner'?'管':me.name[0]}</span><span>{display}</span><ChevronDown size={13}/>
    </button>
    {visible&&<div className="popover profile-card">
-    <strong>{display}</strong><small>{d.roles[me.role]} · {me.username}</small>
+    <strong>{display}</strong><small>{display===d.roles[me.role]?'登录名':d.roles[me.role]} · {me.username}</small>
+    {me.role==='owner'&&<div className="profile-grants" aria-label="我的权限">
+      <div><Table2 size={15}/>可编辑表格<strong>{editable} / {levels.length}</strong></div>
+      <div><MessagesSquare size={15}/>已开通助手<strong>{assistants} / 3</strong></div>
+    </div>}
     <div className="menu-divider"/>
     <button onClick={()=>{show('password');set(false)}}><KeyRound size={16}/>{me.has_password?'修改登录密码':'设置登录密码'}</button>
     <button onClick={()=>{show('guide');set(false)}}><BookOpen size={16}/>使用帮助</button>

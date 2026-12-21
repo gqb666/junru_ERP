@@ -124,7 +124,7 @@ async function run(){
        assert.equal(text.includes(tool),reads.includes(right),key+' '+tool)
      }
      assert(!text.includes('create_order_draft'))
-     const shopAccess=['P01','B01'].includes(key)
+     const shopAccess=['P01','B01','U0'].includes(key)
      assert.equal(s.assistant_rights.includes('shop_chat'),shopAccess)
      assert.equal((await ctx.request.get(origin+'/api/chat/1688/history')).status(),shopAccess?200:403)
      const rail=chat.getByRole('navigation')
@@ -137,7 +137,28 @@ async function run(){
        const save=async name=>{
         if(output)await chat.screenshot({path:path.join(output,name+'.jpg'),type:'jpeg',quality:93,animations:'disabled',caret:'hide'})
        }
-       if(key==='B01'){
+       if(key==='U0'){
+        assert.equal(s.roles.owner,'超级管理员')
+        assert.equal(Object.values(s.access).length,15)
+        assert(Object.values(s.access).every(level=>level==='edit'))
+        assert(['entry','chat','shop_chat','query','external','shop','accio','library','files','playbooks','compute','skill_create','skill_delete'].every(flag=>s.assistant_rights.includes(flag)))
+        await save('角色-管理员智能体')
+        await click('个人菜单',chat)
+        const account=chat.locator('.profile-card')
+        await show(account)
+        assert.match(await account.innerText(),/超级管理员/)
+        assert.match(await account.innerText(),/登录名 · admin/)
+        assert.match(await account.innerText(),/15 \/ 15/)
+        assert.match(await account.innerText(),/3 \/ 3/)
+        const layoutOk=()=>account.locator('.profile-grants>div').evaluateAll(rows=>rows.length===2&&rows.every(r=>r.scrollWidth<=r.clientWidth&&r.getBoundingClientRect().height<26))
+        assert(await layoutOk())
+        await save('角色-超级管理员权限')
+        await chat.setViewportSize(mobile)
+        assert(await layoutOk())
+        await save('角色-手机管理员权限')
+        await chat.setViewportSize(desktop)
+        await click('个人菜单',chat)
+       }else if(key==='B01'){
         await chat.setViewportSize(mobile)
         await save('管理层1688智能体')
         assert(await chat.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))

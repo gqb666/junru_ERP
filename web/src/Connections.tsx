@@ -61,7 +61,7 @@ function Directory(){
   {tool&&<WorkDialog title="工具详情" close={()=>view(undefined)}>
     <div className="jr-provider-detail">
      <State mode={tool.mode}/><b>{tool.name}</b><p>{tool.description}</p>
-     <Notice>{tool.mode==='read'?'仅查询授权店铺的汇总指标。连接由系统选择。':tool.mode==='review'?'实际调用前需核对参数并由负责人确认。是否能完成取决于平台授权。':'此工具涉及授权或系统能力，请在相应平台或专用页面操作。'}</Notice>
+     <Notice>{tool.mode==='read'?'仅查询授权店铺的汇总指标。连接由系统选择。':tool.mode==='review'?'实际调用前需核对参数并由超级管理员确认。是否能完成取决于平台授权。':'此工具涉及授权或系统能力，请在相应平台或专用页面操作。'}</Notice>
      <h3>业务参数</h3>
      {Object.keys(schema.properties||{}).length?<dl>{Object.entries(schema.properties as AnyRow).map(([k,v])=><div key={k}><dt>{k}{schema.required?.includes(k)?' *':''}</dt><dd>{v.description||v.type||'—'}</dd></div>)}</dl>:<small>{schema.truncated?'参数较多，请通过工具详情接口核对。':'没有可手动填写的业务参数'}</small>}
     </div>

@@ -134,6 +134,10 @@ label.checkbox{display:flex;align-items:flex-start;gap:9px;font-size:13px;line-h
 .profile-card{padding:13px 8px 8px;min-width:204px}
 .profile-card>strong,.profile-card>small{display:block;margin:0 10px 3px}
 .menu-divider{margin:10px 0 6px;border-top:1px solid var(--line)}
+.profile-card:has(.profile-grants){min-width: min(238px, calc(100vw - 24px))}
+.profile-grants{margin:11px 4px 2px;padding:10px 12px;border-radius:9px;background:var(--teal-lit);color:var(--teal-dark);display:grid;gap:8px;font-size:13px}
+.profile-grants>div{display:flex;align-items:center;gap:8px;white-space:nowrap}
+.profile-grants strong{flex-shrink:0;margin-left:auto;padding-left:6px;font-weight:600;font-variant-numeric:tabular-nums}
 .profile-card>button,.customer-matches>button{width:100%;padding:9px 10px;border-radius:7px;text-align:left;display:flex;align-items:center;gap:10px;font-size:13px;color:#334f64}
 .profile-card>button:hover,.customer-matches>button:hover{background:#eff8f6;color:#006d60}
 .busy-line{position:absolute;inset:auto 0 -1px;height:2px;overflow:hidden}

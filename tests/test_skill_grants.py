@@ -111,6 +111,7 @@ def test_lifecycle_assignment_and_recovery_do_not_post_business_rows(web):
     advance(web,"skill_restore",item,expect=409)
     draft=item
     item=advance(web,"skill_publish",item)
+    assert skills(web)[key]["usable"] and web.state()["assistant_policy"]["roles"]["owner"][key]
     assert not web.state()["assistant_policy"]["roles"]["sales"][key]
     advance(web,"skill_delete",draft,expect=409)
     advance(web,"skill_edit",item,expect=409,**FIELDS)
@@ -182,7 +183,9 @@ def test_external_access_can_be_disabled_without_disabling_chat(web):
     agent(web,old["token"],"sales_summary",403,**args)
     grant(web,users={"U0":{"chat":False}})
     d=web.state()
-    assert "external" in d["assistant_rights"] and "query" not in d["assistant_rights"]
+    assert {"external","shop_chat","query"}<=set(d["assistant_rights"]) and "chat" not in d["assistant_rights"]
+    grant(web,users={"U0":{"chat":False,"shop_chat":False}})
+    assert "query" not in web.state()["assistant_rights"]
     agent(web,revoked["token"],"sales_summary",401,**args)
 
 
