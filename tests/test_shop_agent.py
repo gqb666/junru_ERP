@@ -335,6 +335,51 @@ def test_buyer_row_is_bound_to_originating_shop_day_and_page(web,platform,provid
         assert len(platform.calls)==calls
 
 
+def test_consecutive_buyer_followups_keep_page_and_message_filter(web,platform,provider):
+    allow3(web)
+    provider.reply(fn(DETAIL,date=DAY,store="1688君如",limit=2,offset=2))
+    provider.reply("本页按时间列了两位买家。")
+    thread=shop(web,"君如询盘，第二页",thread_id="")["thread_id"]
+    page=[x[0] for x in provider.facts()[0]["data"]["rows"]]
+    assert len(page)==2
+    # An explicit ID also selects message mode. A continuation must retain it.
+    provider.reply(fn(DETAIL,buyer_id=page[0],limit=1))
+    provider.reply("第一条。")
+    assert shop(web,"第一位的第一条消息",thread_id=thread)["sources"][0]["buyer"]==page[0]
+    provider.reply(fn(DETAIL,store="君如",view="messages",offset=1,limit=1))
+    provider.reply("第二条。")
+    more=shop(web,"下一条",thread_id=thread)
+    assert more["sources"][0].get("buyer")==page[0]
+    assert provider.facts()[0]["data"]["rows"][0][0]==page[0]
+    for n in (2,1):
+        provider.reply(fn(DETAIL,store="君如",view="messages",buyer_index=n))
+        provider.reply("已核对。")
+        r=shop(web,f"那第{n}位呢？",thread_id=thread)
+        assert r["type"]=="done" and r["sources"][0]["buyer"]==page[n-1]
+        assert {x[0] for x in provider.facts()[0]["data"]["rows"]}=={page[n-1]}
+    provider.reply(fn(DETAIL,store="君如",view="messages",buyer_index=1))
+    provider.reply("请先核对明细。")
+    assert not shop(web,"新的会话查第一位",thread_id="")["sources"]
+
+
+def test_inquiry_ambiguous_store_and_changed_scope_do_not_widen_chat():
+    from backend.agent_context import ConversationScope
+    from backend.shop_agent import CATALOG
+    last=[(DETAIL,dict(date=DAY,store=store,buyer_ids=["LOGINID_test"])) for store in STORES[:2]]
+    scope=ConversationScope("第一位聊了什么","2026-12",dict(calls=last))
+    with pytest.raises(Rule,match="店铺"):
+        scope.resolve(DETAIL,dict(buyer_index=1),None,catalog=CATALOG)
+    assert scope.resolve(DETAIL,dict(store=STORES[0],buyer_index=1),None,catalog=CATALOG)["buyer_id"]=="LOGINID_test"
+    # Prior releases could store an explicit ID without a view flag.
+    last=[(DETAIL,dict(date=DAY,store=STORES[0],buyer_id="LOGINID_test"))]
+    scope=ConversationScope("再看下一条","2026-12",dict(calls=last))
+    more=dict(view="messages",offset=1)
+    assert scope.resolve(DETAIL,more,None,catalog=CATALOG)["buyer_id"]=="LOGINID_test"
+    for changed in (dict(store=STORES[1]),dict(date="2026-12-19")):
+        with pytest.raises(Rule,match="核对店铺"):
+            scope.resolve(DETAIL,more|changed,None,catalog=CATALOG)
+
+
 def test_snapshot_loses_original_access_on_agent_revocation(web,platform):
     allow3(web)
     req=dict(action="inquiry_details",args=dict(date=DAY,store=STORES[0]))

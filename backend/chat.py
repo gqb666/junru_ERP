@@ -562,9 +562,12 @@ async def generate(turn):
                     executed.append(name)
                     remembered={k:v for k,v in args.items() if k in ("store","days","device","dataset","month","date")} if name in EXTRA else args
                     if name in SHOP:remembered=dict(args)
-                    if turn.shop and name==shop_agent.DETAIL and data["action"]=="inquiry_details":
-                        # Resolve ordinal follow-ups against the page actually sent, never a fresh sort.
-                        remembered["buyer_ids"]=[row[0] for row in delivered["rows"]]
+                    if turn.shop and name==shop_agent.DETAIL:
+                        # A message page does not replace the table used by "the next buyer".
+                        if data["action"]=="inquiry_details":
+                            remembered["buyer_ids"]=[row[0] for row in delivered["rows"]]
+                        else:
+                            remembered["buyer_ids"]=state.buyer_page(name,args)
                     state.calls.append((name,remembered))
                     result=dict(tool=name,success=True,data=delivered)
                     if state.target and name not in EXTRA:

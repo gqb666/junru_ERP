@@ -23,6 +23,11 @@ TEMPORAL={"month","start","end"}
 WHO={"subject","candidate","scope","scope_quote"}
 
 
+def same_store(a,b):
+    return (isinstance(a,str) and isinstance(b,str) and bool(a) and bool(b)
+            and a.removeprefix("1688")==b.removeprefix("1688"))
+
+
 def tool_definitions(allowed,*,catalog=TOOLS):
     """Model-specific compact schema. The actual MCP checks its full schema again."""
     out=[]
@@ -199,6 +204,14 @@ class ConversationScope:
         if "比较" in text or "比" in text or "上月" in text or "同期" in text:return
         raise Rule("工具日期与本轮指定月份不一致，请核对用户明确说出的月份后重试。",422,"CALENDAR_MISMATCH")
 
+    def buyer_page(self,name,args):
+        # Only the most recent page seen in this conversation, store and day.
+        for tool,prev in reversed(self.previous.get("calls",[])+self.calls):
+            if (tool==name and "buyer_ids" in prev and prev.get("date")==args.get("date")
+                    and same_store(prev.get("store"),args.get("store"))):
+                return prev["buyer_ids"]
+        return []
+
     def resolve(self,name,raw,directory,*,catalog=TOOLS):
         need(isinstance(raw,dict),"参数应为对象")
         props=catalog[name]["inputSchema"]["properties"]
@@ -207,6 +220,9 @@ class ConversationScope:
         f={k:v for k,v in raw.items() if k not in WHO and v is not None and v!=""}
         if name in INQUIRY_TOOLS:
             need(not ({"buyer_id","buyer_index"}&(raw.keys()-f.keys())),"请核对指定买家，不能使用空值。")
+            if {"buyer_id","buyer_index"}&f.keys():
+                need(f.get("view","messages")=="messages","指定买家时请选择聊天记录。")
+                f["view"]="messages"
         if isinstance(f.get("number"),str) and f["number"] in self.aliases:
             ref=self.aliases[f["number"]]
             need(ref["type"]=="流水" and ref.get("key"),"流水引用不正确。")
@@ -274,8 +290,17 @@ class ConversationScope:
                         elif not last:
                             days={v["start"] for v in self.previous.get("periods",[]) if v.get("start") and v.get("start")==v.get("end")}
                             f["date"]=next(iter(days)) if len(days)==1 else str(date.fromisoformat(day())-timedelta(days=1))
-                if (f.get("store") and f["store"]==last.get("store") and f.get("offset") and history[-1][0]==name
-                        and f.get("date")==last.get("date") and f.get("view",last.get("view"))==last.get("view")):
+                    if "buyer_index" in f and not raw.get("store"):
+                        stores={v["store"].removeprefix("1688") for t,v in (self.calls or self.previous.get("calls",[]))
+                                if t==name and v.get("buyer_ids") and v.get("date")==f.get("date")}
+                        need(len(stores)<=1,"有多家店铺的买家表，请先说明要查哪家。")
+                same_page=(f.get("offset") and same_store(f.get("store"),last.get("store"))
+                           and f.get("date")==last.get("date") and history[-1][0]==name)
+                if (name in INQUIRY_TOOLS and f.get("offset") and last.get("buyer_id")
+                        and f.get("view","messages")=="messages" and not {"buyer_id","buyer_index"}&f.keys()):
+                    need(same_page,"翻看同一买家的消息时，请核对店铺、日期和买家ID。")
+                    f.update(view="messages",buyer_id=last["buyer_id"])
+                if same_page and f.get("view",last.get("view"))==last.get("view"):
                     for k,v in last.items():
                         if k=="buyer_id" and "buyer_index" in f:continue
                         if k in props and k not in ("offset","limit"):f.setdefault(k,v)
@@ -295,11 +320,9 @@ class ConversationScope:
                 need(type(number) is int and not f.get("buyer_id"),"买家行号与买家ID只能选一个。")
                 store=f.get("store")
                 need(isinstance(store,str),"请先选择买家所在店铺。")
-                page=next((v for t,v in reversed(self.previous.get("calls",[])+self.calls)
-                           if t==name and v.get("date")==f.get("date") and v.get("buyer_ids")
-                           and v["store"].removeprefix("1688")==store.removeprefix("1688")),None)
-                need(page and 1<=number<=len(page["buyer_ids"]),"请先核对该店当天的买家明细和行号。")
-                f.update(buyer_id=page["buyer_ids"][number-1],view="messages")
+                page=self.buyer_page(name,f)
+                need(1<=number<=len(page),"请先核对该店当天的买家明细和行号。")
+                f["buyer_id"]=page[number-1]
             check(name,f,catalog=catalog)
             return f
         if name in REPORTS and "store" in props and not f.get("store") and mode=="continue" and not raw.get("seller"):
