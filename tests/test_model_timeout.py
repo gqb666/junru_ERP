@@ -1,0 +1,137 @@
+"""Timeout behavior on the wire and through the metered chat graph."""
+import asyncio
+
+import pytest
+
+from backend import agent_flow,chat_model,config
+from backend.core import Rule
+from test_agent import ask,fn,post,provider
+from test_agent_space import global_mcp,remote,service as remote_service
+from test_chat_model import MESSAGES,TOOLS,collect,delta,encode,fn as native_call,service
+from test_commerce import platform
+from test_shop_agent import shop
+from test_store_analytics import allow3
+from test_workbook_layout import QUESTION,photos
+
+
+@pytest.mark.parametrize("status,error",[
+    (408,{}),(504,{}),(524,{}),(200,{"code":"upstream_timeout"}),(200,{"status":504}),
+    (200,{"type":"timeout_error"}),
+])
+def test_timeout_is_specific_and_the_transport_never_retries(service,status,error):
+    service.status=status
+    service.parts=[b"data: "+encode({"error":error|{"message":"private-upstream"}})+b"\n\n"]
+    with pytest.raises(Rule) as caught:collect(service,tools=TOOLS)
+    assert caught.value.code=="MODEL_TIMEOUT" and caught.value.status==504
+    assert "private-upstream" not in str(caught.value) and len(service.requests)==1
+
+
+def test_error_text_alone_does_not_trigger_a_retry(service):
+    service.parts=[encode({"error":{"code":"invalid_api_key","message":"timeout private-upstream"}})]
+    with pytest.raises(Rule) as caught:collect(service)
+    assert caught.value.code!="MODEL_TIMEOUT" and "private-upstream" not in str(caught.value)
+
+
+def test_public_progress_filters_fragmented_private_tags_independently(service):
+    service.parts=[
+        delta({"public_progress":"核对<ana","content":"<think>不可见"}),
+        delta({"public_progress":"lysis\nlang='en'","content":"</think>已核对。"}),
+        delta({"public_progress":">内部文字<think>嵌套</think></ana","content":"正在整理。"}),
+        delta({"public_progress":"lysis>回款。<thi"}),
+        delta({"public_progress":"nk>未闭合的内容","content":"完成。"},"stop"),
+    ]
+    assert collect(service)==[("progress","核对"),("text","已核对。"),("text","正在整理。"),
+                              ("progress","回款。"),("text","完成。")]
+
+
+@pytest.mark.parametrize("tool",[False,True])
+def test_terminal_frame_does_not_wait_for_idle_server(service,tool):
+    frame=delta({"tool_calls":[native_call("monthly","{}")]},"tool_calls") if tool else delta({"content":"完成"},"stop")
+    service.parts=[frame,None]
+    async def run():
+        async with asyncio.timeout(2):
+            return [e async for e in chat_model.stream(service.provider,"fixture",MESSAGES,TOOLS)]
+    expected=("call",{"name":"monthly","arguments":{}}) if tool else ("text","完成")
+    assert asyncio.run(run())==[expected]
+
+
+def test_deadline_before_finish_never_dispatches_an_unconfirmed_call(service,monkeypatch):
+    service.parts=[delta({"tool_calls":[native_call("monthly","{}")]}),None]
+    monkeypatch.setattr(chat_model,"TOTAL_SECONDS",.25)
+    events=[]
+    async def run():
+        async for e in chat_model.stream(service.provider,"fixture",MESSAGES,TOOLS):events.append(e)
+    with pytest.raises(Rule) as caught:asyncio.run(run())
+    assert caught.value.code=="MODEL_TIMEOUT" and not events
+
+
+def test_timeout_resets_partial_prose_and_retries_only_once(web,provider):
+    provider.reply("中断前的片段",chat_model.model_timeout())
+    provider.reply("已完成。")
+    result=ask(web,"帮我整理一下")
+    assert result["body"]=="已完成。" and len(provider.requests)==2
+    assert any(e["type"]=="reset" for e in result["events"])
+    assert "中断前的片段" not in str(provider.requests[1])
+    assert len(config.serialize(provider.requests[1]))<len(config.serialize(provider.requests[0]))
+    provider.reply(chat_model.model_timeout())
+    provider.reply(chat_model.model_timeout())
+    failed=post(web,"另一个问题")
+    assert failed[-1]["type"]=="error" and "超时" in failed[-1]["message"] and len(provider.requests)==4
+
+
+@pytest.mark.parametrize("status",[401,403,429])
+def test_denial_and_quota_errors_are_not_timeouts(web,provider,status):
+    provider.reply(Rule("访问被拒绝",status))
+    assert post(web)[-1]["type"]=="error" and len(provider.requests)==1
+
+
+def test_compact_retry_keeps_ordered_images_and_public_update_instructions(web,platform,provider):
+    allow3(web)
+    provider.reply(fn("list_1688_stores"))
+    provider.reply(chat_model.model_timeout())
+    provider.reply(fn("create_workbook",title="复核",worksheets=[dict(name="清单",cells=[["内容"]])]))
+    provider.reply("文件已生成。")
+    result=shop(web,QUESTION,**photos(web,"agent1688"))
+    assert result["type"]=="done" and "create_workbook" in provider.tools(2)
+    before,after=[r["messages"] for r in provider.requests[1:3]]
+    assert before[1]["content"][1:]==after[-1]["content"][1:] and len(after[-1]["content"])==4
+    assert "1688君如" in after[-1]["content"][0]["text"]
+    assert all("【进度】" in r["messages"][0]["content"] for r in provider.requests)
+    assert [s["tool"] for s in result["steps"] if s.get("tool")]==["list_1688_stores","create_workbook"]
+
+
+def test_timeout_after_file_preserves_one_download_even_when_retry_fails(web,provider):
+    provider.reply(fn("create_workbook",columns=["货号"],rows=[["301"]]))
+    provider.reply(chat_model.model_timeout())
+    provider.reply(chat_model.model_timeout())
+    result=ask(web,"请生成文件")
+    assert len(provider.requests)==3 and not provider.tools()
+    assert "【进度】" in provider.requests[-1]["messages"][0]["content"]
+    assert len(result["sources"])==1 and len(web.c.get("/api/work/files").json()["items"])==1
+    assert web.c.get("/api/work/files/"+result["sources"][0]["file_id"]).content.startswith(b"PK")
+
+
+def test_timeout_after_external_tool_only_retries_prose(web,provider,remote_service):
+    global_mcp(web)
+    provider.reply("准备就绪。")
+    ask(web,"查看工具")
+    name=next(n for n in provider.tools() if n.startswith(remote.PREFIX))
+    provider.reply(fn(name,title="模拟工程"))
+    provider.reply(chat_model.model_timeout())
+    provider.reply("已发货。")
+    reply=ask(web,"查询工程")
+    assert reply["body"]=="已发货。" and len(remote_service)==1
+    assert not provider.tools() and "模拟工程已发货" in str(provider.requests[-1]["messages"])
+
+
+@pytest.mark.parametrize("budget,expected",[(2,2),(3,3)])
+def test_final_timeout_keeps_verified_facts_within_budget(web,provider,monkeypatch,budget,expected):
+    monkeypatch.setattr(agent_flow,"MAX_REQUESTS",budget)
+    provider.reply(fn("cash_summary",month="2027-09"))
+    provider.reply(chat_model.model_timeout())
+    if budget==3:provider.reply(chat_model.model_timeout())
+    reply=ask(web,"查询九月回款")
+    assert len(provider.requests)==expected and not provider.tools()
+    assert "按到账日" in reply["body"] and len(reply["sources"])==1
+    stored=web.c.get("/api/chat/history").json()["threads"][0]["messages"][0]
+    assert stored["answer"]==reply["body"]

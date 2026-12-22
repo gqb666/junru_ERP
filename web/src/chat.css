@@ -253,7 +253,7 @@
 .chat-slash small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .chat-slash button[aria-selected=true],.chat-slash button:hover{background:var(--teal-lit)}
 .chat-latest.icon-btn{position:absolute;right:-43px;bottom:calc(100% + 7px);border-radius:50%;width:31px;height:31px;background:white;box-shadow:0 2px 8px #16334a15;border:1px solid var(--line)}
-/* One quiet timeline. Only the current explanation extends below its title. */
+/* Model progress lives in the title. Tool rows keep their own expanded state. */
 .agent-steps{
  --step-ink:#38495f;--step-text:#53647a;--step-muted:#637286;--step-accent:#415d86;
  --step-line:#e1e6ee;--step-active:#8ea7cf;--step-surface:#f4f7fc;
@@ -284,6 +284,8 @@
 .running .agent-line-icon,.running .agent-line-title{color:var(--step-accent)}
 .step-error .agent-line-icon{color:inherit}
 .agent-line-title{font-weight:500;color:var(--step-text);flex:none;max-width:65%;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.agent-stage .agent-line-title{flex:0 1 auto;min-width:0;max-width:none;white-space:normal;overflow-wrap:anywhere;text-overflow:clip}
+.agent-stage .agent-outcome{flex:none}
 .agent-stage[aria-expanded=true] .agent-line-title,.agent-tool[open] .agent-line-title{color:var(--step-ink)}
 .agent-tool summary:hover .agent-line-title,.agent-stage:hover .agent-line-title{color:var(--step-accent)}
 .agent-outcome{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--step-muted);font-size:12px}
@@ -297,11 +299,13 @@
 .agent-note-text{overflow-wrap:anywhere}
 .agent-step-note{display:flex;flex-wrap:wrap;gap:3px 11px;width:fit-content;max-width:calc(100% - 26px);box-sizing:border-box;margin:1px 0 7px 26px;padding:7px 12px;border-radius:3px 10px 10px 10px;font-size:13px;line-height:1.7;overflow-wrap:anywhere;color:var(--step-text);background:var(--step-surface)}
 .agent-finding{color:var(--step-ink);font-weight:500;font-variant-numeric:tabular-nums}
-.agent-context{color:var(--step-muted);font-size:12px;align-self:center}
+.agent-row[data-stage] .agent-step-note{flex-direction:column;max-width:min(44em,100% - 26px);gap:3px}
+.agent-row[data-stage] .agent-step-note>span{min-width:0;overflow-wrap:anywhere}
+.agent-stage-fact,.agent-context{color:var(--step-muted);font-size:12px;font-variant-numeric:tabular-nums}
 @media(prefers-reduced-motion:no-preference){
  .is-live .agent-row{animation:agent-appear .18s var(--ease) backwards}
  .agent-step-note{animation:agent-unfold .21s var(--ease) backwards}
- .agent-char,.agent-finding{animation:fade-in .16s ease-out backwards}
+ .agent-finding{animation:fade-in .16s ease-out backwards}
  .chat-fresh .chat-markdown{animation:fade-in .14s ease-out .15s backwards}
 }
 @keyframes chat-rotate{to{transform:rotate(360deg)}}
@@ -354,6 +358,7 @@
  .agent-timeline{padding:4px 0 7px 1px}
  .agent-note,.agent-tool-line{gap:7px}
  .agent-step-note{max-width:calc(100% - 24px);margin-left:24px;padding:6px 10px}
+ .agent-row[data-stage] .agent-step-note{max-width:calc(100% - 24px);column-gap:8px}
  .agent-tool:not([open]) .agent-full{display:none}
  .agent-tool:not([open]) .agent-brief{display:flex;gap:3px;align-items:baseline}
  .agent-brief>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis}

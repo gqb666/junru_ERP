@@ -253,6 +253,7 @@ class Turn:
     summarize:bool=False
     compact:bool=False
     reuse_guides:bool=False
+    reuse_reports:bool=False
     partial:bool=False
     attempts:int=0
     documents:tuple=()
@@ -608,12 +609,13 @@ class Timeline:
         self.since={}
         self.started=asyncio.get_running_loop().time()
 
-    def begin(self,title,detail="",tool=None,*,caption="",model=False,summary="",inspect="",purpose=""):
+    def begin(self,title,detail="",tool=None,*,caption="",model=False,summary="",inspect="",purpose="",finding=""):
         row=dict(id=str(len(self.steps)+1),title=title,detail=detail,status="running")
         self.since[row["id"]]=asyncio.get_running_loop().time()
         if tool:row["tool"]=tool
         if inspect:row["inspect"]=inspect
         if purpose:row["purpose"]=purpose
+        if finding:row["finding"]=finding
         if caption:row["caption"]=caption
         if summary:row["summary"]=summary
         if model:row["model_step"]=True
@@ -695,13 +697,19 @@ def outcome(name,d):
     if name in SHOP and "rows" in d:
         store=d.get("store","")
         note=d.get("note","")
-        if note.startswith((shop_ads.SPLIT_NOTE,shop_ads.PARTIAL_NOTE)):
-            status="部分方案待归属" if note.startswith(shop_ads.PARTIAL_NOTE) else "已核对方案编号"
-            return f'{d["window"]} · {d["total"]} 条记录 · {status}'
         prefix=store.removeprefix("1688")+" · " if store and "、" not in store else ""
         if not d["total"] and d.get("note","").startswith("平台未提供"):
             return prefix+d["window"]+" · 平台未提供"
-        return f'{prefix}{d["window"]} · {d["total"]} 条记录'
+        size=len(d["rows"])
+        at=d.get("offset",0)
+        count=f'{d["total"]} 条记录'
+        if at or d.get("more"):
+            page=f"第 {at+1}–{at+size} 条" if size else "本页无记录"
+            count=f'{page}，共 {d["total"]} 条'
+        status=""
+        if note.startswith((shop_ads.SPLIT_NOTE,shop_ads.PARTIAL_NOTE)):
+            status=" · 部分方案待归属" if note.startswith(shop_ads.PARTIAL_NOTE) else " · 已核对方案编号"
+        return f'{prefix}{d["window"]} · {count}{status}'
     if name in SHOP and name!="list_1688_stores":return "已取回店铺的授权数据"
     if name=="sales_summary":return "已审 "+str(d["approved_orders"])+" 笔，销售净额 "+d["net_sales"]+" 元"
     if name=="list_orders":

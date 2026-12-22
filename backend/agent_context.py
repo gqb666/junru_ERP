@@ -6,7 +6,7 @@ ambiguous subject into a whole-company query or transmit internal record IDs.
 """
 from dataclasses import dataclass, field
 from datetime import date,timedelta
-from agent.merchant import INQUIRY_TOOLS
+from agent.merchant import INQUIRY_TOOLS,PLAN_TOOLS
 import re
 from agent.toolkit import TOOLS,check
 from agent.extended_schemas import EXTRA,REPORTS,FILES,SHOP
@@ -45,6 +45,9 @@ def tool_definitions(allowed,*,catalog=TOOLS):
                 if v.get("description"):props[k]["description"]=v["description"]
             elif k=="month":props[k]=dict(type="string",description="YYYY-MM，省略则沿用上下文月份")
             elif k in ("start","end"):props[k]=dict(type="string",description="YYYY-MM-DD")
+            elif k=="limit" and name in PLAN_TOOLS:
+                props[k]=dict(type="integer",minimum=1,maximum=v["maximum"],
+                              description=f'默认按最大页 {v["maximum"]} 行查。只在 more 为真时用 next_offset 翻页。')
             elif k=="limit" and name in INQUIRY_TOOLS and "view" in src:
                 props[k]=dict(type="integer",minimum=1,maximum=v["maximum"],
                               description=f'聊天原文每页最多 {v["maximum"]} 段，买家明细每页最多 {PAGE} 位。')
@@ -253,9 +256,11 @@ class ConversationScope:
         # Only the private shop catalog supports transcripts. A follow-up
         # may inherit view=messages, so determine its page size after binding.
         shop_detail=name in INQUIRY_TOOLS and "view" in props
+        if name in PLAN_TOOLS:f.setdefault("limit",props["limit"]["maximum"])
         if "limit" in f:
             need(type(f["limit"]) is int and f["limit"]>0,"每页条数有误")
-            if not shop_detail:f["limit"]=min(f["limit"],PAGE)
+            if name in PLAN_TOOLS:f["limit"]=min(f["limit"],props["limit"]["maximum"])
+            elif not shop_detail:f["limit"]=min(f["limit"],PAGE)
         if "store" in f and isinstance(f["store"],str) and f["store"] in self.aliases:
             store=self.aliases[f["store"]]
             need(store["type"]=="店铺","请选择店铺")

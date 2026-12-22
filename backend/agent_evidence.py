@@ -2,6 +2,7 @@
 """Minimal model evidence and clickable sources are different representations."""
 from __future__ import annotations
 import json,re
+from agent.merchant import PLAN_REPORTS
 from .ai_access import TOOL_NAMES
 from agent.extended_schemas import REPORTS,FILES,SHOP,NATIVE,COMMERCE
 
@@ -104,8 +105,10 @@ class Evidence:
 
     def store_facts(self,data):
         # Keep actual rows intact. Never cut JSON, average rates, or turn page counts into totals.
-        rows=data["rows"][:50 if data.get("action")=="inquiry_messages" else 10]
-        while len(rows)>1 and len(json.dumps(rows,ensure_ascii=False))>7500:rows=rows[:-1]
+        plans=data.get("action") in PLAN_REPORTS
+        rows=data["rows"][:50 if plans or data.get("action")=="inquiry_messages" else 10]
+        if not plans:
+            while len(rows)>1 and len(json.dumps(rows,ensure_ascii=False))>7500:rows=rows[:-1]
         fact=data|dict(rows=rows,more=data.get("more",False) or len(rows)<len(data["rows"]),
                        source="1688 店铺实查",shown=len(rows))
         if fact["more"]:fact["next_offset"]=data.get("offset",0)+len(rows)

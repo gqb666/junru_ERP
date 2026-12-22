@@ -30,6 +30,8 @@ class Unsupported(Exception):
 def _status(code, optional):
     if code == 200:
         return
+    if code in (408, 504, 524):
+        raise model_timeout()
     if code == 413:
         raise context_limit()
     if optional and code in (400, 404, 405, 422):
@@ -45,6 +47,20 @@ def _status(code, optional):
 
 def context_limit():
     return Rule("本轮资料超出了当前模型的上下文容量。",502,"CONTEXT_LIMIT")
+
+
+def model_timeout():
+    return Rule("模型服务超时，请稍后重试",504,"MODEL_TIMEOUT")
+
+
+def _timeout_frame(error):
+    # OpenAI-compatible proxies can report their timeout in an HTTP 200 stream.
+    # Match dedicated error identifiers only, never text echoed from the prompt.
+    codes=("408","504","524","timeout","timeout_error","request_timeout","upstream_timeout",
+           "gateway_timeout","model_timeout","read_timeout","deadline_exceeded")
+    if not isinstance(error,dict):
+        return str(error).casefold() in codes
+    return any(str(error.get(key,"")).casefold() in codes for key in ("code","type","status","status_code"))
 
 
 def over_context(message):
@@ -191,7 +207,8 @@ class PublicText:
         if cut>=0 and ">" not in tail[cut:]:
             fragment=tail[cut:]
             part=fragment[1:].strip().lstrip("/").strip().casefold()
-            if any(tag.startswith(part) or part.startswith(tag+" ") for tag in self.tags):
+            if any(tag.startswith(part) or (part.startswith(tag) and part[len(tag):len(tag)+1].isspace())
+                   for tag in self.tags):
                 need(len(fragment)<1024,"模型响应中的标记不完整",502)
                 if not final:self.hold=fragment
                 tail=tail[:cut]
@@ -251,6 +268,7 @@ async def stream(provider, model, messages, tools=None, *, streaming=True):
     calls = {}
     tool_chars=0
     public=PublicText()
+    public_progress=PublicText()
     update=PublicUpdate()
     complete = has_text = False
     try:
@@ -267,9 +285,10 @@ async def stream(provider, model, messages, tools=None, *, streaming=True):
                 # Only an explicit capability mismatch warrants a second metered call.
                 if exc.status in (400,422):
                     sample = b""
-                    async for part in response.aiter_bytes():
-                        sample += part[:4096-len(sample)]
-                        if len(sample)>=4096:break
+                    async with asyncio.timeout_at(deadline):
+                        async for part in response.aiter_bytes():
+                            sample += part[:4096-len(sample)]
+                            if len(sample)>=4096:break
                     message = sample.decode("utf-8","ignore").lower()
                     try:message=json.dumps(json.loads(message),ensure_ascii=False)
                     except ValueError:pass
@@ -288,8 +307,9 @@ async def stream(provider, model, messages, tools=None, *, streaming=True):
                 if frame is _END:
                     complete = True
                     break
-                if isinstance(frame,dict) and frame.get("error") and over_context(str(frame["error"])[:4096]):
-                    raise context_limit()
+                if isinstance(frame,dict) and frame.get("error"):
+                    if _timeout_frame(frame["error"]):raise model_timeout()
+                    if over_context(str(frame["error"])[:4096]):raise context_limit()
                 need(isinstance(frame, dict) and not frame.get("error"), "模型服务返回异常，请重试", 502)
                 choices = frame["choices"]
                 if choices == []:  # Usage-only frame.
@@ -306,7 +326,10 @@ async def stream(provider, model, messages, tools=None, *, streaming=True):
                 # Never forward the provider's private reasoning fields.
                 progress=message.get("public_progress")
                 if isinstance(progress,str) and progress:
-                    yield "progress",progress
+                    # Progress and answer fragments can interleave. An unfinished
+                    # tag in one channel must never affect visibility in the other.
+                    note=public_progress.feed(progress)
+                    if note:yield "progress",note
                 content = message.get("content")
                 if content:
                     need(isinstance(content, str), "模型返回的文字格式有误", 502)
@@ -320,6 +343,9 @@ async def stream(provider, model, messages, tools=None, *, streaming=True):
                     tool_chars+=sum(len((c.get("function") or {}).get("arguments") or "")+1
                                     for c in message["tool_calls"])
                     need(tool_chars<=MAX_ARGUMENTS*2,"模型返回的工具数据包过长，尚未执行。",502,"MODEL_PACKET_LIMIT")
+                # A terminal choice already includes its last delta. Waiting for a
+                # separate usage frame, [DONE] or EOF can time out on an idle proxy.
+                if complete:break
         need(complete, "模型连接提前中断，请重试", 502)
         tail=public.feed("",final=True)
         for kind,part in update.feed(tail,final=True):
@@ -329,7 +355,7 @@ async def stream(provider, model, messages, tools=None, *, streaming=True):
         for item in _complete_calls(calls, allowed):
             yield item
     except (httpx.TimeoutException, TimeoutError):
-        raise Rule("模型服务超时，请稍后重试", 504) from None
+        raise model_timeout() from None
     except (httpx.HTTPError, httpx.InvalidURL):
         raise Rule("连接模型服务失败，请检查服务地址和证书", 502) from None
     except (IndexError, KeyError, ValueError, TypeError, AttributeError, RecursionError):

@@ -18,7 +18,8 @@ function LiveClock({start}:{start:number}){
 
 // The request is already on its way. Use only topic labels here, never echo
 // the prompt or infer tool calls before the server has actually started one.
-function openingLine(question:string){
+function openingLine(question:string,english:boolean){
+ if(english)return 'Reviewing your request.'
  if(/询盘/.test(question)&&/店铺|家店|三店/.test(question))return '先确认要分析的店铺和询盘范围。'
  if(/订单|合同|签约/.test(question)&&/回款|到账|收款/.test(question))return '先确认订单和回款的统计范围。'
  if(/广告|投放/.test(question))return '先梳理要看的投放指标和时间范围。'
@@ -38,34 +39,53 @@ function Branch({show,id,children}:{show:boolean;id?:string;children:ReactNode})
 }
 
 type State={live:boolean;stopped:boolean;answering:boolean}
-const Stage=memo(function Stage({step:s,opening,context,live,stopped,answering}:State&{step?:ChatStep;opening?:string;context?:string}){
+type StageProps=State&{step?:ChatStep;opening?:string;context?:string;english:boolean}
+const headingText=(text?:string)=>text?.trim().replace(/[。.]+$/,'').trimEnd()||''
+const Stage=memo(function Stage({step:s,opening,context,live,stopped,answering,english}:StageProps){
  const id=useId()
  const running=live&&(!s||s.status==='running')
  const interrupted=stopped&&(!s||s.status==='running')
- const error=s?.status==='error'
+ const error=s?.status==='error'&&!s.recovered&&!s.skipped
  const phase=running?'running':interrupted?'stopped':error?'error':'done'
  const [choice,setChoice]=useState<{phase:string;open:boolean}>()
- // A manual choice applies to this stage only, until its status changes.
- const open=choice?.phase===phase?choice.open:running
+ // Public progress updates the heading in place. Details open only on request.
+ const open=choice?.phase===phase?choice.open:false
  const Icon=error?CircleAlert:interrupted?Square:running?Sparkles:Check
  const reply=answering&&s?.status==='running'&&!stopped
- const title=opening?'理解问题':s?.title&&s.title!=='阅读问题'?s.title:'整理答复'
- const caption=s?.caption
- const fallback=opening||s?.purpose||(s?.title==='确认查询范围'?'核对匹配到的对象和查询条件。':'正在整理本轮返回的信息。')
- const note=caption||(error?'这一步没有完成。':interrupted?'已停止处理。':reply?'正在输出答复。':fallback)
+ const full=s?.caption?.trim()||''
+ const first=full.split(/(?<=[。！？])|(?<=[.!?])\s+/,1)[0]
+ const caption=headingText(first)
+ const stage=s?.title!=='阅读问题'?headingText(s?.title):''
+ const title=caption||stage||headingText(s?.purpose)||headingText(opening)||(english?'Reviewing the results':'整理答复')
+ // Older records may repeat their heading in purpose or finding. Do not show
+ // the same statement twice, or expose the model identifier in step.detail.
+ const seen=new Set([title])
+ function extra(text?:string){
+  const key=headingText(text)
+  if(!key||seen.has(key))return ''
+  seen.add(key)
+  return text?.trim()
+ }
+ const rest=extra(full.slice(first.length))
+ const fact=extra(s?.finding)
+ const purpose=!fact&&!rest&&extra(s?.purpose)
+ const reference=extra(context)
+ const status=error?(english?'This step was interrupted.':'这一步没有完成。'):
+   interrupted?(english?'Stopped.':'已停止处理。'):reply?(english?'Writing the response.':'正在输出答复。'):
+   running?(english?'Waiting for this step to finish.':'正在等待本步结果。'):(english?'Step completed.':'这一步已完成。')
+ const note=rest||purpose||(!fact&&!reference&&status)
  return <li className={'agent-row'+(running?' running':'')+(error?' step-error':'')} data-stage={opening?'question':'review'} data-status={phase}>
   <button className="agent-stage agent-tool-line" type="button" aria-expanded={open} aria-controls={open?id:undefined}
     onClick={()=>setChoice({phase,open:!open})}>
    <span className="agent-line-icon"><Icon size={14}/></span>
-   <span className="agent-line-title">{title}</span>
+   <span className={'agent-line-title'+(caption?' agent-stage-caption':'')}>{title}</span>
    {(error||interrupted)&&<span className="agent-outcome">{interrupted?'已停止':'未完成'}</span>}
    <ChevronRight size={13} className="agent-more"/>
   </button>
   <Branch show={open} id={id}>
-   <span className="agent-note-text">{caption&&running?
-     Array.from(caption,(char,i)=><span className="agent-char" key={i} style={{animationDelay:Math.min(i*12,84)+'ms'}}>{char}</span>):
-     note}</span>
-   {context&&(!running||context!=='会话权限已确认')&&<span className="agent-context">{context}</span>}
+   {note&&<span className="agent-note-text">{note}</span>}
+   {fact&&<span className="agent-stage-fact">{fact}</span>}
+   {reference&&<span className="agent-context">{reference}</span>}
   </Branch>
  </li>
 })
@@ -80,7 +100,9 @@ function ToolIcon({name}:{name:string}){
 // source range, including both years when the dates span a year boundary.
 function Outcome({text}:{text:string}){
  const compact=text.replace(/(\d{4})-(\d\d)-(\d\d) 至 \1-(\d\d)-(\d\d)/,
-  (_,y,m,d,m2,d2)=>y+'/'+m+'/'+d+'–'+(m===m2?'':m2+'/')+d2).replace(/ 条记录$/,' 条')
+  (_,y,m,d,m2,d2)=>y+'/'+m+'/'+d+'–'+(m===m2?'':m2+'/')+d2)
+  .replace(/ · (?:已核对方案编号|部分方案待归属)$/,'')
+  .replace(/第 (\d+–\d+) 条，共 (\d+) 条$/,'$1 / $2 条').replace(/ 条记录$/,' 条')
  if(compact===text)return <span className="agent-outcome">{text}</span>
  const cut=compact.lastIndexOf(' · ')
  return <span className="agent-outcome" title={text}>
@@ -97,7 +119,7 @@ const Activity=memo(function Activity({step:s,live,stopped}:State&{step:ChatStep
  const error=s.status==='error'&&!s.recovered&&!s.skipped
  const Icon=error?CircleAlert:interrupted?Square:s.title==='核对会话权限'?ShieldCheck:running?Sparkles:Check
  const icon=s.tool&&!error&&!interrupted?<ToolIcon name={s.tool}/>:<Icon size={14}/>
- const hint=s.recovered?'已通过重试恢复':s.skipped?'已跳过，沿用本轮资料':running?s.summary:s.summary?.split('，')[0]||s.detail
+ const hint=s.recovered?'已通过重试恢复':s.skipped?'已跳过，沿用本轮资料':running?s.summary:(s.summary?.includes('，共 ')?s.summary:s.summary?.split('，')[0])||s.detail
  return <li className={'agent-row'+(running?' running':'')+(error?' step-error':'')} data-tool={s.tool} data-status={interrupted?'stopped':s.status}>
   {s.tool?
    <details className="agent-tool" onToggle={e=>expand(e.currentTarget.open)}>
@@ -139,14 +161,16 @@ const AgentSteps=memo(function AgentSteps({steps,question,live,answering,stopped
  // Permission checks stay available inside it without shifting the timeline.
  const check=steps[0]?.title==='核对会话权限'?steps[0]:undefined
  const first=steps[check?1:0]
- const intro=!!first?.model_step&&first.title==='阅读问题'
+ const intro=!!first?.model_step
  const initial=intro||(!first&&live&&check?.status!=='error')
  const context=check?.status==='done'?(check.detail==='新问题'?'会话权限已确认':check.detail):undefined
  const rows=initial?steps.slice((check?1:0)+(intro?1:0)):steps
+ const english=/[a-z]/i.test(question)&&!/\p{Script=Han}/u.test(question)
  const elapsed=replyMs??steps.find(s=>s.reply_ms!==undefined)?.reply_ms??steps.reduce((n,s)=>n+(s.duration_ms||0),0)
  const replying=answering&&startedAt!==undefined&&!stopped&&!error
  const concurrent=steps.filter(s=>s.tool&&s.status==='running').length
- const heading=live?(concurrent>1?concurrent+' 项并行查询':'思考中'):stopped?'已停止':failed?'查看执行记录':replying?'正在回复':'已完成'
+ const partial=steps.some(s=>s.partial_result)
+ const heading=live?(concurrent>1?concurrent+' 项并行查询':'思考中'):stopped?'已停止':failed?'查看执行记录':replying?'正在回复':partial?(english?'Results saved':'已保留结果'):'已完成'
  const summary=tools&&!(live&&concurrent>1&&concurrent===tools)?tools+' 次查询':''
  return <div className={'agent-steps'+(live?' is-live':'')+(failed?' has-error':'')} data-phase={live?'processing':stopped?'stopped':failed?'failed':replying?'replying':'complete'}>
   <button type="button" className="agent-toggle" aria-expanded={open} aria-controls={id} title={open?'收起执行过程':'查看执行过程'}
@@ -163,9 +187,9 @@ const AgentSteps=memo(function AgentSteps({steps,question,live,answering,stopped
      transition={reduce?{duration:0}:{height:{duration:.2,ease:[.25,.72,.22,1]},opacity:{duration:.12}}}>
     {/* A fast reopen during the closing animation must start with folded rows. */}
     <ol key={live?'live':'history'} className="agent-timeline" aria-label="执行过程" aria-live={live?'polite':'off'} aria-relevant="additions text">
-     {initial&&<Stage opening={openingLine(question)} context={context} step={intro?first:undefined} live={live} answering={answering} stopped={stopped}/>}
+     {initial&&<Stage english={english} opening={openingLine(question,english)} context={context} step={intro?first:undefined} live={live} answering={answering} stopped={stopped}/>}
      {rows.map(s=>s.model_step?
-       <Stage key={s.id} step={s} live={live} answering={answering} stopped={stopped}/>:
+       <Stage key={s.id} step={s} english={english} live={live} answering={answering} stopped={stopped}/>:
        <Activity key={s.id} step={s} live={live} answering={answering} stopped={stopped}/>)}
     </ol>
    </motion.div>}

@@ -25,7 +25,7 @@ def test_automatic_action_before_result_then_same_history_without_model_caption(
     starts={s["id"]:s for s in ticks if s["status"]=="running"}
     assert len(starts)==3 and len(ticks)==6 and len(provider.requests)==2
     final_stage=msg["steps"][-1]
-    assert final_stage["title"]=="对照店铺表现" and "3 项结果" in final_stage["purpose"]
+    assert final_stage["title"]=="对照投放和流量来源" and "3 项结果" in final_stage["purpose"]
     assert all(s.get("purpose") and not s.get("caption") and "finding" not in s for s in starts.values())
     for step in tools(msg):
         initial=starts[step["id"]]

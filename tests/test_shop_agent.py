@@ -215,7 +215,8 @@ def test_shop_ad_file_after_two_queries(web,platform,provider,actor,tool):
     result=shop(web,"查询君如店铺 2026 年 12.8-12.14 的广告工具，绘图和制作 Excel。")
     assert result["type"]=="done",result
     assert [s["tool"] for s in result["steps"] if s.get("tool")]==["shop_1688_ad_compare","shop_1688_ad_matrix",tool]
-    assert len(platform.calls)==2
+    # Both views are real tool calls but aggregate the same verified rows.
+    assert [c["args"]["apiPath"] for c in platform.calls]==["/ad/customer"]
     definitions={i["function"]["name"]:i["function"]["parameters"] for i in provider.requests[0]["tools"]}
     expected={"columns","rows","title","progress",*axes}
     if tool=="create_workbook":

@@ -153,13 +153,19 @@ def test_record_is_not_readable_after_source_changes_owner(web,provider):
     web.post(LEDGER,ref,404)
 
 
-def test_large_turn_keeps_details_out_of_the_history_body(web,platform,provider):
+def test_large_turn_keeps_details_out_of_the_history_body(web,platform,provider,monkeypatch):
+    from backend import shop_ads
+    from test_ad_alias_recovery import customer
     allow3(web)
-    provider.reply(*(fn("shop_1688_ad_plans",store="君如",start=DAY,end=DAY,offset=n) for n in range(60)))
+    # Request sixty actual pages. Pages already delivered in full are reused.
+    rows=[customer(DAY.replace("-",""),n+1,1,1)|{"计划名称":f"计划 {n}"} for n in range(60)]
+    monkeypatch.setattr(shop_ads.sa,"ad_read",lambda *args:rows)
+    provider.reply(*(fn("shop_1688_ad_plans",store="君如",start=DAY,end=DAY,offset=n,limit=1) for n in range(60)))
     provider.reply("核对完成。")
     msg=shop(web,"逐页核对计划")
     calls=tools(msg)
     assert len(calls)==60
+    assert [s["summary"].split(" · ")[-1] for s in calls]==[f"第 {n}–{n} 条，共 60 条" for n in range(1,61)]
     assert web.post(SHOP,handle(calls[-1]))["parameters"]["offset"]==59
     with db.Session() as s:
         doc=s.get(Draft,calls[0]["inspect"])

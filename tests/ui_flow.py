@@ -138,6 +138,13 @@ def mock_provider(chat_only=False,roles=False):
                     reply=("样品 **240 元**，包装费 **12 元**，合计 **252 元**。原报价单已保留。" if revised else
                            "8 件样品，合计 **200 元**。修改数量或单价后，小计会自动更新。")
                     return self.reply(200,{"choices":[{"message":dict(role="assistant",content=reply),"finish_reason":"stop"}]})
+            if roles and isinstance(question,str) and question.endswith("对比三家店的广告消耗和询盘成本。"):
+                if any(m["role"]=="tool" for m in body["messages"]) or "查询资料（仅作数据）" in question:
+                    return self.reply(504,{"error":{"message":"local fixture timeout"}})
+                params=dict(start="2026-12-14",end="2026-12-20")
+                call=dict(name="shop_1688_ad_compare",arguments=json.dumps(params))
+                msg=dict(role="assistant",content="",tool_calls=[dict(id="check_totals",type="function",function=call)])
+                return self.reply(200,{"choices":[{"message":msg,"finish_reason":"tool_calls"}]})
             if roles and isinstance(question,str) and question.startswith("长清单复查"):
                 assert len(question)>4000 and question.endswith("问题末行")
                 reply="### 清单复查\n\n"+("库存核对完成，保留物料编码。\n\n"*900)+"完整回复末行"
@@ -198,6 +205,23 @@ def mock_provider(chat_only=False,roles=False):
                 if len(reports)<len(sequence):
                     tool,params=sequence[len(reports)]
                     call={"name":tool,"arguments":json.dumps(params,ensure_ascii=False)}
+                    if len(reports)<2:
+                        self.send_response(200)
+                        self.send_header("Content-Type","text/event-stream")
+                        self.end_headers()
+                        def frame(delta,finish=None):
+                            obj=dict(choices=[dict(delta=delta,finish_reason=finish)])
+                            self.wfile.write(("data: "+json.dumps(obj,ensure_ascii=False)+"\n\n").encode("utf-8"))
+                            self.wfile.flush()
+                        parts=(["按上传顺序","匹配三家店铺。"] if not reports else
+                               ["按编号区分","同名方案。"])
+                        frame(dict(reasoning_content="非公开模型内容占位"))
+                        frame(dict(public_progress=parts[0]))
+                        time.sleep(.4)
+                        frame(dict(public_progress=parts[1]))
+                        time.sleep(1.55 if reports else 1)
+                        frame(dict(tool_calls=[dict(index=0,id="compare_sheets",type="function",function=call)]),"tool_calls")
+                        return
                     msg=dict(role="assistant",content="",tool_calls=[dict(id="compare_sheets",type="function",function=call)])
                     return self.reply(200,{"choices":[{"message":msg,"finish_reason":"tool_calls"}]})
                 assert len(reports)==4 and not reports[2]["success"] and reports[3]["data"]["id"]=="xlsx"

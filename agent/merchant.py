@@ -88,6 +88,8 @@ for k,title in (("fulfillment","履约风险"),("compliance","合规概况"),("f
 HEALTH={"fulfillment":"order_risk","compliance":"shop_punish","feedback":"feedback"}
 TOP={"top_paid":"payAmt","top_visitors":"uv","top_new":"payNewByrCnt","top_repeat":"itemMultiByrCnt"}
 COMPARE={"ad_compare","ad_matrix","source_compare","channel_compare","inquiry_compare"}
+PLAN_REPORTS={"ad_plans","ad_records","ad_solutions","ad_matrix","ad_compare"}
+PLAN_TOOLS={"shop_1688_"+name for name in PLAN_REPORTS}
 INQUIRY_TOOLS={"shop_1688_inquiry_compare","shop_1688_inquiry_details"}
 DIRECT={k:v.provider for k,v in SPECS.items() if k=="products" or k.startswith("daily_")}
 PATHS={"ad_items":"/ad/item","ad_keywords":"/ad/item/searchKeyword","ad_regions":"/ad/crowd","ad_audience":"/ad/crowd"}

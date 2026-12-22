@@ -50,7 +50,7 @@ export interface Policy{id:string;version:number;mode:Mode;model:string;scope:st
 export interface Filter{owner:string;team:string;channel:string}
 export const noFilter:Filter={owner:'',team:'',channel:''}
 export interface Slip{ id:string;actor_id:string;version:number;origin:string;created_at:string;team:string;row:AnyRow;amount:number;gross:number|null;status:string;order_id?:string }
-export interface ChatStep {id:string;title:string;status:'running'|'done'|'error';detail?:string;tool?:string;inspect?:string;duration_ms?:number;model_step?:boolean;recovered?:boolean;skipped?:boolean;caption?:string;summary?:string;purpose?:string;finding?:string;reply_ms?:number}
+export interface ChatStep {id:string;title:string;status:'running'|'done'|'error';detail?:string;tool?:string;inspect?:string;duration_ms?:number;model_step?:boolean;partial_result?:boolean;recovered?:boolean;skipped?:boolean;caption?:string;summary?:string;purpose?:string;finding?:string;reply_ms?:number}
 export interface ChatSource {title:string;stores?:string[];buyer?:string;buyers?:string[];file_id?:string;file_kind?:string;tool:string;month:string;period?:string;route?:Route;tab?:string;id?:string;kind?:'order'|'client'|'deal'|'receipt'|'inquiry'}
 export interface AttachmentInfo{name:string;kind:string;size?:number;preview?:string}
 export interface ChatThread {id:string;title:string;updated_at:string;messages:{renderKey?:string;media?:Record<string,string>;attachments?:AttachmentInfo[];question:string;answer:string;retryable?:boolean;skill:string;sources:ChatSource[];model?:string;month?:string;steps?:ChatStep[]}[]}

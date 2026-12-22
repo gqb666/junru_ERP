@@ -284,8 +284,8 @@ def test_diagnosis_twenty_one_queries_handles_late_reports(web,platform,provider
     def three(key,**args):
         return [fn("shop_1688_"+key,store=store,**args) for store in STORES]
     provider.reply(fn("shop_1688_inquiry_compare",date=stamp),fn("shop_1688_ad_compare",**window),
-                   fn("shop_1688_source_compare",days=7),fn("shop_1688_ad_matrix",**window))
-    provider.reply(*three("ad_waste",dimension="plan",**window),fn("shop_1688_ad_matrix",offset=10,**window))
+                   fn("shop_1688_source_compare",days=7),fn("shop_1688_ad_matrix",limit=3,**window))
+    provider.reply(*three("ad_waste",dimension="plan",**window),fn("shop_1688_ad_matrix",limit=3,offset=3,**window))
     provider.reply(*three("ad_keywords",**window),*three("inquiry_details",date=stamp))
     provider.reply(*three("ad_items",**window),*three("ad_waste",dimension="keyword",**window),fn(FLOW,store="君如",days=7))
     provider.reply("对话和平台汇总还没返回，进店搜索词截至 12 月 20 日。")
@@ -294,6 +294,9 @@ def test_diagnosis_twenty_one_queries_handles_late_reports(web,platform,provider
     steps=[s for s in result["steps"] if s.get("tool")]
     facts=[s["data"] for s in provider.facts() if s["success"]]
     assert len(steps)==len(facts)==len(result["sources"])==21
+    matrix=[row for row in facts if row["action"]=="ad_matrix"]
+    assert [len(page["rows"]) for page in matrix]==[3,3] and matrix[0]["next_offset"]==3
+    assert not matrix[1]["more"]
     assert all(s["status"]=="done" for s in steps)
     assert facts[-1]["window"]=="近7天，截至 2026-12-20"
     assert len(facts[0]["rows"])==3 and not facts[0]["summary"]

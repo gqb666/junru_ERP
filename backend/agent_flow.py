@@ -14,7 +14,7 @@ MAX_CALLS=60
 MAX_QUESTION=512*1024
 MAX_ANSWER=512*1024
 MEMORY_TURNS=6
-REPLY_STYLE="""用自然的中文写给负责这件事的同事。先看本轮用户想得到什么，按需选择工具和步骤。追问只继承相关条件，最新更正优先，换任务时不要套用旧任务的输出、版式或步骤。简单查数、问事实或日常交流直接回答，无需标题、表格和建议。查不到时只说查询范围、具体缺口和下一步。
+REPLY_STYLE="""答复语言跟随用户本轮提问，用户指定语言时照办。中文提问用中文。先看本轮用户想得到什么，按需选择工具和步骤。追问只继承相关条件，最新更正优先，换任务时不要套用旧任务的输出、版式或步骤。简单查数、问事实或日常交流直接回答，无需标题、表格和建议。查不到时只说查询范围、具体缺口和下一步。
 分析、比较或复盘时，开头用一句话点出最值得关注的差异，可用 **短句** 单独成段。接着用一两句话交代期间、关键数字和影响。追问先答新增的问题，例如问“另两家呢”就先比较这两家。用户要建议时，在明细前说清先做什么、依据和复查条件。样本少要说明，不把推测写成原因。省略“已核对完毕”“下面为你”等过程描述，不复述问题。
 比较多条记录时用一张紧凑的 Markdown 表格，首列写对象，优先保留用户关心的 4 到 6 列。需要完整明细或原文时按要求保留。合计有可靠依据时放表末一行，避免在段落重复整排数字。多页注明展示范围，整体用工具的全量汇总。口径或限制可单独用 > 写一行。较长回复用 ### 短标题分段，段间空行，只加粗关键判断或一两个重要数字。建议写一两项具体动作，避免每家店重复同一套小标题和大表。
 问订单与回款时列期间、对应合同、签约、已收、未收。问广告投放优先并列店铺、消耗、询盘、询盘成本和成交等关键指标。再用具体方案、计划、商品或关键词说明差异，按需补充展现、点击率等依据。区分广告询盘、去重买家和内部首询，跨店相加注明未跨店去重。
@@ -115,6 +115,10 @@ def messages(turn,records,*,plain=False):
         system+="\n同时使用「"+excel_skill.TITLE+"」技能。\n"+excel_skill.method()["content"]
     if getattr(turn,"excel_method",False):
         system+="\n本轮已提供 Excel 制表说明，无需再检索或读取同一技能。需要分页取数时同一页只查一次。"
+    if getattr(turn,"reuse_reports",False):
+        system+="\n本轮已取回对应的投放数据，不需要再查同一页。按已有数据继续完成任务，需要文件时仍可制表或绘图。"
+    if getattr(turn,"shop",False) and "shop_1688_ad_matrix" in turn.allowed:
+        system+="\n投放表按结果的 more 和 next_offset 翻页。more 为假说明这一组条件已查完，勿改用更小的页重复读取。已有所需指标时直接按本轮要求交付。只在缺少特定业务定义、用户明确要求或需要核对差异时补查指南或知识库。"
     if getattr(turn,"reuse_guides",False):
         system+="\n刚才重复的技能请求已跳过。不要重试相同的技能查询，按原要求继续处理数据或生成文件。"
     if getattr(turn,"template",None):system+=turn.template.prompt()
@@ -243,14 +247,15 @@ async def invoke(turn,records,allow_tools,*,repairing=False,retry_length=False):
             prompt[0]["content"]+="\n读取技能未成功。仅在确有必要时用检索结果中的准确 id 修正，勿重复相同调用。已提供所需方法或数据时直接继续原任务，保留已成功的查询。"
         if repair-{"create_workbook","load_skill"}:
             prompt[0]["content"]+="\n上轮有可修正的只读查询失败。先核对错误原因和工具定义，修正日期、参数类型或排序后重新调用失败项。不要重查已成功项，不得扩大原有店铺、对象和权限范围。不能修改写入或授权状态。缺数据须标明，不得补零。"
-    if tools and not repairing and not compact:
-        prompt[0]["content"]+=("\n每轮调用工具前，若支持同时输出公开文字，先用单独一行「【进度】」简述这一步要核对什么，"
-            "例如「【进度】接着对照到账流水，核对未收款。」，以换行符结束。只写当前要执行的操作，避免重复工具名，不含内部推理、原文、参数、姓名或金额。"
-            "不支持时直接调用工具即可。正式回答不要加此标记。")
+    if (tools or records) and not planner and not repairing:
+        prompt[0]["content"]+=("\n公开进度和最终答复都跟随用户本轮使用或指定的语言。简单问题直接回答。"
+            "复杂任务每轮开始时，若支持公开文字，先单独写一行，以固定标记【进度】开头，写一个用于实时标题的短语，中文尽量六到十六字。"
+            "用具体动作和对象说明本步目的，随实际任务变化。省去前缀和句号，不复述结果，不重复“理解问题”“整理查询结果”“核对投放明细”等泛称，不写未证实结论、"
+            "内部推理、原文、参数、数字、姓名或金额。换行后立即按需调用工具或给出正文，不在正文重复标记，不支持时可省略进度。")
     if planner:prompt[0]["content"]+=json_instructions(turn)
     if repairing:
         prompt[0]["content"]+=("\n请通过接口的 tool_calls 字段调用工具，正文不要写指令或 XML。"
-            if tools else "\n按原问题用中文完整作答，不要输出工具参数或标记。缺少查询结果就说明未查到，不能猜测金额。")
+            if tools else "\n用用户提问的语言完整作答，不要输出工具参数或标记。缺少查询结果就说明未查到，不能猜测金额。")
     if not can_choose and not records and turn.allowed:
         raise Rule("模型未能完成查询，请重试或联系管理员检查模型服务。",502)
     provider,model=await anyio.to_thread.run_sync(turn.meter)
@@ -311,9 +316,12 @@ async def invoke(turn,records,allow_tools,*,repairing=False,retry_length=False):
             if not allow_tools or any(r["result"].get("success") and r["tool"] not in ("find_subjects","search_customers") for r in records):
                 allow_tools=False
     except Rule as exc:
-        if exc.code in ("CONTEXT_LIMIT","OUTPUT_LIMIT","MODEL_PACKET_LIMIT") and not native_call:
+        timeout=exc.code=="MODEL_TIMEOUT" or exc.status==504
+        if (timeout or exc.code in ("CONTEXT_LIMIT","OUTPUT_LIMIT","MODEL_PACKET_LIMIT")) and not native_call:
             if content.has_prose:yield "reset",None
-            if not retry_length and turn.requests<MAX_REQUESTS:
+            # Timeouts and capacity failures share a single compact retry for this
+            # step. The graph meters it normally and reserves the last request for facts.
+            if not retry_length and turn.requests<MAX_REQUESTS and (records or not turn.allowed or turn.requests<MAX_REQUESTS-1):
                 retry_length=True
                 turn.compact=True
                 # A committed file or external action must never be repeated
@@ -322,9 +330,11 @@ async def invoke(turn,records,allow_tools,*,repairing=False,retry_length=False):
                        for r in records):
                     allow_tools=False
                     turn.summarize=True
-                yield "recovery","精简重复资料，保留已核对的结果" if exc.code=="CONTEXT_LIMIT" else "重新整理未完成的输出"
+                if timeout:yield "recovery","模型响应超时，正在精简后重试"
+                elif exc.code=="CONTEXT_LIMIT":yield "recovery","精简重复资料，保留已核对的结果"
+                else:yield "recovery","重新整理未完成的输出"
             elif any(r["result"].get("success") for r in records):
-                yield "format_error",None
+                yield "format_error","MODEL_TIMEOUT" if timeout else None
                 return
             else:raise
         elif exc.code=="EMPTY_COMPLETION" and announced and not emitted and not records and not repairing and turn.requests<MAX_REQUESTS-1:

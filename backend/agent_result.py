@@ -6,6 +6,7 @@ also apply when this is saved or reopened.
 """
 from decimal import Decimal
 import re
+from agent.merchant import PLAN_TOOLS
 
 
 def _amount(value):
@@ -119,22 +120,25 @@ def _content(name,d):
     return ""
 
 
-def render(records,max_chars=None):
+def render(records,max_chars=None,*,partial=False,english=False):
     blocks=[]
     for record in records:
         result=record["result"]
         if not result.get("success"):
-            if record.get("repairable"):continue
+            if partial or record.get("repairable"):continue
             return ""
         name=record["tool"]
         if name in ("find_subjects","search_customers"):continue
         d=result["data"]
         text=_content(name,d)
+        if not text and partial:continue
         if not text:return ""
         label=" · ".join(x for x in (record.get("subject"),_period(d),record.get("filter_label")) if x)
         blocks.append(("**"+label+"**\n\n" if label else "")+text)
-    if not blocks or not records[-1]["result"].get("success"):return ""
+    if not blocks or not partial and not records[-1]["result"].get("success"):return ""
     note="\n\n> MCP 查询结果 · 模型未生成文字总结"
+    if english:note="\n\n> Verified results. No model summary was generated."
+    if partial:note=""
     # Keep whole tables intact. The complete list of successful calls and
     # sources remains available even if a provider cannot summarize a long run.
     if max_chars and sum(len(b)+2 for b in blocks)+len(note)-2>max_chars:
@@ -148,6 +152,20 @@ def render(records,max_chars=None):
         note=f"\n\n> 此处列出前 {shown} 项，共 {len(blocks)} 项。其余查询请展开执行记录和来源核对。"+note
         blocks=blocks[:shown]
     return "\n\n".join(blocks)+note
+
+
+def covered_plan(name,args,records):
+    """An earlier complete page covers pagination variants of that exact report."""
+    if name not in PLAN_TOOLS:return False
+    def selectors(values):
+        return {k:v for k,v in values.items() if k not in ("limit","offset")}
+    for rec in records:
+        if name!=rec["tool"] or not rec["result"]["success"]:continue
+        data=rec["result"]["data"]
+        if (not data.get("offset") and not data.get("more") and len(data.get("rows",[]))==data.get("total")
+                and selectors(args)==selectors(rec["resolved"])):
+            return True
+    return False
 
 
 def covered_status(name,args,records):

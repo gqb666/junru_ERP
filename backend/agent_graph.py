@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 from contextlib import aclosing
 from dataclasses import dataclass, field, replace
-import re
 from typing import Literal, TypedDict
 
 import anyio
@@ -18,6 +17,7 @@ from langgraph.runtime import Runtime
 from langsmith import tracing_context
 
 from agent.extended_schemas import EXTRA
+from agent.merchant import PLAN_TOOLS
 from . import (agent_flow, agent_result, ai_access, chat, chat_media, config, excel_skill,
                shop_ads, shop_agent, step_notes, tool_recovery)
 from .agent_context import KINDS
@@ -56,6 +56,8 @@ class TurnContext:
     jobs: list[chat.Query] = field(default_factory=list)
     masked: str = ""
     answer: str = ""
+    verified: str = ""
+    timed_out: bool = False
 
     @property
     def labels(self):
@@ -85,7 +87,8 @@ async def authorize(state: ChatState, runtime: Runtime[TurnContext]):
     if turn.skill:detail+=" · 已加载「"+turn.skill["name"]+"」"
     if turn.include_excel_guide:detail+=" · 已加载「"+excel_skill.TITLE+"」"
     emit(log.finish(detail))
-    return ChatState(stage="阅读问题",description="",allow_tools=True,retrying=False,
+    opening=step_notes.received(turn.attachments,step_notes.english(turn.text))
+    return ChatState(stage="阅读问题",description=opening,allow_tools=True,retrying=False,
                      repairing=False,retry_length=False,round_no=turn.requests+1)
 
 
@@ -95,7 +98,7 @@ def proposed_call(turn,value,allowed):
          "模型请求了未开放的工具，请核对权限。",403)
     raw=dict(value["arguments"])
     caption=raw.pop("progress","") if value["name"] not in turn.external else ""
-    if not isinstance(caption,str) or not re.fullmatch(r"[\u3400-\u9fff ，。、！？]{2,28}",caption):
+    if not step_notes.public_phrase(caption,28) or len(caption)<2:
         caption=""
     return dict(name=value["name"],arguments=raw,caption=caption)
 
@@ -106,7 +109,7 @@ async def model(state: ChatState, runtime: Runtime[TurnContext]):
     turn,log,emit=ctx.turn,ctx.log,runtime.stream_writer
     clock=asyncio.get_running_loop().time
     if not state["retrying"]:
-        emit(log.begin(state["stage"],turn.model,model=True,purpose=state["description"]))
+        emit(log.begin(state["stage"],turn.model,model=True,purpose=state["description"],finding=ctx.verified))
     proposed=set()
     ctx.pending=[]
     last_at=0
@@ -120,16 +123,20 @@ async def model(state: ChatState, runtime: Runtime[TurnContext]):
                 return ChatState(decision="retry",retrying=True,**value)
             if kind=="recovery":
                 emit(log.finish("模型未完整返回，正在调整本次请求。"))
-                emit(log.begin(value,turn.model,model=True,purpose="保留已完成的查询，不重复执行。"))
+                progress_size=0
+                note="Retrying with a shorter request." if step_notes.english(turn.text) else "正在精简本轮请求。"
+                if ctx.records:note+=" Keeping existing results." if step_notes.english(turn.text) else "已保留返回的结果。"
+                emit(log.begin(value,turn.model,model=True,purpose=note,finding=ctx.verified))
             elif kind=="progress":
                 if ctx.masked or ctx.pending or not isinstance(value,str) or not value:continue
-                if progress_size+len(value)>80 or not re.fullmatch(r"[\u3400-\u9fff ，。、；：！？…]+",value):continue
+                if not step_notes.public_phrase(value,160-progress_size):continue
                 if not progress_size or clock()-last_at>0.7:
                     await anyio.to_thread.run_sync(turn.checkpoint)
                     last_at=clock()
                 progress_size+=len(value)
                 emit(log.progress(value))
             elif kind=="format_error":
+                ctx.timed_out=value=="MODEL_TIMEOUT"
                 return ChatState(decision="fallback")
             elif kind=="reset":
                 ctx.reset(emit)
@@ -168,16 +175,30 @@ async def fallback(state: ChatState, runtime: Runtime[TurnContext]):
     need(not ctx.pending and not scope.blocked and not scope.choices,
          "未能完成查询，请补充对象或日期后重试。",502)
     count=sum(bool(src.get("file_id")) for src in turn.evidence.sources)
-    visible=[r for r in ctx.records if r["tool"] not in shop_agent.GUIDES and r["tool"]!="list_1688_stores"]
-    text=(f"已生成 {count} 个文件，可在下方下载。模型未完成文字说明，请核对文件和执行记录。"
-          if count else agent_result.render(visible,agent_flow.MAX_ANSWER))
+    # An external result may look like an ERP table. It must not be rendered
+    # as a trusted ledger row, or suppress verified results from other tools.
+    visible=[r for r in ctx.records if r["tool"] not in turn.external and
+             r["tool"] not in shop_agent.GUIDES and r["tool"]!="list_1688_stores"]
+    en=step_notes.english(turn.text)
+    if count:
+        text=(f"Files generated: {count}. You can download them below." if en else
+              f"已生成 {count} 个文件，可在下方下载。模型未完成文字说明，请核对文件和执行记录。")
+    else:
+        text=agent_result.render(visible,agent_flow.MAX_ANSWER-(128 if ctx.timed_out else 0),partial=ctx.timed_out,english=en)
+    if ctx.timed_out:
+        reason=("The model timed out while preparing the response. Completed steps are saved." if en else
+                "模型整理答复时超时，已保留本轮查到的结果。")
+        if not text and any(r["result"]["success"] for r in ctx.records):
+            text="Review the completed steps in the activity log." if en else "可展开执行记录查看已完成的步骤。"
+        if text:text="> "+reason+"\n\n"+text
     need(text and len(text)<=agent_flow.MAX_ANSWER,"模型没有完成答复，请重试。",502)
     await anyio.to_thread.run_sync(turn.checkpoint)
     if ctx.masked:ctx.reset(emit)
     turn.evidence.buffer=""
     ctx.masked=text
     ctx.delta(emit,turn.evidence.visible(text,True))
-    emit(log.finish("已展示本轮 MCP 查询结果"))
+    if ctx.timed_out:log.steps[-1]["partial_result"]=True
+    emit(log.finish("已保留本轮结果" if ctx.timed_out else "已展示本轮查询结果"))
     return ChatState(decision="reply")
 
 
@@ -216,7 +237,7 @@ async def resolve_batch(state: ChatState, runtime: Runtime[TurnContext]):
         try:
             args=await anyio.to_thread.run_sync(turn.resolve_sync,name,job.raw)
             signature=(name,config.serialize(args))
-            if signature in ctx.seen:
+            if signature in ctx.seen or agent_result.covered_plan(name,args,ctx.records):
                 reused=True
                 continue
             if agent_result.covered_status(name,args,ctx.records):
@@ -293,8 +314,8 @@ def complete_job(ctx,job,emit):
     summary=chat.outcome(job.name,job.data)
     if job.segment:summary=job.segment+" · "+summary
     turn.archive.capture(job,"done")
-    emit(log.finish(job.detail+" · "+summary,summary=summary,step=job.step,
-                    finding=step_notes.finding(job.name,job.data)))
+    detail=summary if summary.startswith(job.detail+" · ") else job.detail+" · "+summary
+    emit(log.finish(detail,summary=summary,step=job.step,finding=step_notes.finding(job.name,job.data)))
 
 
 async def dispatch(ctx,jobs,emit,*,can_retry):
@@ -344,12 +365,23 @@ async def review(state: ChatState, runtime: Runtime[TurnContext]):
     ctx=runtime.context
     turn,log,emit=ctx.turn,ctx.log,runtime.stream_writer
     allow=state["allow_tools"]
-    stage,description=step_notes.review(ctx.records[state["before"]:])
+    batch=ctx.records[state["before"]:]
+    stage,description=step_notes.review(batch)
+    en=step_notes.english(turn.text)
+    stage=step_notes.stage_title(batch,stage,en)
+    ctx.verified=step_notes.verified(batch,en)
+    if en:description="Checking the returned information against your request." if batch else "Using the results already received."
     if state["reused"] and len(ctx.records)==state["before"]:
         if turn.excel_method and not turn.reuse_guides and all(t["name"] in shop_agent.GUIDES for t in ctx.pending):
             turn.reuse_guides=True
             emit(log.begin("沿用本轮制表说明"))
             emit(log.finish("已核对过这项技能，继续使用本轮已有资料。"))
+        elif (not turn.reuse_reports and all(t["name"] in PLAN_TOOLS for t in ctx.pending)
+              and any(r["tool"] in PLAN_TOOLS and r["result"]["success"] for r in ctx.records)):
+            # A redundant page request should not remove the option to export.
+            turn.reuse_reports=True
+            emit(log.begin("复用投放数据"))
+            emit(log.finish("本轮已有对应数据，未重复查询。"))
         else:
             emit(log.begin("核对查询范围"))
             emit(log.finish("本轮结果已覆盖查询条件，未重复查表"))

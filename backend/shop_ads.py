@@ -1,10 +1,12 @@
 """Reconcile individual 1688 advertising solution reports in one authorized shop."""
 from collections import defaultdict
+from contextlib import contextmanager
 from datetime import date,timedelta
 import re
 from threading import Lock
 import unicodedata
 
+from agent.merchant import PLAN_REPORTS
 from . import commerce,store_analytics as sa
 from .core import need,Rule
 from .models import now
@@ -171,7 +173,6 @@ def period_text(days):
 
 # These reports all use the same customer rows. Keep the per-turn cache
 # private to the authorized 1688 conversation, including its pagination.
-PLAN_REPORTS={"ad_plans","ad_records","ad_solutions","ad_matrix","ad_compare"}
 SPLIT_NOTE="同名个性模式方案按店铺和方案编号分列。"
 PARTIAL_NOTE="同名个性模式方案有待归属记录，未分摊到具体方案。"
 
@@ -193,37 +194,70 @@ def _summary(store,label,sid,rows,start,end):
     return dict(label=f"{store} · {label}"[:60],value=value,format="s")
 
 
+class _PlanWindow:
+    def __init__(self,key):
+        self.key=key
+        self.lock=Lock()
+        self.users=0
+        self.rows=None
+        self.attribution=None
+
+
 class PlanReports:
     """Split same-name rows before aggregation, even on a broad template query."""
     def __init__(self,labels,versions):
         self.labels=labels
         self.versions=versions
         self._cache={}
-        self._locks={store:Lock() for store in labels}
+        self._active={}
+        self._guard=Lock()
 
-    def fetch(self,store,link,start,end):
-        cache_key=(link["key"],link["generation"],link["stamp"],start,end)
-        with self._locks[store.removeprefix("1688")]:
-            cached=self._cache.get(store)
-            if cached and cached[0]==cache_key:return cached[1]
-            report=solution_data(link,start,end)
+    @contextmanager
+    def _window(self,store,link,start,end):
+        # Share only identical requests. Other shops and dates keep their own
+        # concurrency slots. Never wait for network I/O under the map lock.
+        key=(store,link["key"],link["generation"],link["stamp"],start,end)
+        with self._guard:
+            window=self._active.get(key) or self._cache.get(store)
+            if window is None or window.key!=key:window=_PlanWindow(key)
+            self._active[key]=window
+            window.users+=1
+        try:
+            with window.lock:yield window
+        finally:
+            with self._guard:
+                window.users-=1
+                if not window.users:
+                    del self._active[key]
+                    # Retain one completed period per shop for this turn only.
+                    if window.rows is not None:self._cache[store]=window
+
+    def fetch(self,store,link,start,end,*,attribute=False):
+        with self._window(store,link,start,end) as window:
+            rows=window.rows
+            if rows is None:
+                rows=sa.ad_read(link,"ad_plans",{"_exclude_joint":True},start,end)
             commerce.verify_snapshot(link)
-            # Bound memory on long, segmented reports to one window per shop.
-            self._cache[store]=cache_key,report
-            return report
+            window.rows=rows
+            if not attribute:return rows,{},{}
+            if window.attribution is None:
+                attribution=assign_solutions(link,start,end,window.rows)
+                commerce.verify_snapshot(link)
+                window.attribution=attribution
+            assigned,missing=window.attribution
+            return window.rows,assigned,missing
 
     def run(self,action,args):
-        if action not in PLAN_REPORTS or not self.labels:
+        raw_only=action=="ad_trend" or (action=="ad_waste" and args.get("dimension","plan")=="plan")
+        if action not in PLAN_REPORTS and not raw_only:
             return sa.run(action,args,exclude_joint=True)
         summaries={}
         unresolved=set()
         def read(store,link,start,end):
             short=store.removeprefix("1688")
-            names=self.labels.get(short)
-            if not names:
-                raw=sa.ad_read(link,action,{"_exclude_joint":True},start,end)
-                return sa.filtered_records(raw,args)
-            raw,assigned,missing=self.fetch(store,link,start,end)
+            names=self.labels.get(short) if not raw_only else None
+            raw,assigned,missing=self.fetch(store,link,start,end,attribute=bool(names))
+            if not names:return sa.filtered_records(raw,args)
             # Attach IDs to the original rows, not to an already aggregated
             # cost. A row occurs exactly once, including unresolved rows.
             owner={id(row):sid for day in assigned.values() for sid,group in day.items() for row in group}
@@ -269,19 +303,17 @@ class PlanReports:
         return result
 
 
-def solution_data(link, start, end):
-    customers = sa.ad_read(link,"ad_plans",{"_exclude_joint":True},start,end)
+def assign_solutions(link,start,end,customers):
     # A missing attribution day stays unresolved. Never distribute by budget,
     # position, name, or the presence of an audience label.
-    if not any(is_ska(row) for row in customers):return customers,{},{}
+    if not any(is_ska(row) for row in customers):return {},{}
     try:
         audience=sa.ad_read(link,"ad_audience",{"tag":"TOTAL"},start,end)
     except Rule as exc:
         if exc.code!="SHOP_FAILED":raise
         # An unavailable attribution report cannot erase verified store spend.
         audience=[]
-    assigned,missing=reconcile(customers,audience)
-    return customers,assigned,missing
+    return reconcile(customers,audience)
 
 
 def lookup(name, args, view=None):
@@ -289,10 +321,8 @@ def lookup(name, args, view=None):
     link = sa.authorized(store,False)
     start, end = sa.between(args)
     sid = args["solution_id"]
-    if view and store.removeprefix("1688") in view.labels:
-        _,assigned,missing=view.fetch(store,link,start,end)
-    else:
-        _,assigned,missing=solution_data(link,start,end)
+    view=view or PlanReports({},{})
+    _,assigned,missing=view.fetch(store,link,start,end,attribute=True)
     commerce.verify_snapshot(link)
     days = {d:v[sid] for d,v in assigned.items() if sid in v}
     selected = [row for rows in days.values() for row in rows]
@@ -303,7 +333,7 @@ def lookup(name, args, view=None):
             unconfirmed.add(day)
     note = (f"{store}「{SOURCE}」，方案 ID {sid}。"
             "按同店同日的消耗和点击逐组核对方案编号，询盘取广告报表条数。已包含在同名 SKA 汇总及全店合计中，不能重复相加。")
-    label=view.labels.get(store.removeprefix("1688"),{}).get(sid) if view else None
+    label=view.labels.get(store.removeprefix("1688"),{}).get(sid)
     if label:note+=f" 本店简称「{label}」。"
     if unconfirmed:
         note += f" 实际可核对日期为 {period_text(days)}。未归属或缺少明细的日期为 {period_text(unconfirmed)}，不能按零或全期计。"

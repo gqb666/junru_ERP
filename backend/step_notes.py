@@ -2,7 +2,8 @@
 from decimal import Decimal
 import re
 from agent.extended_schemas import REPORTS
-from agent.merchant import SPECS
+from agent.merchant import SPECS,PLAN_TOOLS
+from .ai_access import TOOL_NAMES
 
 # These describe what a call checks. Never interpolate user text, model analysis,
 # connector messages, buyer identifiers or individual business records here.
@@ -91,6 +92,125 @@ def purpose(name,args):
     return ""
 
 
+def english(question):
+    return bool(re.search("[A-Za-z]",question) and not re.search(r"[\u3400-\u9fff]",question))
+
+
+def received(attachments,en):
+    """No promise that a file has been read before a tool or model responds."""
+    if not attachments:return ""
+    images=sum(a["kind"]=="image" for a in attachments)
+    docs=len(attachments)-images
+    if en:
+        parts=[f"{n} {k}"+("s" if n>1 else "") for n,k in [(images,"image"),(docs,"file")] if n]
+        return "Received "+" and ".join(parts)+"."
+    parts=[f"{n} {k}" for n,k in [(images,"张图片"),(docs,"份文件")] if n]
+    return "已收到"+"和".join(parts)+"。"
+
+
+def public_phrase(text,limit):
+    """Allow short, localized public updates, excluding markup, links and identifiers."""
+    return (isinstance(text,str) and 0<len(text)<=limit and
+            all(c.isalpha() or c in " ，。、；：！？….,!?'-’" for c in text))
+
+
+def verified(batch,en):
+    """Recap only measured counts and approved aggregate notes, never arbitrary tool output."""
+    facts=[]
+    for item in batch:
+        result=item["result"]
+        if not result["success"]:continue
+        name=item["tool"]
+        data=result["data"]
+        fact=item["step"].get("finding","") if not en else ""
+        if name in PLAN_TOOLS and "rows" in data:
+            n=len(data["rows"])
+            first=data.get("offset",0)+1
+            if en:
+                fact=f"Received rows {first}–{first+n-1} of {data['total']}." if n else "No rows on this page."
+            else:
+                source=SPECS[name.removeprefix("shop_1688_")].title
+                store=data.get("store","").removeprefix("1688")
+                if store and "、" not in store and name not in ("shop_1688_ad_matrix","shop_1688_ad_compare"):
+                    source=store+" · "+source
+                size=f"第 {first}–{first+n-1} 条，共 {data['total']} 条" if n and (first>1 or data.get("more")) else f"{n} 条"
+                fact=f"{source}返回 {size}。"+fact
+        elif name=="search_skills":
+            n=data.get("total")
+            if type(n) is int:fact=f"Matching guides: {n}." if en else f"匹配到 {n} 项技能。"
+        elif name=="load_skill":fact="Guide loaded." if en else "已读取技能说明。"
+        elif name in ("create_workbook","draw_chart") and data.get("created"):
+            fact="File generated." if en else "文件已生成，可在回复下方下载。"
+        if fact and fact not in facts:facts.append(fact)
+    if facts:
+        # Show each shop in a three-store pass without adding overlapping metrics.
+        if len(facts)>2 and len(set(r["tool"] for r in batch))==1 and batch[0]["tool"] in PLAN_TOOLS:
+            return (" " if en else "").join(facts[:3])
+        return (" " if en else "").join(facts[:2])
+    n=sum(bool(r["result"]["success"]) for r in batch)
+    if not n:return ""
+    return (f"Received {n} tool result"+("s." if n!=1 else ".")) if en else f"已收到 {n} 项工具结果。"
+
+
+def stage_title(batch,default,en=False):
+    """A short, verifiable heading until an optional public model update arrives."""
+    if not batch:return "Using previous results" if en else default
+    if any(not r["result"]["success"] for r in batch):
+        return "Checking missing information" if en else default
+    tools={r["tool"] for r in batch}
+    pages=[r["result"]["data"] for r in batch]
+    if en:
+        if tools=={"search_skills"}:return "Checking available guides"
+        if tools=={"load_skill"}:return "Reviewing the guide"
+        if tools<={"create_workbook","draw_chart"}:return "Checking generated files"
+        if len(pages)==1 and tools<=PLAN_TOOLS:
+            return f"Checking {len(pages[0].get('rows',[]))} advertising records"
+        return "Reviewing the latest results"
+    if tools=={"search_skills"}:
+        n=pages[0].get("total") if len(pages)==1 else None
+        if n==0:return "未匹配到相关技能"
+        if type(n) is int:return f"比对 {n} 项候选技能"
+    if default=="整理查询结果":
+        # Use known business names only. Neither MCP payloads nor user-supplied
+        # tool identifiers are suitable as headings.
+        if len(tools)==1:
+            name=next(iter(tools))
+            if name=="read_file":return "核对附件内容"
+            if name=="list_1688_stores":return "确认可用店铺"
+            if name not in TOOL_NAMES:
+                return "核对外部资料" if len(batch)==1 else f"比对 {len(batch)} 项外部资料"
+            n=pages[0].get("total") if len(batch)==1 else None
+            amount=f" {n} 条" if type(n) is int and n>0 else ""
+            return "核对"+amount+TOOL_NAMES[name]
+        return f"交叉核对 {len(batch)} 项资料"
+    if not all(t.startswith("shop_1688_") for t in tools):return default
+    if "shop_1688_ad_compare" in tools and "shop_1688_source_compare" in tools:
+        return "对照投放、流量与询盘" if "shop_1688_inquiry_compare" in tools else "对照投放和流量来源"
+    stores={d.get("store","").removeprefix("1688") for d in pages if d.get("store") and "、" not in d["store"]}
+    owner=next(iter(stores)) if len(stores)==1 else f" {len(stores)} 家店" if stores else ""
+    if tools=={"shop_1688_ad_items","shop_1688_ad_keywords"}:return f"比对{owner}的商品与引流词" if owner else default
+    if tools=={"shop_1688_ad_waste"} and owner:return f"排查{owner}的零询盘消耗"
+    if tools<=PLAN_TOOLS and len(tools)>1:return "对照投放汇总和各项明细"
+    if tools<=PLAN_TOOLS and len(tools)==1:
+        action=next(iter(tools)).removeprefix("shop_1688_")
+        if any(d.get("action")=="ad_solution_detail" for d in pages):return "核对同名方案的归属"
+        label={"ad_matrix":"投放明细","ad_plans":"投放计划","ad_solutions":"推广方案",
+               "ad_records":"逐日记录","ad_compare":"店铺广告数据"}[action]
+        if action in ("ad_matrix","ad_compare"):owner=""
+        subject=owner+"的" if owner else ""
+        if len(pages)==1:
+            page=pages[0]
+            n=len(page.get("rows",[]))
+            at=page.get("offset",0)
+            if not n:return f"复查{label}的筛选条件"
+            if at or page.get("more"):
+                span=f"{at+1}–{at+n}" if n>1 else str(at+1)
+                return f"核对{subject}第 {span} 条{label}"
+            return f"核对{subject} {n} 条{label}"
+        if len(stores)==len(pages):return f"比对 {len(stores)} 家店的{label}"
+    return default
+
+
 def review(batch):
     """Name the next public stage using just the preceding batch's tool types and statuses."""
     if not batch:return "整理已有结果","查询范围已经覆盖，直接整理已有结果。"
@@ -100,6 +220,9 @@ def review(batch):
             return "核对技能名称","核对可用的技能，保留已查到的数据。"
         return "核对查询范围",f"本轮有 {failed} 项未完成，正在核对可用信息。"
     tools={item["tool"] for item in batch}
+    if tools=={"search_skills"}:return "核对可用技能","检查检索结果与当前需求是否匹配。"
+    if tools=={"load_skill"}:return "核对使用方法","对照本次要求，核对适用的步骤。"
+    if tools<={"create_workbook","draw_chart"}:return "核对生成文件","整理生成结果和下载入口。"
     if tools & {"find_subjects","search_customers"}:
         return "确认查询范围","核对匹配到的业务对象和查询条件。"
     if "list_orders" in tools and tools & {"list_payments","cash_summary"}:
@@ -110,6 +233,8 @@ def review(batch):
             return "对照店铺表现",f"已收到 {len(batch)} 项结果，按店铺分别整理各项指标。"
         if shops=={"ad_items","ad_keywords"}:
             return "整理商品与引流词","分别看商品和付费词的表现，避免重复计算花费。"
+        if shops<={"ad_compare","ad_matrix","ad_solutions"} and len(shops)>1:
+            return "核对投放汇总","对照汇总与明细，检查统计范围是否一致。"
         if shops<={"ad_plans","ad_matrix","ad_records","ad_waste"}:
             if shops=={"ad_waste"}:return "核对零询盘消耗","只统计有花费且询盘量明确为零的记录。"
             return "核对投放明细","按不同投放记录对照花费与询盘。"
@@ -117,7 +242,7 @@ def review(batch):
             return "整理询盘记录","按店铺和日期整理已返回的询盘信息。"
         if len(shops)==1 and (spec:=SPECS.get(next(iter(shops)))):
             return "整理"+spec.title,f"已收到 {len(batch)} 项结果，正在核对统计范围。"
-    return "整理查询结果",f"已收到 {len(batch)} 项结果，正在提取与问题相关的信息。"
+    return "整理查询结果","正在对照本次问题整理返回的信息。"
 
 
 def number(value):

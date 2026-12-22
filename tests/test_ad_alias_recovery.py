@@ -380,6 +380,136 @@ def test_template_reuses_evidence_for_pages_summaries_and_targeted_lookups(web,p
     assert len([c for c in platform.calls if c["name"]=="1688_query_shop_data"])==4
 
 
+@pytest.mark.parametrize("aliases",[False,True])
+def test_plan_rows_shared_by_all_stores_across_views_filters_and_pages(web,platform,provider,aliases):
+    if aliases:template_skill(web,platform)
+    else:
+        allow3(web)
+        platform.ska_examples=True
+    provider.reply(fn(MATRIX,stores=list(STORES),**WINDOW),fn("shop_1688_ad_compare",**WINDOW))
+    provider.reply(fn(SOLUTIONS,store="智洁",**WINDOW),fn(PLANS,store="君梦",limit=1,**WINDOW))
+    provider.reply(fn(PLANS,store="1688君梦",limit=1,offset=1,**WINDOW),
+                   fn(PLANS,store="君梦",plan="保温工程 · 场景推广",**WINDOW),
+                   fn(RECORDS,store="智洁",**WINDOW))
+    provider.reply("三店已核对。")
+    result=shop(web,SHEET)
+    assert result["type"]=="done"
+    matrix,comparison,solutions,first,second,filtered,detail=[r["data"] for r in provider.facts()]
+    assert matrix["summary"]==comparison["summary"]
+    assert solutions["store"]==detail["store"]=="1688智洁"
+    assert solutions["total"]==1 and detail["total"]==3
+    assert first["total"]==second["total"]==3 and first["next_offset"]==second["offset"]==1
+    assert first["rows"][0][3]!=second["rows"][0][3]
+    assert filtered["total"]==1 and filtered["rows"][0][0]=="保温工程 · 场景推广"
+    assert not any(x in str(provider.facts()) for x in ("sensitive","13800000000"))
+    counts=Counter((c["shop"],c["args"]["apiPath"]) for c in platform.calls)
+    expected=Counter((f"sample-shop-{i}","/ad/customer") for i in (1,2,3))
+    if aliases:expected["sample-shop-1","/ad/crowd"]+=1
+    assert counts==expected
+    provider.reply(fn(MATRIX,stores=["智洁"],**WINDOW))
+    provider.reply("已按新请求核对。")
+    shop(web,"智洁再核查一次",thread_id=result["thread_id"])
+    assert len(platform.calls)==sum(expected.values())+1
+
+
+def test_no_alias_fetches_attribution_only_on_explicit_solution_lookup(web,platform,provider):
+    allow3(web)
+    platform.ska_examples=True
+    provider.reply(fn(PLANS,store="君如",**WINDOW))
+    provider.reply(fn(PLANS,store="君如",solution_id="123001",**WINDOW),
+                   fn(RECORDS,store="君如",solution_id="123001",**WINDOW))
+    provider.reply(fn(SOLUTIONS,store="君如",**WINDOW))
+    provider.reply("已核对编号。")
+    result=shop(web,"君如核对方案 123001 的消耗和逐日记录，另查所有方案。")
+    assert result["type"]=="done"
+    plans,one,daily,solutions=[r["data"] for r in provider.facts()]
+    assert plans["total"]==solutions["total"]==1 and daily["total"]==7
+    assert one["rows"][0][1]=="123001" and one["rows"][0][3]==630
+    assert "123001" not in str(solutions) and "123002" not in str(provider.facts())
+    assert [c["args"]["apiPath"] for c in platform.calls]==["/ad/customer","/ad/crowd"]
+
+
+def test_plans_never_reuse_changed_authorization(web,platform):
+    from backend.core import Rule
+    from test_commerce import screen,share
+    allow3(web)
+    store=STORES[0]
+    view=shop_ads.PlanReports({},{})
+    link=commerce.authorized(store,False,True)
+    dates=shop_ads.sa.between(WINDOW)
+    assert view.fetch(store,link,*dates)[0]
+    web.post("commerce/manage",dict(decision="share",store=store,version=screen(web)["version"],shared=False))
+    with pytest.raises(Rule) as stale:view.fetch(store,link,*dates)
+    assert stale.value.code=="CONFLICT"
+    with pytest.raises(Rule) as hidden:view.run("ad_plans",dict(store=store,**WINDOW))
+    assert hidden.value.code=="SHOP_AUTH_REQUIRED"
+    share(web,store)
+    assert view.run("ad_plans",dict(store=store,**WINDOW))["total"]==3
+    assert len(platform.calls)==2
+    current=commerce.authorized(store,False,True)
+    platform.generation="changed"
+    with pytest.raises(Rule) as changed:view.fetch(store,current,*dates)
+    assert changed.value.code=="CONFLICT"
+
+
+def test_plan_only_breakdowns_never_replace_item_or_keyword_reads(web,platform):
+    allow3(web)
+    view=shop_ads.PlanReports({},{})
+    args=dict(store="君梦",**WINDOW)
+    assert view.run("ad_plans",args)["total"]==3
+    assert view.run("ad_trend",args)["total"]==1
+    assert view.run("ad_waste",args)["total"]==1
+    assert view.run("ad_waste",args|dict(dimension="item"))["total"]==0
+    assert view.run("ad_waste",args|dict(dimension="keyword"))["total"]==0
+    assert Counter(c["args"]["apiPath"] for c in platform.calls)=={
+        "/ad/customer":1,"/ad/item":2,"/ad/item/searchKeyword":2}
+
+
+def test_concurrent_same_window_reads_share_a_fetch_without_blocking_other_dates(web,platform,monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    allow3(web)
+    view=shop_ads.PlanReports({},{})
+    store=STORES[0]
+    link=commerce.authorized(store,False,True)
+    start,end=shop_ads.sa.between(WINDOW)
+    started,release=Event(),Event()
+    original=shop_ads.sa.ad_read
+    def pause(binding,kind,args,a,b):
+        if a==start:
+            started.set()
+            assert release.wait(6)
+        return original(binding,kind,args,a,b)
+    monkeypatch.setattr(shop_ads.sa,"ad_read",pause)
+    with ThreadPoolExecutor(max_workers=3) as workers:
+        first=workers.submit(view.fetch,store,link,start,end)
+        try:
+            assert started.wait(3)
+            same=workers.submit(view.fetch,store,link,start,end)
+            other=workers.submit(view.fetch,store,link,end,end)
+            assert other.result(3)[0][0]["统计时间"]=="20261221"
+        finally:release.set()
+        assert same.result()[0] is first.result()[0]
+    assert len(platform.calls)==2
+
+
+def test_retry_attribution_does_not_repeat_successful_plan_read(web,platform,provider,monkeypatch):
+    template_skill(web,platform)
+    counts=Counter()
+    def flaky(op,**data):
+        if op=="call" and data.get("name")=="1688_query_shop_data":
+            path=data["args"]["apiPath"]
+            counts[path]+=1
+            if path=="/ad/crowd" and counts[path]==1:raise commerce.fault("TIMEOUT")
+        return platform.dispatch(op,**data)
+    monkeypatch.setattr(commerce,"rpc",flaky)
+    provider.reply(fn(PLANS,store="君如",**WINDOW))
+    provider.reply("已核对。")
+    result=shop(web,SHEET)
+    assert result["type"]=="done" and "君如 · 跨境9.2" in facts_by_label(provider.facts()[0]["data"])
+    assert counts=={"/ad/customer":1,"/ad/crowd":2}
+
+
 def test_template_does_not_import_unassigned_disabled_or_business_skills(web,platform,provider):
     from test_agent import ask
     _,row=template_skill(web,platform,roles=["owner"])
