@@ -255,6 +255,7 @@
 .chat-latest.icon-btn{position:absolute;right:-43px;bottom:calc(100% + 7px);border-radius:50%;width:31px;height:31px;background:white;box-shadow:0 2px 8px #16334a15;border:1px solid var(--line)}
 /* Model progress lives in the title. Tool rows keep their own expanded state. */
 .agent-steps{
+ --sweep-duration:2.5s;
  --step-ink:#38495f;--step-text:#53647a;--step-muted:#637286;--step-accent:#415d86;
  --step-line:#e1e6ee;--step-active:#8ea7cf;--step-surface:#f4f7fc;
  min-width:0;line-height:1.65;color:var(--step-text);font-size:13px
@@ -318,7 +319,7 @@
   .photo-transfer,.agent-steps.is-live .agent-heading,.agent-steps .agent-row.running :is(.agent-line-title,.agent-outcome,.trace-wait){
    background-image:linear-gradient(106deg,#405677 35%,#758fb8 45%,#bbcee8 50%,#7b94bc 55%,#405677 65%);
    background-size:230% 100%;background-clip:text;-webkit-background-clip:text;color:transparent;-webkit-text-fill-color:transparent;
-   animation:agent-sweep 2s linear var(--sweep-delay,0s) infinite
+   animation:agent-sweep var(--sweep-duration,2s) linear var(--sweep-delay,0s) infinite
   }
   @keyframes agent-sweep{from{background-position:112% 0}to{background-position:-12% 0}}
  }

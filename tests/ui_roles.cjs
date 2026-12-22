@@ -591,7 +591,7 @@ async function checkShopDiagnosis(chat,input,save){
  assert.equal(await reply.locator('[data-tool][data-status="running"]').count(),3)
  const liveRows=reply.locator('[data-tool][data-status="running"] .agent-line-title')
  assert(await liveRows.evaluateAll(els=>els.length===3&&els.every(el=>
-   getComputedStyle(el).backgroundClip==='text'&&el.getAnimations().some(a=>a.animationName==='agent-sweep'&&a.playState==='running'))))
+   getComputedStyle(el).backgroundClip==='text'&&el.getAnimations().some(a=>a.animationName==='agent-sweep'&&a.playState==='running'&&a.effect.getTiming().duration===2500))))
  assert.equal(await reply.locator('.is-loading, .lucide-loader-circle').count(),0)
  const activity=reply.locator('[data-tool="shop_1688_ad_compare"]')
  const summary=activity.locator('summary')
