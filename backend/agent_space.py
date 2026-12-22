@@ -71,12 +71,16 @@ def channel_ok(flags,channel):
 def connection(d,doc):
     old=unpack(doc) if doc else {}
     url=remote_mcp.endpoint(d.get("url"))
+    transport=remote_mcp.transport_mode(url)
     token=txt(d.get("token"),"访问密钥",4096,False)
+    if token.lower().startswith("bearer "):
+        token=txt(token[7:],"访问密钥",4096)
     need(not token or token.isascii() and token.isprintable() and " " not in token,"请核对访问密钥。")
     if not token and old.get("token") and d.get("clear_token") is not True:
         need(url==old["url"],"地址已更换，请重新填写密钥或清除原密钥。")
+        need(transport==old.get("transport","https"),"连接方式已更换，请重新填写密钥。")
         token=old["token"]
-    return dict(url=url,token=token)
+    return dict(url=url,token=token,transport=transport)
 
 
 def probe_fields(s,u,d):
@@ -174,6 +178,7 @@ def save(s,u,d):
         only(d,(*base,"url","token","clear_token","probe","source","global_tools"))
         values=connection(d,doc)
         before=unpack(doc) if doc else {}
+        if doc:before.setdefault("transport","https")
         if doc and not d.get("probe") and all(values[k]==before[k] for k in values):
             tools=manifest(doc)
         else:
@@ -268,12 +273,13 @@ def snapshot(s,u,flags):
             if not mine:data.pop("roles",None)
             if kind=="mcp":
                 data["tools"]=remote_mcp.summary(manifest(doc))
+                data.setdefault("transport","https")
                 has_token=bool(data.pop("token",""))
                 data["has_token"]=has_token
                 if not mine:
                     data.pop("source",None)
                     if data.get("global_item"):
-                        data={k:data[k] for k in ("name","updated_at","global_item")}|dict(
+                        data={k:data[k] for k in ("name","updated_at","global_item","transport")}|dict(
                             tools=[v for v in data["tools"] if v["name"] in data["global_tools"]])
             if doc.origin=="global":data["included"]=applies(unpack(doc),u)
             result.append(dict(**data,id=doc.id,kind=kind,version=doc.version,status=doc.status,author=author,mine=mine))

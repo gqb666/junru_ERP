@@ -120,6 +120,7 @@ export function Studio(){
      <p className="skill-desc">{kind==='mcp'?s.tools?.slice(0,3).map(t=>t.description||t.name).join(' · '):s.description||s.content}</p>
      <div className="skill-tool-tags">
       {kind==='mcp'&&<><span>{s.global_tools?.length??s.tools?.length} 个工具</span>
+       {s.transport==='local'?<span>本机直连</span>:s.transport==='http'?<span>HTTP 明文</span>:null}
        {s.has_token&&<span>{s.mine?'已配置密钥':'需个人密钥'}</span>}</>}
       {kind==='agent'&&<><span>{s.skills?.length||0} 项技能</span>{globalServices>0&&<span>{globalServices} 个全局 MCP</span>}{Object.keys(s.connections||{}).length>0&&<span>{Object.keys(s.connections||{}).length} 个专属 MCP</span>}</>}
       {kind==='skill'&&<span className={s.auto?'skill-auto':''}>{s.auto&&(s.mine||s.global_item)?'自动匹配':'按需选择'}</span>}
@@ -157,6 +158,8 @@ function StudioDialog({kind,picked:{item,mode},done}:{kind:AssetKind;picked:Pick
  const applicable=kind!=='mcp'&&channel==='agent1688'?allRoles.filter(r=>['owner','ops','manager'].includes(r)):allRoles
  const [url,address]=useState(item?.url||''),[token,secret]=useState(''),[clear,wipe]=useState(false)
  const [probe,setProbe]=useState(''),[tools,setTools]=useState<ToolInfo[]>(item?.tools||[])
+ const [transport,setTransport]=useState<Asset['transport']>(item?.transport)
+ const plain=/^http:\/\//i.test(url.trim())
  const [exposed,expose]=useState<string[]>(item?.global_tools||[])
  const [busy,wait]=useState(false),[testing,test]=useState(false),[error,fail]=useState('')
  const [dirty,change]=useState(false),[discard,warn]=useState(false)
@@ -187,15 +190,15 @@ function StudioDialog({kind,picked:{item,mode},done}:{kind:AssetKind;picked:Pick
   else if(dirty&&!stale)warn(true)
   else done()
  }
- function invalidate(){setProbe('');setTools([]);expose([]);fail('')}
+ function invalidate(){setProbe('');setTransport(undefined);setTools([]);expose([]);fail('')}
  function connection(){
   return {...(editing?{id:item?.id,version:item?.version}:{}),url:url.trim(),token:token.trim(),clear_token:clear}
  }
  async function verify(){
   test(true);fail('')
   try{
-   const res=await api<{probe:string;tools:ToolInfo[]}>('personal/probe',connection())
-   setProbe(res.probe);setTools(res.tools)
+   const res=await api<{probe:string;tools:ToolInfo[];transport:Asset['transport']}>('personal/probe',connection())
+   setProbe(res.probe);setTools(res.tools);setTransport(res.transport)
    expose(exposed.filter(t=>res.tools.some(v=>v.name===t)))
   }catch(e){fail(asMsg(e))}
   finally{test(false)}
@@ -271,7 +274,8 @@ function StudioDialog({kind,picked:{item,mode},done}:{kind:AssetKind;picked:Pick
         placeholder={editing&&item?.has_token?'已配置，留空保留原密钥':'按需填写 Bearer 令牌'}/></Field>
        {editing&&item?.has_token&&<label className="checkbox"><input type="checkbox" checked={clear} onChange={e=>{wipe(e.target.checked);secret('');invalidate()}}/>清除原密钥</label>}
        <div className="studio-probe"><Btn onClick={verify} busy={testing} disabled={!url.trim()}><Plug size={15}/>测试连接</Btn>
-        <small>{probe?'连接成功 · '+tools.length+' 个工具':tools.length?'上次检测到 '+tools.length+' 个工具':'支持 HTTPS Streamable HTTP'}</small></div>
+        <small aria-live="polite">{probe?'连接成功 · '+tools.length+' 个工具':tools.length?'上次检测到 '+tools.length+' 个工具':!plain?'支持 HTTP 和 HTTPS · Streamable HTTP':''}
+         {plain&&<>{tools.length?' · ':''}{transport==='local'?'服务器本机直连':'HTTP 明文传输，请使用可信地址'}</>}</small></div>
       </>:<>
        <Field label="用途说明"><Input aria-label="用途说明" value={description} on={setDescription} maxLength={240} placeholder="简要说明在什么情况下使用"/></Field>
        <Field required label={target}><textarea required aria-label={target} className="control" rows={kind==='skill'?9:6} maxLength={8000} value={body} onChange={e=>write(e.currentTarget.value)}

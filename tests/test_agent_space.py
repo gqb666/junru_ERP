@@ -267,7 +267,7 @@ def test_mcp_private_auto_binding_never_leaks_credential(web,provider,service):
 
 
 def test_connection_check_rejects_non_public_or_redirected_endpoints(web,monkeypatch):
-    for url in ("http://example.org/mcp","file:///tmp","https://admin@example.org/mcp","https://a.test/?key=fake","https://a.test/#url",
+    for url in ("http://no-auth:pwd@example.org/mcp","http://example.org:0/mcp","file:///tmp","https://admin@example.org/mcp","https://a.test/?key=fake","https://a.test/#url",
                 "https://a.test:0/mcp","https://a.test:70000","https://a.test\\private/mcp"):
         web.post("personal/probe",dict(url=url),422)
     for addr in ("127.0.0.1","10.0.0.1","192.168.0.1","169.254.169.254","0.0.0.0","224.0.0.1","::1","::","fc00::1","::ffff:127.0.0.1","64:ff9b::a00:1"):
@@ -288,14 +288,25 @@ def test_connection_check_rejects_non_public_or_redirected_endpoints(web,monkeyp
     asyncio.run(run())
 
 
-def test_streamable_http_sdk_handshake_pagination_tool_call_schema_change(web,monkeypatch):
+@pytest.mark.parametrize("scheme,local",[("https",False),("http",False),("http",True)])
+def test_streamable_http_sdk_handshake_pagination_tool_call_schema_change(web,monkeypatch,tmp_path,scheme,local):
     """Exercise the installed MCP SDK, with only DNS and the HTTP wire mocked."""
     methods=[]
     changed=[False]
-    async def resolve(url):return "1.1.1.1"
+    authority="example.org" if scheme=="https" else "example.org:8090"
+    source=scheme+"://"+authority
+    connection=MCP|dict(url=source+"/mcp/12345678-abcd")
+    monkeypatch.setattr(remote,"LOCAL_ROUTES",tmp_path/"local.protected")
+    if local:remote.config.write_private(remote.LOCAL_ROUTES,json.dumps(dict(origins=[source])).encode())
+    async def resolve(url):
+        assert not local
+        return "1.1.1.1"
     async def wire(self,request):
-        assert request.headers["host"]=="example.org" and request.url.host=="1.1.1.1"
-        assert request.extensions["sni_hostname"]=="example.org" and request.headers["Authorization"]=="Bearer "+MCP["token"]
+        assert request.headers["host"]==authority and request.url.host==("127.0.0.1" if local else "1.1.1.1")
+        assert request.url.scheme==scheme and request.url.path=="/mcp/12345678-abcd"
+        assert request.url.port==(None if scheme=="https" else 8090)
+        assert request.extensions.get("sni_hostname")==("example.org" if scheme=="https" else None)
+        assert request.headers["Authorization"]=="Bearer "+MCP["token"]
         req=json.loads(await request.aread())
         method=req["method"]
         methods.append(method)
@@ -315,11 +326,11 @@ def test_streamable_http_sdk_handshake_pagination_tool_call_schema_change(web,mo
         return httpx.Response(200,json=dict(jsonrpc="2.0",id=req["id"],result=result))
     monkeypatch.setattr(remote,"resolve",resolve)
     monkeypatch.setattr(httpx.AsyncHTTPTransport,"handle_async_request",wire)
-    found=asyncio.run(remote.exchange(MCP))
+    found=asyncio.run(remote.exchange(connection))
     assert found[0]==SPEC and len(found)==2
-    assert asyncio.run(remote.exchange(MCP,(SPEC,{"title":"别名"})))["text"]=="工程完成"
+    assert asyncio.run(remote.exchange(connection,(SPEC,{"title":"别名"})))["text"]=="工程完成"
     changed[0]=True
-    with pytest.raises(Rule):asyncio.run(remote.exchange(MCP,(SPEC,{"title":"别名"})))
+    with pytest.raises(Rule):asyncio.run(remote.exchange(connection,(SPEC,{"title":"别名"})))
     assert methods.count("initialize")==3 and methods.count("tools/call")==1
 
 
@@ -390,3 +401,157 @@ def test_archived_data_survives_profile_change_but_cannot_cross_threads(web,prov
     assert web.c.get("/api/chat/history?profile="+first["id"]).status_code==403
     change(web,removed,"agent","restore")
     assert len(web.c.get("/api/chat/history?profile="+first["id"]).json()["threads"][0]["messages"])==2
+
+
+
+def test_http_probe_save_global_run_and_old_key_address_change(web,provider,service):
+    url="http://example.org:8090/mcp/demo-project"
+    data=MCP|dict(url=url,token="Bearer "+MCP["token"],global_item=True,roles=["owner","ops"],global_tools=[SPEC["name"]])
+    result=web.post("personal/probe",dict(url=url,token=data["token"]))
+    assert result["transport"]=="http"
+    saved=save(web,data|dict(probe=result["probe"]))
+    current=assets(web)[saved["id"]]
+    assert current["url"]==url and current["transport"]=="http" and current["has_token"] and MCP["token"] not in str(current)
+    editing=dict(data,**reference(saved),publish=True,token="")
+    save(web,editing|dict(url=url.replace("http:","https:")),422)
+    save(web,editing|dict(url=url+"/other"),422)
+    save(web,editing)
+    web.use("P01")
+    assert assets(web)[saved["id"]]["transport"]=="http"
+    provider.reply("已载入")
+    ask(web,"查看工具")
+    available=next(t for t in provider.tools() if t.startswith(remote.PREFIX))
+    provider.reply(fn(available,title="验收记录"))
+    provider.reply("完成。")
+    events=wait_for_mcp(web,"核对本周记录",True)
+    assert events[-1]["type"]=="done"
+    assert service==[(MCP["token"],SPEC["name"],dict(title="验收记录"))]
+
+
+def test_personal_http_needs_no_additional_confirmation(web,provider,service):
+    web.use("S01")
+    personal=MCP|dict(url="http://example.org:8123/tools/stream",token="")
+    saved=save(web,personal|dict(probe=probe(web,personal)))
+    assert assets(web)[saved["id"]]["status"]==space.PRIVATE
+    assert not assets(web)[saved["id"]]["has_token"]
+    profile=save(web,AGENT|dict(connections={saved["id"]:[SPEC["name"]]}))
+    provider.reply("查询")
+    ask(web,"查询",profile=profile["id"])
+    assert any(t.startswith(remote.PREFIX) for t in provider.tools())
+
+
+def test_route_is_exact_and_cannot_fall_back_to_public_http(web,monkeypatch,service,tmp_path):
+    origin="http://example.org:8090"
+    data=MCP|dict(url=origin+"/mcp/123456-abcd")
+    path=tmp_path/"server.protected"
+    monkeypatch.setattr(remote,"LOCAL_ROUTES",path)
+    first=probe(web,data)
+    remote.config.write_private(path,json.dumps(dict(origins=[origin])).encode())
+    save(web,data|dict(probe=first),409)
+    assert remote.transport_mode(data["url"])=="local"
+    for url in ("http://example.org:8091/mcp/a","http://example.org.other.test:8090/mcp/a",
+                "http://other.example.org:8090/mcp/a","http://example.org/mcp/a"):
+        assert remote.transport_mode(url)=="http"
+    assert remote.transport_mode("https://example.org:8090/mcp/a")=="https"
+    for route in ("/other","/mcp//else","/mcp/%2f/other","/mcp/../admin"):
+        with pytest.raises(Rule):remote.transport_mode(origin+route)
+    second=web.post("personal/probe",dict(url=data["url"],token=data["token"]))
+    assert second["transport"]=="local"
+    saved=save(web,data|dict(probe=second["probe"]))
+    assert assets(web)[saved["id"]]["transport"]=="local"
+    path.unlink()
+    web.post("personal/probe",dict(url=data["url"],**reference(saved)),422)
+
+
+@pytest.mark.parametrize("status,hint",[(401,"访问密钥"),(403,"使用权限"),(404,"路径")])
+def test_remote_errors_have_localized_messages_and_do_not_sign_user_out(web,monkeypatch,status,hint):
+    async def resolve(url):return "1.1.1.1"
+    async def wire(self,request):
+        return httpx.Response(status,json={"error":"sensitive response"})
+    monkeypatch.setattr(remote,"resolve",resolve)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport,"handle_async_request",wire)
+    res=web.post("personal/probe",dict(url="http://example.org:8090/mcp/test",token=MCP["token"]),422)
+    assert hint in res["error"] and "sensitive" not in str(res) and MCP["token"] not in str(res)
+    assert web.state()["identity"]["id"]=="U0"
+
+
+def test_http_routes_use_port_80_and_refuse_nonpublic_resolution(monkeypatch):
+    async def run():
+        seen=[]
+        async def addresses(host,port,**kwargs):
+            seen.append(port)
+            return [(None,None,None,None,("127.0.0.1",port))]
+        monkeypatch.setattr(asyncio.get_running_loop(),"getaddrinfo",addresses)
+        for url in ["http://example.org/mcp","https://example.org/mcp","http://example.org:8090/mcp"]:
+            with pytest.raises(Rule):await remote.resolve(httpx.URL(url))
+        assert seen==[80,443,8090]
+    asyncio.run(run())
+
+
+def test_https_service_saved_before_transport_field_keeps_key(web,service):
+    saved=save(web,MCP|dict(probe=probe(web)))
+    with db.Session.begin() as s:
+        item=s.get(Draft,saved["id"])
+        body=space.unpack(item)
+        body.pop("transport")
+        item.payload_enc=remote.config.encrypt(remote.config.serialize(body))
+    assert assets(web)[saved["id"]]["transport"]=="https"
+    updated=save(web,dict(kind="mcp",name="已改名",url=MCP["url"],**reference(saved)))
+    assert assets(web)[updated["id"]]["has_token"]
+
+
+
+def test_real_http_socket_round_trip_with_published_origin(web,monkeypatch,tmp_path):
+    """Use the real MCP client against a temporary, loopback-only fixture."""
+    from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+    import threading
+    records=[]
+    class Fixture(BaseHTTPRequestHandler):
+        def log_message(self,*args):pass
+        def do_POST(self):
+            message=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            method=message["method"]
+            records.append((method,self.path,self.headers.get("Host"),self.headers.get("Authorization")))
+            if method=="notifications/initialized":
+                self.send_response(202)
+                self.end_headers()
+                return
+            if method=="initialize":
+                result=dict(protocolVersion=message["params"]["protocolVersion"],capabilities={"tools":{}},
+                            serverInfo=dict(name="fixture",version="1"))
+            elif method=="tools/list":
+                result=dict(tools=[dict(name=SPEC["name"],inputSchema=SPEC["schema"],description=SPEC["description"],
+                                        annotations=dict(readOnlyHint=True))])
+            elif method=="tools/call":
+                result=dict(content=[dict(type="text",text="response")])
+            else:raise AssertionError(method)
+            encoded=json.dumps(dict(jsonrpc="2.0",id=message["id"],result=result)).encode()
+            self.send_response(200)
+            self.send_header("Content-Type","application/json")
+            self.send_header("Content-Length",str(len(encoded)))
+            self.end_headers()
+            self.wfile.write(encoded)
+    with ThreadingHTTPServer(("127.0.0.1",0),Fixture) as http:
+        host=f"kb.example.org:{http.server_port}"
+        origin="http://"+host
+        address=origin+"/mcp/demo-client"
+        monkeypatch.setattr(remote,"LOCAL_ROUTES",tmp_path/"mcp-local.protected")
+        remote.config.write_private(remote.LOCAL_ROUTES,json.dumps(dict(origins=[origin])).encode())
+        server=threading.Thread(target=http.serve_forever,daemon=True)
+        server.start()
+        try:
+            data=MCP|dict(url=address)
+            item=save(web,data|dict(probe=probe(web,data)))
+            with db.Session() as s:
+                link=space.unpack(s.get(Draft,item["id"]))
+            assert link["transport"]=="local"
+            reply=asyncio.run(remote.exchange(link,(SPEC,{"title":"产品"})))
+            assert reply["text"]=="response"
+            assert [m[0] for m in records]==["initialize","notifications/initialized","tools/list"]*2+["tools/call"]
+            assert all(path=="/mcp/demo-client" and h==host and a=="Bearer "+MCP["token"] for _,path,h,a in records)
+            remote.LOCAL_ROUTES.unlink()
+            with pytest.raises(Rule,match="连接方式已变化"):asyncio.run(remote.exchange(link))
+            assert len(records)==7
+        finally:
+            http.shutdown()
+            server.join(2)

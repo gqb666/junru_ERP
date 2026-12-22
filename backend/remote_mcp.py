@@ -17,20 +17,41 @@ from .models import uid
 PREFIX="jr_mcp_"
 PROBES={}
 PENDING={}
+LOCAL_ROUTES=config.HOME/"mcp-local.protected"
 
 
 def endpoint(raw):
     value=txt(raw,"MCP 地址",1024)
     try:
         parsed=urlsplit(value)
-        valid=(value.isascii() and not re.search(r"[\s\\?#@]",value) and parsed.scheme=="https"
+        valid=(value.isascii() and not re.search(r"[\s\\?#@]",value) and parsed.scheme in ("http","https")
                and parsed.hostname and re.fullmatch(r"[a-zA-Z0-9.-]+",parsed.hostname)
-               and 0<(parsed.port or 443)<=65535 and parsed.port!=0)
+               and parsed.port!=0)
         url=httpx.URL(value)
-        need(valid and parsed.hostname==url.host,"请使用 HTTPS 服务地址，凭据单独填写。")
+        need(valid and parsed.hostname==url.host,"请填写完整的 HTTP 或 HTTPS 服务地址，密钥单独填写。")
     except (ValueError,httpx.InvalidURL):
         raise Rule("MCP 地址格式不正确。") from None
     return str(url)
+
+
+def transport_mode(value):
+    """A service operator may map a published MCP origin back to this host.
+
+    The account cannot choose an internal host or port. Only the public
+    origin's existing port and the exact MCP endpoint path are eligible.
+    """
+    url=httpx.URL(value)
+    if url.scheme!="http" or not LOCAL_ROUTES.exists():return url.scheme
+    try:
+        origins=config.read_secret(LOCAL_ROUTES)["origins"]
+        if not isinstance(origins,list) or not all(isinstance(o,str) for o in origins):raise ValueError
+    except Exception:
+        raise Rule("本机 MCP 连接配置暂不可用，请联系管理员。",503,"MCP_ROUTE") from None
+    origin=str(url.copy_with(path="/")).rstrip("/")
+    if origin not in origins:return "http"
+    need(re.fullmatch(rb"/mcp(?:/[a-zA-Z0-9_-]+)?/?",url.raw_path),
+         "请填写这个服务提供的完整 MCP 地址。")
+    return "local"
 
 
 def public_address(raw):
@@ -42,9 +63,10 @@ def public_address(raw):
 
 
 async def resolve(url):
-    records=await asyncio.get_running_loop().getaddrinfo(url.host,url.port or 443,type=socket.SOCK_STREAM)
+    port=url.port or (80 if url.scheme=="http" else 443)
+    records=await asyncio.get_running_loop().getaddrinfo(url.host,port,type=socket.SOCK_STREAM)
     addresses=list(dict.fromkeys(r[4][0] for r in records))
-    need(addresses and all(map(public_address,addresses)),"MCP 地址必须指向公网 HTTPS 服务。",403)
+    need(addresses and all(map(public_address,addresses)),"请使用可访问的公网 MCP 服务地址。",403)
     return next((ip for ip in addresses if ":" not in ip),addresses[0])
 
 
@@ -73,12 +95,18 @@ class BoundTransport(httpx.AsyncHTTPTransport):
 
     async def handle_async_request(self,request):
         need(request.url==self.endpoint,"MCP 地址已变化，请重新测试。",409)
-        request.extensions["sni_hostname"]=self.endpoint.host
+        if self.endpoint.scheme=="https":request.extensions["sni_hostname"]=self.endpoint.host
         request.url=request.url.copy_with(host=self.address)
         response=await super().handle_async_request(request)
         if response.is_redirect:
             await response.aclose()
             raise Rule("请填写重定向后的 MCP 地址。")
+        if request.method=="POST" and response.status_code in (401,403,404):
+            await response.aclose()
+            reason={401:"已连接到 MCP 服务，请核对访问密钥是否正确或已过期。",
+                    403:"MCP 服务拒绝访问，请核对密钥的使用权限。",
+                    404:"已连接到服务器，请核对 MCP 地址中的路径。"}
+            raise Rule(reason[response.status_code],422,"MCP_REJECTED")
         response.stream=ResponseStream(response.stream)
         return response
 
@@ -102,12 +130,14 @@ def tool_spec(item):
 async def exchange(connection,call=None):
     """Discover on each session, then execute at most one explicitly accepted call."""
     url=httpx.URL(endpoint(connection["url"]))
+    mode=transport_mode(str(url))
+    need(connection.get("transport",mode)==mode,"MCP 连接方式已变化，请重新测试。",409,"MCP_ROUTE")
     secret=connection.get("token","")
     headers={"Accept-Encoding":"identity"}
     if secret:headers["Authorization"]="Bearer "+secret
     try:
         async with asyncio.timeout(60 if call else 25):
-            transport=BoundTransport(url,await resolve(url))
+            transport=BoundTransport(url,"127.0.0.1" if mode=="local" else await resolve(url))
             async with httpx.AsyncClient(transport=transport,trust_env=False,headers=headers,
                                          follow_redirects=False,timeout=35) as http:
                 async with streamable_http_client(str(url),http_client=http) as (r,w,_):
@@ -157,7 +187,8 @@ def summary(tools):
 
 
 def fingerprint(actor,connection):
-    return config.sign("mcp.probe",config.serialize([actor,connection["url"],connection.get("token","")]))
+    return config.sign("mcp.probe",config.serialize([actor,connection["url"],connection.get("token",""),
+                                                     connection.get("transport")]))
 
 
 async def probe(actor,connection):
@@ -169,7 +200,7 @@ async def probe(actor,connection):
         if PROBES[k][0]<now:PROBES.pop(k,None)
     while len(PROBES)>=32:PROBES.pop(next(iter(PROBES)))
     PROBES[key]=(now+900,fingerprint(actor,connection),tools)
-    return dict(probe=key,tools=summary(tools))
+    return dict(probe=key,tools=summary(tools),transport=connection.get("transport"))
 
 
 def verified(actor,connection,ticket):

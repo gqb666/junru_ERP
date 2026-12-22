@@ -65,7 +65,7 @@ export type Asset={
  id:string;kind:AssetKind;name:string;description?:string;content?:string;channel?:AgentChannel;auto?:boolean
  version:number;status:'仅自己'|'已共享'|'已停用'|'回收站';author:string;mine:boolean;updated_at:string
  global_item?:boolean;roles?:Role[];included?:boolean;skills?:string[];connections?:Record<string,string[]>
- tools?:ToolInfo[];global_tools?:string[];url?:string;has_token?:boolean;source?:string
+ tools?:ToolInfo[];global_tools?:string[];url?:string;has_token?:boolean;source?:string;transport?:'http'|'https'|'local'
 }
 export function usableAsset(item:Asset){
  return item.included!==false&&(item.status==='仅自己'||item.status==='已共享')

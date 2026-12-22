@@ -495,12 +495,16 @@ def main():
                         assert text=="https://img.alicdn.com/imgextra/demo/junru-logo.jpg?sample=1&preview=standalone"
                         return {"mime":"image/png","base64":base64.b64encode((ROOT/"web/public/junru-icon.png").read_bytes()).decode("ascii")}
                     inquiry_images.load=demo_image
+                    config.write_private(remote_mcp.LOCAL_ROUTES,json.dumps({"origins":["http://example.com:8090"]}).encode())
                     async def demo_transport(config,call=None):
-                        assert config["url"]=="https://example.com/mcp"
+                        assert config["url"] in ("https://example.com/mcp","http://example.org:8090/mcp/public",
+                                                 "http://example.com:8090/mcp/12345678-1234-4000-8000-abcdabcdabcd")
+                        assert config["token"]=="sample-credential"
                         if call:
                             spec,args=call
                             assert spec["name"]=="lookup" and args==dict(name_filter="保温水箱")
-                            return dict(source="产品资料库",method="lookup",text="模拟产品 · JR-100",truncated=False)
+                            assert config["transport"]=="local"
+                            return dict(source=config["name"],method="lookup",text="模拟产品 · JR-100",truncated=False)
                         return [dict(name="lookup",description="按产品名称查询型号、规格和材质。",readonly=True,
                             schema=dict(type="object",properties=dict(name_filter=dict(type="string")),required=["name_filter"])),
                             dict(name="manual",description="查询安装说明和交付资料。",readonly=True,
