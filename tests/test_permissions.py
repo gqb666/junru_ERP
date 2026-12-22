@@ -108,6 +108,8 @@ def test_existing_login_and_mcp_token_follow_changed_policy(web):
         admin=Browser(second)
         admin.launch()
         apply(admin,"sales",**all_levels("hidden",manager="read",clients="read"))
+    assert web.c.get("/api/state").status_code==401
+    web.use("S01")
     d=web.state()
     assert d["identity"]["id"]=="S01" and not d["orders"] and d["customers"] and not d["inquiries"]
     agent(web,token,"list_orders",403,month="2027-09")

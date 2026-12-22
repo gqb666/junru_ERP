@@ -1,5 +1,6 @@
-import {useEffect,useRef,useState,ReactNode,InputHTMLAttributes,ButtonHTMLAttributes,SelectHTMLAttributes,Fragment} from 'react'
+import {Children,useId,isValidElement,useLayoutEffect,useEffect,useRef,useState,ReactNode,InputHTMLAttributes,ButtonHTMLAttributes,Fragment} from 'react'
 import {AlertCircle,ArrowDown,ArrowUp,Check,ChevronDown,ChevronLeft,ChevronRight,ChevronsUpDown,CalendarDays,Inbox,LockKeyhole,Search,X,LoaderCircle,ShieldCheck,ListFilter,ArrowUpRight} from 'lucide-react'
+import {Choice,DateControl} from './Pickers'
 import {AnyRow,Filter,cash,compact,monthCn,shift,useApp,pct,noFilter,unique} from './domain'
 
 export function Mark({size=40}:{size?:number}){
@@ -9,11 +10,37 @@ export function AssistantMark({size=21}:{size?:number}){
  return <svg aria-hidden width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M19.6 11.5v3.7a4 4 0 0 1-4 4H10L5.1 22v-3.1A4 4 0 0 1 2.5 15V9a4 4 0 0 1 4-4H11"/><path d="M18 1.8c.6 3 1.3 3.9 4.2 4.5-2.9.6-3.6 1.4-4.2 4.3-.6-2.9-1.4-3.7-4.3-4.3 2.9-.6 3.7-1.5 4.3-4.5Z"/><path d="M7 11h3m-3 3.5h7"/></svg>
 }
 export function Spin(){return <LoaderCircle size={17} className="spin"/>}
-export function Btn({variant='plain',busy=false,className='',children,...props}:ButtonHTMLAttributes<HTMLButtonElement>&{variant?:'primary'|'ghost'|'danger'|'soft'|'plain'|'link'|'warn';busy?:boolean}){
- return <button type="button" {...props} disabled={props.disabled||busy} className={'btn '+variant+' '+className}>{busy&&<Spin/>}{children}</button>
+type ActionProps=ButtonHTMLAttributes<HTMLButtonElement>&{reason?:string}
+function Explained({why,children}:{why?:string;children:ReactNode}){
+ const tip=useRef<HTMLSpanElement>(null)
+ const host=useRef<HTMLSpanElement>(null)
+ const id=useId()
+ if(!why)return children
+ function show(){
+  const text=tip.current!,anchor=host.current!.getBoundingClientRect()
+  text.hidden=false
+  if(text.showPopover&&!text.matches(':popover-open'))text.showPopover()
+  const top=anchor.top-text.offsetHeight-7
+  text.style.top=(top>6?top:anchor.bottom+7)+'px'
+  text.style.left=Math.max(8,Math.min(innerWidth-text.offsetWidth-8,anchor.left+(anchor.width-text.offsetWidth)/2))+'px'
+ }
+ function hide(){
+  const text=tip.current
+  if(!text)return
+  if(text.hidePopover&&text.matches(':popover-open'))text.hidePopover()
+  text.hidden=true
+ }
+ return <span ref={host} className="why-disabled" role="group" tabIndex={0} aria-describedby={id}
+   onMouseEnter={show} onFocus={show} onBlur={hide} onMouseLeave={hide}
+   onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();hide()}}}>
+   {children}<span id={id} ref={tip} hidden popover="manual" role="tooltip">{why}</span>
+ </span>
 }
-export function IconBtn({label,children,...props}:ButtonHTMLAttributes<HTMLButtonElement>&{label:string}){
- return <button type="button" title={label} aria-label={label} {...props} className={'icon-btn '+(props.className||'')}>{children}</button>
+export function Btn({variant='plain',busy=false,className='',children,reason,...props}:ActionProps&{variant?:'primary'|'ghost'|'danger'|'soft'|'plain'|'link'|'warn';busy?:boolean}){
+ return <Explained why={props.disabled&&!busy?reason:undefined}><button type="button" {...props} disabled={props.disabled||busy} className={'btn '+variant+' '+className}>{busy&&<Spin/>}{children}</button></Explained>
+}
+export function IconBtn({label,children,reason,...props}:ActionProps&{label:string}){
+ return <Explained why={props.disabled?reason:undefined}><button type="button" title={label} aria-label={label} {...props} className={'icon-btn '+(props.className||'')}>{children}</button></Explained>
 }
 export function StateTag({children,tone}:{children:ReactNode;tone?:string}){
  const v=String(children)
@@ -30,14 +57,10 @@ export function Field({label,required,wide,hint,children}:{label:ReactNode;requi
  return <label className={'field'+(wide?' wide':'')}><span>{label}{required&&<em> *</em>}</span>{children}{hint&&<small>{hint}</small>}</label>
 }
 export function Input({value,on, ...props}:Omit<InputHTMLAttributes<HTMLInputElement>,'onChange'>&{on?:(v:string)=>void}){
+ if(props.type==='date'||props.type==='month')return <DateControl {...props} value={value} on={on}/>
  return <input autoComplete="off" {...props} className={'control '+(props.className||'')} value={value??''} onChange={e=>on?.(e.target.value)}/>
 }
-type Option=string|[string,string]
-export function Select({value,on,items,placeholder,...props}:Omit<SelectHTMLAttributes<HTMLSelectElement>,'onChange'>&{on:(v:string)=>void;items:Option[];placeholder?:string}){
- return <span className={'select '+(props.className||'')}><select {...props} className={'control'+(!value?' placeholder':'')} value={value??''} onChange={e=>on(e.target.value)}>
- {placeholder!=null&&<option value="">{placeholder}</option>}{items.map(o=>typeof o==='string'?<option key={o} value={o}>{o}</option>:<option key={o[0]} value={o[0]}>{o[1]}</option>)}
- </select><ChevronDown size={14}/></span>
-}
+export const Select=Choice
 export function Money({value,on,placeholder='0.00',...props}:Omit<InputHTMLAttributes<HTMLInputElement>,'onChange'>&{on:(v:string)=>void}){
  return <div className="money-field"><span>¥</span><Input {...props} inputMode="decimal" placeholder={placeholder} value={value} on={on}/></div>
 }
@@ -59,10 +82,10 @@ export function useAway(active:boolean,leave:()=>void){
  return ref
 }
 export function Period(){
- const {data:d,refresh}=useApp()
+ const {data:d,refresh,guard}=useApp()
  const [open,setOpen]=useState(false),[year,setYear]=useState(+d.month.slice(0,4))
  const ref=useAway(open,()=>setOpen(false))
- const jump=(m:string)=>{void refresh(m);setOpen(false)}
+ const jump=(m:string)=>{setOpen(false);if(m!==d.month)guard(()=>void refresh(m))}
  return <div className="period" ref={ref}>
    <IconBtn label="上个月" onClick={()=>jump(shift(d.month,-1))} disabled={d.month==='1990-01'}><ChevronLeft size={14}/></IconBtn>
    <button className="when-btn" type="button" aria-expanded={open} onClick={()=>{setYear(+d.month.slice(0,4));setOpen(!open)}}><CalendarDays size={15}/>{monthCn(d.month)}<ChevronDown size={13}/></button>
@@ -112,10 +135,56 @@ export function Metric({title,icon,value,theme='jade',note,stat,progress,onClick
  {progress!=null&&<div className="track"><i style={{width:Math.max(0,Math.min(100,progress*100))+'%'}}/></div>}
  </button>
 }
-export type Column<T>={title:ReactNode;render:(r:T,i:number)=>ReactNode;sort?:(r:T)=>string|number|null|undefined;amount?:boolean;calc?:boolean;cl?:string;width?:number}
+export type Column<T>={title:ReactNode;render:(r:T,i:number)=>ReactNode;sort?:(r:T)=>string|number|null|undefined;amount?:boolean;calc?:boolean;cl?:string;width?:number;priority?:number}
+function titleText(node:ReactNode):string{
+ if(typeof node==='string'||typeof node==='number')return String(node)
+ if(Array.isArray(node))return node.map(titleText).join('')
+ return isValidElement<{children?:ReactNode}>(node)?titleText(node.props.children):''
+}
+function footCells(footer:ReactNode):ReactNode[]{
+ const cells:ReactNode[]=[]
+ function add(nodes:ReactNode){
+  Children.forEach(nodes,child=>{
+   if(!isValidElement<{children?:ReactNode;colSpan?:number}>(child))return
+   if(child.type===Fragment)add(child.props.children)
+   else{cells.push(child.props.children);for(let n=1;n<(child.props.colSpan??1);n++)cells.push(null)}
+  })
+ }
+ add(footer);return cells
+}
+function useTableWidth(){
+ const ref=useRef<HTMLDivElement>(null)
+ const [width,set]=useState(0)
+ useLayoutEffect(()=>{
+   const el=ref.current!
+   function measure(){if(el.clientWidth)set(el.clientWidth)}
+   const observer=new ResizeObserver(measure)
+   measure();observer.observe(el)
+   return ()=>observer.disconnect()
+ },[])
+ return {ref,width}
+}
+
 export function Table<T>({rows,columns,rowKey,onRow,empty,footer,id,limit=60}:{rows:T[];columns:Column<T>[];rowKey:(r:T)=>string;onRow?:(r:T)=>void;empty?:ReactNode;footer?:ReactNode;id?:string;limit?:number}){
  const [sort,setSort]=useState<[number,number]>([-1,1]),[max,setMax]=useState(limit)
  const [widths,setWidths]=useState<Record<number,number>>(()=>{try{return id?JSON.parse(localStorage.getItem('width.'+id)||'{}'):{}}catch{return {}}})
+ const {ref,width}=useTableWidth()
+ const [expanded,toggle]=useState<string[]>([])
+ const visible=columns.map((c,j)=>({c,j,title:titleText(c.title)}))
+ const dedicated=['daily2','payments','clients','review','inquiries','deal-rows']
+ const manual=Object.keys(widths).length>0
+ const mobile=width>0&&width<=688
+ const capacity=Math.max(2,Math.floor((width-46)/(width<500?103:width<900||id?.startsWith('online-')?119:101)))
+ const budget=columns.reduce((n,c)=>n+(c.cl==='chev-col'?34:c.width||Math.max(98,titleText(c.title).length*14+47)),0)
+ const fold=width>0&&(!manual||mobile)&&(!id||!dedicated.includes(id))&&visible.filter(x=>x.c.cl!=='chev-col').length>capacity&&
+   (budget>width||columns.length>capacity+1)&&columns.length>=3
+ const priorities=visible.filter(x=>x.c.cl!=='chev-col').sort((a,b)=>(a.c.priority??a.j+20)-(b.c.priority??b.j+20))
+ const keep=new Set(priorities.slice(0,capacity).map(x=>x.j))
+ const shown=fold?visible.filter(x=>keep.has(x.j)):visible
+ const extra=fold?visible.filter(x=>!keep.has(x.j)&&x.c.cl!=='chev-col'):[]
+ const switches=extra.length>0
+ const cells=footer&&switches?footCells(footer):[]
+ const expand=(key:string)=>toggle(list=>list.includes(key)?list.filter(v=>v!==key):[...list,key])
  const by=columns[sort[0]]?.sort
  const sorted=by?[...rows].sort((a,b)=>{
   const x=by(a)??'',y=by(b)??''
@@ -130,13 +199,39 @@ export function Table<T>({rows,columns,rowKey,onRow,empty,footer,id,limit=60}:{r
    const end=()=>{window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',end);if(id)localStorage.setItem('width.'+id,JSON.stringify({...widths,[i]:n}))}
    window.addEventListener('pointermove',move);window.addEventListener('pointerup',end)
  }
- return <div className="grid-scroll"><table className={'grid-table '+(onRow?'interactive ':'')+(id||'')}><thead><tr>
- {columns.map((c,i)=><th key={i} className={cl(c)} style={{minWidth:widths[i]||c.width,width:widths[i]||c.width}}>
-  {c.sort?<button type="button" onClick={()=>setSort([i,i===sort[0]?-sort[1]:1])}>{c.title}{i===sort[0]?sort[1]===1?<ArrowUp size={12}/>:<ArrowDown size={12}/>:<ChevronsUpDown size={11}/>}</button>:c.title}
-  {id&&i<columns.length-1&&<i className="resize" onPointerDown={e=>resize(e,i)}/>}</th>)}</tr></thead>
- <tbody>{sorted.slice(0,max).map((row,i)=><tr key={rowKey(row)} tabIndex={onRow?0:undefined} onClick={()=>{if(!window.getSelection()?.toString())onRow?.(row)}} onKeyDown={e=>{if(e.key==='Enter'&&e.target===e.currentTarget)onRow?.(row)}}>
- {columns.map((c,j)=><td key={j} className={cl(c)}>{c.render(row,i)}</td>)}</tr>)}</tbody>
- {rows.length>0&&footer&&<tfoot><tr>{footer}</tr></tfoot>}</table>
+ function changeSort(i:number){setSort([i,i===sort[0]?-sort[1]:1])}
+ function more(key:string,label:string){
+  return <td className="grid-toggle"><button type="button" aria-label={(expanded.includes(key)?'收起':'展开')+label+'的其余指标'} aria-expanded={expanded.includes(key)}
+   onClick={e=>{e.stopPropagation();expand(key)}}><ChevronDown size={16}/></button></td>
+ }
+ function details(key:string,value:(c:Column<T>,j:number)=>ReactNode){
+  return expanded.includes(key)&&<tr className="grid-extra"><td colSpan={shown.length+1}><dl>
+   {extra.map(({c,j})=><div key={j}><dt>{c.title||'操作'}</dt><dd>{value(c,j)}</dd></div>)}
+  </dl></td></tr>
+ }
+ return <div className="grid-scroll" ref={ref}>
+ {manual&&!mobile&&<div className="grid-restore"><Btn variant="link" onClick={()=>{setWidths({});if(id)localStorage.removeItem('width.'+id)}}>恢复自适应列宽</Btn></div>}
+ {switches&&by&&extra.some(c=>c.j===sort[0])&&<button className="grid-sorted" onClick={()=>changeSort(sort[0])}>{columns[sort[0]].title}{sort[1]===1?' ↑':' ↓'}</button>}
+ <table className={'grid-table '+(onRow?'interactive ':'')+(id||'')+(switches?' adaptive':'')}>
+ <thead><tr>
+ {shown.map(({c,j:i})=><th scope="col" key={i} className={cl(c)} aria-sort={sort[0]===i?sort[1]>0?'ascending':'descending':undefined}
+  style={switches?undefined:{minWidth:widths[i]||c.width,width:widths[i]||c.width}}>
+  {c.sort?<button type="button" onClick={()=>changeSort(i)}>{c.title}{i===sort[0]?sort[1]===1?<ArrowUp size={12}/>:<ArrowDown size={12}/>:<ChevronsUpDown size={11}/>}</button>:c.title}
+  {id&&!switches&&i<columns.length-1&&<i className="resize" onPointerDown={e=>resize(e,i)}/>}</th>)}
+ {switches&&<th className="grid-toggle">{extra.some(x=>x.c.sort)?<label className="grid-sort"><ListFilter size={15}/>
+   <select value="" onChange={e=>changeSort(Number(e.target.value))} aria-label="按更多指标排序">
+    <option disabled value="">排序指标</option>{extra.filter(x=>x.c.sort).map(x=><option key={x.j} value={x.j}>{x.title}</option>)}
+   </select></label>:'更多'}</th>}
+ </tr></thead>
+ <tbody>{sorted.slice(0,max).map((row,i)=>{
+  const key=rowKey(row)
+  return <Fragment key={key}><tr tabIndex={onRow?0:undefined} onClick={()=>{if(!window.getSelection()?.toString())onRow?.(row)}} onKeyDown={e=>{if(e.key==='Enter'&&e.target===e.currentTarget)onRow?.(row)}}>
+  {shown.map(({c,j})=><td key={j} className={cl(c)}>{c.render(row,i)}</td>)}
+  {switches&&more(key,'第'+(i+1)+'行')}</tr>
+  {switches&&details(key,c=>c.render(row,i))}</Fragment>
+ })}</tbody>
+ {rows.length>0&&footer&&<tfoot>{switches?<><tr>{shown.map(({c,j})=><td className={cl(c)} key={j}>{cells[j]}</td>)}{more('__totals','合计')}</tr>
+ {details('__totals',(_,j)=>cells[j])}</>:<tr>{footer}</tr>}</tfoot>}</table>
  {!rows.length&&(empty||<Empty/>)}
  {rows.length>max&&<div className="load-more"><Btn onClick={()=>setMax(max+limit)}>再显示 {Math.min(rows.length-max,limit)} 行</Btn></div>}</div>
 }

@@ -420,3 +420,57 @@ def test_remove_nonmerchant_and_do_not_reimport_on_refresh_or_login(web,platform
         assert len(phase["accounts"])==3 and all(r["seller"] for r in phase["accounts"])
         assert len([s for s in phase["shops"] if s["binding"]])==3
     assert len(platform.rows)==4
+
+def test_approval_rechecks_caller_and_does_not_pin_sql_during_delivery(web,platform,monkeypatch):
+    login(web);share(web)
+    token=issued(web,"accio","shop")
+    task=dict(name="sample_1688_plan",store=PRIMARY,request_id="pool-check-01",arguments_json='{"budget":112}')
+    job=agent(web,token,"request_accio_action",**task)
+    calls=[]
+    def measured(kind,**kwargs):
+        calls.append((kind,db.engine.pool.checkedout()))
+        return platform.dispatch(kind,**kwargs)
+    monkeypatch.setattr(c,"rpc",measured)
+    assert web.post("commerce/review",dict(id=job["id"],approve=True))["state"]=="已响应"
+    assert calls and all(count==0 for kind,count in calls),calls
+    again=agent(web,token,"request_accio_action",**(task|dict(request_id="pool-check-02")))
+    original=mt.entry
+    def expired(*args,**kwargs):
+        result=original(*args,**kwargs)
+        with db.write() as(s,_):s.get(User,"U0").auth_version+=1
+        return result
+    monkeypatch.setattr(mt,"entry",expired)
+    web.post("commerce/review",dict(id=again["id"],approve=True),401)
+    assert len(platform.calls)==1
+
+
+def test_approval_delayed_response_cannot_replace_expired_lease(web,platform,monkeypatch):
+    login(web);share(web)
+    token=issued(web,"accio","shop")
+    job=agent(web,token,"request_accio_action",name="sample_1688_plan",store=PRIMARY,
+              request_id="expiry-001",arguments_json='{"budget":112}')
+    def delayed(kind,**kwargs):
+        if kind=="call" and kwargs.get("name")=="sample_1688_plan":
+            jobs=c.load(mt.QUEUE)
+            assert jobs[job["id"]]["state"]=="执行中"
+            jobs[job["id"]]["sent"]-=100
+            c.save(jobs,mt.QUEUE)
+        return platform.dispatch(kind,**kwargs)
+    monkeypatch.setattr(c,"rpc",delayed)
+    assert web.post("commerce/review",dict(id=job["id"],approve=True))["state"]=="需人工核对"
+    web.post("commerce/review",dict(id=job["id"],approve=True),409)
+    assert len(platform.calls)==1 and "params" not in c.load(mt.QUEUE)[job["id"]]
+
+def test_manager_is_rechecked_after_slow_account_lookup(web,platform,monkeypatch):
+    current=login(web)
+    original=c.generation
+    calls=[]
+    def revoke():
+        assert db.engine.pool.checkedout()==0
+        if not calls:
+            with db.write() as(s,_):s.get(User,"U0").auth_version+=1
+        calls.append(True)
+        return original()
+    monkeypatch.setattr(c,"generation",revoke)
+    web.post("commerce/manage",dict(store=PRIMARY,decision="share",version=current["version"],shared=True),401)
+    assert calls and c.load()["version"]==current["version"]

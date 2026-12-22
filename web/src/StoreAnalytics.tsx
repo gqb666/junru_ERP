@@ -163,7 +163,8 @@ function Analytics({data,can,go,tab}:Pick<ReturnType<typeof useApp>,'data'|'can'
  const [report,show]=useState<Result>(),[legacy,setLegacy]=useState<AnyRow>()
  const [history,save]=useState<Level[]>([])
  const [extra,mark]=useState('')
- const sequence=useRef(0)
+ const sequence=useRef(0),reading=useRef<AbortController|null>(null)
+ useEffect(()=>()=>{sequence.current++;reading.current?.abort()},[])
  const compare=spec?.fields.includes('stores')
  const has=(k:string)=>spec?.fields.includes(k)
  const fieldKeys=spec?.fields||[]
@@ -174,7 +175,7 @@ function Analytics({data,can,go,tab}:Pick<ReturnType<typeof useApp>,'data'|'can'
    ||(has('date')&&!f.date)||(has('offer')&&!/^[1-9]\d{0,22}$/.test(f.item||''))||(has('search')&&!f.keyword?.trim())
    ||(has('campaign_id')&&!!f.campaign_id&&!!f.solution_id)
  function clear(){
-    sequence.current++;wait('');show(undefined);setLegacy(undefined);fail('');mark('')
+    reading.current?.abort();sequence.current++;wait('');show(undefined);setLegacy(undefined);fail('');mark('')
  }
  function change(key:string,shop=f.store){
    const target=actions.find(x=>x.id===key)
@@ -189,14 +190,15 @@ function Analytics({data,can,go,tab}:Pick<ReturnType<typeof useApp>,'data'|'can'
     const entry=actions.find(x=>x.id===which)
     if(!entry||busy)return
     const seq=++sequence.current
+    reading.current?.abort();reading.current=new AbortController()
     wait('query');fail('');show(undefined);setLegacy(undefined)
     try{
       const args=pack(entry,form)
       if(direct.has(which)){
-       const old=await api('commerce/preview',{action:which,...args})
+       const old=await api('commerce/preview',{action:which,...args},reading.current.signal)
        if(seq===sequence.current)setLegacy(old)
       }else{
-       const r=await api<Result>('commerce/analytics',{action:which,args,limit:['ad_trend','traffic_trend'].includes(which)?50:25})
+       const r=await api<Result>('commerce/analytics',{action:which,args,limit:['ad_trend','traffic_trend'].includes(which)?50:25},reading.current.signal)
        if(seq!==sequence.current)return
        if(firstTime){
         if(r.action!=='inquiry_details'||r.columns[0]!=='旺旺账号')throw Error('当前账号没有这家店铺的原文权限。')
@@ -221,9 +223,10 @@ function Analytics({data,can,go,tab}:Pick<ReturnType<typeof useApp>,'data'|'can'
  async function page(offset:number){
     if(!report||busy)return
     const seq=++sequence.current
+    reading.current?.abort();reading.current=new AbortController()
     wait('page');fail('')
     try{
-      const r=await api<Result>('commerce/analytics',{snapshot:report.snapshot,offset})
+      const r=await api<Result>('commerce/analytics',{snapshot:report.snapshot,offset},reading.current.signal)
       if(seq===sequence.current)show(r)
     }catch(e){if(seq===sequence.current){fail(asMsg(e));show(undefined)}}
     finally{if(seq===sequence.current)wait('')}

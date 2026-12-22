@@ -112,6 +112,7 @@ def save(s,u,d):
         for key,title,_,_ in TABLES:
             old,new=rows[role][key],values[key]
             if old!=new:trace(s,u,"修改表权限",role+"."+key,f"{ROLES[role]} · {title} · {LEVELS[old]} → {LEVELS[new]}")
+        if rows[role]!=values:s.info.setdefault("changed_grants",set()).add("role:"+role)
         rows[role]=values
     ws.options={**ws.options,"table_policy":rows,"policy_version":v+1}
     return dict(version=v+1,message="角色权限已保存")

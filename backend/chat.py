@@ -351,7 +351,7 @@ class Turn:
     def execute_sync(self,tool,args,trace_id):
         need(tool in self.allowed and tool in acl.TOOL_RIGHTS,"工具不可用",403)
         check(tool,args,catalog=shop_agent.CATALOG if self.shop else TOOLS)
-        with db.Session() as s:
+        with db.external_reader() as s:
             u=self.verify(s)
             need(tool in acl.allowed_tools(u),"数据权限已收回",403)
             if self.shop:
@@ -361,7 +361,7 @@ class Turn:
             if tool in SHOP:
                 # All shop ACLs have been loaded. Return the SQL connection
                 # before the potentially long merchant network calls.
-                s.commit()
+                db.release_reader(u)
             if self.shop and tool==shop_agent.DETAIL:
                 value=shop_agent.inquiry(args)
             elif self.shop and tool in shop_ads.LOOKUPS and "solution_id" in args:

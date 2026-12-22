@@ -166,6 +166,7 @@ async function run() {
     const accessCell = (table, level) => main.locator('[data-table="' + table + '"] input[value="' + level + '"]')
     const savePermissions = async () => {
       await click("保存更改", main)
+      await click("确认提交",page.locator(".write-dialog"))
       await show(text("已同步", main.locator(".perm-message")))
     }
     await page.setViewportSize({width: 1440, height: 940})
@@ -355,6 +356,7 @@ async function run() {
     await show(text("101,000", submitted))
     await submitted.click()
     await click("审核通过")
+    await click("确认提交")
     await show(role("button", /本月签约额.*587,000/))
     await show(role("button", /本月回款.*328,000/))
     console.log("OK  edit · save · reload · resume · confirm order · independent approval")
@@ -397,7 +399,7 @@ async function run() {
     await previewOps("选择历史询盘")
     await operatorDrawer.locator('input[name=deal-inquiry][value="'+secondId+'"]').check()
     assert.equal(await operatorDrawer.getByLabel("店铺 / 细分来源").inputValue(),"1688君梦")
-    assert.equal(await operatorDrawer.getByLabel("信息获取日").inputValue(),"2025-12-22")
+    assert.equal(await operatorDrawer.locator("time.date-value").innerText(),"2025-12-22")
     await operatorDrawer.getByLabel("客户类别").fill("模拟设备厂")
     await click("确认核对",operatorDrawer)
     await operatorDrawer.waitFor({state:"hidden"})
@@ -551,6 +553,7 @@ async function run() {
     await page.waitForTimeout(600) // Allow any erroneous 250 ms debounced lookup to finish.
     assert.equal(await shop.inputValue(), "1688智洁")
     await click("取消", slipPanel)
+    await click("放弃修改",page.locator(".write-dialog"))
     await slipPanel.waitFor({state: "hidden"})
     assert.deepEqual(failures, [])
     console.log("OK  stored inquiry shop · historical suggestion · client change · manual override")
@@ -583,9 +586,13 @@ async function run() {
     await slipPanel.getByLabel("采购产品").fill("水箱")
     await slipPanel.getByLabel("成交金额").fill("2350")
     await click("确认登记到成交表",slipPanel)
+    await click("确认提交",page.locator(".write-dialog"))
     await slipPanel.waitFor({state:"hidden"})
     await show(text("1688君梦",main))
     await text("云川环保科技",main).click()
+    await show(text("1688君梦",slipPanel))
+    assert.equal(await slipPanel.locator("input,select,textarea").count(),0)
+    await click("编辑报单",slipPanel)
     await show(text("已选择",slipPanel))
     assert.equal(await shop.inputValue(),"1688君梦")
     await click("查看原询盘",slipPanel)
@@ -611,6 +618,7 @@ async function run() {
 
     phase = "company logo on desktop and mobile login"
     await click("取消", slipPanel)
+    await click("放弃修改",page.locator(".write-dialog"))
     await slipPanel.waitFor({state:"hidden"})
     await click("个人菜单")
     await click("退出登录")

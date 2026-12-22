@@ -4,7 +4,7 @@ Only the configured model sees natural language. No input matching or local extr
 import io,re
 from datetime import date,datetime
 from decimal import Decimal
-from zipfile import ZipFile
+from . import upload_validation
 from sqlalchemy import select
 from .models import Customer,Sale
 from .trading import identify
@@ -111,17 +111,18 @@ def to_draft(s,u,raw,kind,month,staff,notes):
 def from_file(name,blob):
     """Return plain text only. Skip retired tabs and never evaluate formulas."""
     need(0<len(blob)<=5*1024*1024,'文件应小于 5 MB 且不能为空')
+    need("." in name and not re.search(r'[/\\:\x00-\x1f]',name),"请核对文件名和扩展名")
     suffix=name.rsplit('.',1)[-1].lower()
     try:
         if suffix=='pdf':
             import pypdf
+            upload_validation.pdf(blob)
             pdf=pypdf.PdfReader(io.BytesIO(blob))
             need(not pdf.is_encrypted and len(pdf.pages)<=12,'暂支持未加密且不超过 12 页的 PDF')
             result='\n'.join(p.extract_text() or ""for p in pdf.pages)
         elif suffix=='xlsx':
             from openpyxl import load_workbook
-            with ZipFile(io.BytesIO(blob)) as z:
-                need(sum(i.file_size for i in z.infolist())<32*1024**2 and len(z.infolist())<500,"表格过大，请只上传要录入的行")
+            upload_validation.spreadsheet(blob,499)
             book=load_workbook(io.BytesIO(blob),read_only=True,data_only=False,keep_links=False)
             sheets=[tab for tab in book if tab.sheet_state=='visible' and not re.search(r'停[)）\]】\s]*$',tab.title)]
             need(len(sheets)==1,'请单独另存一个在用工作表，系统跳过隐藏和带「停」的表')
@@ -140,8 +141,7 @@ def from_file(name,blob):
             book.close()
             result='\n'.join(lines)
         elif suffix in ['csv','txt','tsv']:
-            try:result=blob.decode('utf-8-sig')
-            except UnicodeDecodeError:result=blob.decode('gb18030')
+            result=upload_validation.plain(blob)
             if suffix=='csv':
                 import csv
                 result='\n'.join('\t'.join(v.replace("\t"," ").replace("\n"," ")for v in r)for r in csv.reader(io.StringIO(result)))

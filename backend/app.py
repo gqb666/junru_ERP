@@ -17,7 +17,7 @@ from .core import *
 from .models import *
 
 log=logging.getLogger("junru")
-BUILD="3.6.3"
+BUILD="3.7.0"
 PUBLIC=config.ROOT/'web'/'dist'
 SITE="cloud" if os.environ.get("JUNRU_CLOUD_SITE")=="1" else "desktop"
 HOST="127.0.0.1:"+str(config.WEB_PORT)
@@ -128,7 +128,8 @@ def login(req:Request,res:Response,d:dict):
     with db.write()as(s,ws):
         u=auth.authenticate(s,d)
         trace(s,u,'登录工作区',u.id)
-    return auth.establish(req,res,u)
+        stamp=auth.grant_stamp(ws,u)
+    return auth.establish(req,res,u,stamp)
 
 @app.post("/api/session/launch")
 def launch(req:Request,res:Response,d:dict):
@@ -136,7 +137,7 @@ def launch(req:Request,res:Response,d:dict):
     with db.Session()as s:
         u=get(s,User,"U0")
         need(u.enabled and u.role=="owner","超级管理员未启用",403)
-        return auth.establish(req,res,u)
+        return auth.establish(req,res,u,auth.grant_stamp(get(s,Workspace,'main'),u))
 
 @app.post("/api/session/logout")
 def logout(req:Request,res:Response):
@@ -147,7 +148,8 @@ def password(req:Request,res:Response,d:dict):
     with db.write()as(s,ws):
         u=auth.current(req,s,True)
         out=admin.change_password(s,u,d)
-    auth.establish(req,res,u)
+        stamp=auth.grant_stamp(ws,u)
+    auth.establish(req,res,u,stamp)
     return out
 
 @app.get("/api/state")
@@ -199,18 +201,41 @@ COMMAND_RIGHTS={
     'allocate':'receipt','change':'approve','revoke_token':'agent','user':'admin','department':'admin',
     'provider':'admin','rule':'admin','permissions':'admin',
 }
+def command_key(req,d):
+    key=txt(d.get("key"),"请求号",96)
+    need(re.fullmatch(r"[\w-]{8,96}",key,re.ASCII),"请求号无效")
+    need(req.headers.get("idempotency-key",key)==key,"请求号不一致",409,"CONFLICT")
+    return key
+
+def command_actor(req,s):
+    u=auth.current(req,s)
+    need(req.headers.get("x-junru-actor",u.id)==u.id,"登录账号已切换，请重新登录",401,"UNAUTHENTICATED")
+    return u
+
+@app.post("/api/command/resolve")
+def resolve_command(req:Request,d:dict):
+    """A read alone races delayed requests. Close an unused key under the write lock."""
+    only(d,("key",))
+    key=command_key(req,d)
+    with db.write() as (s,ws):
+        u=command_actor(req,s)
+        record=s.scalar(select(RequestLog).filter_by(actor_id=u.id,key=key))
+        if not record:s.add(RequestLog(actor_id=u.id,key=key,payload_hash="",reply={}))
+        return dict(key=key,state="committed" if record and record.payload_hash else "released",revision=ws.revision+1)
+
 @app.post("/api/command")
-def command(req:Request,d:dict):
+def command(req:Request,d:dict,res:Response):
     only(d,('action','key','data'))
     action=txt(d.get('action'),'操作',32)
     need(action in COMMANDS,"无法执行此操作")
-    key=txt(d.get("key"),"请求号",96)
-    need(re.fullmatch(r"[\w-]{8,96}",key,re.ASCII),'请求号无效')
+    key=command_key(req,d)
     data=d.get('data')
     need(isinstance(data,dict),'操作字段有误')
     fp=config.hash_body(d)
     with db.write() as(s,ws):
-        u=auth.current(req,s)
+        u=command_actor(req,s)
+        res.headers["X-Junru-Receipt"]=key
+        res.headers["X-Junru-Revision"]=str(ws.revision+1)
         if action in skills.TRANSITIONS:skills.authorize(s,u,action,data)
         elif action in ("personal_save","personal_change"):
             # A user may only create personal assets or mutate their own.
@@ -222,10 +247,20 @@ def command(req:Request,d:dict):
         else:require(u,COMMAND_RIGHTS[action])
         record=s.scalar(select(RequestLog).filter_by(actor_id=u.id,key=key))
         if record:
+            need(record.payload_hash,"原请求已关闭，请核对后再提交",409,"KEY_CLOSED")
             need(record.payload_hash==fp,'请求号已使用，请刷新核对',409,"CONFLICT")
+            if action in ("review","change"):trading.approval_target(s,u,data.get("id"))
+            if action in ("receipt","allocate"):finance.check_receipt(s,u,record.reply.get("id"))
+            if action in ("customer","follow"):trading.by_owner(s,u,Customer,record.reply.get("id"))
+            if action=="order":trading.by_owner(s,u,Sale,record.reply.get("id"))
+            res.headers["X-Junru-Record"]=record.id
             return {**record.reply,"replayed":True}
         result=COMMANDS[action](s,u,data)
-        s.add(RequestLog(actor_id=u.id,key=key,payload_hash=fp,reply=result))
+        grant_change=auth.invalidate_grants(s,ws,req,u)
+        record=RequestLog(id=uid(),actor_id=u.id,key=key,payload_hash=fp,reply=result)
+        s.add(record)
+        res.headers["X-Junru-Record"]=record.id
+    auth.acknowledge_grants(req,res,u,grant_change)
     return result
 
 @app.post("/api/personal/probe")

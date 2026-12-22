@@ -129,7 +129,7 @@ export function SettingsForm({panel:p}:{panel:Panel}){
      const result=await submit(k==='policy'?'rule':k,payload,key)
      if(k==='provider'&&!p.id){close();show('provider',result.id,{created:true});return}
     }
-    close()
+    close(false,true)
   }catch(e){fail(asMsg(e))}finally{start(false)}
  }
  const target=v.scope==='global'?'所有未单独分配的成员':user?.name||org?.name
@@ -146,7 +146,7 @@ export function SettingsForm({panel:p}:{panel:Panel}){
   <KeyValue rows={[['服务',provider?.name],['Base URL',provider?.base_url],['模型',provider?.models.join(' / ')]]}/>
  </Body>
  return <form className="panel-form" onSubmit={save}><Body error={err}
- actions={<><Btn variant="ghost" onClick={()=>close()} disabled={busy}>{prevent?'关闭':'取消'}</Btn>{!prevent&&<Btn variant="primary" busy={busy} type="submit" disabled={requireConsent||needsNewKey||k==='policy'&&v.mode==='remote'&&!service}><Check size={16}/>{label}</Btn>}</>}>
+ actions={<><Btn variant="ghost" onClick={()=>close()} disabled={busy}>{prevent?'关闭':'取消'}</Btn>{!prevent&&<Btn variant="primary" busy={busy} type="submit" disabled={requireConsent||needsNewKey||k==='policy'&&v.mode==='remote'&&!service} reason={requireConsent?'请先核对 HTTP 服务地址':needsNewKey?'更换服务地址后需重新填写密钥':'请先选择可用模型服务'}><Check size={16}/>{label}</Btn>}</>}>
  {k==='provider'&&<>
   <div className="form-grid">
    <Field label="服务名称" required wide><Input {...prop('name')} placeholder="例如 公司模型服务" maxLength={80}/></Field>
@@ -159,7 +159,7 @@ export function SettingsForm({panel:p}:{panel:Panel}){
     HTTP 会明文传输密钥和提交的业务内容。建议优先使用 HTTPS。
     <label className="checkbox" style={{marginTop:8}}><input type="checkbox" checked={!requireConsent} onChange={e=>allowHTTP(e.target.checked)}/><span>允许此地址使用 HTTP<br/><b>{base}</b></span></label>
    </Notice></div>}
-   <div className="wide between"><b>可用模型</b><Btn variant="link" busy={fetching} disabled={!base||busy||needsNewKey||requireConsent} onClick={()=>void loadModels()}>{fetching?'正在获取模型…':'从服务获取模型'}</Btn></div>
+   <div className="wide between"><b>可用模型</b><Btn variant="link" busy={fetching} disabled={!base||busy||needsNewKey||requireConsent} reason={!base?'请填写服务地址':requireConsent?'请先核对 HTTP 服务地址':needsNewKey?'新地址需重新输入密钥':'正在保存设置'} onClick={()=>void loadModels()}>{fetching?'正在获取模型…':'从服务获取模型'}</Btn></div>
    <div className="wide" aria-live="polite" hidden={!modelError&&!available.length&&!needsNewKey&&(!v.base_url||!!base||!addressReady)}>
     {modelError||needsNewKey||!base?<Notice kind="warn">{modelError||(needsNewKey?'请重新输入密钥，原密钥不会发往新地址。':'请填写完整的 HTTP 或 HTTPS 服务地址。')}</Notice>:
      <small>已获取 {available.length} 个模型，选择后会加入可选列表。</small>}
@@ -191,14 +191,17 @@ export function SettingsForm({panel:p}:{panel:Panel}){
  </>}
  {k==='department'&&<Field label="部门名称" required><Input {...prop('name')} maxLength={64} placeholder="输入部门名称"/></Field>}
  {k==='user'&&<>
-  <fieldset disabled={!!prevent} className="form-grid">
+  {prevent&&user?<KeyValue rows={[
+   ['姓名',user.name],['登录名',user.username],['所属部门',d.departments.find(dep=>dep.id===user.department_id)?.name],
+   ['分组',user.team],['角色',d.roles[user.role]],['账号状态',user.enabled?'已启用':'已停用']
+  ]}/>:<fieldset className="form-grid">
    <Field label="姓名" required><Input {...prop('name')} placeholder="成员姓名"/></Field><Field label="登录名" required><Input {...prop('username')} disabled={!!user} autoComplete="off" placeholder="英文开头，如 linxiao"/></Field>
    <Field label="所属部门" required><Select {...prop('department_id')} items={d.departments.map(o=>[o.id,o.name])}/></Field>
    <Field label="分组" required><Input {...prop('team')} list="all-groups" placeholder="如 一组"/><datalist id="all-groups">{Array.from(new Set(d.users.map(u=>u.team))).map(x=><option key={x}>{x}</option>)}</datalist></Field>
    <Field label="角色" wide><Select {...prop('role')} items={Object.entries(d.roles).filter(([id])=>id==='owner'?user?.role==='owner':id!=='admin'||my.role==='owner'||!!prevent).map(([role,name])=>[role,name])}/></Field>
    {!prevent&&<Field label={user?.can_login?'重置临时密码':'首次登录密码'} wide required={!user} hint="至少 10 位。用户首次登录或重置后须修改。"><Input type="password" {...prop('password')} autoComplete="new-password" placeholder={user?.can_login?'留空不修改':'设置后成员可登录'}/></Field>}
    <label className="checkbox wide"><input {...check('enabled')}/>账号启用</label>
-  </fieldset>
+  </fieldset>}
   {user&&<FormSection title="智能录入" extra={<Btn variant="link" onClick={()=>show('policy',user.id,{scope:'user'})}>单独设置模型</Btn>}><KeyValue rows={[['生效模型',pickPolicy(d,user)?.model],['来源',scopes[pickPolicy(d,user)?.scope||'global']]]}/></FormSection>}
   {prevent&&user?.id===my.id?<Btn onClick={()=>show('password')}><LockKeyhole size={15}/>设置个人密码</Btn>:<Notice>更改账号会让已有会话和 MCP 令牌失效。业务范围按角色和销售分组控制。</Notice>}
  </>}

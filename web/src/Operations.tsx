@@ -15,7 +15,7 @@ function cols(spec:string):Column<AnyRow>[]{
  return spec.split(' ').filter(Boolean).map(entry=>{
   const [col,title]=entry.split(':')
   const type=col[0],key=col.replace(/^[#¥%*]/,'')
-  return {title,amount:key!==col,sort:r=>r[key],render:r=>r[key]==null?'—':type==='¥'?amount(r[key]):type==='%'?percent(r[key]):type==='*'?multiple(r[key]):r[key]}
+  return {title,priority:({label:1,store:2,tool:3,spend:4,leads:5,lead_cost:6,sales:7,effective:8,net_cost:9,roi:10,base_month:2} as Record<string,number>)[key],amount:key!==col,sort:r=>r[key],render:r=>r[key]==null?'—':type==='¥'?amount(r[key]):type==='%'?percent(r[key]):type==='*'?multiple(r[key]):r[key]}
  })
 }
 export function WorkDialog({title,close,children}:{title:string;close:()=>void;children:ReactNode}){
@@ -27,7 +27,7 @@ export function WorkDialog({title,close,children}:{title:string;close:()=>void;c
  </dialog>
 }
 function AdForm({record,close}:{record:AnyRow;close:()=>void}){
- const {data:d,submit}=useApp()
+ const {data:d,submit,guard}=useApp()
  const ad=record.kind==='ad'
  const day=d.today.startsWith(d.month)?d.today:d.month+'-01'
  const [v,set]=useState<AnyRow>(()=>{
@@ -39,6 +39,9 @@ function AdForm({record,close}:{record:AnyRow;close:()=>void}){
   return o
  })
  const [busy,setBusy]=useState(false),[err,fail]=useState(''),[removing,confirm]=useState(false)
+ const initial=useRef(v)
+ const unsaved=JSON.stringify(initial.current)!==JSON.stringify(v)
+ const cancel=()=>{if(!busy)guard(close)}
  const patch=(k:string,x:string)=>set(old=>({...old,[k]:x}))
  async function save(e:FormEvent){
   e.preventDefault()
@@ -54,8 +57,8 @@ function AdForm({record,close}:{record:AnyRow;close:()=>void}){
  const fields=(keys:string[])=>keys.map(k=><Field key={k} label={labels[k]} required={ad}>
    {prices.includes(k)?<Money value={v[k]} on={t=>patch(k,t)} required={ad} placeholder={ad?'0.00':'未填'}/>:<Input required={ad} type="number" min={0} step={1} value={v[k]} placeholder={ad?'0':'未填'} on={t=>patch(k,t)}/>}
  </Field>)
- return <WorkDialog title={(record.id?'修改':'新增')+(ad?'投放记录':'月度计划')} close={()=>{if(!busy)close()}}>
-  <form onSubmit={save}>
+ return <WorkDialog title={(record.id?'修改':'新增')+(ad?'投放记录':'月度计划')} close={cancel}>
+  <form onSubmit={save} data-unsaved={unsaved} inert={busy}>
    <div className="jr-fields">
     <Field label="店铺 / 来源" required><Select value={v.store} on={x=>patch('store',x)} required items={d.ad_stores||[]} placeholder="选择店铺"/></Field>
     {ad?<><Field label="投放工具" required><Input list="jr-ad-tools" value={v.tool} required maxLength={60} placeholder="选择或输入名称" on={x=>patch('tool',x)}/>
@@ -74,7 +77,7 @@ function AdForm({record,close}:{record:AnyRow;close:()=>void}){
    <FormError value={err}/>
    <div className="jr-form-buttons">
     {record.id&&<Btn type="button" variant="ghost" className={removing?'':'jr-danger'} disabled={busy} onClick={()=>confirm(!removing)}>{removing?'取消作废':'作废'}</Btn>}
-    <Btn type="button" disabled={busy} onClick={close}>取消</Btn>
+    <Btn type="button" disabled={busy} onClick={cancel}>取消</Btn>
     <Btn type="submit" variant={removing?'danger':'primary'} busy={busy}>{removing?'确认作废':'保存'}</Btn>
    </div>
   </form>
@@ -157,7 +160,7 @@ function OnlineGaps(){
  </>
 }
 export function OnlineAnalysis(){
- const {data,can,submit,notice}=useApp()
+ const {data,can,submit,notice,guard}=useApp()
  const d=data.online!
  const [requested,set]=useState('stores')
  const tab=requested==='breakdown'&&!d.has_archive?'stores':requested
@@ -182,6 +185,22 @@ export function OnlineAnalysis(){
  const fmt=tab==='comparisons'?'%':fields.find(f=>f.slice(1).startsWith(metric+':'))?.[0]||'#'
  const points=groups.filter(g=>g.has_data!==false&&g[metric]!=null).map(g=>({label:g.label,value:g[metric]/(fmt==='¥'?100:1)}))
  const columns=cols((tab==='breakdown'?'store:店铺 ':'')+'label:'+views[tab]+(tab==='comparisons'?' base_month:基期':'')+' '+fields.map(k=>tab==='comparisons'?'%'+k.slice(1):k).join(' '))
+ const presets=[
+   ['主要指标',['effective','orders','sales','spend','profit','customer_rate','net_cost','roi']],
+   ['询盘',['effective','inquiries','duplicates','invalid','phone_rate','target','platform_count','progress']],
+   ['成交',['orders','sales','new_sales','first','repeat','profit','converted','customer_rate','conversion','order_rate']],
+   ['费用',['spend','budget_gap','platform_fee','net_cost','ad_cost','full_cost','effective_cost']],
+   ['回报',['sales','roi','new_roi','store_roi','profit','net_cost']]
+ ] as [string,string[]][]
+ const available=presets.filter(([_,keys])=>keys.some(k=>labels[k]))
+ const [selectedPreset,preset]=useState('')
+ const focused=available.find(([name])=>name===selectedPreset)??available[0]
+ columns.forEach((c,i)=>{
+  const field=Object.keys(labels).find(k=>labels[k]===c.title)
+  if(!field){c.priority=i;return}
+  const rank=focused?.[1].indexOf(field)??-1
+  c.priority=field===metric&&!selectedPreset?2:rank<0?50+i:3+rank
+ })
  const current=data.notes.online
  async function save(){
   if(!note)return
@@ -204,15 +223,19 @@ export function OnlineAnalysis(){
     {fields.length>0&&<Select aria-label="图表指标" value={metric} on={choose} items={Object.entries(labels)}/>}</div>
    {tab==='breakdown'&&<p className="jr-footnote">联营已停用。本月历史成交和费用已计入君如全店，平台基础费仅计一次。</p>}
    {points.length>0&&<Chart chart={{title:views[tab]+' · '+labels[metric],kind:tab==='trend'||tab==='weeks'?'line':'bar',x:views[tab],y:labels[metric],format:fmt,points}}/>}
-   <Table rows={groups.map(g=>g.has_data===false?{label:g.label}:g)} columns={columns} rowKey={g=>g.label} id={'online-'+tab} empty={<Empty title="本月没有可见记录" help="切换月份，或检查询盘、已审合同和广告的查看权限。"/>}/>
+   {available.length>1&&<div className="metric-groups" role="group" aria-label="优先显示的指标">
+    {available.map(([name])=><button type="button" key={name} aria-pressed={focused?.[0]===name} onClick={()=>preset(name)}>{name}</button>)}
+    <small>展开行可查看全部指标</small>
+   </div>}
+   <Table key={tab} rows={groups.map(g=>g.has_data===false?{label:g.label}:g)} columns={columns} rowKey={g=>g.label} id={'online-'+tab} empty={<Empty title="本月没有可见记录" help="切换月份，或检查询盘、已审合同和广告的查看权限。"/>}/>
   </section>
   <p className="jr-footnote">按签约月统计线上成交，调整计入生效月。总 ROI = 预估毛利（含复购）÷ 减免后总费用。缺少数据时显示「—」。</p>
   {s.contracts&&s.inquiries&&<p className="jr-footnote">同月询盘转化率按有效首询去重，同一人当月多次签约只算 1 人。首购和复购单数按签约月份统计。</p>}
   {data.identity.role==='ops'&&<p className="jr-footnote">询盘与投放只统计你登记的记录，成交按可见的已审合同统计。</p>}
   {tab==='sellers'&&<Notice>店铺费用尚未分摊到销售个人，本页保留成交与转化数据。</Notice>}
-  {note&&<WorkDialog title={note.month+' 月度复盘'} close={()=>edit(undefined)}>
-    <textarea className="control jr-textarea" value={note.value} maxLength={400} onChange={e=>edit({...note,value:e.target.value})} placeholder="本月变化、原因和下月安排" aria-label="复盘内容"/>
-    <div className="jr-form-buttons"><Btn onClick={()=>edit(undefined)}>取消</Btn><Btn variant="primary" onClick={save}><Check size={16}/>保存</Btn></div>
+  {note&&<WorkDialog title={note.month+' 月度复盘'} close={()=>guard(()=>edit(undefined))}>
+    <textarea className="control jr-textarea" data-unsaved={note.value!==(current?.text||'')} value={note.value} maxLength={400} onChange={e=>edit({...note,value:e.target.value})} placeholder="本月变化、原因和下月安排" aria-label="复盘内容"/>
+    <div className="jr-form-buttons"><Btn onClick={()=>guard(()=>edit(undefined))}>取消</Btn><Btn variant="primary" onClick={save}><Check size={16}/>保存</Btn></div>
   </WorkDialog>}
  </>
 }

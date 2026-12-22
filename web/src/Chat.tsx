@@ -104,11 +104,12 @@ export function Chat(){
  useEffect(()=>{
   if(!shop||!can('playbooks'))return
   let active=true
-  api<{items:{id:string;title:string;summary:string;mode:string}[]}>('chat/1688/skills').then(r=>{
+  const request=new AbortController()
+  api<{items:{id:string;title:string;summary:string;mode:string}[]}>('chat/1688/skills',undefined,request.signal).then(r=>{
     if(active)choices(r.items.map(s=>({id:'guide:'+s.id,name:s.title,
       description:s.mode==='mapped'?s.summary:'仅参考方法 · '+s.summary})))
   }).catch(()=>{if(active)notice('店铺技能暂时无法加载',true)})
-  return()=>{active=false}
+  return()=>{active=false;request.abort()}
  },[shop,d.shop_chat_scope])
  const library=can('library')?[...personalSkills(d),...d.skills].filter(s=>s.usable&&(s.channel==='agent1688')===shop):[]
  const workbook=can('library')&&can('playbooks')&&can('query')&&can('files')

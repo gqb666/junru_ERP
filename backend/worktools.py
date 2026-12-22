@@ -1,7 +1,7 @@
 """Business projections and private work products. No model-authored paths or shell commands."""
 import base64,json,math
 from agent.extended_schemas import REPORTS,FILES,SHOP,TABS,DRAFTS,NATIVE
-from . import artifacts,grids,excel,tool_scope,operations,cloud,config
+from . import db,artifacts,grids,excel,tool_scope,operations,cloud,config
 from .core import need,period,txt,day,Rule,require,datestr,normalize_phone,choice,rights
 from .models import Workspace
 
@@ -117,6 +117,7 @@ def run(s,u,tool,args):
             data=json.loads(args.get("data_json","null"))
             json.dumps(data,allow_nan=False)
         except (ValueError,RecursionError):raise Rule("请使用有效的输入 JSON") from None
+        db.release_reader(u)
         result=cloud.request(dict(action="python",code=args["code"],data=data))
         return dict(stdout=result["stdout"],engine=result["engine"])
     if tool=="list_1688_stores":

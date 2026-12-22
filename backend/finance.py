@@ -4,7 +4,7 @@ from collections import defaultdict
 from sqlalchemy import select,func
 from .core import *
 from .models import *
-from .trading import allocate_exact,by_owner
+from .trading import allocate_exact,by_owner,approval_target
 
 def allowed_receipts(s,u):
     """A sale outside the user's scope hides the entire shared receipt and its refunds."""
@@ -92,7 +92,7 @@ def allocate(s,u,d):
 
 def change_sale(s,u,d):
     require(u,"approve")
-    o=by_owner(s,u,Sale,d.get("id"));check_version(o,d.get("version"))
+    o=approval_target(s,u,d.get("id"));check_version(o,d.get("version"))
     need(o.status=='已审核','请选择已审核的订单')
     on=datestr(d.get('effective_on'),'调整生效日')
     amount=cents(d.get('amount'),'调整金额',False)

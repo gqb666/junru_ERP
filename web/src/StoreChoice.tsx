@@ -34,11 +34,12 @@ export function StoreChoice({v,on,enabled=true,registered=false}:{v:AnyRow;on:Ch
  useEffect(()=>{
    setResult(undefined);fail('')
    if(!lookup){setBusy(false);return}
+   const request=new AbortController()
    let cancelled=false
    setBusy(true)
    const timer=setTimeout(async()=>{
     try{
-     const found=await api<Result>('slips/stores',JSON.parse(params))
+     const found=await api<Result>('slips/stores',JSON.parse(params),request.signal)
      if(cancelled||latest.current.params!==params||!latest.current.lookup)return
      setResult(found)
      const row=latest.current.v
@@ -51,7 +52,7 @@ export function StoreChoice({v,on,enabled=true,registered=false}:{v:AnyRow;on:Ch
     }catch(e){if(!cancelled)fail(asMsg(e))}
     finally{if(!cancelled)setBusy(false)}
    },250)
-   return()=>{cancelled=true;clearTimeout(timer)}
+   return()=>{cancelled=true;request.abort();clearTimeout(timer)}
  },[params,lookup,seq,data.revision,registered])
  const provisional=!!result?.suggestions?.length&&!result.matches.length
  const matches=provisional?result!.suggestions!:result?.matches||[]

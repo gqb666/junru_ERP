@@ -553,7 +553,9 @@ def main():
     cli.add_argument("--roles",action="store_true",help="Exercise seven role profiles across a single order")
     cli.add_argument("--chat-only",action="store_true",help="Only run the isolated model chat flow")
     cli.add_argument("--screenshots", type=Path, help="Save JPEG previews to an empty directory")
+    cli.add_argument("--workspace",action="store_true",help="Check the responsive workspace and guarded writes")
     args = cli.parse_args()
+    if args.workspace:args.roles=True
     if args.live_skills and not args.workbench:cli.error("--live-skills requires --workbench")
     if not (ROOT / "web/dist/index.html").is_file():
         cli.error("Build the frontend before running browser checks.")
@@ -762,7 +764,7 @@ def main():
                     stdin = json.dumps({"ticket": auth.issue_ticket(), "testOperator":temporary,
                                         "secondId":rec["id"],"members":members,**settings}).encode("utf-8")
                     check = subprocess.run(
-                        ["node", str(ROOT / ("tests/ui_workbench.cjs" if args.workbench else "tests/ui_roles.cjs" if args.roles else "tests/ui_flow.cjs")), *output],
+                        ["node", str(ROOT / ("tests/ui_workspace.cjs" if args.workspace else "tests/ui_workbench.cjs" if args.workbench else "tests/ui_roles.cjs" if args.roles else "tests/ui_flow.cjs")), *output],
                         cwd=ROOT, env=env, input=stdin, timeout=480,
                     )
                     if check.returncode:

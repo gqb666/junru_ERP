@@ -1,7 +1,7 @@
 import {useState} from 'react'
 import {ArrowRight,Check,ChevronRight,FileText,Info,MessageSquareText,NotebookPen,ReceiptText,Sheet} from 'lucide-react'
 import {AnyRow,Change,Slip,asMsg,cash,fresh,isMatch,origins,sum,toCents,unique,useApp,when} from './domain'
-import {Btn,Empty,Field,Find,Input,Metric,Money,Notice,Pair,Select,StateTag,Table,Tabs} from './ui'
+import {Btn,Empty,Field,Find,Input,KeyValue,Metric,Money,Notice,Pair,Select,StateTag,Table,Tabs} from './ui'
 import {StoreChoice,changeSlip} from './StoreChoice'
 import {Body} from './Panels'
 import {sellerOptions,validateRecord} from './Editors'
@@ -38,7 +38,8 @@ export function SlipFields({v,on,enabled=true,registered=false}:{v:AnyRow;on:Cha
  </div>
 }
 export function SlipPanel({id}:{id?:string}){
- const {data:d,submit,close,show,can}=useApp()
+ const {data:d,submit,close,show,can,staff}=useApp()
+ const [editing,edit]=useState(!id)
  const item=d.slips.find(x=>x.id===id)
  const scoped=d.identity.role==='sales'||d.identity.role==='leader'
  const [v,change]=useState<AnyRow>(()=>item?.row||{...blank(),owner_id:scoped?d.identity.id:''})
@@ -58,6 +59,21 @@ export function SlipPanel({id}:{id?:string}){
   try{
     await submit('slip',{id,version,row:v,confirmed:true},key);close(true)
   }catch(e){setError(asMsg(e))}finally{setBusy(false)}
+ }
+ if(item&&(!editing||!allowed)){
+  const r=item.row
+  return <Body actions={<>
+    {r.store_inquiry_id&&d.inquiries.some(i=>i.id===r.store_inquiry_id)&&<Btn onClick={()=>show('inquiry',r.store_inquiry_id)}>查看原询盘<ArrowRight size={14}/></Btn>}
+    {target&&<Btn onClick={()=>show(target,linked)}>同号已审合同<ArrowRight size={14}/></Btn>}
+    {allowed&&<Btn variant="primary" onClick={()=>edit(true)}>编辑报单</Btn>}
+   </>}>
+   <div className="detail-hero"><div className="between"><span>{r.number||'单号待补'}</span><StateTag>{item.status}</StateTag></div>
+    <h2>{r.name}</h2><strong>¥ {cash(item.amount)}</strong></div>
+   <KeyValue rows={[[ '落单日',r.placed_on],['获客日',r.lead_on||'—'],['渠道',r.store||r.channel],['购买类型',r.category],
+     ['报单销售',staff(r.owner_id)],['采购产品',r.product],['客户类别',r.client_type||'—'],['项目地址',r.address||'—'],
+     ['预估利润率',r.rate?String(r.rate).replace(/[%％]$/,'')+'%':'—'],['预估毛利润',item.gross==null?'—':'¥ '+cash(item.gross)],
+     ['录入人',staff(item.actor_id)],['登记时间',when(item.created_at)],['来源',origins[item.origin]],['备注',r.note||'—']]}/>
+  </Body>
  }
  return <Body error={error} actions={<><Btn variant="ghost" onClick={()=>close()} disabled={busy}>{allowed?'取消':'关闭'}</Btn>{allowed&&<Btn variant="primary" busy={busy} onClick={save}><Check size={15}/>{id?'保存修改':'确认登记到成交表'}</Btn>}</>}>
  {item&&<div className="context-bar"><Pair head={item.row.name} sub={origins[item.origin]+' · '+when(item.created_at)}/><StateTag>{item.status}</StateTag></div>}
@@ -95,14 +111,14 @@ export function SlipLedger(){
   <div className="table-tools"><div className="inline"><Find value={q} on={search} placeholder="客户、单号或产品"/><Select aria-label="报单渠道" value={platform} on={filter} placeholder="全部渠道" items={unique(monthRows.map(i=>i.row.channel))}/><Select aria-label="报单筛选" value={type} on={choose} placeholder="全部报单" items={['首购','复购','待核','待补单号']}/></div></div>
   {view==='rows'?<Table id="slip" rows={visible} rowKey={r=>r.id} onRow={r=>show('slip',r.id)} columns={[
    {title:'落单日',render:i=><time>{i.row.placed_on.slice(5)}</time>,sort:i=>i.row.placed_on},
-   {title:'客户 / 单号',render:i=><Pair head={i.row.name} sub={i.row.number||'单号未录'}/>},
+   {title:'客户 / 单号',priority:0,render:i=><Pair head={i.row.name} sub={i.row.number||'单号未录'}/>},
    {title:'获客日',render:i=>i.row.lead_on||'—',sort:i=>i.row.lead_on},
    {title:'获客渠道',render:i=><Pair head={i.row.store||i.row.channel} sub={i.row.category}/>},
    {title:'采购产品',render:i=><Pair head={i.row.product} sub={i.row.address}/>},
    {title:'销售',render:i=>i.row.owner_id?staff(i.row.owner_id):<small>待确认</small>},
-   {title:'成交金额',render:i=><b>{cash(i.amount)}</b>,amount:true,sort:i=>i.amount},
+   {title:'成交金额',priority:1,render:i=><b>{cash(i.amount)}</b>,amount:true,sort:i=>i.amount},
    {title:'预估毛利',calc:true,amount:true,render:i=>cash(i.gross),sort:i=>i.gross},
-   {title:'状态',render:i=><StateTag tone={i.status.includes('差异')?'red':i.status==='同号同额'?'green':undefined}>{i.status}</StateTag>},
+   {title:'状态',priority:2,render:i=><StateTag tone={i.status.includes('差异')?'red':i.status==='同号同额'?'green':undefined}>{i.status}</StateTag>},
    {title:'',cl:'chev-col',render:()=><ChevronRight size={15}/>}
   ]} empty={<Empty title={monthRows.length?'没有符合条件的报单':'本月尚无销售群报单'} help="运营登记后，按落单日归入对应月份。"/>}/>:
   <Table key="slip-platform" rows={platforms} rowKey={r=>r.name} columns={[

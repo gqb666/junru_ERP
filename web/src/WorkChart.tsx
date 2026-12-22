@@ -82,14 +82,14 @@ export function Chart({chart}:{chart:ChartData}){
     </div>)}
    </div>:<svg role="group" aria-label={chart.title} viewBox={'0 0 '+width+' 222'} style={{minWidth:width,display:'block'}} width="100%" height="230">
     {Array.from({length:peak===base?1:5},(_,i)=>{const val=peak-i*range/4;const pos=y(val)
-      return <g key={i}><line x1={77} y1={pos} x2={width-13} y2={pos} stroke="#e3eaee" strokeDasharray="3 3"/><text x={68} y={pos+4} textAnchor="end">{Math.abs(val)>9999?number(val/10000)+'万':chartValue(val,format)}</text></g>})}
-    <line x1={77} x2={width-13} y1={y(0)} y2={y(0)} stroke="#b9cbd0"/>
-    {kind==='line'&&<polyline fill="none" stroke="#087f74" strokeWidth={2.8} strokeLinejoin="round" points={points.map((p,i)=>x(i)+','+y(p.value)).join(' ')}/>}
+      return <g key={i}><line x1={77} y1={pos} x2={width-13} y2={pos} stroke="var(--soft-line)" strokeDasharray="3 3"/><text x={68} y={pos+4} textAnchor="end">{Math.abs(val)>9999?number(val/10000)+'万':chartValue(val,format)}</text></g>})}
+    <line x1={77} x2={width-13} y1={y(0)} y2={y(0)} stroke="var(--line)"/>
+    {kind==='line'&&<polyline fill="none" stroke="var(--teal)" strokeWidth={2.8} strokeLinejoin="round" points={points.map((p,i)=>x(i)+','+y(p.value)).join(' ')}/>}
     {points.map((p,i)=>{const bar=Math.min(step*.58,56)
      return <g key={i} {...at(i)}><title>{p.label} · {chartValue(p.value,format)}</title>
       <rect x={x(i)-step/2} y={14} width={step} height={184} fill={i===highlight?'#0784770c':'transparent'}/>
-      {kind==='line'?<circle cx={x(i)} cy={y(p.value)} r={i===highlight?5:3.7} stroke="white" strokeWidth="1.5" fill="#087f74"/>:
-       <rect x={x(i)-bar/2} y={Math.min(y(0),y(p.value))} width={bar} rx={4} height={Math.max(1,Math.abs(y(p.value)-y(0)))} fill={i===highlight?'#00675d':p.value<0?'#c06849':'#229387'}/>}
+      {kind==='line'?<circle cx={x(i)} cy={y(p.value)} r={i===highlight?5:3.7} stroke="var(--panel)" strokeWidth="1.5" fill="var(--teal)"/>:
+       <rect x={x(i)-bar/2} y={Math.min(y(0),y(p.value))} width={bar} rx={4} height={Math.max(1,Math.abs(y(p.value)-y(0)))} fill={i===highlight?'var(--teal-dark)':p.value<0?'var(--orange)':'var(--chart-bar)'}/>}
       {step>72&&<text x={x(i)} y={y(p.value)-9} textAnchor="middle" className="jr-plot-value">{Math.abs(p.value)>9999?number(p.value/10000)+'万':chartValue(p.value,format)}</text>}
       <text x={x(i)} y={203} textAnchor="middle">{axisLabel(p.label,step)}</text>
      </g>})}

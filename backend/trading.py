@@ -19,6 +19,12 @@ def by_owner(s,u,cls,key):
     need(in_team(u,item.owner_id,item.team),"这条记录不在你的权限内",403,"FORBIDDEN")
     return item
 
+def approval_target(s,u,key):
+    # Use the same ownership boundary as the ledger, before reading status or version.
+    row=get(s,Sale,key)
+    need(in_team(u,row.owner_id,row.team),"找不到此记录，请刷新后再试",404,"NOT_FOUND")
+    return row
+
 def identify(s,platform,account,tag):
     hits=[]
     acct=norm(account).casefold()
@@ -120,7 +126,10 @@ def follow(s,u,d):
     if 'name' in d:c.name=txt(d['name'],"客户名称",140)
     if 'contact' in d:c.contact=txt(d['contact'],'联系人',64,False)
     if d.get('phone'):
-        c.phone_enc,c.phone_tag,c.phone_mask=normalize_phone(d['phone'])
+        enc,tag,mask=normalize_phone(d['phone'])
+        if tag!=c.phone_tag:
+            trace(s,u,"更新联系电话",c.id,(c.phone_mask or "未留")+" → "+mask)
+            c.phone_enc,c.phone_tag,c.phone_mask=enc,tag,mask
     if 'bucket' in d:c.bucket=choice(d['bucket'],BUCKETS,'预算分类')
     if 'next_on' in d:c.next_on=datestr(d["next_on"],"下次跟进日期") if d['next_on'] else None
     stage=choice(d.get('stage')or "待跟进",STAGES,'跟进状态')
@@ -265,7 +274,7 @@ def new_sale(s,u,d,origin):
 
 def review(s,u,d):
     require(u,"approve")
-    o=by_owner(s,u,Sale,d.get("id"));check_version(o,d.get("version"))
+    o=approval_target(s,u,d.get("id"));check_version(o,d.get("version"))
     need(o.status=='待审核',"订单已处理，请刷新",409)
     good=choice(d.get("decision"),('approve','reject'),'审核结果')=='approve'
     o.review_note=txt(d.get("reason"),'退回原因',250,not good)

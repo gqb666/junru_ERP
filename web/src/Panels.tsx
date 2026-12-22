@@ -16,6 +16,7 @@ const titles:Record<PanelKind,string>={
  reviewInquiry:'核对询盘',budget:'月度预算',change:'审核合同调整',goal:'设置销售目标',provider:'添加模型服务',
  policy:'分配模型',user:'添加成员',department:'新建部门',token:'创建 MCP 令牌',password:'登录密码',
  numbers:'数据明细',palette:'全局搜索',guide:'使用帮助'}
+const documents=new Set<PanelKind>(['newOrder','order','change','slip','deal','newReceipt','receipt'])
 const settings=['policy','user','department','token','password','provider']
 function titleFor(p:Panel){
  if(p.kind==='newOrder'&&p.payload?.edit)return '重新提交订单'
@@ -33,31 +34,49 @@ export function PanelHost({stack}:{stack:Panel[]}){
  const {close}=useApp()
  const pane=useRef<HTMLDivElement>(null)
  const top=stack.at(-1)
+ const page=!!top&&documents.has(top.kind),hasPage=stack.some(row=>documents.has(row.kind))
+ // Browser Back returns to the original mounted list. Never put document contents into history.
+ useEffect(()=>{
+   if(!hasPage)return
+   const url=location.href
+   const mark=()=>history.pushState({jrDocument:true},'',url)
+   if(!history.state?.jrDocument)mark()
+   const back=()=>{
+    if(location.href===url&&!history.state?.jrDocument){mark();close()}
+   }
+   window.addEventListener('popstate',back)
+   return ()=>{
+    window.removeEventListener('popstate',back)
+    if(location.href===url&&history.state?.jrDocument)history.back()
+   }
+ },[hasPage,close])
  useEffect(()=>{
    if(!top)return
    const active=document.activeElement as HTMLElement|null
    const node=pane.current
-   const focusable=()=>[...node?.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href]')||[]].filter(n=>n.getClientRects().length)
+   const focusable=()=>[...node?.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href],.why-disabled')||[]].filter(n=>n.getClientRects().length)
    const timer=window.setTimeout(()=>{
     if(!node?.contains(document.activeElement)) (node?.querySelector<HTMLElement>('.panel-page:not([hidden]) input:not([disabled])')||node)?.focus({preventScroll:true})
    },80)
    const trap=(e:KeyboardEvent)=>{
-     if(e.key!=='Tab')return
+     if(e.key!=='Tab'||document.querySelector('dialog[open]'))return
      const els=focusable()
      if(!els.length)return
      const first=els[0],last=els[els.length-1]
      if(e.shiftKey&&(document.activeElement===first||document.activeElement===node)){e.preventDefault();last.focus()}
      else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus()}
    }
-   document.addEventListener('keydown',trap)
+   if(!page)document.addEventListener('keydown',trap)
    return()=>{window.clearTimeout(timer);document.removeEventListener('keydown',trap);if(active?.isConnected)active.focus({preventScroll:true})}
  },[top?.key])
- return <AnimatePresence>{top&&<motion.div className={'panel-layer'+(top.kind==='palette'?' center':'')} initial={{opacity:0}} animate={{opacity:1}} exit={{opacity:0}} transition={{duration:.14}}
- onMouseDown={e=>{if(e.target===e.currentTarget)close()}}>
- <motion.div role="dialog" aria-label={titleFor(top)} aria-modal="true" ref={pane} tabIndex={-1} className={'panel-box'+(top.kind==='palette'?' search-modal':'')} initial={top.kind==='palette'?{y:-12,opacity:.4}:{x:100,opacity:.6}} animate={{x:0,y:0,opacity:1}} exit={{x:top.kind==='palette'?0:40,opacity:0}} transition={{duration:.21,ease:[.16,.8,.27,1]}}>
- {stack.map((p,i)=><div key={p.key} hidden={p!==top} className="panel-page">
+ return <AnimatePresence>{top&&<motion.div role={page?'main':undefined} className={'panel-layer'+(page?' document-page':top.kind==='palette'?' center':'')} initial={page?false:{opacity:0}} animate={{opacity:1}} exit={{opacity:0}} transition={{duration:page ? .05 : .14}}
+ onMouseDown={e=>{if(!page&&e.target===e.currentTarget)close()}}>
+ <motion.div role="dialog" aria-label={titleFor(top)} aria-modal={!page} ref={pane} tabIndex={-1} className={'panel-box'+(top.kind==='palette'?' search-modal':'')} initial={page?false:top.kind==='palette'?{y:-12,opacity:.4}:{x:100,opacity:.6}} animate={{x:0,y:0,opacity:1}} exit={{x:page||top.kind==='palette'?0:40,opacity:0}} transition={{duration:.21,ease:[.16,.8,.27,1]}}>
+ {stack.map((p,i)=><div key={p.key} hidden={p!==top} data-document={p.kind} className="panel-page" onChangeCapture={e=>{
+   if(!['palette','guide','numbers','client','receipt'].includes(p.kind)&&!(e.target as Element).closest('[data-filter],form[data-unsaved]'))e.currentTarget.dataset.unsaved='true'
+ }}>
  {p.kind==='palette'?<Palette/>:<>
-  <div className="panel-head">{i>0&&<IconBtn label="返回" onClick={()=>close()}><ArrowLeft size={19}/></IconBtn>}
+  <div className="panel-head">{page?<Btn variant="ghost" className="doc-back" onClick={()=>close()}><ArrowLeft size={17}/>返回</Btn>:i>0&&<IconBtn label="返回" onClick={()=>close()}><ArrowLeft size={19}/></IconBtn>}
    <h2>{titleFor(p)}</h2><IconBtn label="关闭面板" onClick={()=>close(true)}><X size={20}/></IconBtn>
   </div>
   <Content panel={p}/>

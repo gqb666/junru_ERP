@@ -1,4 +1,4 @@
-import {useState} from 'react'
+import {useRef,useState} from 'react'
 import {AlertCircle,Check,ChevronDown,Plus,Trash2} from 'lucide-react'
 import {AnyRow,Change,Panel,Store,cash,fresh,inputMoney,monthCn,sum,toCents,useApp,asMsg,Payment,unique,isMatch} from './domain'
 import {Btn,Field,FormSection,IconBtn,Input,KeyValue,Money,Notice,Pair,Select,SmartBtn,StateTag} from './ui'
@@ -36,6 +36,7 @@ export function BusinessForm({panel:p}:{panel:Panel}){
  const ctx=useApp(),{data:d,sellers,submit,close,go,show,staff}=ctx
  const [v,set]=useState<AnyRow>(()=>make(ctx,p)),[error,fail]=useState(''),[busy,start]=useState(false)
  const [key,renew]=useState(fresh)
+ const initial=useRef(v)
  const c=d.customers.find(i=>i.id===p.id)
  const ref=c||d.customer_refs.find(i=>i.id===p.id)
  const i=d.inquiries.find(i=>i.id===p.id)
@@ -70,12 +71,12 @@ export function BusinessForm({panel:p}:{panel:Panel}){
    if(action==='allocate'||action==='receipt')show('receipt',result.id)
   }catch(e){fail(asMsg(e))}finally{start(false)}
  }
- return <form className="panel-form" onSubmit={save}>
+ return <form className="panel-form" data-unsaved={JSON.stringify(initial.current)!==JSON.stringify(v)} inert={busy} aria-busy={busy} onSubmit={save}>
  <Body error={error} actions={<><Btn variant="ghost" disabled={busy} onClick={()=>close()}>取消</Btn><Btn type="submit" busy={busy} variant={refund||k==='change'?'warn':'primary'}><Check size={16}/>{label}</Btn></>}>
  {k==='newOrder'&&<>
   {o?.review_note&&<Notice kind="warn">上次退回原因　{o.review_note}</Notice>}
   <OrderFields v={v} on={put}/>
-  <p className="mini-help">审核通过后自动进入成交表，业绩按合同签订月计算。</p>
+
  </>}
  {k==='newInquiry'&&<><InquiryFields v={v} on={put}/><Notice>微信续聊请写在客户跟进里，线下客户单独建档。</Notice></>}
  {k==='newClient'&&<>
@@ -106,13 +107,13 @@ export function BusinessForm({panel:p}:{panel:Panel}){
  <Field label="当月分类" wide><Select {...prop('bucket')} items={d.buckets}/></Field>
  <Field label="预算收入"><Money {...prop('sales')} placeholder="未填"/></Field>
  <Field label="预算回款"><Money {...prop('cash')} placeholder="未填"/></Field></div>
- <Notice>预算客户预计较大概率签约。非预算客户也可正常签约和计业绩，暂时没把握的数值可以不填。</Notice></>}
+ </>}
  {k==='goal'&&<>
  <div className="form-grid">
  <Field label="销售人员" required><Select items={sellerOptions(sellers)} value={v.owner_id} on={id=>changeGoal(id,v.month)} placeholder="选择成员"/></Field>
  <Field label="目标月份" required><Input type="month" value={v.month} on={month=>changeGoal(v.owner_id,month)}/></Field>
  <Field label="签约目标" wide required><Money {...prop('target')}/></Field></div>
- <Notice>用于计算销售完成率。回款预算由各销售分客户填写。</Notice></>}
+ </>}
  {k==='reviewInquiry'&&i&&<>
  <KeyValue rows={[['用户 ID',i.account],['平台',i.platform],['跟进人',staff(i.owner_id)],['当前判定',<StateTag>{i.status}</StateTag>],['提示',i.reason||'—']]}/>
  <div className="form-grid">
@@ -157,8 +158,8 @@ function ReceiptFields({v,patch,id,refund}:{v:AnyRow;patch:Change;id?:string;ref
  <Field label={refund?'退款金额':'到账金额'} required><Money {...prop('amount')}/></Field>
  <Field label={refund?'退款原因':'收款账户 / 备注'} wide required={refund}><Input {...prop('note')} placeholder={refund?'必填':'选填'}/></Field>
  </div>}
- <FormSection title={refund?'退款对应合同':'分配至合同'} extra={<Btn variant="link" disabled={items.length<=rows.length} onClick={()=>patch({splits:[...rows,{sale_id:'',amount:''}]})}><Plus size={15}/>选择合同</Btn>}>
- {rows.length>0&&items.length>1&&<div className="allocation-search"><Input type="search" aria-label="搜索可分配合同" value={contractTerm} on={searchContract} placeholder="按合同号、客户或签约主体查找"/><small>{matches.length} 笔</small></div>}
+ <FormSection title={refund?'退款对应合同':'分配至合同'} extra={<Btn variant="link" disabled={items.length<=rows.length} reason={items.length?'已添加全部可分配合同':refund?'这笔收款没有可退款的合同':'暂无已审核且有未收余额的合同'} onClick={()=>patch({splits:[...rows,{sale_id:'',amount:''}]})}><Plus size={15}/>选择合同</Btn>}>
+ {rows.length>0&&items.length>1&&<div className="allocation-search" data-filter><Input type="search" aria-label="搜索可分配合同" value={contractTerm} on={searchContract} placeholder="按合同号、客户或签约主体查找"/><small>{matches.length} 笔</small></div>}
  {rows.length>0?<div className="line-items">{rows.map((r,i)=><div className="line-item allocate-item" key={i}>
  <Select value={r.sale_id} on={sale_id=>{const n=Math.max(0,Math.min(available(sale_id),left+toCents(r.amount)));change(i,{sale_id,amount:n?inputMoney(n):''});searchContract('')}} placeholder="选择已审核合同" aria-label="分配合同"
  items={items.filter(o=>o.id===r.sale_id||matches.includes(o)&&!rows.some(y=>y.sale_id===o.id)).map(o=>[o.id,o.number+' · '+o.unit+' · ¥'+cash(available(o.id))])}/>

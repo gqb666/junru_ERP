@@ -255,7 +255,7 @@ function AccessEditor({live}:{live:Policy}){
  const blocked=effective.filter(e=>e.reason)
  return <>
   <PageTitle title="助手权限"><Btn onClick={()=>showPopup('overview')}><UsersRound size={16}/>全员概览</Btn></PageTitle>
-  <div className="aa-layout">
+  <div className="aa-layout" data-unsaved={!!draft}>
    <section className="card aa-side" aria-label="设置对象">
     <div className="aa-segment" role="group" aria-label="授权范围">
      <button type="button" data-mode="role" aria-pressed={!personal} onClick={()=>switchMode('role')}>按角色</button>
@@ -277,7 +277,7 @@ function AccessEditor({live}:{live:Policy}){
       <small>{allowEdit?scope:'仅超级管理员可修改该对象的权限。'}</small>
      </div>
      <div className="actions">
-      {allowEdit&&<Btn id="inheritAll" variant="ghost" className="sm" onClick={()=>update(personal?{}:policy.defaults[role])} disabled={disabled||atDefault}>
+      {allowEdit&&<Btn id="inheritAll" variant="ghost" className="sm" onClick={()=>update(personal?{}:policy.defaults[role])} disabled={disabled||atDefault} reason={atDefault?'当前已使用默认设置':'当前设置不可编辑'}>
        <RotateCcw size={14}/>{personal?'全部跟随角色':'恢复角色默认'}
       </Btn>}
       <Btn id="preview" variant="soft" className="sm" onClick={()=>showPopup('preview')}><Eye size={15}/>{personal?'预览员工界面':'预览角色界面'}</Btn>
@@ -295,7 +295,7 @@ function AccessEditor({live}:{live:Policy}){
         aria-invalid={!validSlots(slots)} disabled={disabled} value={slots||''} onChange={e=>setSlots(Number(e.target.value))}/>
        <button type="button" aria-label="增加并发数" disabled={disabled||slots>=maximum} onClick={()=>setSlots(slots+1)}><Plus size={15}/></button>
       </div>
-      <Btn variant="link" className="sm" disabled={disabled||slots===standard} onClick={()=>setSlots(standard)}>恢复默认 {standard}</Btn>
+      <Btn variant="link" className="sm" disabled={disabled||slots===standard} reason={slots===standard?'已使用默认并发数':'此成员不可编辑'} onClick={()=>setSlots(standard)}>恢复默认 {standard}</Btn>
      </div>
     </div>}
     <div className="aa-headings"><span>功能</span><span>{personal?'个人设置':'角色默认'}</span><span>实际权限</span></div>
@@ -335,7 +335,7 @@ function AccessEditor({live}:{live:Policy}){
      <div className="actions">
       {draft&&<Btn variant="ghost" disabled={saving} onClick={undo}>撤销修改</Btn>}
       {stale?<Btn variant="primary" onClick={reconcile}>重新核对</Btn>:
-       <Btn variant="primary" id="save" disabled={!draft||!!invalid} busy={saving} onClick={save}><Save size={16}/>保存设置</Btn>}
+       <Btn variant="primary" id="save" disabled={!draft||!!invalid} reason={invalid?'请检查并发查询数':'没有需要保存的设置'} busy={saving} onClick={save}><Save size={16}/>保存设置</Btn>}
      </div>
     </div>
    </section>

@@ -127,6 +127,8 @@ def visible_stores(u):
     return rows
 
 def query(u,action,args):
+    from . import db
     ai_access.require_flag(u,"shop")
+    db.release_reader(u)
     from .store_analytics import run
     return run(action,args)

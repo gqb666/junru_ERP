@@ -5,7 +5,7 @@ from threading import RLock
 from fastapi import Request
 from sqlalchemy import select
 from .core import *
-from .models import User
+from .models import User,Workspace
 from .config import sign
 from .admin import verifies
 from . import db,config,public_edge
@@ -49,13 +49,37 @@ def logout(req,res):
     with _lock:_sessions.pop(session_key(req),None)
     res.delete_cookie(cookie_name(req),**cookie_opts(req))
 
-def establish(req,res,u):
+def grant_stamp(ws,u):
+    epochs=ws.options.get("browser_grants",{})
+    return (epochs.get("role:"+u.role,0),epochs.get("user:"+u.id,0))
+
+def invalidate_grants(s,ws,req,u):
+    """Advance only edited grants, within the same transaction as the policy."""
+    affected=s.info.get("changed_grants",())
+    if not affected:return None
+    before=grant_stamp(ws,u)
+    epochs={**ws.options.get("browser_grants",{}),**{k:ws.revision+1 for k in affected}}
+    ws.options={**ws.options,"browser_grants":epochs}
+    after=grant_stamp(ws,u)
+    if after!=before:return session_key(req),u.id,u.auth_version,before,after
+
+def acknowledge_grants(req,res,u,change):
+    # Keep the administrator's initiating browser usable with the new grants.
+    # Never resurrect a logged-out cookie or update a different device.
+    if not change:return
+    key,actor,version,before,after=change
+    with _lock:
+        current=_sessions.get(key)
+        if current and current[:2]==(actor,version) and current[3]==before:
+            establish(req,res,u,after)
+
+def establish(req,res,u,stamp):
     now=time.time();cookie=secrets.token_urlsafe(36)
     with _lock:
         for k in list(_sessions):
             if _sessions[k][2]<now:del _sessions[k]
         _sessions.pop(session_key(req),None)
-        _sessions[public_edge.public(req),cookie]=(u.id,u.auth_version,now+TTL)
+        _sessions[public_edge.public(req),cookie]=(u.id,u.auth_version,now+TTL,stamp)
     res.set_cookie(cookie_name(req),cookie,max_age=TTL,**cookie_opts(req))
     return dict(id=u.id,must_change=public_edge.password_due(req,u))
 
@@ -64,6 +88,7 @@ def current(req,s,allow_change=False):
     need(data and time.time()<=data[2],'请登录后继续',401,'UNAUTHENTICATED')
     u=s.get(User,data[0])
     need(u and u.enabled and u.auth_version==data[1],"登录状态已改变，请重新登录",401,'UNAUTHENTICATED')
+    need(data[3]==grant_stamp(s.get(Workspace,"main"),u),"权限已更新，请重新登录",401,"UNAUTHENTICATED")
     need(allow_change or not public_edge.password_due(req,u),'请先更新首次登录密码',428,'NEW_PASSWORD')
     return u
 

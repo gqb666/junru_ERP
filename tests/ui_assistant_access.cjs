@@ -15,6 +15,7 @@ module.exports = async function({page,nav,main,role,show,click,heading,text,capt
   }
   async function save() {
     await main.locator("#save").click()
+    await click("确认提交",page.locator(".write-dialog"))
     await show(text("已同步", main.locator(".aa-footer")))
     assert(await main.locator("#save").isDisabled())
   }

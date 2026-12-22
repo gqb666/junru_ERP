@@ -1,4 +1,5 @@
 """Session-bound administrative API. No raw provider sessions, secrets or paths in HTTP."""
+from contextlib import contextmanager
 from urllib.parse import urlsplit
 from fastapi import APIRouter,Request
 from fastapi.responses import HTMLResponse
@@ -19,15 +20,16 @@ def record(req,subject,note=""):
         u=current(req,s)
         trace(s,u,subject,"外部连接",note)
 
-def screen(u):
-    panel=c.public_status()
+def screen(u,panel):
     panel["can_review"]=u.role=="owner" and ai_access.permitted(u,"request_accio_action")
     panel["requests"]=provider.queue_items() if panel["can_review"] else []
     return panel
 
 @router.get("/state")
 def state(req:Request):
-    with db.Session() as s:return screen(current(req,s))
+    with db.Session() as s:current(req,s)
+    panel=c.public_status()
+    with db.Session() as s:return screen(current(req,s),panel)
 
 @router.post("/sync")
 def sync(req:Request,d:dict):
@@ -76,12 +78,20 @@ def exclude(req:Request,d:dict):
 @router.post("/manage")
 def manage(req:Request,d:dict):
     only(d,("store","decision","ref","version","shared"))
-    with db.Session() as s:
+    def manager(s):
         u=current(req,s)
         if d.get("decision")=="share" and d.get("shared") is True:
             need(u.role=="owner" and ai_access.permitted(u,"shop_1688_products"),"请超级管理员开放数据查询。",403,"FORBIDDEN")
-        need(all(isinstance(d.get(k,""),str) for k in ("store","ref","version","decision")),"请核对店铺和操作。")
-        name=c.manage(d.get("store"),d.get("version"),d.get("decision"),d.get("ref",""),d.get("shared",False))
+        return u.id
+    with db.Session() as s:actor=manager(s)
+    @contextmanager
+    def check_before_save():
+        with db.write() as (s,_):
+            need(actor==manager(s),"管理账号已变化，请重新操作。",403)
+            yield
+    need(all(isinstance(d.get(k,""),str) for k in ("store","ref","version","decision")),"请核对店铺和操作。")
+    name=c.manage(d.get("store"),d.get("version"),d.get("decision"),d.get("ref",""),d.get("shared",False),
+                  write_guard=check_before_save)
     record(req,{"share":"更新店铺查询范围","release":"解除平台关联","bind":"关联平台商家","add":"新增实查店铺"}[d["decision"]],name)
     return state(req)
 
@@ -97,9 +107,7 @@ def catalog(req:Request,d:dict):
 @router.post("/review")
 def approve(req:Request,d:dict):
     only(d,("id","approve"))
-    with db.Session() as s:
-        u=current(req,s)
-        result=provider.decide(s,u,d.get("id"),d.get("approve"))
+    result=provider.decide(req,d.get("id"),d.get("approve"))
     record(req,"核对平台操作",result["name"]+" · "+result["state"])
     return result
 

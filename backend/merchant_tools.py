@@ -205,7 +205,7 @@ def pending():
     with c.LOCK:
         data=c.load(QUEUE)
         cutoff=time.time()
-        rows={k:i for k,i in data.items() if i["expire"]>=cutoff-86400}
+        rows={k:dict(i) for k,i in data.items() if i["expire"]>=cutoff-86400}
         for i in rows.values():
             if i["state"]=="待确认" and i["expire"]<cutoff:i["state"]="已过期"
             if i["state"]=="执行中" and i.get("sent",0)+90<cutoff:i["state"]="需人工核对"
@@ -271,34 +271,47 @@ def validate_owner(s,i):
              and "request_accio_action" in gateway.catalog_for(u,token.allow_draft,gateway.scopes(u,token)),
              "发起令牌已过期或撤销。",403,"FORBIDDEN")
 
-def decide(s,approver,request_id,approve):
-    from . import ai_access
+def review_actor(req,s):
+    from . import ai_access,auth
+    approver=auth.current(req,s)
     c.require_manager(approver)
     need(approver.role=="owner" and ai_access.permitted(approver,"request_accio_action"),"请超级管理员复核操作。",403,"FORBIDDEN")
+    return approver.id
+
+def decide(req,request_id,approve):
+    from . import db
     need(type(approve) is bool and isinstance(request_id,str),"请明确确认或拒绝。")
-    with c.LOCK:
-        jobs=pending()
-        item=jobs.get(request_id)
-        need(item and item["state"]=="待确认","此请求已处理或已过期。",409,"CONFLICT")
-        if not approve:
-            item.update(state="已拒绝");item.pop("params",None)
-            c.save(jobs,QUEUE)
-            return receipt(item)
+    with db.write() as (s,_):
+        actor=review_actor(req,s)
+        with c.LOCK:
+            jobs=pending()
+            item=jobs.get(request_id)
+            need(item and item["state"]=="待确认","此请求已处理或已过期。",409,"CONFLICT")
+            if not approve:
+                item.update(state="已拒绝");item.pop("params",None)
+                c.save(jobs,QUEUE)
+                return receipt(item)
         validate_owner(s,item)
+    # Catalog refresh and shop validation may contact a slow provider.
     gen=c.generation()
     need(gen==item["generation"],"账号已变化，原请求不能执行。",409)
     fresh=entry(item["name"],True)
     need(fresh["mode"]=="review" and config.hash_body(fresh)==item["schema"],"工具定义发生变化，请重新发起。",409)
     link=c.authorized(item["store"],check=True) if item["store"] else None
     need(not item["store"] or link and item["ref"]==link["ref"],"店铺已改绑或关闭调用。",409)
-    with c.LOCK:
-        jobs=pending()
-        current=jobs.get(request_id)
-        need(current and current["state"]=="待确认" and current["fingerprint"]==item["fingerprint"],
-             "此请求已过期或处理。",409,"CONFLICT")
-        if link:c.verify_snapshot(link)
-        current.update(state="执行中",sent=time.time())
-        c.save(jobs,QUEUE)
+    if link:c.verify_snapshot(link)
+    lease=uid()
+    with db.write() as (s,_):
+        need(review_actor(req,s)==actor,"审核账号已变化",403)
+        validate_owner(s,item)
+        with c.LOCK:
+            jobs=pending()
+            current=jobs.get(request_id)
+            need(current and current["state"]=="待确认" and current["fingerprint"]==item["fingerprint"],
+                 "此请求已过期或处理。",409,"CONFLICT")
+            if link:need(link["stamp"]==c.load().get("version"),"授权已变化，请重新发起。",409)
+            current.update(state="执行中",sent=time.time(),lease=lease)
+            c.save(jobs,QUEUE)
     # Only one outbound attempt. Never replay an uncertain write.
     try:
         out=c.rpc("call",generation=gen,shop=link["key"] if link else "",name=item["name"],args=item["params"])
@@ -310,8 +323,11 @@ def decide(s,approver,request_id,approve):
         summary="未收到可核实的结果。请先到原平台查看，系统不会自动重试。"
     with c.LOCK:
         jobs=pending()
-        item=jobs[request_id]
+        item=jobs.get(request_id)
+        need(item and item.get("lease")==lease,"请求已失效，请核对原平台状态。",409,"CONFLICT")
+        if item["state"]!="执行中":return receipt(item)
         item.update(state=state,summary=summary)
+        item.pop("lease",None)
         item.pop("params",None)
         c.save(jobs,QUEUE)
         return receipt(item)
@@ -329,6 +345,8 @@ def run(user,token,name,args):
         from . import ai_access
         action=merchant.ALIAS.get(args["name"])
         if action:need(ai_access.permitted(user,"shop_1688_"+action),"当前项目不可见。",403,"FORBIDDEN")
+        from . import db
+        db.release_reader(user)
         return read(args["name"],args["store"],params)
     need(name=="request_accio_action","不支持的调用。",404,"NOT_FOUND")
     return stage(user,token,args["name"],params,args.get("store",""),args["request_id"])

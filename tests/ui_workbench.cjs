@@ -67,7 +67,7 @@ assert(process.env.JUNRU_SQLITE==='sample'&&process.env.JUNRU_PORT==='17366')
   await btn('月度计划',main).click()
   await field('店铺 / 来源').selectOption('1688君如')
   for(const [k,n] of [['目标询盘量','60'],['广告预算','2000'],['计划询盘成本','40'],['平台基础费','260'],['电话分配','6'],['旺旺询盘','37']])await field(k).fill(n)
-  await btn('保存',modal).click();await modal.waitFor({state:'hidden'})
+  await btn('保存',modal).click();await btn('确认提交',page.locator('.write-dialog')).click();await modal.waitFor({state:'hidden'})
   async function register(tool,spend,clicks,leads){
    stage='投放-'+tool
    await btn('登记投放',main).click()
@@ -78,7 +78,7 @@ assert(process.env.JUNRU_SQLITE==='sample'&&process.env.JUNRU_PORT==='17366')
    await field('消耗（元）').fill(spend)
    await field('点击次数').fill(clicks)
    await field('广告询盘量').fill(leads)
-   await btn('保存',modal).click();await modal.waitFor({state:'hidden'})
+   await btn('保存',modal).click();await btn('确认提交',page.locator('.write-dialog')).click();await modal.waitFor({state:'hidden'})
    await text(tool)
   }
   await register('首位展示','480','260','16')

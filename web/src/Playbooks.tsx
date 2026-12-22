@@ -42,17 +42,18 @@ export function Playbooks({back,copy}:{back:()=>void;copy?:(seed:{name:string;de
  const [catalog,meta]=useState<Catalog>(),[origin,choose]=useState('')
  const [sync,check]=useState<Progress>(),[pending,working]=useState(false)
  function accept(d:Catalog){set(d.items);meta(d);check(d.sync)}
- useEffect(()=>{let stale=false;api<Catalog>('work/playbooks').then(d=>{if(!stale){accept(d);if(d.can_sync&&['fetching','downloading'].includes(d.sync?.phase))working(true)}}).catch(e=>{if(!stale)fail(asMsg(e))});return()=>{stale=true}},[])
+ useEffect(()=>{const request=new AbortController();let stale=false;api<Catalog>('work/playbooks',undefined,request.signal).then(d=>{if(!stale){accept(d);if(d.can_sync&&['fetching','downloading'].includes(d.sync?.phase))working(true)}}).catch(e=>{if(!stale)fail(asMsg(e))});return()=>{stale=true;request.abort()}},[])
  useEffect(()=>{
   if(!pending)return
+  const request=new AbortController()
   let active=true,timer=0
   async function poll(){
    try{
-    const r=await api<Progress>('work/skill-sync')
+    const r=await api<Progress>('work/skill-sync',undefined,request.signal)
     if(!active)return
     check(r)
     if(r.phase==='ready'){
-      const d=await api<Catalog>('work/playbooks')
+      const d=await api<Catalog>('work/playbooks',undefined,request.signal)
       if(!active)return
       accept(d);working(false);notice('已同步 '+d.cloud+' 个官方技能，更新 '+(r.changed??0)+' 项')
     }else if(r.phase==='failed'){working(false);fail(r.message||'同步未完成，已保留原有技能。')}
@@ -60,7 +61,7 @@ export function Playbooks({back,copy}:{back:()=>void;copy?:(seed:{name:string;de
    }catch(e){if(active){working(false);fail(asMsg(e))}}
   }
   timer=window.setTimeout(poll,700)
-  return()=>{active=false;window.clearTimeout(timer)}
+  return()=>{active=false;request.abort();window.clearTimeout(timer)}
  },[pending])
  async function syncNow(){
   if(pending||busy)return

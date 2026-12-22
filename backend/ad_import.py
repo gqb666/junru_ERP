@@ -4,7 +4,7 @@ Never evaluate a formula or silently assign a row to another month.
 from datetime import date,datetime
 from io import BytesIO
 import re
-from zipfile import ZipFile
+from . import upload_validation
 from openpyxl import load_workbook
 from . import operations
 from .core import Rule,need,norm,period,require,txt,money
@@ -38,9 +38,7 @@ def inspect(s,u,data,month,store,sheet=""):
     require(u,"edit_ads");period(month);store=operations.store_name(store)
     need(0<len(data)<=5242880,"请选择不超过 5 MB 的 xlsx 工作簿")
     try:
-        with ZipFile(BytesIO(data)) as f:
-            need(len(f.infolist())<=500 and sum(x.file_size for x in f.infolist())<=32*1024*1024,"工作簿过大，请分表导入")
-            need(not any("vbaproject" in n.lower() or "externallinks/" in n.lower() for n in f.namelist()),"请先移除宏和外部链接")
+        upload_validation.spreadsheet(data)
         wb=load_workbook(BytesIO(data),read_only=True,data_only=False,keep_links=False)
         try:
             names=[w.title for w in wb if w.sheet_state=="visible" and not re.search(r"停[\s)）】\]]*$",w.title)]

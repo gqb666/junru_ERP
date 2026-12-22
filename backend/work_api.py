@@ -41,12 +41,16 @@ def listing(req:Request):
 
 @router.post("/upload")
 def upload(req:Request,file:UploadFile=File(...)):
+    with db.Session() as s:
+        u=auth.current(req,s);ai_access.require_flag(u,"files")
+        stamp=artifacts.scope(u)
+    name=artifacts.filename(file.filename)
+    blob=file.file.read(artifacts.LIMIT+1)
+    need(0<len(blob)<=artifacts.LIMIT,"仅支持不超过 5 MB 的非空文件")
+    artifacts.plain(name,blob)
     with db.Session.begin() as s:
         u=auth.current(req,s);ai_access.require_flag(u,"files")
-        name=artifacts.filename(file.filename)
-        blob=file.file.read(artifacts.LIMIT+1)
-        need(0<len(blob)<=artifacts.LIMIT,"仅支持不超过 5 MB 的非空文件")
-        artifacts.plain(name,blob)
+        need(stamp==artifacts.scope(u),"文件权限已变更，请重试",403)
         item=artifacts.save(u,name,blob,"uploaded")
         trace(s,u,"上传个人文件",item["id"],item["kind"])
     return artifacts.public(item)
@@ -93,7 +97,7 @@ def work(req:Request,d:dict):
                   *SHOP,*NATIVE),"不支持的操作")
     try:check(tool,args)
     except ValueError:raise Rule("请检查输入项和表头格式") from None
-    with db.Session.begin() as s:
+    with db.external_reader() as s:
         u=auth.current(req,s)
         need(ai_access.permitted(u,tool),"没有此工具权限",403)
         stamp=artifacts.scope(u)
@@ -159,4 +163,5 @@ def ad_preview(req:Request,month:str,store:str,sheet:str="",file:UploadFile=File
     from . import ad_import
     with db.Session() as s:
         u=auth.current(req,s);require(u,"edit_ads")
+        need(artifacts.filename(file.filename).lower().endswith(".xlsx"),"请选择 XLSX 工作簿")
         return ad_import.inspect(s,u,file.file.read(5242881),month,store,sheet)

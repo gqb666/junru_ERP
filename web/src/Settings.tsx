@@ -76,9 +76,9 @@ export function Members(){
  onRow={u=>show('user',u.id)} columns={[
  {title:'姓名 / 登录名',sort:u=>u.name,render:u=><Pair head={u.name} sub={u.username}/>},
  {title:'部门',render:u=>d.departments.find(i=>i.id===u.department_id)?.name},
- {title:'分组',render:u=>u.team},{title:'角色',render:u=>d.roles[u.role]},
+ {title:'分组',render:u=>u.team},{title:'角色',priority:20,render:u=>d.roles[u.role]},
  {title:'使用模型',render:u=>pickPolicy(d,u)?.model||'—'},
- {title:'账号状态',render:u=><StateTag>{!u.enabled?'已停用':!u.can_login?'未开通':u.must_change?'待改密':'已启用'}</StateTag>},
+ {title:'账号状态',priority:20,render:u=><StateTag>{!u.enabled?'已停用':!u.can_login?'未开通':u.must_change?'待改密':'已启用'}</StateTag>},
  {title:'',cl:'chev-col',render:()=><ChevronRight size={15}/>}
  ]}/></>:<Table rows={d.departments} rowKey={r=>r.id} onRow={r=>show('department',r.id)} columns={[
  {title:'部门',render:r=><b>{r.name}</b>},{title:'人数',render:r=>d.users.filter(u=>u.department_id===r.id).length},

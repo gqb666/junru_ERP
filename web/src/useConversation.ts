@@ -75,12 +75,12 @@ function useChannel(shop:boolean){
   lastId.current=id
   try{if(id)sessionStorage.setItem(storageKey,id);else sessionStorage.removeItem(storageKey)}catch{}
  }
- const history=useCallback(async(blank=false)=>{
+ const history=useCallback(async(blank=false,signal?:AbortSignal)=>{
   if(controller.current)return
   const request=++seq.current
   setError('')
   try{
-   const {threads:records}=await api<{threads:ChatThread[]}>(base+'history'+(profile?'?profile='+profile:''))
+   const {threads:records}=await api<{threads:ChatThread[]}>(base+'history'+(profile?'?profile='+profile:''),undefined,signal)
    if(request!==seq.current)return
    let last=lastId.current
    try{last=sessionStorage.getItem(storageKey)||''}catch{}
@@ -101,7 +101,10 @@ function useChannel(shop:boolean){
  // Recheck saved history on entry. Never overwrite a live or interrupted turn
  // with the server's list, which only includes completed replies.
  useLayoutEffect(()=>{
-  if(active&&loading)void history(loading==='entry'&&tab.startsWith('guide:'))
+  if(!active||!loading)return
+  const request=new AbortController()
+  void history(loading==='entry'&&tab.startsWith('guide:'),request.signal)
+  return()=>request.abort()
  },[active,binding,history,loading])
  const retain=busy||deleting||!!attempt
  useLayoutEffect(()=>{

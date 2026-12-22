@@ -33,15 +33,16 @@ function Directory(){
  const stamp=useRef(0),limit=12
  useEffect(()=>{
   let active=true
+  const request=new AbortController()
   wait(true)
   const timer=window.setTimeout(()=>{
     const force=version!==stamp.current
     stamp.current=version
-    void api<Catalog>('commerce/catalog',{query:q.trim(),mode,offset,limit,refresh:force}).then(r=>{
+    void api<Catalog>('commerce/catalog',{query:q.trim(),mode,offset,limit,refresh:force},request.signal).then(r=>{
       if(active){set(r);fail('')}
     }).catch(e=>{if(active){fail(asMsg(e));set(undefined)}}).finally(()=>{if(active)wait(false)})
   },q?220:10)
-  return()=>{active=false;clearTimeout(timer)}
+  return()=>{active=false;request.abort();clearTimeout(timer)}
  },[q,mode,offset,version])
  async function details(t:Service){
    if(loading)return
@@ -120,18 +121,20 @@ export function Connections(){
     return f&&typeof f.flow==='string'&&f.until>Date.now()?{kind:f.kind,flow:f.flow}:undefined
    }catch{return}
  })
- const active=useRef(true),last=useRef(0)
+ const active=useRef(true),last=useRef(0),request=useRef<AbortController|null>(null)
  function done(){sessionStorage.removeItem(key);watch(undefined)}
  async function load(notify=false){
    const version=++last.current
-   const r=await api<Status>('commerce/state')
+   request.current?.abort()
+   request.current=new AbortController()
+   const r=await api<Status>('commerce/state',undefined,request.current.signal)
    if(active.current&&last.current===version)set(r)
    if(notify)await refresh()
  }
  useEffect(()=>{
    active.current=true
    void load().catch(e=>{if(active.current)fail(asMsg(e))})
-   return()=>{active.current=false}
+   return()=>{active.current=false;request.current?.abort()}
  },[])
  useEffect(()=>{
    if(!flow)return

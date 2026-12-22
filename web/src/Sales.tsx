@@ -22,7 +22,7 @@ function Indicators(){
  </div>
 }
 export function Sales(){
- const {data:d,can,show,route,tab:requested,setTab,go,filter}=useApp()
+ const {data:d,can,show,route,tab:requested,setTab,go,filter,guard}=useApp()
  const [q,search]=useState(''),[status,choose]=useState('')
  const tabs=salesTabs.filter(([key])=>['read','edit'].includes(d.access[key]))
  const overview=route==='insights'
@@ -37,7 +37,7 @@ export function Sales(){
  const visible=rows.filter(o=>(status==='全部订单'||(status?payLabel(o)===status:o.status==='已审核'))&&isMatch(q,o.name,o.unit,o.number,o.lines.map(l=>l.product).join('')))
  const others=rows.filter(o=>o.status!=='已审核')
  const cross=s.prior_cash,advance=s.advance_cash
- function selectTab(t:string){setTab(t);search('');choose('')}
+ function selectTab(t:string){if(t!==tab)guard(()=>{setTab(t);search('');choose('')})}
  return <>
  <PageTitle title={title} period sub={d.access[tab]==='read'?'只读':undefined}>
   {tab==='daily'&&can('order')?<><SmartBtn kind="order"/><Btn variant="primary" onClick={()=>show('newOrder')}><Plus size={18}/>登记订单</Btn></>:can('plan')?<Btn variant="primary" onClick={()=>go('plans')}><Goal size={17}/>设置目标</Btn>:null}
@@ -79,7 +79,7 @@ export function Sales(){
  </>
 }
 function MonthlyNote({table}:{table:string}){
- const {data:d,submit,refresh}=useApp()
+ const {data:d,submit,refresh,guard}=useApp()
  const note=d.notes[table]
  const [draft,edit]=useState<{version:number;text:string}>()
  const [busy,setBusy]=useState(false),[error,fail]=useState('')
@@ -95,7 +95,7 @@ function MonthlyNote({table}:{table:string}){
   }catch(e){fail(asMsg(e));void refresh()}finally{setBusy(false)}
  }
  if(!editable&&!note?.text)return null
- return <div className="monthly-note">
+ return <div className="monthly-note" data-unsaved={!!draft&&draft.text!==(note?.text||'')}>
   <div className="between">
    <div className="inline"><b>月度备注</b>{note?.text&&<span>{note.author} · {when(note.at)}</span>}</div>
    {editable&&!draft&&<Btn variant="link" onClick={start}><SquarePen size={14}/>{note?.text?'编辑备注':'添加备注'}</Btn>}
@@ -103,8 +103,8 @@ function MonthlyNote({table}:{table:string}){
   {draft&&editable?<><textarea className="control" aria-label="月度备注" autoFocus maxLength={400} rows={3} value={draft.text} placeholder="补充本月情况，例如大额调整原因" disabled={busy} onChange={e=>{edit({...draft,text:e.target.value});fail('')}}/>
     {draft.version!==version?<Notice kind="warn">备注已更新，请先复制需要保留的文字。<Btn variant="link" onClick={start}>载入新版</Btn></Notice>:error&&<Notice kind="error">{error}</Notice>}
     <div className="between"><small>{draft.text.length} / 400</small><div className="actions">
-      <Btn variant="ghost" disabled={busy} onClick={()=>edit(undefined)}>取消</Btn>
-      <Btn variant="primary" busy={busy} disabled={draft.version!==version||draft.text.trim()===(note?.text||'')} onClick={save}>保存备注</Btn>
+      <Btn variant="ghost" disabled={busy} onClick={()=>guard(()=>edit(undefined))}>取消</Btn>
+      <Btn variant="primary" busy={busy} disabled={draft.version!==version||draft.text.trim()===(note?.text||'')} reason={draft.version!==version?'备注已被更新，请载入新版':'备注内容尚未更改'} onClick={save}>保存备注</Btn>
     </div></div>
   </>:note?.text&&<p>{note.text}</p>}
  </div>
@@ -136,11 +136,11 @@ function Details({q}:{q:string}){
  const products=d.products,budgets=can('view_budgets')
  return <Table id="details" rows={visible} rowKey={r=>r.customer_id} onRow={can('view_clients')?r=>show('client',r.customer_id):undefined}
  columns={[
-  {title:'客户名称',sort:r=>customer(r.customer_id),render:r=><Pair head={customer(r.customer_id)} sub={budgets&&(r.bucket||'本月无预算')}/>},
+  {title:'客户名称',priority:0,sort:r=>customer(r.customer_id),render:r=><Pair head={customer(r.customer_id)} sub={budgets&&(r.bucket||'本月无预算')}/>},
   ...products.map(p=>({title:p,amount:true,render:(r:Stats)=>cash(r.products[p]),sort:(r:Stats)=>r.products[p]})),
-  {title:<Locked>合计</Locked>,amount:true,calc:true,render:r=><b>{cash(r.sales)}</b>,sort:r=>r.sales},
+  {title:<Locked>合计</Locked>,priority:1,amount:true,calc:true,render:r=><b>{cash(r.sales)}</b>,sort:r=>r.sales},
   ...(budgets?[{title:'预算回款',amount:true,render:(r:Stats)=>cash(r.cash_budget),sort:(r:Stats)=>r.cash_budget}]:[]),
-  {title:<Locked>实际回款</Locked>,amount:true,calc:true,render:r=>cash(r.cash),sort:r=>r.cash},
+  {title:<Locked>实际回款</Locked>,priority:2,amount:true,calc:true,render:r=>cash(r.cash),sort:r=>r.cash},
   ...(budgets?[{title:'回款差异',amount:true,calc:true,render:(r:Stats)=><span className={r.cash<(r.cash_budget||0)?'orange':''}>{r.cash_budget==null?'—':cash(r.cash-r.cash_budget)}</span>}]:[]),
   {title:'',render:()=>can('view_clients')&&<ChevronRight size={15}/>,cl:'chev-col'}
  ]}
@@ -161,10 +161,10 @@ function Manager({overview}:{overview:boolean}){
  <Table key={mode} rows={items} id={'manager-'+mode} rowKey={o=>o.owner_id||o.month!} onRow={drill?r=>r.month?void refresh(r.month):show('numbers','sales',{owner:r.owner_id}):undefined} columns={[
  {title:mode==='people'?'成交销售':'月份',render:r=>r.month?<b>{monthCn(r.month)}</b>:<Pair head={staff(r.owner_id)} sub={r.team}/>},
  ...(can('view_goals')?[{title:'销售目标',amount:true,render:(r:Stats)=>cash(r.target)}]:[]),
- {title:'实际销售额',amount:true,calc:true,render:r=><b className="teal">{cash(r.sales)}</b>,sort:r=>r.sales},
+ {title:'实际销售额',priority:20,amount:true,calc:true,render:r=><b className="teal">{cash(r.sales)}</b>,sort:r=>r.sales},
  ...(can('view_goals')?[{title:'完成率',amount:true,render:(r:Stats)=>pct(r.sales,r.target)}]:[]),
  ...(can('view_budgets')?[{title:'预算回款',amount:true,render:(r:Stats)=>cash(r.cash_budget)}]:[]),
- {title:'实际回款',amount:true,calc:true,render:r=>cash(r.cash),sort:r=>r.cash},
+ {title:'实际回款',priority:20,amount:true,calc:true,render:r=>cash(r.cash),sort:r=>r.cash},
  ...(can('view_budgets')?[{title:'回款预算达成率',amount:true,render:(r:Stats)=>pct(r.cash,r.cash_budget)}]:[]),
  {title:'期末未收',amount:true,render:r=><span className="orange">{cash(r.due)}</span>,sort:r=>r.due},
  {title:'',render:()=>drill&&<ChevronRight size={15}/>,cl:'chev-col'}
@@ -206,11 +206,18 @@ export function Approval(){
  const [status,set]=useState('待审核'),[q,search]=useState('')
  if(!can('view_approval'))return <Empty title="暂无可查看的订单"/>
  const orders=d.review_orders.filter(r=>r.signed_on.slice(0,7)===d.month)
+ const pending=d.review_orders.filter(o=>o.status==='待审核')
+ const monthPending=pending.filter(o=>o.signed_on.slice(0,7)===d.month)
  const visible=orders.filter(o=>o.status===status&&isMatch(q,o.name,o.number,o.unit,staff(o.owner_id)))
  const contracts=new Map(d.contract_orders.map(o=>[o.id,o]))
  return <>
  <PageTitle title="订单审核" period sub={can('approve')?undefined:'只读'}/>
- <PendingMonths dates={d.review_orders.filter(r=>r.status==='待审核').map(r=>r.signed_on)} label="待审核" onSwitch={()=>{set('待审核');search('')}}/>
+ <div className="approval-summary">
+  <div><span>本月待审核</span><strong>{monthPending.length} 笔</strong></div>
+  <div><span>本月待审金额</span><strong>¥ {cash(sum(monthPending,o=>o.amount))}</strong></div>
+  <div><span>全部月份待审</span><strong>{pending.length} 笔</strong></div>
+ </div>
+ <PendingMonths dates={pending.map(r=>r.signed_on)} label="待审核" onSwitch={()=>{set('待审核');search('')}}/>
  <section className="card"><div className="tabbar"><Tabs value={status} on={set} items={['待审核','已审核','已退回'].map(k=>[k,k+' '+orders.filter(o=>o.status===k).length])}/><Find value={q} on={search} placeholder="搜索订单或销售"/></div>
  <Table id="review" rows={visible} rowKey={o=>o.id} onRow={o=>show('order',o.id)}
  columns={[
@@ -243,17 +250,17 @@ export function Plans(){
   return entries.length?cash(sum(entries,b=>b[key])):'—'
  }
  const columns:Column<(typeof sellers)[number]>[]=[
-  {title:'姓名',render:u=><b>{u.name}</b>},{title:'分组',render:u=>u.team},
-  {title:'销售目标',amount:true,render:u=>cash(targets.find(r=>r.owner_id===u.id)?.target)}
+  {title:'姓名',priority:0,render:u=><b>{u.name}</b>},{title:'分组',render:u=>u.team},
+  {title:'销售目标',priority:1,amount:true,render:u=>cash(targets.find(r=>r.owner_id===u.id)?.target)}
  ]
- if(d.access.manager!=='hidden'||can('overview'))columns.push({title:'实际销售',amount:true,calc:true,render:u=>cash(d.people.find(r=>r.owner_id===u.id)?.sales||0)})
+ if(d.access.manager!=='hidden'||can('overview'))columns.push({title:'实际销售',priority:2,amount:true,calc:true,render:u=>cash(d.people.find(r=>r.owner_id===u.id)?.sales||0)})
  if(budgets)columns.push(
   {title:'预算收入',amount:true,render:u=>totals(u.id,'sales')},
   {title:'预算回款',amount:true,render:u=>totals(u.id,'cash')})
  if(can('plan'))columns.push({title:'',render:()=><ChevronRight size={15}/>,cl:'chev-col'})
  const budgetColumns:Column<(typeof monthly)[number]>[]=[
-  {title:'客户',render:b=><b>{customer(b.customer_id)}</b>},{title:'销售',render:b=>staff(b.owner_id)},{title:'分类',render:b=><StateTag>{b.bucket}</StateTag>},
-  {title:'预算收入',amount:true,render:b=>cash(b.sales)},{title:'预算回款',amount:true,render:b=>cash(b.cash)}
+  {title:'客户',priority:0,render:b=><b>{customer(b.customer_id)}</b>},{title:'销售',render:b=>staff(b.owner_id)},{title:'分类',render:b=><StateTag>{b.bucket}</StateTag>},
+  {title:'预算收入',priority:2,amount:true,render:b=>cash(b.sales)},{title:'预算回款',priority:1,amount:true,render:b=>cash(b.cash)}
  ]
  if(can('budget'))budgetColumns.push({title:'',render:b=>refs.some(c=>c.id===b.customer_id&&c.owner_id===b.owner_id)?
   <Btn variant="link" onClick={()=>show('budget',b.customer_id)}>编辑预算</Btn>:<span className="muted">历史记录</span>})

@@ -5,7 +5,7 @@ import io
 import json
 import re
 import threading
-from zipfile import ZipFile
+from . import upload_validation
 from cryptography.fernet import InvalidToken
 from . import ai_access,config,excel,extract
 from .models import uid,now
@@ -67,7 +67,7 @@ def read(u,key,meta_only=False):
     folder=home(u)
     try:
         meta=metadata(folder,key)
-        need(meta.get("scope")==scope(u) and meta.get("actor")==u.id,"文件未找到或权限已变化",404,"NOT_FOUND")
+        need(meta.get("scope")==scope(u) and meta.get("actor")==u.id,"找不到该文件",404,"NOT_FOUND")
         if meta_only:return meta
         return meta,base64.b64decode(config.decrypt((folder/(key+".blob")).read_text(encoding="ascii")))
     except (OSError,InvalidToken,ValueError):raise Rule("找不到该文件",404,"NOT_FOUND") from None
@@ -80,10 +80,7 @@ def remove(u,key):
 
 def workbook_text(data):
     import openpyxl
-    with ZipFile(io.BytesIO(data)) as z:
-        need(sum(i.file_size for i in z.infolist())<=32*1024*1024 and len(z.infolist())<=600,
-             "工作簿过大，请选取需要的工作表")
-        need(not any("vbaproject" in n.lower() or "externallinks/" in n.lower() for n in z.namelist()),"请移除宏和外部链接")
+    upload_validation.spreadsheet(data,600)
     wb=openpyxl.load_workbook(io.BytesIO(data),read_only=True,data_only=True,keep_links=False)
     try:
         out=io.StringIO()
@@ -103,10 +100,7 @@ def plain(name,data):
     try:
         if suffix=="xlsx":return workbook_text(data)
         if suffix=="pdf":return extract.from_file(name,data)
-        try:value=data.decode("utf-8-sig")
-        except UnicodeError:value=data.decode("gb18030")
-        need("\x00" not in value,"只接受文本、Excel 或 PDF 文件")
-        return value
+        return upload_validation.plain(data)
     except Rule:raise
     except Exception:raise Rule("无法读取文件，请核对格式或去除密码") from None
 

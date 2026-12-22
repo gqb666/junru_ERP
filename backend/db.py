@@ -54,6 +54,17 @@ def write():
         yield s,ws
         ws.revision+=1
 
+def external_reader():
+    """A query-only session whose connection can be released before external I/O."""
+    return Session(info={"external_reader":True})
+
+def release_reader(u):
+    from sqlalchemy.orm import object_session
+    s=object_session(u)
+    if s is None or not s.info.get("external_reader") or not s.in_transaction():return
+    if s.new or s.deleted or s.dirty:raise RuntimeError("外部查询不能提交业务更改")
+    s.commit()  # expire_on_commit=False keeps the authorized projection in memory.
+
 def init():
     if not use_mysql():
         Base.metadata.create_all(engine)

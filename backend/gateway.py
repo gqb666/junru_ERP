@@ -127,6 +127,7 @@ def handle(s,token,u,tool,args):
         if token is not None and (tool=="read_accio_tool" or tool=="request_accio_action" and args.get("store")):
             need("shop" in scopes(u,token),"缺少店铺查询范围",403,"FORBIDDEN")
         if tool=="request_accio_action" and args.get("store"):ai_access.require_flag(u,"shop")
+        db.release_reader(u)
         return merchant_tools.run(u,token,tool,args)
     if tool in REPORTS or tool in EXTRA:
         from . import worktools
@@ -162,7 +163,7 @@ def run(value,tool,args,request_id):
     request_id=request_id if re.fullmatch('[a-zA-Z0-9_-]{8,48}',request_id) else uid()
     if tool in EXTRA or tool in REPORTS:
         # No external tool, file read or calculation holds the workspace write lock.
-        with db.Session() as s:
+        with db.external_reader() as s:
             token,u=auth(s,value)
             stamp=(u.id,u.role,u.team,access(u))
             data=handle(s,token,u,tool,args)

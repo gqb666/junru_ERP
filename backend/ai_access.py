@@ -212,6 +212,7 @@ def save(s,u,d):
             if scope=="roles":need(set(row)==set(titles),"角色权限不完整，请刷新")
             need(not any(row.get(f["id"]) and f.get("allowed_roles") and role not in f["allowed_roles"] for f in spec["features"]),"1688 智能体仅限超级管理员、运营和管理层。",403,"FORBIDDEN")
             original=spec[scope][key]
+            if original!=row:s.info.setdefault("changed_grants",set()).add(("user:" if scope=="users" else "role:")+key)
             for k,title in titles.items():
                 if original.get(k)==row.get(k):continue
                 label={True:"允许",False:"禁止",None:"跟随角色"}

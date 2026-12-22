@@ -13,5 +13,5 @@
  .budget-heading .select{width:100%}
 }
 
-.cash-period-note{padding:7px 20px;color:#496a80;font-size:12px;line-height:1.6;display:flex;gap:6px;align-items:center;border-top:1px solid var(--soft-line);background:#f7fbfd}
+.cash-period-note{padding:7px 20px;color:var(--quiet);font-size:12px;line-height:1.6;display:flex;gap:6px;align-items:center;border-top:1px solid var(--soft-line);background:var(--surface-soft)}
 @media(max-width:720px){.cash-period-note{padding:7px 12px;align-items:flex-start}.cash-period-note svg{margin-top:3px}}

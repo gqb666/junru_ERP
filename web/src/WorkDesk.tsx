@@ -26,12 +26,13 @@ function MakerDialog({what,close,refresh}:{what:Maker;close:()=>void;refresh:()=
  useEffect(()=>{
   if(what==='write_file'||what==='run_python'||!dataset||!month)return
   let stale=false
+  const request=new AbortController()
   set(undefined);fail('')
-  api<{columns:string[];formats:string[];total:number}>('work/columns',{dataset,month}).then(t=>{
+  api<{columns:string[];formats:string[];total:number}>('work/columns',{dataset,month},request.signal).then(t=>{
    if(stale)return
    set(t);pickX(t.columns[0]||'');pickY(t.columns.find((c,i)=>t.formats[i]!=='s'&&i>0)||'')
   }).catch(e=>{if(!stale)fail(asMsg(e))})
-  return()=>{stale=true}
+  return()=>{stale=true;request.abort()}
  },[dataset,month,what])
  async function submit(e:FormEvent){
   e.preventDefault()
@@ -106,8 +107,9 @@ function Preview({item,close,remove,refresh}:{item:OutputFile;close:()=>void;rem
  const [offset,page]=useState(0)
  useEffect(()=>{
   let stale=false
-  api<any>('work/files/'+item.id+'/preview?offset='+offset).then(d=>{if(!stale)set(d)}).catch(e=>{if(!stale)fail(asMsg(e))})
-  return()=>{stale=true}
+  const request=new AbortController()
+  api<any>('work/files/'+item.id+'/preview?offset='+offset,undefined,request.signal).then(d=>{if(!stale)set(d)}).catch(e=>{if(!stale)fail(asMsg(e))})
+  return()=>{stale=true;request.abort()}
  },[item.id,offset])
  return <WorkDialog title={item.name} close={close}>
   {v?<>{v.chart&&<Chart chart={v.chart}/>}<pre className="jr-content">{v.text||'暂无可预览内容'}</pre></>:!err&&<Spin/>}
@@ -127,11 +129,18 @@ export function FileDesk(){
  const [form,open]=useState<Maker>(),[peek,preview]=useState<OutputFile>(),[removing,confirm]=useState<OutputFile>()
  const [filter,search]=useState('')
  const input=useRef<HTMLInputElement>(null)
+ const reading=useRef<AbortController|null>(null)
  async function list(){
+  reading.current?.abort()
+  const request=new AbortController()
+  reading.current=request
   fail('')
-  try{set((await api('work/files')).items)}catch(e){fail(asMsg(e))}finally{wait(false)}
+  try{
+   const reply=await api('work/files',undefined,request.signal)
+   if(!request.signal.aborted)set(reply.items)
+  }catch(e){if(!request.signal.aborted)fail(asMsg(e))}finally{if(!request.signal.aborted)wait(false)}
  }
- useEffect(()=>{void list()},[d.revision])
+ useEffect(()=>{void list();return()=>reading.current?.abort()},[d.revision])
  async function add(f?:File){
   if(!f)return
   wait(true)

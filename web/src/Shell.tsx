@@ -1,7 +1,7 @@
 import {ReactNode,useState,useEffect,useRef} from 'react'
 import {motion,AnimatePresence} from 'motion/react'
 import {ExportButton} from './WorkChart'
-import {Bot,Megaphone,ChartNoAxesCombined,Store,FolderClosed,MessagesSquare,Blocks,Shield,BookOpen,BriefcaseBusiness,ChartColumn,Check,ChevronDown,ChevronRight,ClipboardCheck,Coins,Command,Database,FileClock,Files,FolderOpen,History,KeyRound,Layers,LogOut,Menu,MessageSquareText,Network,PanelLeft,Plug,Plus,RefreshCw,Search,ShieldCheck,Settings2,SlidersHorizontal,Table2,Target,UserRoundCog,Users,Wallet,X,type LucideIcon} from 'lucide-react'
+import {Sun,Moon,Bot,Megaphone,ChartNoAxesCombined,Store,FolderClosed,MessagesSquare,Blocks,Shield,BookOpen,BriefcaseBusiness,ChartColumn,Check,ChevronDown,ChevronRight,ClipboardCheck,Coins,Command,Database,FileClock,Files,FolderOpen,History,KeyRound,Layers,LogOut,Menu,MessageSquareText,Network,PanelLeft,Plug,Plus,RefreshCw,Search,ShieldCheck,Settings2,SlidersHorizontal,Table2,Target,UserRoundCog,Users,Wallet,X,type LucideIcon} from 'lucide-react'
 import {usableAsset,Route,Right,useApp,Snapshot,Panel,isMatch,Staff,asMsg,api,cash} from './domain'
 import {Btn,IconBtn,AssistantMark,Mark,useAway,Find,Empty,StateTag,Input,Field,FormError,Spin,Notice} from './ui'
 
@@ -100,6 +100,37 @@ function Sidebar({close}:{close:()=>void}){
   <div className="org"><span className="org-icon"><Layers size={19}/></span><div>{d.workspace.name}<small>JINCHENG 02</small></div></div>
  </aside>
 }
+type Theme='dark'|'light'
+function colorScheme():Theme{
+ try{
+  const saved=localStorage.getItem('junru-theme')
+  if(saved==='dark'||saved==='light')return saved
+ }catch{/* A locked browser can still switch for this session. */}
+ return matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'
+}
+document.documentElement.dataset.theme=colorScheme()
+function ThemeToggle({menu=false}:{menu?:boolean}){
+ const [theme,setTheme]=useState<Theme>(colorScheme)
+ const label=theme==='dark'?'切换浅色模式':'切换深色模式'
+ const icon=theme==='dark'?<Sun size={17}/>:<Moon size={16}/>
+ useEffect(()=>{
+  function sync(){setTheme(document.documentElement.dataset.theme as Theme)}
+  function follow(e:StorageEvent){
+    if(e.key==='junru-theme'){document.documentElement.dataset.theme=colorScheme();sync()}
+  }
+  window.addEventListener('theme-change',sync)
+  window.addEventListener('storage',follow)
+  return ()=>{window.removeEventListener('theme-change',sync);window.removeEventListener('storage',follow)}
+ },[])
+ function switchMode(){
+  const next=theme==='dark'?'light':'dark'
+  document.documentElement.dataset.theme=next
+  try{localStorage.setItem('junru-theme',next)}catch{/* Session only. */}
+  window.dispatchEvent(new Event('theme-change'))
+ }
+ return menu?<button type="button" className="theme-menu" onClick={switchMode}>{icon}{label}</button>:
+  <IconBtn label={label} className="theme-toggle" onClick={switchMode}>{icon}</IconBtn>
+}
 function Profile(){
  const {data:d,show,logout}=useApp(),[visible,set]=useState(false),ref=useAway(visible,()=>set(false))
  const me=d.identity
@@ -118,13 +149,14 @@ function Profile(){
       <div><MessagesSquare size={15}/>已开通助手<strong>{assistants} / 3</strong></div>
     </div>}
     <div className="menu-divider"/>
+    <ThemeToggle menu/>
     <button onClick={()=>{show('password');set(false)}}><KeyRound size={16}/>{me.has_password?'修改登录密码':'设置登录密码'}</button>
     <button onClick={()=>{show('guide');set(false)}}><BookOpen size={16}/>使用帮助</button>
     <button onClick={logout}><LogOut size={16}/>退出登录</button>
    </div>}
  </div>
 }
-export function Shell({children,online,aiOpen}:{children:ReactNode;online:boolean;aiOpen:boolean}){
+export function Shell({children,online,aiOpen,panels}:{children:ReactNode;online:boolean;aiOpen:boolean;panels:ReactNode}){
  const {data:d,go,show,can,route,tab,refresh,busy,assistant}=useApp()
  const [hidden,setHidden]=useState(false),[drawer,slide]=useState(false)
  const group=collections.find(g=>g.pages.some(p=>p.id===route))||{title:'工作区'}
@@ -149,6 +181,7 @@ export function Shell({children,online,aiOpen}:{children:ReactNode;online:boolea
        <button type="button" title="搜索与快速跳转" aria-label="全局搜索" className="global-search" onClick={()=>show('palette')}><Search size={15}/><span>搜索</span> <kbd>Ctrl K</kbd></button>
        <span className={'status-dot'+(!online?' offline':'')} title={online?(d.site==='cloud'?'云服务器运行 · 独立 MySQL 测试库':d.storage==='mysql-test'?'本机运行 · 远程 MySQL 测试库':'本地 SQLite · 模拟数据'):'连接暂时中断，请刷新'}><i/>{!online?'连接中断':d.site==='cloud'?'云端试用':d.storage==='mysql-test'?'本机试用':'本地演示'}</span>
        {!['empty','chat','agent1688','studio','skills','agents'].includes(route)&&<ExportButton/>}
+       <ThemeToggle/>
        <IconBtn label="刷新数据" onClick={()=>void refresh()} disabled={busy}><RefreshCw size={15} className={busy?'spin':''}/></IconBtn>
        {can('entry')&&<Btn className={'ai-trigger'+(aiOpen?' pressed':'')} aria-label="打开智能录单助手" onClick={()=>assistant()}><AssistantMark size={18}/><span>智能录单助手</span></Btn>}
        <Profile/>
@@ -159,6 +192,7 @@ export function Shell({children,online,aiOpen}:{children:ReactNode;online:boolea
      {!online&&<Notice kind="warn">暂时无法刷新服务器数据，当前仍显示上次读取的内容。请检查连接后重试。</Notice>}
      <div className="slide-view" key={route}>{children}</div>
     </main>
+    {panels}
    </div>
  </div>
 }
@@ -170,12 +204,13 @@ export function Palette(){
  if(q.trim()){
  d.personal.filter(s=>s.kind==='agent'&&usableAsset(s)&&can(s.channel==='agent1688'?'shop_chat':'chat')&&isMatch(q,s.name,s.description))
   .forEach(s=>results.push({name:s.name,subtitle:'智能体',run:()=>go(s.channel||'chat','profile:'+s.id),icon:Bot}))
- d.orders.filter(o=>isMatch(q,o.number,o.unit,o.name)).forEach(o=>results.push({name:o.number+' · '+o.name,subtitle:'订单 · ¥'+cash(o.amount),run:()=>show('order',o.id),icon:Table2}))
+ const visibleOrders=new Map([...d.orders,...d.review_orders].map(o=>[o.id,o]))
+ ;[...visibleOrders.values()].filter(o=>isMatch(q,o.number,o.unit,o.name)).forEach(o=>results.push({name:o.number+' · '+o.name,subtitle:'订单 · ¥'+cash(o.amount),run:()=>show('order',o.id),icon:Table2}))
  d.customers.filter(c=>isMatch(q,c.name,c.contact,c.phone_mask)).forEach(c=>results.push({name:c.name,subtitle:'客户 · '+c.stage,run:()=>show('client',c.id),icon:Users}))
  d.inquiries.filter(i=>isMatch(q,i.account,i.platform)).forEach(i=>results.push({name:i.account||i.platform,subtitle:'询盘 · '+i.date,run:()=>show('inquiry',i.id),icon:MessageSquareText}))
  d.payments.filter(p=>isMatch(q,p.number,p.payer)).forEach(p=>results.push({name:p.number+' · '+p.payer,subtitle:'流水 · ¥'+cash(p.amount),run:()=>show('receipt',p.id),icon:Wallet}))
  }
- function run(n:number){if(results[n]){close(true);results[n].run()}}
+ function run(n:number){if(results[n]){close();results[n].run()}}
  return <div className="palette" onKeyDown={e=>{
  if(e.key==='Enter'){e.preventDefault();run(active)}
  if(['ArrowDown','ArrowUp'].includes(e.key)){

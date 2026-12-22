@@ -112,7 +112,8 @@ export interface Panel{kind:PanelKind;id?:string;payload?:AnyRow;key?:string}
 export type AssistantIntent={kind?:DraftKind|'auto';draft?:string;sample?:boolean;text?:string;seq:number}
 export interface Store{
  data:Snapshot;route:Route;newVersion:boolean;chatMonth:string;go:(r:Route,tab?:string)=>void;tab:string;setTab:(t:string)=>void
- show:(kind:PanelKind,id?:string,payload?:AnyRow)=>void;close:(all?:boolean)=>void
+ show:(kind:PanelKind,id?:string,payload?:AnyRow)=>void;close:(all?:boolean,saved?:boolean)=>void
+ guard:(leave:()=>void,scope?:HTMLElement|null)=>void
  notice:(msg:string,error?:boolean)=>void;can:(r:Right)=>boolean
  refresh:(month?:string,f?:Filter)=>Promise<void>;busy:boolean;filter:Filter
  submit:(action:string,data:AnyRow,key?:string)=>Promise<AnyRow>
@@ -124,14 +125,23 @@ export function useApp(){const value=useContext(Context);if(!value)throw Error('
 export class ApiError extends Error{
  constructor(message:string,public status:number,public trace=''){super(message)}
 }
-export async function api<T=AnyRow>(url:string,d?:AnyRow|FormData,signal?:AbortSignal):Promise<T>{
+export async function api<T=AnyRow>(url:string,d?:AnyRow|FormData,signal?:AbortSignal,receipt?:{actor:string;key:string;revision?:number}):Promise<T>{
  let response:Response
  try{
   const form=d instanceof FormData
   response=await fetch('/api/'+url,{method:d?'POST':'GET',cache:'no-store',credentials:'same-origin',
-   headers:{'X-Junru':'workspace',...(!form&&d?{'Content-Type':'application/json'}:{})},body:form?d:d?JSON.stringify(d):undefined,signal:signal?AbortSignal.any([AbortSignal.timeout(85000),signal]):AbortSignal.timeout(85000)})
+   headers:{'X-Junru':'workspace',...(receipt?{'Idempotency-Key':receipt.key,'X-Junru-Actor':receipt.actor}:{}),...(!form&&d?{'Content-Type':'application/json'}:{})},body:form?d:d?JSON.stringify(d):undefined,signal:signal?AbortSignal.any([AbortSignal.timeout(85000),signal]):AbortSignal.timeout(85000)})
  }catch{throw new ApiError('暂时无法连接君如协同，请保留输入并重试',0)}
- const body=await response.json().catch(()=>({error:'服务响应异常'}))
+ const body=await response.json().catch(()=>null)
+ signal?.throwIfAborted()
+ if(!body||typeof body!=='object')throw new ApiError('服务响应不完整，请核对结果',502)
+ if(response.ok&&receipt&&url==='command'){
+  const version=Number(response.headers.get('X-Junru-Revision'))
+  if(response.headers.get('X-Junru-Receipt')!==receipt.key||!response.headers.get('X-Junru-Record')||
+     !Number.isSafeInteger(version)||version<1||Array.isArray(body)||body.error)
+   throw new ApiError('未能核对提交回执',502)
+  receipt.revision=version
+ }
  if(!response.ok){
   if((response.status===401||response.status===428)&&!url.startsWith('session/'))window.dispatchEvent(new CustomEvent('auth-reset',{detail:response.status}))
   throw new ApiError(body.error||'请求失败，请重试',response.status,body.trace_id)

@@ -1,30 +1,30 @@
-.photo-transfer{display:inline-block;color:#5a7480;font-size:13px;line-height:26px;font-variant-numeric:tabular-nums}
+.photo-transfer{display:inline-block;color:var(--muted);font-size:13px;line-height:26px;font-variant-numeric:tabular-nums}
 .chat-file-well{margin:0 0 8px;min-width:0}
 .compose>.chat-file-strip{--photo-height:70px;max-height:clamp(105px,32dvh,208px);margin:8px 10px 0}
 .chat-file-strip{--photo-height:86px;container-type:inline-size;display:flex;align-items:flex-start;flex-wrap:wrap;gap:10px;min-width:0;max-height:clamp(112px,33dvh,240px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:6px 5px 3px 1px}
 .chat-file-strip.files-sent{--photo-height:76px;justify-content:flex-end;margin:0 0 6px auto;padding-right:1px}
-.chat-file-strip .jr-attach{position:relative;min-width:0;color:#34475d;box-sizing:border-box}
-.jr-attach-remove{flex:none;display:grid;place-items:center;width:24px;height:24px;border-radius:50%;color:#647789}
-.jr-attach-remove:hover{background:#e4ecef;color:#173545}
+.chat-file-strip .jr-attach{position:relative;min-width:0;color:var(--quiet);box-sizing:border-box}
+.jr-attach-remove{flex:none;display:grid;place-items:center;width:24px;height:24px;border-radius:50%;color:var(--muted)}
+.jr-attach-remove:hover{background:var(--surface-hover);color:var(--blue)}
 /* Give the flex item and the image the same definite cap, even for a panoramic sheet. */
 .chat-file-strip .jr-photo{--thumb-width:calc(var(--photo-height)*1.72);flex:none;max-width:var(--thumb-width)}
 .jr-photo-open{display:grid;justify-items:center;grid-template-columns:minmax(0,1fr);gap:5px;max-width:100%;border-radius:10px;cursor:zoom-in}
-.jr-photo-open img{display:block;object-fit:contain;height:var(--photo-height);min-width:calc(var(--photo-height)*.82);max-width:var(--thumb-width);background:#f4f7f8;border-radius:10px;outline:1px solid #0d3a5014;outline-offset:-1px}
+.jr-photo-open img{display:block;object-fit:contain;height:var(--photo-height);min-width:calc(var(--photo-height)*.82);max-width:var(--thumb-width);background:var(--surface-soft);border-radius:10px;outline:1px solid #0d3a5014;outline-offset:-1px}
 .jr-photo-open:hover img,.jr-photo-open:focus-visible img{outline-color:#369d92}
-.jr-photo .jr-photo-open span{display:block;width:0;min-width:100%;font-size:11px;font-weight:400;line-height:1.35;text-align:center;color:#637688;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
-.jr-photo-open small{font-size:10px;line-height:1.2;color:#637688}
-.jr-photo .jr-attach-remove{position:absolute;right:-5px;top:-5px;width:21px;height:21px;background:#fff;color:#334c5d;border:1px solid #dce5e8;box-shadow:0 1px 4px #112f441a}
-.jr-photo .jr-attach-remove:hover{color:#9d392f;background:#fff4f2;border-color:#eebbb2}
+.jr-photo .jr-photo-open span{display:block;width:0;min-width:100%;font-size:11px;font-weight:400;line-height:1.35;text-align:center;color:var(--muted);white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.jr-photo-open small{font-size:10px;line-height:1.2;color:var(--muted)}
+.jr-photo .jr-attach-remove{position:absolute;right:-5px;top:-5px;width:21px;height:21px;background:var(--panel);color:var(--quiet);border:1px solid var(--line);box-shadow:0 1px 4px #112f441a}
+.jr-photo .jr-attach-remove:hover{color:var(--error);background:var(--error-bg);border-color:var(--error-line)}
 .chat-file-strip>.jr-dialog{width:fit-content;max-width:96vw;max-height:94dvh;padding:16px}
 .chat-file-strip>.jr-dialog .jr-dialog-header{margin-bottom:12px}
 .chat-file-strip>.jr-dialog h2{max-width:min(76vw,720px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:15px}
 .chat-file-strip .jr-photo-large{display:block;object-fit:contain;max-width:100%;max-height:calc(94dvh - 80px);border-radius:8px}
-.chat-file-strip .jr-document{display:flex;align-items:center;gap:8px;padding:7px 8px;border:1px solid #dfe7ec;border-radius:10px;background:#f9fbfc;max-width:min(100%,230px)}
-.jr-document i{flex:none;display:grid;place-items:center;width:30px;height:32px;border-radius:7px;background:#e8f0f9;color:#49658d}
-.jr-document i.sheet{background:#e1f3ee;color:#197363}
+.chat-file-strip .jr-document{display:flex;align-items:center;gap:8px;padding:7px 8px;border:1px solid var(--line);border-radius:10px;background:var(--surface-soft);max-width:min(100%,230px)}
+.jr-document i{flex:none;display:grid;place-items:center;width:30px;height:32px;border-radius:7px;background:var(--blue-bg);color:var(--muted)}
+.jr-document i.sheet{background:var(--teal-lit);color:var(--teal-dark)}
 .chat-file-text{display:grid;gap:2px;min-width:0}
 .chat-file-text b{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;line-height:1.4}
-.chat-file-text small{font-size:11px;line-height:1.4;color:#66768a}
+.chat-file-text small{font-size:11px;line-height:1.4;color:var(--muted)}
 .chat-file-strip:has(.jr-photo) .jr-document{align-self:center;margin-bottom:15px}
 @media(max-width:730px){
  .chat-file-strip,.chat-file-strip.files-sent{--photo-height:74px;gap:11px;max-height:clamp(106px,28dvh,212px);padding-right:6px}

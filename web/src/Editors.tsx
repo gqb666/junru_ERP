@@ -121,11 +121,11 @@ export function OrderFields({v,on,compact=false}:{v:AnyRow;on:Change;compact?:bo
   <Field label="成交销售" required><Select items={sellerOptions(sellers)} disabled={!!v.edit_id} value={v.owner_id} placeholder="请选择"
     on={owner_id=>patch({owner_id,...(v.customer_id&&owner_id!==v.owner_id?{customer_id:'',inquiry_id:'',name:'',unit:'',channel:'待定',category:'待核'}:{})})}/></Field>
  </div>
- <FormSection title="产品明细" extra={<Btn variant="link" disabled={lines.length>=32} onClick={()=>update([...lines,{product:'',amount:''}])}><Plus size={15}/>添加产品</Btn>}>
+ <FormSection title="产品明细" extra={<Btn variant="link" disabled={lines.length>=32} reason="单份合同最多登记 32 项产品" onClick={()=>update([...lines,{product:'',amount:''}])}><Plus size={15}/>添加产品</Btn>}>
  <div className="line-items">{lines.map((l,i)=><div className="line-item" key={i}>
   <Select aria-label={'第'+(i+1)+'项产品'} items={d.products} value={l.product} placeholder="产品分类" on={product=>update(lines.map((r,j)=>j===i?{...r,product}:r))}/>
   <Money aria-label={'第'+(i+1)+'项金额'} value={l.amount} on={amount=>update(lines.map((r,j)=>j===i?{...r,amount}:r))}/>
-  <IconBtn label={'删除产品 '+(i+1)} disabled={lines.length===1} onClick={()=>update(lines.filter((_,j)=>j!==i))}><Trash2 size={15}/></IconBtn>
+  <IconBtn label={'删除产品 '+(i+1)} disabled={lines.length===1} reason="至少保留一项产品" onClick={()=>update(lines.filter((_,j)=>j!==i))}><Trash2 size={15}/></IconBtn>
  </div>)}</div>
  <div className="form-grid money-row">
  <Field label="整单折扣"><Money value={v.discount} on={discount=>update(lines,discount)} placeholder="0.00"/></Field>

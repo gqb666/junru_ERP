@@ -21,10 +21,12 @@ import {Inquiries,Clients,Cash,Drafts} from './Business'
 import {Models,Members,Audit} from './Settings'
 import {PanelHost} from './Panels'
 import {Assistant} from './Assistant'
+import {savedForm,useWriteGuard} from './WriteGuard'
 import './base.css'
 import './work.css'
 import './panels.css'
 import './mobile.css'
+import './workspace.css'
 
 const initial=new URLSearchParams(location.hash.slice(1))
 const entry=initial.get('launch')
@@ -63,14 +65,16 @@ function App(){
  const [assistantIntent,setIntent]=useState<AssistantIntent>({seq:0}),[aiOpen,setAI]=useState(false)
  const [toast,setToast]=useState<{msg:string;error:boolean}>(),toaster=useRef(0)
  const [problem,setProblem]=useState(''),sequence=useRef(0)
+ const reading=useRef<{query:string;controller:AbortController;result:Promise<Snapshot>}|undefined>(undefined)
  const [newVersion,setNewVersion]=useState(false)
  const startProvider=useRef(setupProvider)
  const notice:Store['notice']=useCallback((msg,error=false)=>{
+  if(!msg)return
   clearTimeout(toaster.current);setToast({msg,error});toaster.current=window.setTimeout(()=>setToast(undefined),error?6200:3000)
  },[])
  const show:Store['show']=useCallback((kind,id,payload)=>setStack(a=>[...a,{kind,id,payload,key:fresh()}]),[])
- const close:Store['close']=useCallback(all=>setStack(a=>all?[]:a.slice(0,-1)),[])
  const reset=(status=401,message='')=>{
+  reading.current?.controller.abort();reading.current=undefined
   sequence.current++;last.current=undefined;setData(undefined);setStack([]);setAI(false);startChatIn('');setProblem(message)
   setAuth(status===428?'must':'login');setFilter(noFilter);filterRef.current=noFilter;setIntent({seq:0});setToast(undefined)
  }
@@ -80,7 +84,13 @@ function App(){
   const params=new URLSearchParams({month:m??previous?.month??'',...(f??filterRef.current)})
   setBusy(true)
   try{
-   const d=await api<Snapshot>('state?'+params.toString())
+   const query='state?'+params.toString()
+   if(reading.current?.query!==query){
+    reading.current?.controller.abort()
+    const controller=new AbortController()
+    reading.current={query,controller,result:api<Snapshot>(query,undefined,controller.signal)}
+   }
+   const d=await reading.current.result
    if(id!==sequence.current)return
    d.rights=[...d.rights,...d.assistant_rights,'personal']
    if(!previous||previous.identity.id!==d.identity.id||previous.identity.role!==d.identity.role||previous.rights.join()!==d.rights.join()||Object.keys(d.access).some(k=>previous.access[k]!==d.access[k])){
@@ -103,8 +113,19 @@ function App(){
     if(e instanceof ApiError&&(e.status===401||e.status===428)){reset(e.status);return}
     if(!previous){setProblem(asMsg(e));setAuth('retry')}
     else{setOnline(false);notice(asMsg(e),true)}
-  }finally{if(id===sequence.current)setBusy(false)}
+  }finally{if(id===sequence.current){reading.current=undefined;setBusy(false)}}
  },[notice])
+ const afterWrite=useCallback(async(m?:string,f?:Filter)=>{
+   reading.current?.controller.abort();reading.current=undefined
+   await refresh(m,f)
+   return last.current?.revision??0
+ },[refresh])
+ const {guard,submit,overlay}=useWriteGuard(data,afterWrite,notice)
+ const close:Store['close']=useCallback((all,saved)=>{
+  if(saved)savedForm()
+  const scope=document.querySelector<HTMLElement>(all?'.panel-box':'.panel-page:not([hidden])')
+  guard(()=>setStack(a=>all?[]:a.slice(0,-1)),scope)
+ },[guard])
  const boot=useCallback(async()=>{
    setAuth('loading')
    if(entry){
@@ -118,7 +139,7 @@ function App(){
    void boot()
    return()=>window.removeEventListener('auth-reset',onAuth)
  },[boot])
- const go:Store['go']=useCallback((r,tab)=>{
+ const go:Store['go']=useCallback((r,tab)=>guard(()=>{
    const d=last.current
    if(!d||!pages.some(p=>p.id===r&&d.rights.includes(p.right)))return
    if(r==='agent1688')startChatIn('')
@@ -129,13 +150,15 @@ function App(){
    if(tab?.startsWith('profile:')&&(r==='chat'||r==='agent1688'))history.replaceState(null,'','#'+r+'/'+tab.slice(8))
    else if(tab==='guide:xlsx'&&(r==='chat'||r==='agent1688'))history.replaceState(null,'','#'+r+'/excel')
    else if(!tab||r!=='stores'||destination().tab!==tab)history.replaceState(null,'','#'+r)
-   if(!['sales','insights'].includes(r)&&Object.values(filterRef.current).some(Boolean))void refresh(undefined,noFilter)
+   if(!['sales','insights'].includes(r)&&(Object.values(filterRef.current).some(Boolean)||
+    (reading.current&&[...new URLSearchParams(reading.current.query.split('?')[1])].some(([k,v])=>k!=='month'&&v))))void refresh(undefined,noFilter)
    document.getElementById('main-view')?.scrollTo({top:0})
- },[refresh,route])
+ }),[guard,refresh,route])
  useEffect(()=>{
   if(auth!=='ok')return
-  function changePage(){
+  function changePage(e:HashChangeEvent){
     const target=destination()
+    if(document.querySelector('[data-unsaved="true"],.write-dialog[open]'))history.replaceState(history.state,'',e.oldURL)
     if(pages.some(p=>p.id===target.page))go(target.page as Route,target.tab||undefined)
   }
   window.addEventListener('hashchange',changePage)
@@ -146,13 +169,6 @@ function App(){
    if(!kind&&!draft&&aiOpen){setAI(false);return}
    if(kind||draft)setIntent({kind,draft,sample,text,seq:Date.now()})
    setAI(true)
- }
- const submit:Store['submit']=async(action,data,key=fresh())=>{
-   const result=await api('command',{action,data,key})
-   const m=result.date?.slice(0,7)
-   await refresh(m,['order','inquiry','slip','draft_confirm'].includes(action)?noFilter:undefined)
-   notice(result.message||'已保存')
-   return result
  }
  useEffect(()=>{
    if(auth!=='ok')return
@@ -171,13 +187,13 @@ function App(){
      }catch{/* Connection status is handled by the workspace poll. */}
    }
    async function poll(){
-    if(document.hidden||pending||!last.current)return
+    if(document.hidden||pending||!last.current||reading.current)return
     pending=true
     try{
       if(Date.now()-lastCheck>60000)void checkUI()
       const r=await api('revision')
       if(r.identity!==last.current?.identity.id){location.reload();return}
-      if(r.revision!==last.current?.revision)await refresh()
+      if(r.revision!==last.current?.revision&&!reading.current)await refresh()
       else setOnline(true)
     }catch{setOnline(false)}finally{pending=false}
    }
@@ -190,22 +206,22 @@ function App(){
  },[auth,refresh])
  useEffect(()=>{
   function key(e:KeyboardEvent){
-   if(auth!=='ok')return
+   if(auth!=='ok'||e.defaultPrevented||document.querySelector('dialog[open]'))return
    if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){
-    e.preventDefault();if(!stack.length)show('palette')
+    e.preventDefault();if(stack.at(-1)?.kind!=='palette')show('palette')
    }
    if(e.key==='Escape'&&!e.defaultPrevented){
-    if(stack.length)close()
+    if(stack.length){e.preventDefault();close()}
     else if(aiOpen)setAI(false)
    }
   }
   window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key)
- },[auth,stack.length,aiOpen,close,show])
+ },[auth,stack,aiOpen,close,show])
  if(auth==='login'||auth==='must')return <Login key={auth} problem={problem} must={auth==='must'} onSuccess={refresh}/>
  if(!data||auth!=='ok')return <div className="boot"><div><Mark size={54}/></div><b>君如协同</b>{auth==='retry'?<><p>{problem}</p><Btn variant="primary" onClick={()=>void refresh()} busy={busy}>重新连接</Btn></>:<span><Spin/>连接工作区</span>}</div>
  const me=data.identity
- const store:Store={data,route,newVersion,chatMonth:chatPeriod||data.today.slice(0,7),go,tab,setTab,can:r=>data.rights.includes(r),show,close,submit,refresh,busy,filter,notice,assistant,
-   logout:async()=>{try{await api('session/logout',{});history.replaceState(null,'',location.pathname);reset()}catch(e){notice(asMsg(e),true)}},
+ const store:Store={data,route,newVersion,chatMonth:chatPeriod||data.today.slice(0,7),go,tab,setTab,can:r=>data.rights.includes(r),show,close,guard,submit,refresh,busy,filter,notice,assistant,
+   logout:()=>guard(async()=>{try{await api('session/logout',{});history.replaceState(null,'',location.pathname);reset()}catch(e){notice(asMsg(e),true)}}),
    staff:id=>data.users.find(u=>id===u.id)?.name||id||'—',
    customer:id=>data.customers.find(c=>c.id===id)?.name||data.customer_refs.find(c=>c.id===id)?.name||data.orders.find(o=>o.customer_id===id)?.name||'—',
    sellers:data.users.filter(u=>u.enabled&&['sales','owner','leader'].includes(u.role)&&
@@ -213,11 +229,11 @@ function App(){
  const Page=shows[route]
  const scope=JSON.stringify([me.id,me.role,me.team,data.access,data.rights])
  const chatKey=(route==='chat'||route==='agent1688')?route+scope+(tab.startsWith('profile:')?tab:'')+(route==='agent1688'?data.shop_chat_scope:data.chat_scope)+JSON.stringify([data.model.id,data.model.version,data.model.provider_version]):scope
- return <Context.Provider value={store}><ConversationProvider><Shell online={online} aiOpen={aiOpen}>
+ return <Context.Provider value={store}><ConversationProvider><Shell online={online} aiOpen={aiOpen} panels={<PanelHost key={scope} stack={stack}/>}>
  {newVersion&&<div className="ui-update" role="status">页面有更新，请先保存正在编辑的内容。<Btn variant="link" onClick={()=>location.reload()}>刷新到新版</Btn></div>}
  <Page key={chatKey}/></Shell></ConversationProvider>
  {(data.rights.includes('entry')||(data.rights.includes('view_drafts')&&!!assistantIntent.draft))&&<Assistant key={scope+data.chat_scope} open={aiOpen} intent={assistantIntent} hide={()=>setAI(false)}/>}
- <PanelHost key={scope} stack={stack}/>
+ {overlay}
  <AnimatePresence>{toast&&<motion.div key="toast" className={'toast'+(toast.error?' bad':'')} role="status" initial={{y:16,opacity:0}} animate={{y:0,opacity:1}} exit={{y:8,opacity:0}}>{toast.error?<AlertCircle size={18}/>:<CheckCircle2 size={18}/>}<span>{toast.msg}</span><IconBtn label="关闭提示" onClick={()=>setToast(undefined)}><X size={15}/></IconBtn></motion.div>}</AnimatePresence>
  </Context.Provider>
 }

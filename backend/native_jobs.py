@@ -8,7 +8,7 @@ import base64
 import json
 import re
 from sqlalchemy import select
-from . import ai_access,artifacts,cloud,excel,operations,permissions,shops
+from . import db,ai_access,artifacts,cloud,excel,operations,permissions,shops
 from .models import Inquiry
 from .core import need,Rule,datestr,period,money,txt,visible_inquiry
 
@@ -77,6 +77,7 @@ def advertising(s,u,args):
     total={k:ads["totals"][k] for k in ("spend","clicks","leads")}
     title="广告投放监测 · "+(store or "可见店铺合计")+" · "+month+(" · 模拟数据" if trial(u) else "")
     need(all(row["tool"].isprintable() for row in rows),"请先去除投放工具名称中的换行符")
+    db.release_reader(u)
     result=request("ad",title=title,date_label=month,rows=rows,total=total)
     try:
         blob=base64.b64decode(result["xlsx"],validate=True)
@@ -166,6 +167,7 @@ def inquiries(s,u,args,files=False):
     need(len(people)<=1800,"客户数超过 1800，请分店铺或分批核对")
     group={f"p{n}":item for n,item in enumerate(people,1)}
     data=[dict(id=k,first=v["first"],inquiry=v["inquiry"]) for k,v in group.items()]
+    db.release_reader(u)
     result=request("inquiry",date=day,people=data)
     mapping=result.get("groups")
     need(isinstance(mapping,dict) and mapping.keys()==group.keys() and all(x in TOKENS for x in mapping.values()),BAD,503,"JOB_FAILED")
@@ -195,6 +197,7 @@ def inquiries(s,u,args,files=False):
 def workbook(u,args):
     meta,blob=artifacts.read(u,args["file_id"])
     need(meta["kind"]=="xlsx","请选择一份 .xlsx 工作簿")
+    db.release_reader(u)
     report=request("workbook",xlsx=base64.b64encode(blob).decode("ascii")).get("review")
     need(isinstance(report,dict) and all(type(report.get(k)) is int and 0<=report[k]<=10000000 for k in
         ("errors","warnings","infos","sheets","skipped","formulas")),BAD,503,"JOB_FAILED")

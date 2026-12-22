@@ -1488,6 +1488,7 @@ async function run(){
    await field('第1项金额').fill('12500')
    await viewport('角色-销售录单')
    await click('登记并提交审核',panel())
+   await click('确认提交',page.locator('.write-dialog'))
    await dialog('订单详情')
    await hidden('审核通过',panel())
    await close()
@@ -1519,6 +1520,7 @@ async function run(){
    await dialog('订单详情')
    phase='组长审核通过'
    await click('审核通过',panel())
+   await click('确认提交',page.locator('.write-dialog'))
    await panel().waitFor({state:'hidden'})
    const approved=await state()
    assert.equal(approved.totals.sales,sup.totals.sales+1250000)
@@ -1556,6 +1558,7 @@ async function run(){
    assert.equal(Number(await field('分配金额').inputValue()),5000)
    await viewport('角色-财务回款')
    await click('确认到账',panel())
+   await click('确认提交',page.locator('.write-dialog'))
    await dialog('流水详情')
    await close()
    const oct=await state('2027-10')

@@ -37,6 +37,7 @@ export function OrderPanel({id}:{id:string}){
  <><Btn disabled={busy} onClick={()=>set(true)}>退回修改</Btn><Btn variant="primary" busy={busy} onClick={()=>review('approve')}><Check size={17}/>审核通过</Btn></>:
  o.status==='已退回'&&can('order')?<Btn variant="primary" onClick={()=>show('newOrder',id,{edit:true})}>修改后重新提交</Btn>:
  approved&&can('approve')?<Btn onClick={()=>show('change',id)}>登记合同调整</Btn>:undefined}>
+ <div className="order-layout"><div className="doc-primary">
  <div className="detail-hero">
   <div className="between"><span>{o.number}</span><StateTag>{o.status}</StateTag></div>
   <h2>{o.name}</h2>
@@ -63,10 +64,20 @@ export function OrderPanel({id}:{id:string}){
  </FormSection>
  {!!o.changes.length&&<FormSection title="合同调整">
  {o.changes.map(a=><div className="context-bar" key={a.id}><Pair head={a.reason} sub={a.effective_on+' · '+staff(a.actor_id)}/><b>¥ {cash(a.amount)}</b></div>)}</FormSection>}
+ </div><div className="doc-related">
  {approved?can('view_cash')&&<FormSection title="已分配回款" extra={<StateTag>{o.open===0?'已结清':o.paid?'部分回款':'待回款'}</StateTag>}>
  {o.payments.length?<div className="preview-list">{o.payments.map((p,i)=><button key={i} disabled={!p.payment_id} onClick={()=>show('receipt',p.payment_id)}><Pair head={p.posted_on} sub={p.number}/><b>¥ {cash(p.amount)}</b>{p.payment_id&&<ChevronRight size={15}/>}</button>)}</div>:<p className="mini-help">暂无回款记录</p>}
- {o.paid>o.current&&<Notice kind="warn">已收超过调整后净额 ¥{cash(o.paid-o.current)}，请财务核对退款。</Notice>}</FormSection>:<Notice>审核通过后自动进入成交表，计入 {monthCn(o.signed_on.slice(0,7))} 的业绩。</Notice>}
- {o.reviewed_at&&<div className="mini-help">{staff(o.reviewed_by)} · {when(o.reviewed_at)} {o.status==='已审核'?'通过审核':'退回'}</div>}
+ {o.paid>o.current&&<Notice kind="warn">已收超过调整后净额 ¥{cash(o.paid-o.current)}，请财务核对退款。</Notice>}</FormSection>:null}
+ <FormSection title="审核进度">
+  <ol className="doc-progress">
+   <li><b>登记订单</b><span>{staff(o.owner_id)} · {o.entered_at?when(o.entered_at):'签约日 '+o.signed_on}</span></li>
+   <li data-stage={o.status}><b>{approved?'审核通过':o.status}</b><span>{o.reviewed_at?staff(o.reviewed_by)+' · '+when(o.reviewed_at):'等待审核人处理'}</span></li>
+   {approved&&<li><b>已同步成交表</b><span>签约归属 {monthCn(o.signed_on.slice(0,7))}</span></li>}
+   {o.changes.map(a=><li key={a.id}><b>合同调整　¥ {cash(a.amount)}</b><span>{a.effective_on} · {staff(a.actor_id)}</span></li>)}
+  </ol>
+  {!approved&&<p className="mini-help">审核通过后计入 {monthCn(o.signed_on.slice(0,7))} 的业绩。</p>}
+ </FormSection>
+ </div></div>
  </Body>
 }
 function InquiryStore({i,returnAfterStore}:{i:Inquiry;returnAfterStore?:boolean}){
@@ -83,7 +94,7 @@ function InquiryStore({i,returnAfterStore}:{i:Inquiry;returnAfterStore?:boolean}
  return <FormSection title="店铺 / 来源细分">
   <div className="between">
    <div style={{flex:1,minWidth:0}}><Select aria-label="询盘店铺" value={store} on={value=>{setStore(value);setError('')}} disabled={busy} items={options} placeholder="未记录店铺"/></div>
-   <Btn variant="soft" busy={busy} disabled={store===(i.store||'')} onClick={save}>保存店铺</Btn>
+   <Btn variant="soft" busy={busy} disabled={store===(i.store||'')} reason="尚未更改店铺" onClick={save}>保存店铺</Btn>
   </div>
   {error?<Notice kind="error">{error}</Notice>:<p className="mini-help">登记店铺后，运营核对群报单时可从历史询盘带出。</p>}
  </FormSection>

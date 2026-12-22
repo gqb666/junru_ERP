@@ -12,6 +12,7 @@ import sys
 import tempfile
 import threading
 import time
+from contextlib import nullcontext
 from pathlib import Path
 
 from . import ai_access,config
@@ -241,7 +242,7 @@ def public_status():
                        for name in alias_names(True,index) if same or name in SHOP_NAMES],accounts=[public(v) for v in a.values()],
                 version=index.get("version",""))
 
-def manage(name,version,decision,ref="",shared=False):
+def manage(name,version,decision,ref="",shared=False,*,write_guard=nullcontext):
     choice(decision,("bind","add","release","share"),"操作")
     need(type(shared) is bool,"请核对授权范围")
     with LOCK:idx=load()
@@ -275,10 +276,10 @@ def manage(name,version,decision,ref="",shared=False):
         if name in rows:blocked.add(stable_identity(rows[name]))
         blocked.discard(stable_identity(old))
         rows[name]=record(old,decision=="share" and shared)
-    with LOCK:
+    if decision in ("bind","add") or decision=="share" and shared:
+        need(generation()==idx["generation"],"登录状态已变化，请重新核对。",409,"CONFLICT")
+    with write_guard(),LOCK:
         need(load().get("version")==version,"授权已变化，请重新核对。",409,"CONFLICT")
-        if decision in ("bind","add") or decision=="share" and shared:
-            need(generation()==idx["generation"],"登录状态已变化，请重新核对。",409,"CONFLICT")
         idx.update(version=uid(),blocked=sorted(blocked))
         save(idx)
     return name

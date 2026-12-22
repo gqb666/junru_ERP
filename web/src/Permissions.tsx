@@ -86,7 +86,7 @@ export function Permissions(){
 
  return <>
   <PageTitle title="角色权限"><span className="lock"><ShieldCheck size={15}/>计算列始终受保护</span></PageTitle>
-  <div className="perm-layout">
+  <div className="perm-layout" data-unsaved={!!changes}>
    <section className="card perm-roles" aria-label="角色列表">
     <div className="perm-caption"><h3>角色</h3><small>启用人数</small></div>
     {roles.map(id=><button key={id} type="button" data-role={id} aria-pressed={role===id} onClick={()=>choose(id)}>
@@ -106,7 +106,7 @@ export function Permissions(){
      </div>
      {editable&&<div className="perm-actions">
       <Select aria-label="批量设置" value="" placeholder="批量设置" disabled={disabled} on={bulk} items={levels.map(l=>[l.id,'全部'+l.label])}/>
-      <Btn className="sm" onClick={()=>change(base.defaults[role])} disabled={disabled||atDefault}><RotateCcw size={14}/>恢复默认</Btn>
+      <Btn className="sm" onClick={()=>change(base.defaults[role])} disabled={disabled||atDefault} reason={atDefault?'当前角色已使用默认权限':'当前角色不可编辑'}><RotateCcw size={14}/>恢复默认</Btn>
      </div>}
     </div>
     {groups.map(group=><div className="perm-group" key={group}>
@@ -139,7 +139,7 @@ export function Permissions(){
      <div className="perm-actions">
       {changes&&<Btn variant="ghost" disabled={saving} onClick={()=>setChanges(null)}>撤销全部</Btn>}
       {stale?<Btn variant="primary" onClick={reconcile}>重新核对</Btn>:
-       <Btn variant="primary" disabled={!changes} busy={saving} onClick={save}>保存更改</Btn>}
+       <Btn variant="primary" disabled={!changes} reason="没有需要保存的权限修改" busy={saving} onClick={save}>保存更改</Btn>}
      </div>
     </div>
    </section>

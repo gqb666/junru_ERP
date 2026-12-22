@@ -113,8 +113,8 @@ function DealEditor({live,reload}:{live:Order;reload:()=>void}){
   {stale&&!busy?<><span className="deal-conflict">合同或询盘已更新，请重新核对。</span><Btn onClick={async()=>{await refresh();reload()}}><RefreshCw size={15}/>载入新版</Btn></>:
    <div className="deal-actions">
     <Btn variant="ghost" onClick={()=>close()} disabled={!!busy}>{active?'取消':'关闭'}</Btn>
-    {supplement&&<Btn variant={verify?'plain':'primary'} busy={busy==='deal'} disabled={blocked||sourceChanged} onClick={()=>save(false)}>保存成交资料</Btn>}
-    {verify&&<Btn variant="primary" busy={busy==='verify_deal'} disabled={blocked||reviewChanged||unresolved} onClick={()=>save(true)}><Check size={16}/>确认核对</Btn>}
+    {supplement&&<Btn variant={verify?'plain':'primary'} busy={busy==='deal'} disabled={blocked||sourceChanged} reason={sourceChanged?'已调整询盘来源，请用「确认核对」保存':'正在处理成交资料'} onClick={()=>save(false)}>保存成交资料</Btn>}
+    {verify&&<Btn variant="primary" busy={busy==='verify_deal'} disabled={blocked||reviewChanged||unresolved} reason={unresolved?'请先选择本次成交对应的询盘':reviewChanged?'请先保存人工核对结果':'正在处理成交资料'} onClick={()=>save(true)}><Check size={16}/>确认核对</Btn>}
    </div>}
  </>}>
   <div className="context-bar"><Pair head={o.name} sub={o.number}/><b>¥ {cash(o.amount)}</b></div>
@@ -130,12 +130,14 @@ function DealEditor({live,reload}:{live:Order;reload:()=>void}){
   <fieldset className="deal-editor" disabled={blocked}>
    {match&&<InquiryChoice match={match} editable={choose&&!reviewChanged} value={selected} on={pick}/>}
    <FormSection title="成交客户信息">
+    {!active?<KeyValue rows={[[ '获客渠道',channel],['店铺',v.store||candidate?.store||'—'],['购买类型',category],['获客日',lead||v.lead_on||'—'],
+     ['成交日期',v.won_on||o.signed_on],['客户类别',v.client_type||'—'],['项目地址',v.address||'—'],['预估利润率',v.rate?String(v.rate).replace(/[%％]$/,'')+'%':'—'],['统计期',v.period_label||'—']]}/>:<>
     <div className="form-grid">
      <Field label="获客渠道"><Select items={d.order_channels} value={channel} disabled={!choose||selected!==''||reviewChanged}
       on={x=>{touch();setChannel(x);if(x!==channel)set({...v,store:''})}}/></Field>
      <Field label="首购 / 复购"><Select value={category} disabled={!approve&&!verify} on={x=>{setCategory(x);touch()}} items={['首购','复购','待核']}/></Field>
     </div>
-    <DealFields value={v} on={val=>{touch();set(val)}} channel={channel} lead={lead} disabled={!active}/>
+    <DealFields value={v} on={val=>{touch();set(val)}} channel={channel} lead={lead}/></>}
     {candidate?.store&&candidate.store!==v.store&&<p className="mini-help">仅修改本次成交的店铺。<Btn variant="link" onClick={()=>{touch();set({...v,store:candidate.store})}}>恢复为{candidate.store}</Btn></p>}
    </FormSection>
    {(d.identity.role!=='ops'||deal.review.status)&&<FormSection title="人工核对" extra={<small>未连接金蝶</small>}>

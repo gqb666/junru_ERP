@@ -116,19 +116,19 @@ function ContractDeals(){
  ]} footer={<><td colSpan={7}>合计 · {rows.length} 笔合同</td><td className="num">{cash(sum(rows,o=>o.amount))}</td><td colSpan={2}/></>}
  empty={empty}/>:
  view==='platform'?<Table key="group" id="deal-platform" rows={by} empty={empty} rowKey={r=>r.label} onRow={r=>{setPlatform(r.label);setView('detail')}} columns={[
- {title:'平台 / 店铺',render:r=><b>{r.label}</b>},
+ {title:'平台 / 店铺',priority:0,render:r=><b>{r.label}</b>},
  {title:'首购笔数',render:r=>r.first,amount:true},{title:'首购金额',render:r=>cash(r.firstSales),amount:true,calc:true},
  {title:'复购笔数',render:r=>r.repeat,amount:true},{title:'复购金额',render:r=>cash(r.repeatSales),amount:true,calc:true},
- {title:'待核类型',render:r=>r.unknown,amount:true},{title:'共计笔数',render:r=>r.total,amount:true},
- {title:'含复购销售额',amount:true,calc:true,render:r=><b>{cash(r.sales)}</b>},
+ {title:'待核类型',render:r=>r.unknown,amount:true},{title:'共计笔数',priority:2,render:r=>r.total,amount:true},
+ {title:'含复购销售额',priority:1,amount:true,calc:true,render:r=><b>{cash(r.sales)}</b>},
  {title:'',render:()=><ChevronRight size={15}/>,cl:'chev-col'}]}
  footer={<><td>合计</td>{(['first','firstSales','repeat','repeatSales','unknown','total','sales'] as const).map(k=><td key={k} className="num">{k.toLowerCase().includes('sales')?cash(sum(by,x=>x[k])):sum(by,x=>x[k])}</td>)}<td className="chev-col"/></>}/>:
  <Table key="extra" id="deal-extra" rows={rows} empty={empty} rowKey={o=>o.id} onRow={o=>show('deal',o.id)} columns={[
  {title:'客户 / 合同编号',render:o=><Pair head={o.name} sub={o.number}/>},
  {title:'客户类别',render:o=>o.deal?.extra.client_type||'—'},
  {title:'时间点',render:o=>o.deal?.extra.period_label||'—'},
- {title:'预估利润率',render:o=>o.deal?.extra.rate?o.deal.extra.rate+'%':'—',amount:true},
- {title:'预估毛利润',render:o=>cash(o.deal?.estimated_gross),amount:true,calc:true},
+ {title:'预估利润率',priority:20,render:o=>o.deal?.extra.rate?o.deal.extra.rate+'%':'—',amount:true},
+ {title:'预估毛利润',priority:20,render:o=>cash(o.deal?.estimated_gross),amount:true,calc:true},
  {title:'运营核对',render:o=><DealProgress match={o.deal?.match}/>},
  {title:'是否一致',render:o=><Pair head={checkOf(o)} sub={o.deal?.review.basis}/>},
  {title:'',render:()=><ChevronRight size={15}/>,cl:'chev-col'}]}/>}
