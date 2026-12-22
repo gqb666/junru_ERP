@@ -4,14 +4,15 @@ import {api,useApp,asMsg,type ChartData,type AnyRow,type WorkProduct, noFilter} 
 import {IconBtn,Spin} from './ui'
 
 export function ExportButton({thread}:{thread?:string}){
- const {data,route,filter,notice}=useApp()
+ const {data,route,filter,notice,tab}=useApp()
  const [loading,setLoading]=useState(false)
  async function save(){
   if(loading)return
   setLoading(true)
   try{
    const f=route==='sales'||route==='insights'?filter:noFilter
-   const res=await fetch('/api/work/export',{method:'POST',headers:{'X-Junru':'workspace','Content-Type':'application/json'},
+   const profile=thread&&tab.startsWith('profile:')?'?profile='+encodeURIComponent(tab.slice(8)):''
+   const res=await fetch('/api/work/export'+profile,{method:'POST',headers:{'X-Junru':'workspace','Content-Type':'application/json'},
     cache:'no-store',credentials:'same-origin',body:JSON.stringify({module:route,month:data.month,...f,thread_id:thread})})
    if(!res.ok){const err=await res.json().catch(()=>({}));throw new Error(err.error||'导出未完成，请刷新重试')}
    const blob=await res.blob()

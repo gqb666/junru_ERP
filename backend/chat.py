@@ -3,7 +3,7 @@ No user credentials, raw database access, or mutating tools are delegated to a m
 """
 import asyncio,base64,json,re,zlib
 from contextlib import aclosing
-from dataclasses import dataclass,field
+from dataclasses import dataclass,field,replace
 from datetime import timedelta
 from typing import Any
 import anyio
@@ -11,13 +11,13 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import defer
 from mcp.shared.memory import create_connected_server_and_client_session
-from agent import server
+from agent import server,merchant
 from agent.extended_schemas import REPORTS,FILES,SHOP,EXTRA,NATIVE,ATTACHED
 from agent.toolkit import TOOLS, check, wrap
-from . import admin,ai_access as acl,auth,config,db,gateway,skills
+from . import admin,ai_access as acl,auth,config,db,gateway,skills,agent_space,remote_mcp
 from .core import Rule,get,need,only,period,trace,txt,in_team,day
 from .models import Draft,User,Sale,Customer,Inquiry,Payment,uid
-from . import tool_scope,finance,agent_flow,agent_result,shop_agent,query_runtime,chat_inspection,step_notes
+from . import tool_scope,finance,agent_flow,agent_result,shop_agent,query_runtime,chat_inspection,step_notes,shop_ads,tool_recovery
 from .agent_context import ConversationScope,KINDS
 from .agent_evidence import Evidence,KEYS
 from .chat_protocol import contains_packet
@@ -34,23 +34,24 @@ def context(s,req,shop=False):
     flags=acl.flags(u,model)
     if shop:
         need("shop_chat" in flags,"1688 智能体未开放。",403,"FORBIDDEN")
-        return u,model,flags,[],shop_agent.scope(u,flags)
+        items=[x for x in skills.catalog(s)+agent_space.skills_for(s,u) if x.get("channel")=="agent1688"] if "library" in flags else []
+        return u,model,flags,items,shop_agent.scope(u,flags)
     need("chat" in flags,"业务聊天未开放或已停用",403,"FORBIDDEN")
     items=skills.catalog(s) if "library" in flags else []
     s.info["legacy_chat_scope"]=skills.legacy_scope(u,flags,items)
-    return u,model,flags,items,skills.scope(u,flags,items)
+    return u,model,flags,items+(agent_space.skills_for(s,u) if "library" in flags else []),skills.scope(u,flags,items)
 
 def chosen_skill(u,items,flags,key,shop=False):
     if not key:return None
-    if shop:return shop_agent.selected(u,key)
     if key.startswith("guide:"):
+        if shop:return shop_agent.selected(u,key)
         from sqlalchemy.orm import object_session
         from . import playbooks
         return playbooks.chosen(object_session(u),u,key[6:])
     test=key.startswith("test:")
     name=key[5:] if test else key
     item=next((x for x in items if x["id"]==name),None)
-    need(item and (not test or u.role in ("admin","owner") and item["status"] in ("草稿","已停用")),
+    need(item and (item.get("channel")=="agent1688")==shop and (not test or u.role in ("admin","owner") and item["status"] in ("草稿","已停用")),
          "技能不存在或不能试跑",403,"FORBIDDEN")
     need(not acl.usable(u,item,flags,test),"当前账号无法使用此技能，请核对技能和表权限",403,"FORBIDDEN")
     return item
@@ -130,9 +131,15 @@ def history(s,req,shop=False):
     out={}
     scopes=[scope] if shop else [scope,s.info.get("legacy_chat_scope")]
     q=select(Draft).filter_by(actor_id=u.id,kind=shop_agent.KIND if shop else KIND).where(Draft.fingerprint.in_(scopes)).order_by(Draft.created_at.desc(),Draft.id.desc()).limit(150)
+    profile=txt(getattr(req,"query_params",{}).get("profile"),"智能体",48,False)
+    if profile:
+        chosen=agent_space.available(s,u,profile,"agent")
+        need(agent_space.unpack(chosen)["channel"]==("agent1688" if shop else "chat"),"智能体所属会话不符。",403)
+        q=q.where(Draft.origin==agent_space.thread_origin(profile,shop))
+    else:q=q.where(~Draft.origin.startswith("ap:"))
     for item,msg in visible_messages(s,u,s.scalars(q.options(defer(Draft.result))),scope,shop):
         record=out.setdefault(item.model_name,dict(id=item.model_name,title="",updated_at=item.created_at,messages=[]))
-        record["messages"].insert(0,{k:msg[k] for k in ("question","answer","sources","skill","steps","model","month","retryable") if k in msg})
+        record["messages"].insert(0,{k:msg[k] for k in ("question","answer","sources","skill","steps","model","month","retryable","attachments") if k in msg})
         record["title"]=msg["question"][:60]
     return dict(threads=list(out.values()))
 
@@ -190,6 +197,13 @@ class Turn:
     concurrency:int=acl.DEFAULT_QUERY_CONCURRENCY
     summarize:bool=False
     partial:bool=False
+    attempts:int=0
+    documents:tuple=()
+    attachments:tuple=()
+    image:str=""
+    profile:dict=field(default_factory=dict)
+    external:dict=field(default_factory=dict)
+    profile_stamp:str=""
 
     @property
     def run_key(self):return (self.actor,self.shop)
@@ -199,12 +213,16 @@ class Turn:
         need(u.id==self.actor and scope==self.scope,"权限已变更，请刷新后重新提问",403,"FORBIDDEN")
         need(model["mode"]=="remote" and self.policy==model_key(model),
              "模型配置已更新，请刷新后重新提问。",409,"STALE_VERSION")
+        if self.profile_stamp:
+            _,_,stamp=agent_space.activate(s,u,flags,items,self.profile.get("id"),self.shop)
+            need(stamp==self.profile_stamp,"智能体、技能或 MCP 设置已更新，请重新提问。",409,"STALE_VERSION")
         if self.skill:
             selected=chosen_skill(u,items,flags,self.skill_id,self.shop)
             need(selected["version"]==self.skill["version"],"技能已变更，请重新选择。",409)
         return u
 
     def resolve_sync(self,name,raw):
+        if name in self.external and name in self.allowed:return remote_mcp.validate(self.external[name],raw)
         need(name in self.allowed and name in acl.TOOL_RIGHTS,"当前账号或技能不能使用此工具。",403,"FORBIDDEN")
         if self.skill and self.skill_id.startswith("guide:") and name in ("read_accio_tool","request_accio_action"):
             need(raw.get("name") in self.skill.get("provider_tools",[]),"该工具不属于所选工作流。",403,"FORBIDDEN")
@@ -214,13 +232,20 @@ class Turn:
             check(name,args)
             return args
         if name=="read_file":
-            need(self.file_id and not set(raw)-{"length","offset"},"请先附上本轮要读取的文件",403,"FORBIDDEN")
-            args=dict(raw,file_id=self.file_id)
+            need(self.file_id and not set(raw)-{"length","offset","attachment"},"请先附上本轮要读取的文件",403,"FORBIDDEN")
+            need(len(self.documents)==1 or "attachment" in raw,"读取多份文件时请指定 attachment，按上传顺序从 1 开始。",422,"ATTACHMENT_INDEX")
+            index=raw.get("attachment",1)
+            need(type(index) is int and 1<=index<=len(self.documents),"只能读取本轮所选附件。",403,"FORBIDDEN")
+            args={k:v for k,v in raw.items() if k!="attachment"}
+            args["file_id"]=self.documents[index-1]
             check(name,args)
             return args
         if self.shop:
             shop_agent.check_output(name,raw)
-            return self.scope_state.resolve(name,raw,None,catalog=shop_agent.CATALOG)
+            args=self.scope_state.resolve(name,raw,None,catalog=shop_agent.CATALOG)
+            context=[*self.profile.get("skills",[]),*([self.skill] if self.skill else [])]
+            guidance=dict(channel="agent1688",content="\n".join([self.profile.get("content",""),*(v["content"] for v in context)]))
+            return shop_ads.bind(name,args,guidance,self.text,self.previous.get("calls",()))
         if self.directory is None:
             with db.Session() as s:
                 u=self.verify(s)
@@ -238,23 +263,26 @@ class Turn:
             u=self.verify(s)
             need(tool in acl.allowed_tools(u),"数据权限已收回",403)
             if self.shop:
-                need(tool in shop_agent.allowed(u),"此工具未向 1688 智能体开放。",403,"FORBIDDEN")
+                need(tool in shop_agent.allowed(u,attached=bool(self.documents)),"此工具未向 1688 智能体开放。",403,"FORBIDDEN")
+            if tool=="read_file":
+                need(args.get("file_id") in self.documents,"只能读取本轮所选附件。",403,"FORBIDDEN")
             if tool in SHOP:
                 # All shop ACLs have been loaded. Return the SQL connection
                 # before the potentially long merchant network calls.
                 s.commit()
             if self.shop and tool==shop_agent.DETAIL:
                 value=shop_agent.inquiry(args)
+            elif self.shop and tool in shop_ads.LOOKUPS and "solution_id" in args:
+                value=shop_ads.lookup(tool,args)
+            elif self.shop and tool in merchant.AD_TOOLS:
+                need(acl.permitted(u,tool),"广告查询权限已变化",403,"FORBIDDEN")
+                value=shop_ads.sa.run(tool.removeprefix("shop_1688_"),args,exclude_joint=True)
             elif self.shop and tool in shop_agent.GUIDES:
                 value=shop_agent.guide_call(u,tool,args)
             elif self.shop and tool in shop_agent.SHEETS:
                 value=shop_agent.output(u,tool,args,self.evidence)
             else:value=gateway.handle(s,None,u,tool,args)
             return wrap(tool,"business-api" if tool in SHOP or tool=="read_accio_tool" else "mysql-test" if db.use_mysql() else "demo",value,trace_id)
-
-    async def execute(self,tool,args,trace_id):
-        try:return await anyio.to_thread.run_sync(self.execute_sync,tool,args,trace_id)
-        except Rule as e:raise ValueError(e.code) from None
 
     def meter(self):
         with db.write() as (s,ws):
@@ -279,13 +307,14 @@ class Turn:
                  skill=self.skill["name"] if self.skill else "",steps=steps,
                  references=sorted(evidence.refs),prior=state_data,model=self.model,
                  binding=self.policy,masked=masked[:2800],aliases=aliases)
+        if self.attachments:msg["attachments"]=list(self.attachments)
         if self.shop:shop_agent.buyer_links(msg)
         encrypted=encode_turn(msg)
         with db.write() as (s,ws):
             u=self.verify(s)
             last=s.scalar(latest(u,self.thread,shop=self.shop))
             need((last.id if last else "")==self.last,"会话已更新或已删除，请刷新后重试。",409)
-            doc=Draft(id=self.archive.key,kind=shop_agent.KIND if self.shop else KIND,status="已完成",origin="1688" if self.shop else "chat",request_key=self.key,model_name=self.thread,
+            doc=Draft(id=self.archive.key,kind=shop_agent.KIND if self.shop else KIND,status="已完成",origin=agent_space.thread_origin(self.profile.get("id"),self.shop),request_key=self.key,model_name=self.thread,
                       actor_id=u.id,fingerprint=self.scope,payload_enc=encrypted,result=self.archive.blocks or None)
             s.add(doc)
             for name in results:trace(s,u,"聊天查询 · "+name,self.thread,"",doc.id)
@@ -303,7 +332,7 @@ def model_key(model):
 def prepare(s,req,d,shop=False):
     need(not any(k in d for k in ("target","clear_target","consent","deep")),
          "聊天已更新。请刷新页面，使用已分配的模型。",409,"STALE_VERSION")
-    only(d,("text","skill","month","key","policy","thread_id","file_id"))
+    only(d,("text","skill","month","key","policy","thread_id","file_id","file_ids","image","image_name","profile"))
     u,model,flags,items,scope=context(s,req,shop)
     text=txt(d.get("text"),"问题",4000)
     base=period(d.get("month"))
@@ -311,35 +340,56 @@ def prepare(s,req,d,shop=False):
     need(re.fullmatch("[-a-zA-Z0-9_]{8,96}",key),"请求号格式不正确")
     key=("chat1688:" if shop else "chat:")+key
     need(not s.scalar(select(Draft.id).filter_by(actor_id=u.id,request_key=key)),"这条消息已保存，请查看历史会话。",409)
-    selection=txt(d.get("skill"),"技能",110,False)
+    profile_id=txt(d.get("profile"),"智能体",48,False)
+    profile,external,stamp=agent_space.activate(s,u,flags,items,profile_id,shop)
+    selection=txt(d.get("skill"),"技能",110,False) or skills.matches(items,u,flags,text,shop)
     skill=chosen_skill(u,items,flags,selection,shop)
     need(model["mode"]=="remote","尚未分配聊天模型，请联系管理员配置。",409,"MODEL_REQUIRED")
     policy=model_key(model)
     need(d.get("policy")==policy,"模型配置已更新，请刷新页面。",409,"STALE_VERSION")
     allowed=acl.allowed_tools(u) if "query" in flags else set()
     if shop:
-        allowed=shop_agent.allowed(u)
-        need(not d.get("file_id"),"1688 智能体只读取已授权的店铺数据。",403,"FORBIDDEN")
-        if skill:allowed.intersection_update(set(skill["tools"])|shop_agent.SHEETS|{"load_skill","list_1688_stores"})
-    elif skill and not skill["builtin"]:
+        allowed=shop_agent.allowed(u,attached=bool(d.get("file_id") or d.get("file_ids")))
+        if skill and (skill["tools"] or selection.startswith("guide:")):
+            allowed.intersection_update(set(skill["tools"])|shop_agent.SHEETS|{"read_file","load_skill","list_1688_stores"})
+    elif skill and not skill["builtin"] and not skill.get("personal"):
         permitted=set(skill["tools"])
         if selection.startswith("guide:"):permitted.update({"read_file","write_file","create_workbook","draw_chart","load_skill"})
         allowed.intersection_update(permitted)
+    if skill and not skill.get("personal"):external={}
+    allowed.update(external)
     allowed.difference_update({"list_files","download_file"})
-    file_id=d.get("file_id","")
-    if file_id:
+    need(not (d.get("file_id") and d.get("file_ids")),"请只提供一组附件。")
+    ids=d.get("file_ids",[d["file_id"]] if d.get("file_id") else [])
+    need(type(ids) is list and len(ids)<=300 and all(isinstance(v,str) for v in ids)
+         and len(set(ids))==len(ids),"请核对所选附件。")
+    attachments=[]
+    if ids or d.get("image"):
+        need("files" in flags and "query" in flags,"此账号未开启文件读取。",403,"FORBIDDEN")
+    if ids:
         from . import artifacts
         need("read_file" in allowed,"此技能或账号未开启文件读取",403,"FORBIDDEN")
-        attached=artifacts.read(u,file_id,True)
-        if attached["kind"]!="xlsx":allowed.discard("accio_workbook_check")
-        if attached["kind"]!="json":allowed.discard("accio_inquiry_files")
+        for file_id in ids:
+            meta=artifacts.read(u,file_id,True)
+            attachments.append({k:meta[k] for k in ("name","kind","size")})
+        if len(ids)!=1 or attachments[0]["kind"]!="xlsx":allowed.discard("accio_workbook_check")
+        if len(ids)!=1 or attachments[0]["kind"]!="json":allowed.discard("accio_inquiry_files")
     else:allowed.difference_update({"read_file",*ATTACHED})
+    image=""
+    if d.get("image"):
+        from .assistant import guard_image
+        need(model.get("vision"),"请先启用支持图片的模型。")
+        image=guard_image(d["image"])
+        attachments.append(dict(name=txt(d.get("image_name") or "图片","图片名称",105),kind="image"))
     thread=txt(d.get("thread_id"),"会话编号",48,False)
     previous={};last_id="";memory=[];aliases={}
     if thread:
         docs=list(s.scalars(latest(u,thread,agent_flow.MEMORY_TURNS,shop)))
         visible={doc.id:msg for doc,msg in visible_messages(s,u,docs,scope,shop)}
         need(docs and docs[0].id in visible,"该会话不可用，请新建对话。",404)
+        origin=agent_space.thread_origin(profile_id,shop)
+        need(all(doc.origin==origin if profile_id else not doc.origin.startswith("ap:") for doc in docs),
+             "请在原智能体继续此会话。",403,"FORBIDDEN")
         last_id=docs[0].id
         last=visible[last_id]
         if "query" in flags and last.get("binding") in (None,policy):
@@ -360,19 +410,46 @@ def prepare(s,req,d,shop=False):
     evidence=Evidence(aliases)
     store_scope=scope if shop else shop_agent.scope(u,flags) if "shop" in flags else ""
     return Turn(req,u.id,scope,text,base,previous,thread,last_id,key,policy,selection,skill,allowed,
-        ConversationScope(text,base,previous,aliases=evidence.values),evidence,memory,ROLES[u.role],trial,model["model"],file_id=file_id,shop=shop,
-        archive=chat_inspection.Archive(u.id,scope,shop,store_scope),
+        ConversationScope(text,base,previous,aliases=evidence.values),evidence,memory,ROLES[u.role],trial,model["model"],file_id=ids[0] if ids else "",documents=tuple(ids),attachments=tuple(attachments),image=image,shop=shop,
+        profile=profile,external=external,profile_stamp=stamp,
+        archive=chat_inspection.Archive(u.id,scope,shop,store_scope,profile=profile_id),
         shop_names=tuple(shop_agent.shops()) if shop else (),concurrency=acl.query_concurrency(u))
 
 
+class LocalTool:
+    """An isolated MCP call keeps its own typed, sanitized failure for recovery."""
+    def __init__(self,turn):
+        self.turn=turn
+        self.failure=None
+
+    async def execute(self,tool,args,trace_id):
+        try:return await anyio.to_thread.run_sync(self.turn.execute_sync,tool,args,trace_id)
+        except Rule as exc:
+            self.failure=tool_recovery.safe_failure(tool,exc)
+            raise ValueError(exc.code) from None
+
+
 async def query_one(turn,name,args):
+    if name in turn.external:
+        spec=turn.external[name]
+        def load_connection():
+            with db.Session() as s:
+                u=turn.verify(s)
+                doc,current=agent_space.service(s,u,spec["service"])
+                need(doc.version==spec["version"],"MCP 连接已经变化，请重新确认。",409)
+                return current
+        current=await anyio.to_thread.run_sync(load_connection)
+        return await remote_mcp.exchange(current,(spec["spec"],args))
+    call=LocalTool(turn)
     # Leave the MCP cancellation scope before emitting anything to the browser.
-    async with create_connected_server_and_client_session(server.build(turn,False,turn.allowed,catalog=shop_agent.CATALOG if turn.shop else None),
+    async with create_connected_server_and_client_session(server.build(call,False,turn.allowed-set(turn.external),catalog=shop_agent.CATALOG if turn.shop else None),
                    read_timeout_seconds=timedelta(seconds=75)) as client:
         result=await client.call_tool(name,args)
     if result.isError:
+        if call.failure:raise call.failure
         err=json.loads(result.content[0].text)
         message="有重名或条件冲突，请先选定具体对象。" if err["code"]=="CONFLICT" else err["message"]
+        if err["code"]=="INVALID_ARGUMENT":message="查询参数不符合该工具要求，请核对字段及日期。"
         raise Rule(message,403 if err["code"]=="FORBIDDEN" else 422,err["code"])
     data=result.structuredContent
     check(name,data,True)
@@ -453,6 +530,11 @@ def describe(plan,name,args):
 
 
 def outcome(name,d):
+    if name.startswith(remote_mcp.PREFIX):return "已收到外部工具结果"
+    if name=="read_file":return "已读取 "+str(len(d.get("text","")))+" 字"
+    if d.get("action")=="ad_solution_detail":
+        covered=d["summary"] and d["summary"][0]["value"] is not None
+        return f'{d["store"].removeprefix("1688")} · {d["window"]} · '+("部分日期已核对" if "未归属" in d["note"] and covered else "已按编号核对" if covered else "暂无可归属数据")
     if name=="load_skill":return "已读取工作流参考"
     if name in NATIVE:return "工作簿已生成"
     if name in FILES:return "已读取附件" if name=="read_file" else "已保存到我的文件"
@@ -504,6 +586,10 @@ class Query:
     data:dict|None=None
     error:Exception|None=None
     repair:bool=False
+    retry:bool=False
+    previous_step:dict|None=None
+    segment:str=""
+    span:tuple=()
 
 
 def independent(item):
@@ -585,6 +671,27 @@ async def dispatch_queries(turn,jobs):
             await asyncio.gather(*tasks,return_exceptions=True)
 
 
+async def recovered_queries(turn,jobs):
+    """Retry failed reads only, after revalidating the original actor and scope."""
+    retry=[]
+    async with aclosing(dispatch_queries(turn,jobs)) as stream:
+        async for job,started in stream:
+            if (not started and isinstance(job.error,Rule) and job.error.code in tool_recovery.TRANSIENT
+                    and tool_recovery.readonly(job.name) and turn.attempts<agent_flow.MAX_CALLS):
+                job.retry=True
+                retry.append(job)
+                turn.attempts+=1
+            yield job,started
+    if not retry:return
+    await asyncio.sleep(1 if any(j.error.code=="CONNECTOR_RATE_LIMITED" for j in retry) else .25)
+    await anyio.to_thread.run_sync(turn.checkpoint)
+    replacements={id(j):replace(j,error=None,step=None,retry=False,previous_step=j.step,
+                                caption="",title="重试 · "+j.title) for j in retry}
+    jobs[:]=[replacements.get(id(j),j) for j in jobs]
+    async with aclosing(dispatch_queries(turn,list(replacements.values()))) as stream:
+        async for item in stream:yield item
+
+
 def record_query(turn,job,executed):
     """Commit results in the order requested, not in response-time order."""
     state=turn.scope_state
@@ -595,12 +702,16 @@ def record_query(turn,job,executed):
         if isinstance(job.error,Rule) and job.error.code=="AMBIGUOUS":
             result["candidates"]=turn.evidence.candidates(state.choices)
         return result,""
+    if name in turn.external:
+        executed.append(name)
+        return dict(tool=name,success=True,data=data),""
     delivered=turn.evidence.record(name,args,data,turn.month)
     if state.choices and (name=="find_subjects" or name=="search_customers" and args.get("query")):
         delivered["candidates"]=turn.evidence.candidates(state.choices)
     executed.append(name)
     remembered={k:v for k,v in args.items() if k in ("store","days","device","dataset","month","date")} if name in EXTRA else args
     if name in SHOP:remembered=dict(args)
+    if job.span:remembered.update(start=job.span[0],end=job.span[1])
     if turn.shop and name==shop_agent.DETAIL:
         if data["action"]=="inquiry_details":
             remembered["buyer_ids"]=[row[0] for row in delivered["rows"]]
@@ -679,7 +790,7 @@ async def generate(turn):
                          and value["name"] in turn.allowed and isinstance(value.get("arguments"),dict),
                          "模型请求了未开放的工具，请核对权限。",403)
                     raw=dict(value["arguments"])
-                    caption=raw.pop("progress","")
+                    caption=raw.pop("progress","") if value["name"] not in turn.external else ""
                     if not isinstance(caption,str) or not re.fullmatch(r"[\u3400-\u9fff ，。、！？]{2,28}",caption):
                         caption=""
                     request=(value["name"],config.serialize(raw))
@@ -713,20 +824,26 @@ async def generate(turn):
                 masked=answer=""
                 evidence.buffer=""
                 yield log.reset()
-            selected=list(dict.fromkeys(acl.TOOL_NAMES[item["name"]] for item in pending))
+            labels=acl.TOOL_NAMES|{n:info["name"]+" · "+info["spec"]["name"] for n,info in turn.external.items()}
+            selected=list(dict.fromkeys(labels[item["name"]] for item in pending))
             yield log.finish("模型选择 · "+"、".join(selected))
             reused=covered=False
             before=len(records)
+            history=state.calls or state.previous.get("calls",[])
+            pending=tool_recovery.split_ranges(pending,agent_flow.MAX_CALLS,history)
+            if any(p.get("segment") for p in pending):
+                yield log.begin("核对投放日期")
+                yield log.finish("单次最多查询 31 天，已按连续日期分段查询，不重复计算交界日。")
             for group in groups(pending,turn.concurrency):
                 jobs=[]
                 for item in group:
-                    if len(seen)>=agent_flow.MAX_CALLS:
+                    if turn.attempts>=agent_flow.MAX_CALLS:
                         turn.partial=True
                         break
                     name=item["name"]
-                    title="查找业务对象" if name=="find_subjects" else "查询"+acl.TOOL_NAMES[name]
-                    if name in EXTRA:title=acl.TOOL_NAMES[name]
-                    job=Query(name,item["arguments"],title,item["caption"])
+                    title="查找业务对象" if name=="find_subjects" else "查询"+labels[name]
+                    if name in EXTRA or name in turn.external:title=labels[name]
+                    job=Query(name,item["arguments"],title,item["caption"],segment=item.get("segment",""),span=item.get("span",()))
                     try:
                         args=await anyio.to_thread.run_sync(turn.resolve_sync,name,job.raw)
                         signature=(name,config.serialize(args))
@@ -739,19 +856,35 @@ async def generate(turn):
                         seen.add(signature)
                         job.args=args
                         job.targets=state.targets.copy()
-                        job.detail=describe(state,name,args)
+                        job.detail="MCP 服务" if name in turn.external else describe(state,name,args)
+                        if name in turn.external:
+                            question,future=remote_mcp.request(turn.actor,turn.external[name],args)
+                            try:
+                                yield event("mcp_request",request=question)
+                                for _ in range(30):
+                                    done,_=await asyncio.wait({future},timeout=10)
+                                    if done:break
+                                    yield event("heartbeat")
+                                need(future.done() and future.result(),"外部调用已取消或等待确认超时，未发送请求。",409,"MCP_CANCELLED")
+                            finally:remote_mcp.PENDING.pop(question["key"],None)
+                            yield event("mcp_resolved")
                         if args.get("date_basis")=="entered":job.title="查询录单记录"
                     except (ValueError,Rule) as exc:
                         if isinstance(exc,Rule) and exc.status in (401,403):raise
                         job.error=exc
+                    if job.error and name in turn.external:yield event("mcp_resolved")
                     jobs.append(job)
-                async with aclosing(dispatch_queries(turn,jobs)) as stream:
+                    turn.attempts+=1
+                async with aclosing(recovered_queries(turn,jobs)) as stream:
                     async for job,started in stream:
                         if started:
                             store=job.args.get("store","")
                             hint=next((s.removeprefix("1688") for s in turn.shop_names if store in (s,s.removeprefix("1688"))),"")
                             if job.name==shop_agent.DETAIL and job.args.get("view")=="messages":
                                 job.title="1688 询盘聊天记录"
+                            if job.name in shop_ads.LOOKUPS and job.args.get("solution_id"):
+                                job.title="1688 SKA 方案核对" if not job.previous_step else "重试 · 1688 SKA 方案核对"
+                            if job.segment:hint=" · ".join(filter(None,(hint,job.segment)))
                             frame=log.begin(job.title,"核对条件与可见范围",job.name,caption=job.caption,
                                             summary=hint,inspect=turn.archive.key,
                                             purpose=step_notes.purpose(job.name,job.args) if not job.error else "")
@@ -763,10 +896,12 @@ async def generate(turn):
                             code=exc.code if isinstance(exc,Rule) else "INVALID_ARGUMENT"
                             reason=exc.message if isinstance(exc,Rule) else "该工具的参数不完整或不符合要求，请核对条件。"
                             turn.archive.capture(job,"error",reason)
-                            job.repair=code in ("CALENDAR_MISMATCH","ALIAS_MISMATCH","BASIS_MISMATCH") and not any(
-                                r["result"].get("error")==reason for r in records)
+                            if job.retry:
+                                yield log.finish(reason+"正在核对授权并重试。",True,step=job.step)
+                                continue
+                            job.repair=tool_recovery.repairable(job,records)
                             if code=="AMBIGUOUS":yield log.finish("同名对象，等待用户说明",step=job.step)
-                            elif job.repair:yield log.finish("已要求模型核对查询条件",step=job.step)
+                            elif job.repair:yield log.finish(reason+"已请智能体核对条件。",True,step=job.step)
                             else:yield log.finish(reason,True,step=job.step)
                             if not job.repair:
                                 state.blocked=True
@@ -779,14 +914,19 @@ async def generate(turn):
                                 job.targets=state.targets.copy()
                                 if state.blocked:allow=False
                                 else:job.detail=KINDS[state.target["kind"]]+" · "+state.target["label"]
+                            old=job.previous_step or tool_recovery.corrected_step(job,records)
+                            if old:
+                                old["recovered"]=True
+                                yield event("step",step=old)
                             summary=outcome(job.name,job.data)
+                            if job.segment:summary=job.segment+" · "+summary
                             turn.archive.capture(job,"done")
                             yield log.finish(job.detail+" · "+summary,summary=summary,step=job.step,
                                              finding=step_notes.finding(job.name,job.data))
                 for job in jobs:
                     result,subject=record_query(turn,job,executed)
                     records.append(dict(tool=job.name,args=job.raw,id=f"jr_{round_no}_{len(records)}",round=round_no,result=result,
-                        resolved=job.args,subject=subject,title=job.title,repairable=job.repair,filter_label=job.args.get("status","")))
+                        resolved=job.args,subject=subject,title=job.title,repairable=job.repair,step=job.step,filter_label=job.args.get("status","")))
                 if not allow or turn.partial:break
             stage,description=step_notes.review(records[before:])
             if reused and len(records)==before:
@@ -794,24 +934,24 @@ async def generate(turn):
                 yield log.finish("本轮结果已覆盖查询条件，未重复查表")
                 allow=False
                 turn.summarize=covered
-            if len(seen)>=agent_flow.MAX_CALLS:
+            if turn.attempts>=agent_flow.MAX_CALLS:
                 # Reserve a text-only answer even if a later batch requested
                 # more tools than remain. Never discard the completed queries.
                 turn.summarize=True
                 allow=False
                 if turn.partial:
                     yield log.begin("汇总已完成的查询")
-                    yield log.finish(f"已执行 {len(seen)} 次工具调用，剩余请求未执行。")
+                    yield log.finish(f"已执行 {turn.attempts} 次工具调用，剩余请求未执行。")
             if turn.requests>=agent_flow.MAX_REQUESTS-1:allow=False
         need(answer.strip(),"模型未完成答复，请重新提问。")
         if turn.partial:
-            note=f"\n\n> 本次已执行 {len(seen)} 次工具调用，部分请求尚未执行。以上仅涵盖已返回的数据。"
+            note=f"\n\n> 本次已执行 {turn.attempts} 次工具调用，部分请求尚未执行。以上仅涵盖已返回的数据。"
             masked+=note
             answer+=note
             yield event("delta",text=note)
         await anyio.to_thread.run_sync(turn.persist,answer,masked,log.steps,executed)
         yield event("done",thread_id=turn.thread,sources=evidence.sources,skill=turn.skill["name"] if turn.skill else "",
-                    model=turn.model,steps=log.steps,month=turn.month)
+                    model=turn.model,steps=log.steps,month=turn.month,attachments=list(turn.attachments))
     except Rule as exc:
         for step in log.steps:
             if step["status"]=="running":yield log.finish(exc.message,True,step=step)

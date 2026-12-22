@@ -2,8 +2,8 @@ import {createContext,useContext} from 'react'
 
 export type Role='owner'|'admin'|'ops'|'sales'|'leader'|'finance'|'manager'
 export type Level='hidden'|'read'|'edit'
-export type Right='shop_chat'|'accio'|'playbooks'|'files'|'compute'|'shop'|'view_ads'|'edit_ads'|'view_online'|'edit_online'|'entry'|'chat'|'library'|'query'|'external'|'skill_create'|'skill_delete'|'no_pages'|'verify_contracts'|'view_orders'|'view_clients'|'view_slips'|'view_contracts'|'edit_contracts'|'view_approval'|'view_plan'|'view_goals'|'view_budgets'|'budget'|'view_drafts'|'slip'|'deals'|'order'|'customer'|'report'|'draft'|'view_inquiries'|'agent'|'inquiry'|'inquiry_review'|'receipt'|'view_cash'|'overview'|'approve'|'plan'|'admin'|'assign'
-export type Route='agent1688'|'connections'|'ads'|'online'|'files'|'stores'|'chat'|'skills'|'assistant_access'|'empty'|'permissions'|'deals'|'sales'|'inquiries'|'clients'|'cash'|'approval'|'insights'|'drafts'|'agents'|'models'|'staff'|'audit'|'plans'
+export type Right='personal'|'shop_chat'|'accio'|'playbooks'|'files'|'compute'|'shop'|'view_ads'|'edit_ads'|'view_online'|'edit_online'|'entry'|'chat'|'library'|'query'|'external'|'skill_create'|'skill_delete'|'no_pages'|'verify_contracts'|'view_orders'|'view_clients'|'view_slips'|'view_contracts'|'edit_contracts'|'view_approval'|'view_plan'|'view_goals'|'view_budgets'|'budget'|'view_drafts'|'slip'|'deals'|'order'|'customer'|'report'|'draft'|'view_inquiries'|'agent'|'inquiry'|'inquiry_review'|'receipt'|'view_cash'|'overview'|'approve'|'plan'|'admin'|'assign'
+export type Route='studio'|'agent1688'|'connections'|'ads'|'online'|'files'|'stores'|'chat'|'skills'|'assistant_access'|'empty'|'permissions'|'deals'|'sales'|'inquiries'|'clients'|'cash'|'approval'|'insights'|'drafts'|'agents'|'models'|'staff'|'audit'|'plans'
 export type DraftKind='order'|'inquiry'|'slip'
 export type AnyRow=Record<string,any>
 export type Change=(d:AnyRow)=>void
@@ -50,14 +50,32 @@ export interface Policy{id:string;version:number;mode:Mode;model:string;scope:st
 export interface Filter{owner:string;team:string;channel:string}
 export const noFilter:Filter={owner:'',team:'',channel:''}
 export interface Slip{ id:string;actor_id:string;version:number;origin:string;created_at:string;team:string;row:AnyRow;amount:number;gross:number|null;status:string;order_id?:string }
-export interface ChatStep {id:string;title:string;status:'running'|'done'|'error';detail?:string;tool?:string;inspect?:string;duration_ms?:number;model_step?:boolean;caption?:string;summary?:string;purpose?:string;finding?:string;reply_ms?:number}
+export interface ChatStep {id:string;title:string;status:'running'|'done'|'error';detail?:string;tool?:string;inspect?:string;duration_ms?:number;model_step?:boolean;recovered?:boolean;caption?:string;summary?:string;purpose?:string;finding?:string;reply_ms?:number}
 export interface ChatSource {title:string;stores?:string[];buyer?:string;buyers?:string[];file_id?:string;file_kind?:string;tool:string;month:string;period?:string;route?:Route;tab?:string;id?:string;kind?:'order'|'client'|'deal'|'receipt'|'inquiry'}
-export interface ChatThread {id:string;title:string;updated_at:string;messages:{renderKey?:string;question:string;answer:string;retryable?:boolean;skill:string;sources:ChatSource[];model?:string;month?:string;steps?:ChatStep[]}[]}
-export interface Skill {id:string;name:string;description:string;content?:string;tools:string[];status:'草稿'|'已发布'|'已停用'|'回收站';version:number;builtin:boolean;author:string;can_delete:boolean;can_edit:boolean;can_manage:boolean;usable:boolean;reason?:string;updated_at?:string}
+export interface AttachmentInfo{name:string;kind:string;size?:number}
+export interface ChatThread {id:string;title:string;updated_at:string;messages:{renderKey?:string;attachments?:AttachmentInfo[];question:string;answer:string;retryable?:boolean;skill:string;sources:ChatSource[];model?:string;month?:string;steps?:ChatStep[]}[]}
+export interface Skill {channel?:'agent1688'|'chat';auto?:boolean;id:string;name:string;description:string;content?:string;tools:string[];status:'草稿'|'已发布'|'已停用'|'回收站';version:number;builtin:boolean;author:string;can_delete:boolean;can_edit:boolean;can_manage:boolean;usable:boolean;reason?:string;updated_at?:string}
 export interface OutputFile{id:string;name:string;source:string;created:string;size:number;kind:string}
 export interface ChartData{title:string;kind:'line'|'bar'|'pie';x:string;y:string;format:string;points:{label:string;value:number}[]}
 export interface WorkProduct{file_id:string;name:string;kind:string;size:number}
+export type AssetKind='agent'|'skill'|'mcp'
+export type AgentChannel='chat'|'agent1688'
+export type ToolInfo={name:string;description:string;readonly:boolean}
+export type Asset={
+ id:string;kind:AssetKind;name:string;description?:string;content?:string;channel?:AgentChannel;auto?:boolean
+ version:number;status:'仅自己'|'已共享'|'已停用'|'回收站';author:string;mine:boolean;updated_at:string
+ global_item?:boolean;roles?:Role[];included?:boolean;skills?:string[];connections?:Record<string,string[]>
+ tools?:ToolInfo[];global_tools?:string[];url?:string;has_token?:boolean;source?:string
+}
+export function usableAsset(item:Asset){
+ return item.included!==false&&(item.status==='仅自己'||item.status==='已共享')
+}
+export function personalSkills(d:Snapshot){
+ return d.personal.filter(s=>s.kind==='skill'&&usableAsset(s)).map(s=>({id:s.id,name:s.name,
+  description:s.description||s.content?.slice(0,70)||'',channel:s.channel,usable:true}))
+}
 export interface Snapshot{
+ personal:Asset[]
  site:'cloud'|'desktop';public?:boolean
  work:{store_actions:{id:string;group:string;title:string;fields:string[];hint:string}[];cloud:'server'|'netcatty'|'offline';stores:{store:string;updated:string;status:string;ledger?:boolean;connected?:boolean;shared?:boolean}[];datasets:{id:string;title:string}[]}
  cash_balance?:{month:string;opening:number;movement:number;closing:number;closing_count:number;current:number;current_count:number}
@@ -65,7 +83,7 @@ export interface Snapshot{
  ad_monitor?:{has_archive:boolean;breakdown:AnyRow[];totals:AnyRow;plans:AnyRow[];stores:AnyRow[];tools:AnyRow[];stages:AnyRow[];rows:AnyRow[]}
  online?:{has_archive:boolean;breakdown:AnyRow[];gaps:{store:string;code:string;issue:string;effect:string;next:string}[];totals:AnyRow;stores:AnyRow[];sellers:AnyRow[];weeks:AnyRow[];trend:AnyRow[];comparisons:AnyRow[];sources:{inquiries:boolean;ads:boolean;contracts:boolean}}
  query_concurrency:number
- assistant_policy?:{version:number;concurrency:{default:number;maximum:number;users:Record<string,number>};features:{id:string;title:string;help:string;group:string;action:boolean;needs_query?:boolean;allowed_roles?:Role[]}[];defaults:Record<Role,Record<string,boolean>>;roles:Record<Role,Record<string,boolean>>;users:Record<string,Record<string,boolean>>;manageable:Role[];limits:Record<Role,Record<string,string>>;user_limits:Record<string,Record<string,string>>}
+ assistant_policy?:{version:number;concurrency:{default:number;maximum:number;users:Record<string,number>};features:{id:string;title:string;help:string;group:string;action:boolean;needs_query?:boolean;channel?:'agent1688';allowed_roles?:Role[]}[];defaults:Record<Role,Record<string,boolean>>;roles:Record<Role,Record<string,boolean>>;users:Record<string,Record<string,boolean>>;manageable:Role[];limits:Record<Role,Record<string,string>>;user_limits:Record<string,Record<string,string>>}
  mcp_catalog?:{id:string;title:string;description:string;fields:string[];required?:string[];category?:string;draft:boolean;mode?:string}[]
  assistant_rights:Right[];skills:Skill[];skill_tools:{id:string;title:string}[];chat_scope:string;shop_chat_scope?:string
  access:Record<string,Level>

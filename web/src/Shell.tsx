@@ -1,8 +1,8 @@
 import {ReactNode,useState,useEffect,useRef} from 'react'
 import {motion,AnimatePresence} from 'motion/react'
 import {ExportButton} from './WorkChart'
-import {Megaphone,ChartNoAxesCombined,Store,FolderClosed,MessagesSquare,Blocks,Shield,BookOpen,BriefcaseBusiness,ChartColumn,Check,ChevronDown,ChevronRight,ClipboardCheck,Coins,Command,Database,FileClock,Files,FolderOpen,History,KeyRound,Layers,LogOut,Menu,MessageSquareText,Network,PanelLeft,Plug,Plus,RefreshCw,Search,ShieldCheck,Settings2,SlidersHorizontal,Table2,Target,UserRoundCog,Users,Wallet,X,type LucideIcon} from 'lucide-react'
-import {Route,Right,useApp,Snapshot,Panel,isMatch,Staff,asMsg,api,cash} from './domain'
+import {Bot,Megaphone,ChartNoAxesCombined,Store,FolderClosed,MessagesSquare,Blocks,Shield,BookOpen,BriefcaseBusiness,ChartColumn,Check,ChevronDown,ChevronRight,ClipboardCheck,Coins,Command,Database,FileClock,Files,FolderOpen,History,KeyRound,Layers,LogOut,Menu,MessageSquareText,Network,PanelLeft,Plug,Plus,RefreshCw,Search,ShieldCheck,Settings2,SlidersHorizontal,Table2,Target,UserRoundCog,Users,Wallet,X,type LucideIcon} from 'lucide-react'
+import {usableAsset,Route,Right,useApp,Snapshot,Panel,isMatch,Staff,asMsg,api,cash} from './domain'
 import {Btn,IconBtn,AssistantMark,Mark,useAway,Find,Empty,StateTag,Input,Field,FormError,Spin,Notice} from './ui'
 
 type Page={id:Route;title:string;icon:LucideIcon;right:Right}
@@ -24,10 +24,11 @@ export const collections:{id:string;title:string;icon:LucideIcon;pages:Page[]}[]
  {id:'agent',title:'智能体',icon:Network,pages:[
   {id:'chat',title:'业务聊天',icon:MessagesSquare,right:'chat'},
   {id:'agent1688',title:'1688 智能体',icon:MessageSquareText,right:'shop_chat'},
+  {id:'studio',title:'我的智能体',icon:Network,right:'personal'},
   {id:'files',title:'我的文件',icon:FolderClosed,right:'files'},
-  {id:'skills',title:'技能库',icon:Blocks,right:'library'},
+  {id:'skills',title:'技能库',icon:Blocks,right:'personal'},
   {id:'drafts',title:'录入草稿',icon:Files,right:'view_drafts'},
-  {id:'agents',title:'MCP 接入',icon:Plug,right:'external'}]},
+  {id:'agents',title:'MCP 接入',icon:Plug,right:'personal'}]},
  {id:'admin',title:'系统设置',icon:Settings2,pages:[
   {id:'connections',title:'平台连接',icon:Plug,right:'admin'},
   {id:'models',title:'模型配置',icon:SlidersHorizontal,right:'admin'},
@@ -44,7 +45,9 @@ export function firstPage(d:Snapshot):Route{
  return visible.find(p=>p.id===initial)?.id||visible[0]?.id||'empty'
 }
 function Sidebar({close}:{close:()=>void}){
- const {data:d,route,go,can,busy}=useApp()
+ const {data:d,route,tab,go,can,busy}=useApp()
+ const agents=d.personal.filter(s=>s.kind==='agent'&&s.global_item&&usableAsset(s)&&can(s.channel==='agent1688'?'shop_chat':'chat'))
+ const selected=agents.find(s=>tab==='profile:'+s.id)
  const active=collections.find(g=>g.pages.some(x=>x.id===route))?.id||'sales'
  const [expanded,set]=useState<string[]>(Array.from(new Set(['sales','management',...(d.identity.role==='ops'?['marketing']:[]),active])))
  useEffect(()=>{set(prev=>Array.from(new Set([...prev,active])))},[active,route])
@@ -60,7 +63,7 @@ function Sidebar({close}:{close:()=>void}){
      }
    },225)
    return()=>clearTimeout(timer)
- },[route])
+ },[route,tab])
  const counts:Partial<Record<Route,number>>={
    deals:d.identity.role==='ops'&&can('verify_contracts')?d.contract_orders.filter(o=>o.signed_on.startsWith(d.month)&&!o.deal?.match?.verified).length:0,
    approval:d.review_orders.filter(o=>o.status==='待审核').length,
@@ -79,10 +82,18 @@ function Sidebar({close}:{close:()=>void}){
       <g.icon size={17}/><span>{g.title}</span>{!open&&count>0&&<b>{count}</b>}<ChevronDown className="turn" size={15}/>
     </button>
     <AnimatePresence initial={false}>{open&&<motion.div initial={{height:0,opacity:0}} animate={{height:'auto',opacity:1}} exit={{height:0,opacity:0}} transition={{duration:.2,ease:[.2,.8,.3,1]}} className="links">
-    {entries.map(i=><button type="button" key={i.id} aria-current={i.id===route?'page':undefined} onClick={()=>{go(i.id);close()}}>
-      {i.id===route&&<span className="active-bg"/>}
-      <i.icon size={16}/><span>{i.title}</span>{!!counts[i.id]&&<b>{counts[i.id]}</b>}
-    </button>)}</motion.div>}</AnimatePresence>
+    {entries.flatMap(i=>{
+      const active=i.id===route&&!selected&&!tab.startsWith('profile:')||i.id==='studio'&&!selected&&tab.startsWith('profile:')
+      const link=<button type="button" key={i.id} aria-current={active?'page':undefined} onClick={()=>{go(i.id);close()}}>
+       {active&&<span className="active-bg"/>}
+       <i.icon size={16}/><span>{i.title}</span>{!!counts[i.id]&&<b>{counts[i.id]}</b>}
+      </button>
+      if(i.id!=='studio')return [link]
+      return [...agents.map(a=><button key={a.id} className="global-agent" type="button" title={a.name} aria-current={selected?.id===a.id?'page':undefined}
+          onClick={()=>{go(a.channel||'chat','profile:'+a.id);close()}}>
+        {selected?.id===a.id&&<span className="active-bg"/>}<Bot size={16}/><span>{a.name}</span>
+       </button>),link]
+    })}</motion.div>}</AnimatePresence>
    </section>
   })}</nav>
   <div className="plant"><img src="/plant.svg" alt=""/></div>
@@ -114,10 +125,10 @@ function Profile(){
  </div>
 }
 export function Shell({children,online,aiOpen}:{children:ReactNode;online:boolean;aiOpen:boolean}){
- const {data:d,go,show,can,route,refresh,busy,assistant}=useApp()
+ const {data:d,go,show,can,route,tab,refresh,busy,assistant}=useApp()
  const [hidden,setHidden]=useState(false),[drawer,slide]=useState(false)
  const group=collections.find(g=>g.pages.some(p=>p.id===route))||{title:'工作区'}
- const name=pages.find(i=>i.id===route)?.title||'暂无页面'
+ const name=d.personal.find(s=>s.kind==='agent'&&tab==='profile:'+s.id&&usableAsset(s))?.name||pages.find(i=>i.id===route)?.title||'暂无页面'
  useEffect(()=>{document.title=name+' · 君如协同'},[name])
  useEffect(()=>{
   const esc=(e:KeyboardEvent)=>{if(e.key==='Escape')slide(false)}
@@ -137,7 +148,7 @@ export function Shell({children,online,aiOpen}:{children:ReactNode;online:boolea
       <div className="tools">
        <button type="button" title="搜索与快速跳转" aria-label="全局搜索" className="global-search" onClick={()=>show('palette')}><Search size={15}/><span>搜索</span> <kbd>Ctrl K</kbd></button>
        <span className={'status-dot'+(!online?' offline':'')} title={online?(d.site==='cloud'?'云服务器运行 · 独立 MySQL 测试库':d.storage==='mysql-test'?'本机运行 · 远程 MySQL 测试库':'本地 SQLite · 模拟数据'):'连接暂时中断，请刷新'}><i/>{!online?'连接中断':d.site==='cloud'?'云端试用':d.storage==='mysql-test'?'本机试用':'本地演示'}</span>
-       {route!=='empty'&&route!=='chat'&&route!=='agent1688'&&<ExportButton/>}
+       {!['empty','chat','agent1688','studio','skills','agents'].includes(route)&&<ExportButton/>}
        <IconBtn label="刷新数据" onClick={()=>void refresh()} disabled={busy}><RefreshCw size={15} className={busy?'spin':''}/></IconBtn>
        {can('entry')&&<Btn className={'ai-trigger'+(aiOpen?' pressed':'')} aria-label="打开智能录单助手" onClick={()=>assistant()}><AssistantMark size={18}/><span>智能录单助手</span></Btn>}
        <Profile/>
@@ -157,6 +168,8 @@ export function Palette(){
  const results:{name:string;subtitle:string;run:()=>void;icon:LucideIcon}[]=[]
  pages.filter(p=>can(p.right)&&isMatch(q,p.title)).forEach(p=>results.push({name:p.title,subtitle:'页面',run:()=>go(p.id),icon:p.icon}))
  if(q.trim()){
+ d.personal.filter(s=>s.kind==='agent'&&usableAsset(s)&&can(s.channel==='agent1688'?'shop_chat':'chat')&&isMatch(q,s.name,s.description))
+  .forEach(s=>results.push({name:s.name,subtitle:'智能体',run:()=>go(s.channel||'chat','profile:'+s.id),icon:Bot}))
  d.orders.filter(o=>isMatch(q,o.number,o.unit,o.name)).forEach(o=>results.push({name:o.number+' · '+o.name,subtitle:'订单 · ¥'+cash(o.amount),run:()=>show('order',o.id),icon:Table2}))
  d.customers.filter(c=>isMatch(q,c.name,c.contact,c.phone_mask)).forEach(c=>results.push({name:c.name,subtitle:'客户 · '+c.stage,run:()=>show('client',c.id),icon:Users}))
  d.inquiries.filter(i=>isMatch(q,i.account,i.platform)).forEach(i=>results.push({name:i.account||i.platform,subtitle:'询盘 · '+i.date,run:()=>show('inquiry',i.id),icon:MessageSquareText}))

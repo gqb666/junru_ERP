@@ -36,10 +36,11 @@ function evaluate(policy:Policy,role:Role,member?:Staff){
    if(!requested('shop')||limit('shop'))return '需先开启店铺分析'
    if(!requested('query')||limit('query'))return '需先开启聊天内查数'
   }
-  if(f.id==='query'&&(!requested('shop_chat')||limit('shop_chat'))||f.group==='业务技能'){
+  if(f.id==='query'&&(!requested('shop_chat')||limit('shop_chat'))||f.group==='业务技能'&&f.channel!=='agent1688'){
    if(!requested('chat')||limit('chat'))return '业务聊天未开启'
   }
   if(f.group==='业务技能'){
+   if(f.channel==='agent1688'&&(!requested('shop_chat')||limit('shop_chat')||!requested('shop')||limit('shop')))return '1688 智能体未开启'
    if(f.id==='shop_report'&&(!requested('shop')||limit('shop')))return '店铺分析未开启'
    if(!requested('library')||limit('library'))return '技能库未开启'
    if(f.needs_query!==false&&(!requested('query')||limit('query')))return '聊天查数未开启'

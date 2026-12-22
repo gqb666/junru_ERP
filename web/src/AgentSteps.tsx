@@ -94,10 +94,10 @@ const Activity=memo(function Activity({step:s,live,stopped}:State&{step:ChatStep
  const reduce=useReducedMotion()
  const running=live&&s.status==='running'
  const interrupted=stopped&&s.status==='running'
- const error=s.status==='error'
+ const error=s.status==='error'&&!s.recovered
  const Icon=error?CircleAlert:interrupted?Square:s.title==='核对会话权限'?ShieldCheck:running?Sparkles:Check
  const icon=s.tool&&!error&&!interrupted?<ToolIcon name={s.tool}/>:<Icon size={14}/>
- const hint=running?s.summary:s.summary?.split('，')[0]||s.detail
+ const hint=s.recovered?'已通过重试恢复':running?s.summary:s.summary?.split('，')[0]||s.detail
  return <li className={'agent-row'+(running?' running':'')+(error?' step-error':'')} data-tool={s.tool} data-status={interrupted?'stopped':s.status}>
   {s.tool?
    <details className="agent-tool" onToggle={e=>expand(e.currentTarget.open)}>
@@ -125,12 +125,12 @@ const Activity=memo(function Activity({step:s,live,stopped}:State&{step:ChatStep
  </li>
 })
 
-type Props=State&{steps:ChatStep[];question:string;error:boolean;startedAt?:number;replyMs?:number}
-const AgentSteps=memo(function AgentSteps({steps,question,live,answering,stopped,error,startedAt,replyMs}:Props){
+type Props=State&{waiting?:boolean;steps:ChatStep[];question:string;error:boolean;startedAt?:number;replyMs?:number}
+const AgentSteps=memo(function AgentSteps({waiting,steps,question,live,answering,stopped,error,startedAt,replyMs}:Props){
  const id=useId()
  const reduce=useReducedMotion()
  const [manual,setManual]=useState<{live:boolean;open:boolean}>()
- const failed=error||steps.some(s=>s.status==='error')
+ const failed=error||steps.some(s=>s.status==='error'&&!s.recovered)
  // Manual toggles last for the current phase. The first answer token changes
  // phase and folds the live log, even if a user inspected it while waiting.
  const open=manual?.live===live?manual.open:live
@@ -146,7 +146,7 @@ const AgentSteps=memo(function AgentSteps({steps,question,live,answering,stopped
  const elapsed=replyMs??steps.find(s=>s.reply_ms!==undefined)?.reply_ms??steps.reduce((n,s)=>n+(s.duration_ms||0),0)
  const replying=answering&&startedAt!==undefined&&!stopped&&!error
  const concurrent=steps.filter(s=>s.tool&&s.status==='running').length
- const heading=live?(concurrent>1?concurrent+' 项并行查询':'思考中'):stopped?'已停止':failed?'查看执行记录':replying?'正在回复':'已完成'
+ const heading=live&&waiting?'等待你确认外部调用':live?(concurrent>1?concurrent+' 项并行查询':'思考中'):stopped?'已停止':failed?'查看执行记录':replying?'正在回复':'已完成'
  const summary=tools&&!(live&&concurrent>1&&concurrent===tools)?tools+' 次查询':''
  return <div className={'agent-steps'+(live?' is-live':'')+(failed?' has-error':'')} data-phase={live?'processing':stopped?'stopped':failed?'failed':replying?'replying':'complete'}>
   <button type="button" className="agent-toggle" aria-expanded={open} aria-controls={id} title={open?'收起执行过程':'查看执行过程'}

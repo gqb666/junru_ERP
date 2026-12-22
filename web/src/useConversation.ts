@@ -1,16 +1,20 @@
 import {createContext,createElement,useCallback,useContext,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
+import type {MessageFile} from './ChatFiles'
 import {api,asMsg,fresh,useApp,type ChatSource,type ChatStep,type ChatThread} from './domain'
 
 export type Message=ChatThread['messages'][number]
-export type Attempt=Message&{error:string;stopped:boolean;selection:string;fileId?:string;startedAt:number;replyMs?:number}
+export type Attempt=Message&{awaiting?:boolean;error:string;stopped:boolean;selection:string;files:MessageFile[];startedAt:number;replyMs?:number}
+type McpRequest={key:string;name:string;url:string;tool:string;args:Record<string,unknown>}
 type Update=
+ | {type:'mcp_request';request:McpRequest}
+ | {type:'mcp_resolved'|'heartbeat'}
  | {type:'step';step:ChatStep}
  | {type:'progress';id:string;text:string}
  | {type:'reply';duration_ms:number}
  | {type:'delta';text:string}
  | {type:'reset'}
  | {type:'error';message:string}
- | {type:'done';thread_id:string;sources:ChatSource[];skill:string;model:string;month:string;steps:ChatStep[]}
+ | {type:'done';thread_id:string;sources:ChatSource[];skill:string;model:string;month:string;steps:ChatStep[];attachments?:Message['attachments']}
 
 function authError(status:number){
  if(status===401||status===428)window.dispatchEvent(new CustomEvent('auth-reset',{detail:status}))
@@ -53,16 +57,22 @@ async function readReply(base:string,body:object,signal:AbortSignal,emit:(event:
 function useChannel(shop:boolean){
  const {data:d,notice,can,chatMonth,route,tab}=useApp()
  const enabled=can(shop?'shop_chat':'chat')
- const active=enabled&&route===(shop?'agent1688':'chat')
+ const visible=enabled&&route===(shop?'agent1688':'chat')
+ const target=tab.startsWith('profile:')?tab.slice(8):''
+ const [profile,bind]=useState(visible?target:'')
+ const active=visible&&profile===target
+ const [requesting,prompt]=useState<McpRequest>()
+ const [deciding,decide]=useState(false)
  const base=shop?'chat/1688/':'chat/'
  const {model}=d
  const [threads,setThreads]=useState<ChatThread[]>([]),[current,openThread]=useState('')
  const [error,setError]=useState(''),[loading,load]=useState<'entry'|'refresh'|''>('entry'),[deleting,remove]=useState(false)
  const [attempt,setAttempt]=useState<Attempt>(),[busy,run]=useState(false)
  const controller=useRef<AbortController|null>(null),seq=useRef(0)
+ useLayoutEffect(()=>{if(visible&&!busy)bind(target)},[visible,target,busy])
  const selected=threads.find(t=>t.id===current)
  const fetching=!!loading,locked=busy||deleting||fetching
- const storageKey=(shop?'junru:1688:':'junru:chat:')+d.identity.id+':'+(shop?d.shop_chat_scope:d.chat_scope)
+ const storageKey=(shop?'junru:1688:':'junru:chat:')+d.identity.id+':'+(shop?d.shop_chat_scope:d.chat_scope)+(profile?':'+profile:'')
  const binding=JSON.stringify([storageKey,enabled,model.mode,model.id,model.version,model.provider_version,model.model])
  const lastId=useRef('')
  function remember(id:string){
@@ -74,7 +84,7 @@ function useChannel(shop:boolean){
   const request=++seq.current
   setError('')
   try{
-   const {threads:records}=await api<{threads:ChatThread[]}>(base+'history')
+   const {threads:records}=await api<{threads:ChatThread[]}>(base+'history'+(profile?'?profile='+profile:''))
    if(request!==seq.current)return
    let last=lastId.current
    try{last=sessionStorage.getItem(storageKey)||''}catch{}
@@ -83,13 +93,13 @@ function useChannel(shop:boolean){
    openThread(records.some(t=>t.id===last)?last:'')
   }catch(e){if(request===seq.current)setError(asMsg(e))}
   finally{if(request===seq.current)load('')}
- },[base,storageKey])
+ },[base,storageKey,profile])
  // The stream belongs to the signed-in user and channel, not the visible page.
  // A change of scope or model invalidates both requests and displayed data.
  useLayoutEffect(()=>{
   lastId.current=''
   setThreads([]);openThread('');setAttempt(undefined);setError('')
-  run(false);remove(false);load('entry')
+  prompt(undefined);run(false);remove(false);load('entry')
   return()=>{seq.current++;controller.current?.abort();controller.current=null}
  },[binding])
  // Recheck saved history on entry. Never overwrite a live or interrupted turn
@@ -119,14 +129,18 @@ function useChannel(shop:boolean){
    notice('已删除会话')
   }catch(e){if(request===seq.current)notice(asMsg(e),true)}finally{if(request===seq.current)remove(false)}
  }
- async function send(value:string,selection='',skill='',fileId?:string){
+ async function send(value:string,selection='',skill='',files:MessageFile[]=[]){
   if(!active||locked||controller.current||!value.trim()||model.mode!=='remote')return
   const ac=new AbortController()
   controller.current=ac
   seq.current++
-  const turn:Attempt={question:value,fileId,selection,skill,month:chatMonth,model:model.model,answer:'',sources:[],error:'',stopped:false,
+  const image=files.find(f=>'image' in f)
+  const documents=files.flatMap(f=>'file_id' in f?[f.file_id]:[])
+  const attachments=files.map(({name,kind,size})=>({name,kind,size}))
+  const turn:Attempt={question:value,files,attachments,selection,skill,month:chatMonth,model:model.model,answer:'',sources:[],error:'',stopped:false,
     steps:[],startedAt:performance.now(),renderKey:fresh()}
-  const request={text:value,file_id:fileId,month:chatMonth,skill:selection,policy:[model.id,model.version,model.provider_version],
+  const request={text:value,profile:profile||undefined,file_ids:documents.length?documents:undefined,
+    image:image&&'image' in image?image.image:undefined,image_name:image?.name,month:chatMonth,skill:selection,policy:[model.id,model.version,model.provider_version],
     thread_id:current,key:fresh()}
   setAttempt({...turn});run(true)
   let frame=0,timeout=0,expired=false,finished=false
@@ -146,9 +160,12 @@ function useChannel(shop:boolean){
    await readReply(base,request,ac.signal,event=>{
     if(controller.current!==ac||ac.signal.aborted)return
     resetTimeout()
+    if(event.type==='mcp_request'){turn.awaiting=true;prompt(event.request);schedule();return}
+    if(event.type==='mcp_resolved'){turn.awaiting=false;prompt(undefined);schedule();return}
+    if(event.type==='heartbeat')return
     if(event.type==='done'){
      finished=true
-     const message:Message={renderKey:turn.renderKey,question:value,answer:turn.answer,sources:event.sources||[],skill:event.skill||'',
+     const message:Message={renderKey:turn.renderKey,attachments:event.attachments||attachments,question:value,answer:turn.answer,sources:event.sources||[],skill:event.skill||'',
        model:event.model,month:event.month,steps:event.steps||turn.steps}
      const thread:ChatThread={id:event.thread_id,title:selected?.title||value.slice(0,60),updated_at:new Date().toISOString(),
        messages:[...(selected?.messages||[]),message]}
@@ -173,11 +190,17 @@ function useChannel(shop:boolean){
    if(controller.current===ac){
     if(!finished)setAttempt({...turn,steps:turn.steps?.map(s=>s.status==='running'&&(!ac.signal.aborted||expired)?{...s,status:'error'}:s),
       stopped:ac.signal.aborted&&!expired,error:expired?'模型响应超时，请重试。':turn.error})
-    controller.current=null;run(false)
+    controller.current=null;prompt(undefined);run(false)
    }
   }
  }
- return {threads,current,error,fetching,locked,selected,attempt,busy,select,history:()=>load('refresh'),deleteThread,send,stop:()=>controller.current?.abort()}
+ async function decision(allow:boolean){
+  if(!requesting||deciding)return
+  decide(true)
+  try{await api('personal/decision',{key:requesting.key,allow});prompt(now=>now?.key===requesting.key?undefined:now)}
+  catch(e){notice(asMsg(e),true)}finally{decide(false)}
+ }
+ return {profile,active,requesting,deciding,decision,threads,current,error,fetching,locked,selected,attempt,busy,select,history:()=>load('refresh'),deleteThread,send,stop:()=>controller.current?.abort()}
 }
 
 const Conversation=createContext<ReturnType<typeof useChannel>|null>(null)

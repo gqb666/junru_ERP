@@ -31,7 +31,7 @@ function permitted(mode:DialogMode,item:Skill|undefined,create:boolean,remove:bo
  if(mode==='details')return true
  if(item.builtin)return false
  switch(mode){
-  case 'edit':return editableStage(item)&&item.can_edit
+  case 'edit':return item.can_edit&&(editableStage(item)||item.can_manage&&item.status==='已发布')
   case 'delete':return item.status!=='回收站'&&remove&&item.can_delete
   case 'publish':return editableStage(item)&&item.can_manage
   case 'disable':return item.status==='已发布'&&item.can_manage
@@ -49,21 +49,35 @@ function SkillBadge({item}:{item:Skill}){
 
 function SkillActions({item,open}:{item:Skill;open:(mode:DialogMode)=>void}){
  const {can,go}=useApp()
+ const shop=item.channel==='agent1688'
+ const channel=shop?'agent1688':'chat'
+ const available=can(shop?'shop_chat':'chat')
  const possible=(mode:DialogMode)=>permitted(mode,item,can('skill_create'),can('skill_delete'))
  return <div className="skill-actions">
   {possible('edit')&&<Btn variant="ghost" className="sm" onClick={()=>open('edit')}><PencilLine size={14}/>编辑</Btn>}
   {possible('disable')&&<Btn variant="ghost" className="sm" onClick={()=>open('disable')}><Pause size={14}/>停用</Btn>}
-  {possible('publish')&&can('chat')&&<Btn className="sm" onClick={()=>go('chat','test:'+item.id)}><Play size={14}/>试跑</Btn>}
+  {possible('publish')&&available&&<Btn className="sm" onClick={()=>go(channel,'test:'+item.id)}><Play size={14}/>试跑</Btn>}
   {possible('publish')&&<Btn variant="soft" className="sm" onClick={()=>open('publish')}>发布</Btn>}
   {possible('restore')&&<Btn variant="soft" className="sm" onClick={()=>open('restore')}><ArchiveRestore size={15}/>恢复</Btn>}
-  {item.status==='已发布'&&item.usable&&can('chat')&&<Btn className="sm" variant="soft" onClick={()=>go('chat',item.id)}>立即使用<ArrowUpRight size={15}/></Btn>}
+  {item.status==='已发布'&&item.usable&&available&&<Btn className="sm" variant="soft" onClick={()=>go(channel,item.id)}>立即使用<ArrowUpRight size={15}/></Btn>}
  </div>
 }
 
 export function Skills(){
  const {data:d,can,go}=useApp()
  const [q,search]=useState(''),[tab,setTab]=useState('all')
- const [action,setAction]=useState<Selection>()
+ const [action,setAction]=useState<Selection|undefined>(()=>{
+  const id=new URLSearchParams(location.search).get('edit')
+  const item=d.skills.find(s=>s.id===id&&s.can_edit)
+  return item?{mode:'edit',item}:undefined
+ })
+ useEffect(()=>{
+  const url=new URL(location.href)
+  if(url.searchParams.has('edit')){
+   url.searchParams.delete('edit')
+   history.replaceState(null,'',url)
+  }
+ },[])
  const [expanded,browse]=useState(false)
  const create=can('skill_create'),remove=can('skill_delete'),admin=can('admin')
  const count=(stage?:string)=>d.skills.filter(s=>stage?s.status===stage:s.status!=='回收站').length
@@ -73,7 +87,7 @@ export function Skills(){
    tabs.push([status,<>{status} <small aria-hidden>{count(status)}</small></>])
  }
  const active=tabs.some(([v])=>v===tab)?tab:'all'
- const skills=d.skills.filter(s=>(active==='all'?s.status!=='回收站':s.status===active)&&isMatch(q,s.name,s.description,s.author))
+ const skills=d.skills.filter(s=>(active==='all'?s.status!=='回收站':s.status===active)&&isMatch(q,s.name,s.description,s.author,s.content||'')).sort((a,b)=>Number(b.channel==='agent1688')-Number(a.channel==='agent1688'))
  const tools=new Map(d.skill_tools.map(t=>[t.id,t.title]))
  function done(next?:Stage){
   setAction(undefined)
@@ -100,16 +114,17 @@ export function Skills(){
       <SkillBadge item={s}/>
       <div className="skill-identity">
        <h2><button type="button" onClick={()=>open('details')}>{s.name}</button></h2>
-       <small>{s.builtin?'系统内置':s.author+' 创建'}{s.updated_at?' · '+when(s.updated_at):''}</small>
+       <small>{s.builtin?'系统内置':s.channel==='agent1688'?'1688 智能体':s.author+' 创建'}{s.updated_at?' · '+when(s.updated_at):''}</small>
       </div>
       <StateTag tone={tones[s.status]}>{s.status}</StateTag>
      </div>
      <p className="skill-desc">{s.description}</p>
      <div className="skill-tool-tags">
+      {s.auto&&<span className="skill-auto">自动匹配</span>}
       {s.tools.length?<>
         {s.tools.slice(0,3).map(k=><span key={k}>{tools.get(k)||k}</span>)}
         {s.tools.length>3&&<span>另 {s.tools.length-3} 项</span>}
-      </>:<span>不调用工具</span>}
+      </>:<span>{s.channel==='agent1688'?'跟随店铺权限':'不调用工具'}</span>}
      </div>
      {s.status==='已发布'&&!s.usable&&<small className="skill-blocked"><LockKeyhole size={13}/>{s.reason||'暂不可用，请联系管理员'}</small>}
      <div className="skill-card-footer">
@@ -140,6 +155,10 @@ function SkillDialog({action:{item,mode},done,open}:{action:Selection;done:(next
  const modal=useRef<HTMLDialogElement>(null),title=useId()
  const [name,setName]=useState(item?.name||''),[description,setDesc]=useState(item?.description||'')
  const [content,setContent]=useState(item?.content||''),[tools,setTools]=useState<string[]>(item?.tools||[])
+ const initialShop=item?.channel==='agent1688'||(!item&&!can('chat')&&can('shop_chat'))
+ const [shop,setShop]=useState(initialShop)
+ const [auto,match]=useState(!!item?.auto)
+ const publishing=mode==='edit'&&item?.status==='已发布'
  const [markdown,setMarkdown]=useState(''),[file,setFile]=useState('')
  const [busy,setBusy]=useState(false),[reading,setReading]=useState(false),[error,setError]=useState('')
  const [discard,setDiscard]=useState(false)
@@ -149,7 +168,7 @@ function SkillDialog({action:{item,mode},done,open}:{action:Selection;done:(next
  const allowed=permitted(mode,live,can('skill_create'),can('skill_delete'))
  const form=mode==='new'||mode==='edit'
  const dirty=mode==='import'?!!markdown:form&&(name!==(item?.name||'')||description!==(item?.description||'')||
-  content!==(item?.content||'')||tools.join()!==(item?.tools||[]).join())
+  shop!==initialShop||auto!==!!item?.auto||content!==(item?.content||'')||tools.join()!==(item?.tools||[]).join())
  const locked=busy||reading
  const toolName=(id:string)=>d.skill_tools.find(t=>t.id===id)?.title||id
  useEffect(()=>{
@@ -186,7 +205,7 @@ function SkillDialog({action:{item,mode},done,open}:{action:Selection;done:(next
   if(!allowed||stale||locked||discard||mode==='details')return
   if(form&&(!name.trim()||!description.trim()||!content.trim())){setError('请填写技能名称、用途说明和技能内容。');return}
   if(mode==='import'&&!markdown.trim()){setError('请选择文件或粘贴 SKILL.md 内容。');return}
-  const fields={name:name.trim(),description:description.trim(),content:content.trim(),tools}
+  const fields={name:name.trim(),description:description.trim(),content:content.trim(),tools,channel:shop?'agent1688':'chat',auto,...(publishing?{publish:true}:{})}
   const command=mode==='import'||mode==='new'?'skill_create':'skill_'+mode
   const payload=mode==='import'?{markdown}:mode==='new'?fields:{id:item!.id,version:item!.version,...(mode==='edit'?fields:{})}
   const fingerprint=JSON.stringify(payload)
@@ -194,35 +213,40 @@ function SkillDialog({action:{item,mode},done,open}:{action:Selection;done:(next
   setBusy(true);setError('')
   try{
    await submit(command,payload,request.current.key)
-   done(mode==='delete'?'回收站':mode==='disable'?'已停用':mode==='publish'?'已发布':'草稿')
+   done(mode==='delete'?'回收站':mode==='disable'?'已停用':mode==='publish'||publishing?'已发布':'草稿')
   }catch(e){
    setError(asMsg(e))
    if(e instanceof ApiError&&e.status===409)await refresh()
   }finally{setBusy(false)}
  }
- return <dialog ref={modal} aria-labelledby={title} className="skill-dialog" aria-modal="true"
+ return <dialog ref={modal} aria-labelledby={title} className={'skill-dialog'+(form?' skill-text-dialog':'')} aria-modal="true"
    onCancel={e=>{e.preventDefault();if(discard)setDiscard(false);else close()}}
    onKeyDown={e=>e.stopPropagation()}>
   <form onSubmit={save}>
    <div className="skill-dialog-head">
-    <h2 id={title}>{discard?'放弃未保存的修改？':titles[mode]}</h2>
+    <h2 id={title}>{discard?'放弃未保存的修改？':shop&&mode==='edit'?'编辑技能 · 1688 智能体':titles[mode]}</h2>
     <IconBtn label="关闭" disabled={locked} onClick={discard?()=>setDiscard(false):close}><X size={19}/></IconBtn>
    </div>
    <div className="skill-body">
     {!allowed||stale?<Notice kind="warn">{stale?'技能已更新或移除，请关闭后重新打开。':'你的权限已变更，请关闭后重试。'}</Notice>:
      discard?<p>关闭后，这次输入的内容将丢失。</p>:<>
      {form&&<fieldset disabled={locked} className="skill-form">
+      {can('shop_chat')&&can('chat')&&!publishing&&<div className="skill-target" role="group" aria-label="适用智能体">
+       <Btn variant="ghost" className="sm" aria-pressed={!shop} onClick={()=>{if(shop){setShop(false);setTools([])}}}>业务聊天</Btn>
+       <Btn variant="ghost" className="sm" aria-pressed={shop} onClick={()=>{if(!shop){setShop(true);setTools([])}}}>1688 智能体</Btn>
+      </div>}
       <Field label="技能名称" required><Input required aria-label="技能名称" value={name} on={setName} maxLength={50} placeholder="例如 销售目标跟踪"/></Field>
       <Field label="用途说明" required><Input required aria-label="用途说明" value={description} on={setDesc} maxLength={240} placeholder="说明适用的场景或问题"/></Field>
-      <Field label="技能内容" required><textarea required aria-label="技能内容" className="control" rows={6} maxLength={8000} value={content} onChange={e=>setContent(e.target.value)}
-       placeholder="例如 先说明签约目标完成率，再列出签约额、目标与差额。目标未设置时不计算完成率。"/></Field>
-      <fieldset className="skill-tools">
+      <Field label="技能内容" required><textarea required aria-label="技能内容" className="control" rows={shop?11:7} maxLength={8000} value={content} onChange={e=>setContent(e.target.value)}
+       placeholder="直接写下处理步骤、业务叫法和希望的回复格式。"/></Field>
+      <label className="checkbox skill-match"><input type="checkbox" checked={auto} onChange={e=>match(e.currentTarget.checked)}/>按名称、用途和引号中的关键词自动匹配</label>
+      {!shop&&<fieldset className="skill-tools" disabled={publishing}>
        <legend>可调用的只读工具</legend>
        <small>不勾选时可用作写作模板。查询仍受成员的表权限限制。</small>
        <div>{d.skill_tools.map(t=><label key={t.id} className="checkbox" title={t.id}>
         <input type="checkbox" value={t.id} checked={tools.includes(t.id)} onChange={e=>setTools(e.target.checked?[...tools,t.id]:tools.filter(k=>k!==t.id))}/>{t.title}
        </label>)}</div>
-      </fieldset>
+      </fieldset>}
       {mode==='new'&&<small>保存为草稿后，由管理员试跑、发布和分配。</small>}
      </fieldset>}
      {mode==='import'&&<fieldset disabled={locked} className="skill-form">
@@ -247,9 +271,9 @@ function SkillDialog({action:{item,mode},done,open}:{action:Selection;done:(next
       {(mode==='details'||mode==='publish')&&<>
        <p className="skill-detail-desc">{item.description}</p>
        <section><h3>只读工具</h3><div className="skill-tool-tags">
-        {item.tools.length?item.tools.map(t=><span key={t}>{toolName(t)}</span>):<small>无</small>}
+        {item.tools.length?item.tools.map(t=><span key={t}>{toolName(t)}</span>):<small>{shop?'跟随 1688 智能体的店铺权限':'无'}</small>}
        </div></section>
-       {item.content&&<section><h3>技能内容</h3><pre>{item.content}</pre></section>}
+        {item.content&&<section><h3>技能内容</h3><pre>{item.content}</pre></section>}
        {mode==='details'&&item.reason&&!item.usable&&<Notice>{item.reason}</Notice>}
       </>}
      </>}
@@ -262,7 +286,7 @@ function SkillDialog({action:{item,mode},done,open}:{action:Selection;done:(next
       mode==='details'&&item?<><Btn variant="ghost" onClick={close}>返回</Btn><SkillActions item={item} open={mode=>open({mode,item})}/></>:
       <><Btn variant="ghost" disabled={locked} onClick={close}>取消</Btn>
        <Btn type="submit" busy={busy} disabled={reading} variant={mode==='delete'?'danger':mode==='disable'?'warn':'primary'}>
-        {!busy&&(mode==='delete'?<Trash2 size={15}/>:<Check size={15}/>)}{confirmations[mode]}
+        {!busy&&(mode==='delete'?<Trash2 size={15}/>:<Check size={15}/>)}{publishing?'保存并发布':confirmations[mode]}
        </Btn>
       </>}
     </div>

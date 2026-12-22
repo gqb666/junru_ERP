@@ -8,7 +8,7 @@ from agent.toolkit import check
 from . import commerce as c,config
 from .models import now
 from .core import need,Rule,datestr,day
-from .store_sources import PROGRAMS
+from .store_sources import PROGRAMS,retired
 from .query_runtime import by_store
 
 # Commercial dimension strings, never a raw merchant response, enter a result.
@@ -95,6 +95,12 @@ def request(link,name,args):
     except Rule as e:
         if e.code=="CONNECTOR_LOGIN_REQUIRED":c.invalidate()
         raise
+    # The audience service uses a successful empty response with this specific
+    # notice. Aggregation/truncation warnings and authorization errors stay errors.
+    if (name==m.ADAPTER and args.get("apiPath")=="/ad/crowd" and isinstance(raw,dict)
+            and raw.get("success") is True and not raw.get("data") and not raw.get("error") and not raw.get("isError")
+            and str(raw.get("errorMsg","")).split(",")[0]=="未查询到符合条件的广告人群数据"):
+        return []
     if isinstance(raw,dict) and (raw.get("success") is False or raw.get("errorMsg") or raw.get("isError") or raw.get("error")):
         raise Rule("平台没有返回可核验的数据，请核对时间和店铺开通范围。",409,"SHOP_FAILED")
     if isinstance(raw,dict) and raw.get("success") is True and "data" in raw:return raw["data"]
@@ -156,10 +162,13 @@ def ad_read(link,kind,args,start,end):
             need(dt and a.isoformat()<=dt<=b.isoformat(),"平台返回了超出日期范围的记录，未计入汇总。",409,"SHOP_FAILED")
         return rows
     raw=[]
+    grouped=path=="/ad/customer" or (path=="/ad/crowd" and params.get("tag_type")=="TOTAL")
     while start<=end:
-        last=min(start+timedelta(days=3 if path!="/ad/customer" else 30),end)
+        last=start+timedelta(days=min(30 if grouped else 3,(end-start).days))
         raw.extend(part(start,last));start=last+timedelta(days=1)
         need(len(raw)<=50000,"原始明细太多，请缩短日期区间。")
+    if args.get("_exclude_joint"):
+        raw=[row for row in raw if not any(retired(row.get(k)) for k in ("计划名称","解决方案名称","plan_label","广告产品分类，按BP页面展示分类"))]
     return raw
 
 # An absent metric is unknown. No implicit zero, no average of percentages.
@@ -623,11 +632,12 @@ def compare(action,args,private):
     if partial:note="有店铺未返回可比数据，留空项不能按零计。"+note
     return table(cols,rows,period,note,summary)
 
-def run(action,args,*,private=False,full=False,previews=None,original=False):
+def run(action,args,*,private=False,full=False,previews=None,original=False,exclude_joint=False):
     need(action in m.SPECS and type(args) is dict,"请选择查询项目。")
     try:check("shop_1688_"+action,args)
     except ValueError:raise Rule("请核对店铺、日期和查询条件。") from None
     spec=m.SPECS[action]
+    if exclude_joint and spec.provider==m.ADAPTER:args=args|{"_exclude_joint":True}
     if action in m.COMPARE:
         data=compare(action,args,private)
         store="、".join(dict.fromkeys(row[0] for row in data["rows"]))

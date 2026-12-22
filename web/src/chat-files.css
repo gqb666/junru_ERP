@@ -1,0 +1,26 @@
+.chat-file-well{margin-bottom:9px;min-width:0}
+.chat-file-well>small{display:block;margin:6px 1px 0;color:#637387;font-size:12px}
+.chat-file-strip{display:flex;align-items:flex-start;flex-wrap:wrap;gap:7px;min-width:0;max-height:min(180px,24dvh);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.chat-file-strip.files-sent{justify-content:flex-end;margin:0 0 7px auto}
+.chat-file-strip .jr-attach{display:flex;align-items:center;gap:9px;min-width:0;padding:7px 9px;border:1px solid #dfe6ee;border-radius:11px;background:#fafbfd;color:#34475d;box-sizing:border-box;max-width:min(100%,270px)}
+.chat-file-strip .jr-attach i{flex:none;display:grid;place-items:center;width:32px;height:34px;border-radius:8px;background:#e9eef8;color:#49658d}
+.chat-file-strip .jr-attach i.sheet{background:#e3f3ef;color:#197363}
+.chat-file-strip .jr-attach i.photo{background:#eeeaf8;color:#62558e}
+.chat-file-text{display:grid;gap:2px;min-width:0}
+.chat-file-text b{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;line-height:1.4}
+.chat-file-text small{font-size:11px;line-height:1.4;color:#66768a}
+.chat-file-strip .jr-attach button{flex:none;display:grid;place-items:center;width:26px;height:28px;border-radius:7px;color:#65788c}
+.chat-file-strip .jr-attach button:hover{background:#eaf0f6;color:#273b56}
+@media(max-width:730px){
+ .chat-file-strip .jr-attach button{width:32px;height:34px}
+ .chat-file-strip{gap:5px}
+ .chat-file-strip .jr-attach{padding:6px 8px}
+}
+
+
+.mcp-confirm{margin-bottom:8px;border-radius:14px;border:1px solid #bedbd6;background:#f7fbfa;padding:14px;overflow:auto;max-height:44dvh}
+.mcp-confirm h3{font-size:14px;color:#16453d;overflow-wrap:anywhere}
+.mcp-confirm p{color:#566978;overflow-wrap:anywhere;font-size:13px;margin:5px 0}
+.mcp-confirm pre{font-size:13px;max-height:21dvh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:white;border:1px solid var(--line);padding:9px;border-radius:9px;user-select:text}
+.mcp-confirm .actions{display:flex;gap:8px;justify-content:flex-end}
+.chat-heading h1{min-width:0;max-width:min(48vw,500px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

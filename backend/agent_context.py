@@ -119,7 +119,7 @@ class ConversationScope:
         prev=self.previous
         prior=[{k:v for k,v in args.items() if k in ("channel","category","product","online","group_by","status",
                "kind","offset","limit","payment_status","stage","bucket","assigned","converted","review","date_basis","entry_scope")}|
-               {"tool":name} | ({k:v for k,v in args.items() if k in ("store","stores","days","date","start","end","plan","solution","keyword","item","device","tag","dimension")} if name in SHOP else {}) for name,args in prev.get("calls",[])[-4:]]
+               {"tool":name} | ({k:v for k,v in args.items() if k in ("store","stores","days","date","start","end","plan","solution","solution_id","keyword","item","device","tag","dimension")} if name in SHOP else {}) for name,args in prev.get("calls",[])[-4:]]
         return dict(periods=prev.get("periods") or [date_args(prev,self.month)],last_rows=prev.get("rows",[]),
                     subjects=[KINDS[k] for k in defined_targets(prev)],last_queries=prior,
                     pending=[{"candidate":i,"kind":KINDS[r["kind"]],"matches_reply":self.matches_detail(r)}

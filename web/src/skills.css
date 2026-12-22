@@ -106,3 +106,14 @@
 .jr-method-row code{font-size:12px;white-space:normal;color:var(--muted)}
 .jr-method-row small{color:var(--teal-dark);flex-shrink:0;font-size:12px}
 @media(max-width:640px){.jr-origin-stats{padding:12px 14px;gap:8px 16px}.jr-origin-stats time{margin-left:0;width:100%}}
+
+.skill-dialog.skill-text-dialog{width:min(760px,calc(100vw - 24px))}
+.skill-text-dialog .skill-form textarea{min-height:168px;line-height:1.8;font-size:14px;padding:12px 14px}
+.skill-target{display:flex;padding:3px;gap:3px;border-radius:10px;background:#f1f5f7;width:fit-content}
+.skill-target .btn[aria-pressed=true]{background:#fff;box-shadow:0 1px 4px #1a354014;color:var(--teal-dark)}
+.skill-match{font-size:13px;color:#486375}
+.skill-tool-tags .skill-auto{background:#eaf7f4;color:var(--teal-dark)}
+@media(max-width:600px){
+ .skill-text-dialog .skill-form textarea{min-height:168px;max-height:38dvh;padding:10px 12px}
+ .skill-match{font-size:12px}
+}

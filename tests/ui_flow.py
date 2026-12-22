@@ -119,14 +119,21 @@ def mock_provider(chat_only=False,roles=False):
             compare_ads="对比 12 月 19 日三家店的投放，给些建议"
             diagnosis="帮我诊断一下三家店铺，下一步应该怎么提高询盘量"
             shop_export="查询君如店铺2026年12.8-12.14的广告工具、消耗、点击次数、点击成本、询盘量、询盘转化率、询盘成本，绘图并制作 Excel"
-            if roles and question in (compare_ads,diagnosis,shop_export,"查询一下2026.12.20的询盘人数","1688君如的询盘详情","第一位买家聊了什么？","把9月各投放工具的消耗画个柱状图，给我 Excel。","附件中要核对哪个月？","生成九月广告监测表。"):
+            files_question="核对两份附件的询盘量，按店铺分别列出结果"
+            if roles and question in ("查产品资料库里的示例型号",compare_ads,diagnosis,shop_export,files_question,"查询一下2026.12.20的询盘人数","1688君如的询盘详情","第一位买家聊了什么？","把9月各投放工具的消耗画个柱状图，给我 Excel。","附件中要核对哪个月？","生成九月广告监测表。"):
                 exposed={t["function"]["name"] for t in body.get("tools",[])}
                 results=[json.loads(m["content"]) for m in body["messages"] if m["role"]=="tool"]
                 msg={"role":"assistant","content":""}
                 def ask_tool(name,**payload):
                     assert name in exposed
                     msg.setdefault("tool_calls",[]).append(dict(id="check_"+name,type="function",function={"name":name,"arguments":json.dumps(payload,ensure_ascii=False)}))
-                if question==diagnosis:
+                if question=="查产品资料库里的示例型号":
+                    assert "按产品名称和型号回答" in body["messages"][0]["content"]
+                    if not results:ask_tool(next(n for n in exposed if n.startswith("jr_mcp_")),name_filter="保温水箱")
+                    else:
+                        assert results[0]["data"]["text"]=="模拟产品 · JR-100"
+                        msg["content"]="保温水箱 · JR-100"
+                elif question==diagnosis:
                     window={"start":"2026-12-14","end":"2026-12-20"}
                     if not results:
                         ask_tool("shop_1688_ad_compare",**window)
@@ -195,6 +202,14 @@ def mock_provider(chat_only=False,roles=False):
                         assert results[0]["data"]["created"] and "1335.00" in results[0]["data"]["summary"]
                         assert "file_id" not in str(results)
                         msg["content"]="已汇总 **3 个投放工具**，工作簿包含成本与转化率公式。"
+                elif question==files_question:
+                    assert "read_file" in exposed and "list_files" not in exposed
+                    if not results:
+                        ask_tool("read_file",attachment=1)
+                        ask_tool("read_file",attachment=2)
+                    else:
+                        assert len(results)==2 and "君如,12" in results[0]["data"]["text"] and "君梦询盘量 8 条" in results[1]["data"]["text"]
+                        msg["content"]="两份附件的询盘量分别为君如 12 条，君梦 8 条。"
                 elif question.startswith("附件"):
                     if not results:ask_tool("read_file")
                     else:
@@ -474,12 +489,23 @@ def main():
                             s.flush()
                 if args.roles:
                     from commerce_fixture import Sample
-                    from backend import commerce,config,inquiry_images
+                    from backend import commerce,config,inquiry_images,agent_space,remote_mcp
                     import base64
                     def demo_image(text):
                         assert text=="https://img.alicdn.com/imgextra/demo/junru-logo.jpg?sample=1&preview=standalone"
                         return {"mime":"image/png","base64":base64.b64encode((ROOT/"web/public/junru-icon.png").read_bytes()).decode("ascii")}
                     inquiry_images.load=demo_image
+                    async def demo_transport(config,call=None):
+                        assert config["url"]=="https://example.com/mcp"
+                        if call:
+                            spec,args=call
+                            assert spec["name"]=="lookup" and args==dict(name_filter="保温水箱")
+                            return dict(source="产品资料库",method="lookup",text="模拟产品 · JR-100",truncated=False)
+                        return [dict(name="lookup",description="按产品名称查询型号、规格和材质。",readonly=True,
+                            schema=dict(type="object",properties=dict(name_filter=dict(type="string")),required=["name_filter"])),
+                            dict(name="manual",description="查询安装说明和交付资料。",readonly=True,
+                            schema=dict(type="object",properties={}))]
+                    remote_mcp.exchange=demo_transport
                     sample=Sample()
                     sample.message_examples=True
                     sample.install()
@@ -492,6 +518,15 @@ def main():
                                     dict(id="nonshop",title="内部技能",summary="内部技能",category="其他",mode="guide",guide="示例",tools=[])]
                     (config.HOME/"playbooks.json").write_text(json.dumps(demo_playbooks,ensure_ascii=False),encoding="utf8")
                     with db.write() as (s,ws):
+                        manager=s.get(User,"U0")
+                        demo=dict(name="1688 投放方案核对",channel="agent1688",auto=True,tools=[],
+                                            description="核对广告投放和同名方案，分店列出消耗、点击和询盘。",
+                                            content="君如的「跨境9.2」是方案 ID 123001，2026-09-01 创建，2026-09-02 开始。\n"
+                                                    "君如的「SKA-个性化解决方案」是方案 ID 123002，2026-08-29 创建，2026-08-31 开始。\n\n"
+                                                    "按用户要求的日期和顺序分店核对。未写日期时用最近七个完整自然日。\n"
+                                                    "先列工具、消耗、点击次数、点击成本、询盘量、询盘转化率和询盘成本，再给建议。\n"
+                                                    "按编号区分同名方案，不含联营。未能核对的日期请单列，不把缺失当零。")
+                        agent_space.save(s,manager,dict(demo,kind="skill",global_item=True,roles=["ops","manager","owner"]))
                         s.add(User(id="A01",name="测试管理员",username="role-admin",team="技术组",department_id="management",role="admin"))
                         s.flush()
                         for key in ("S01","S02","P01","L01","F01","B01","A01","U0"):
@@ -547,7 +582,7 @@ def main():
                         with db.write() as (s,ws):
                             owner=s.get(User,"U0")
                             provider=admin.save_provider(s,owner,dict(name="回环模拟",base_url=settings["baseUrl"],
-                                api_key=settings["apiKey"],models=["demo-1"]))
+                                api_key=settings["apiKey"],models=["demo-1"],vision=True))
                             s.flush()
                             admin.set_policy(s,owner,dict(scope="global",version=1,mode="remote",
                                 model="demo-1",provider_id=provider["id"]))

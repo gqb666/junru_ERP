@@ -2,10 +2,10 @@ import {useEffect,useLayoutEffect,useRef,useState} from 'react'
 import Sender,{type SenderRef} from '@ant-design/x/es/sender'
 import Welcome from '@ant-design/x/es/welcome'
 import {
- ArrowDown,ArrowUp,Blocks,History,Info,Paperclip,PanelLeftClose,ShieldAlert,
+ ArrowDown,ArrowUp,Blocks,History,Info,PanelLeftClose,ShieldAlert,
  Square,SquarePen,X,
 } from 'lucide-react'
-import {api,type Skill,useApp} from './domain'
+import {api,type Skill,useApp,personalSkills,usableAsset} from './domain'
 import {Btn,IconBtn,Mark,Notice,Spin} from './ui'
 import {useConversation} from './useConversation'
 import {Answer} from './ChatTranscript'
@@ -13,7 +13,7 @@ import './chat.css'
 
 import {ChatHistory} from './ChatHistory'
 import {ExportButton} from './WorkChart'
-import {uploadFile} from './WorkDesk'
+import {useChatFiles} from './ChatFiles'
 import {ChatWelcome} from './ChatWelcome'
 
 const overlayWidth='(max-width: 1080px)'
@@ -53,7 +53,8 @@ export function Chat(){
  const {data:d,can,tab,notice,go,route}=useApp()
  const shop=route==='agent1688'
  const chat=useConversation()
- const {threads,current,selected,attempt,locked,busy}=chat
+ const {threads,current,selected,attempt,locked,busy,requesting}=chat
+ const profile=d.personal.find(s=>s.kind==='agent'&&s.id===chat.profile&&usableAsset(s))
  const {model}=d
  const ready=model.mode==='remote'
  const historyKey=(shop?'junru:1688:hide-history:':'junru:chat:hide-history:')+d.identity.id
@@ -89,16 +90,8 @@ export function Chat(){
  const [question,write]=useState(''),[selection,selectSkill]=useState('')
  const [below,more]=useState(false)
  const [menuIndex,highlight]=useState(0)
- const [attachment,attach]=useState<{file_id:string;name:string}>()
- const [uploading,loading]=useState(false)
- const uploader=useRef<HTMLInputElement>(null)
- async function addFile(file?:File){
-  if(!file||locked||uploading)return
-  loading(true)
-  try{attach(await uploadFile(file));focus()}
-  catch(e){notice(e instanceof Error?e.message:'上传失败',true)}
-  finally{loading(false)}
- }
+ const uploads=useChatFiles(locked,()=>focus())
+ const {uploading}=uploads
  const input=useRef<SenderRef>(null),feed=useRef<HTMLDivElement>(null)
  const follow=useRef<'reply'|'end'|'manual'>('reply'),historyButton=useRef<HTMLButtonElement>(null)
  const userScroll=useRef(false)
@@ -116,12 +109,13 @@ export function Chat(){
   }).catch(()=>{if(active)notice('店铺技能暂时无法加载',true)})
   return()=>{active=false}
  },[shop,d.shop_chat_scope])
- const skills:Option[]=shop?storeSkills:can('library')?d.skills.filter(s=>s.usable):[]
- const trial=!shop&&can('library')&&can('admin')&&tab.startsWith('test:')?d.skills.find(s=>s.id===tab.slice(5)&&s.can_manage&&['草稿','已停用'].includes(s.status)):undefined
+ const library=can('library')?[...personalSkills(d),...d.skills].filter(s=>s.usable&&(s.channel==='agent1688')===shop):[]
+ const skills:Option[]=shop?[...library,...storeSkills]:library
+ const trial=can('library')&&can('admin')&&tab.startsWith('test:')?d.skills.find(s=>(s.channel==='agent1688')===shop&&s.id===tab.slice(5)&&s.can_manage&&['草稿','已停用'].includes(s.status)):undefined
  const [guide,loadGuide]=useState<{id:string;name:string;description:string}>()
  const skill=trial&&selection===tab?trial:guide?.id===selection?guide:skills.find(s=>s.id===selection)
  const slash=question.match(/^\/([^\s]*)$/)
- const options=slash?skills.filter(s=>[s.name,s.id].some(name=>shop?name.toLowerCase().includes(slash[1].toLowerCase()):name.toLowerCase().startsWith(slash[1].toLowerCase()))).slice(0,shop?storeSkills.length:7):[]
+ const options=slash?skills.filter(s=>[s.name,s.id].some(name=>shop?name.toLowerCase().includes(slash[1].toLowerCase()):name.toLowerCase().startsWith(slash[1].toLowerCase()))).slice(0,shop?skills.length:7):[]
  useEffect(()=>{
   if(!slash||!options.length)return
   document.querySelector<HTMLElement>('.chat-slash [aria-selected="true"]')?.scrollIntoView({block:'nearest'})
@@ -133,8 +127,8 @@ export function Chat(){
  useEffect(()=>{
   if(tab==='daily')return
   if(shop){
-   const selected=storeSkills.find(s=>s.id===tab)
-   if(selected)useSkill(selected)
+   const selected=trial||skills.find(s=>s.id===tab)
+   if(selected&&selection!==tab)useSkill(selected)
    return
   }
   if(tab.startsWith('guide:')&&can('playbooks')){
@@ -200,15 +194,15 @@ export function Chat(){
  }
  function switchThread(id:string){
   if(locked||uploading)return
-  attach(undefined)
+  uploads.clear()
   chat.select(id);write('');selectSkill('')
   if(!id)restartWelcome(n=>n+1)
   if(small)setDrawerOpen(false)
   userScroll.current=false;follow.current='reply';more(false);focus()
  }
- function send(value=question,choice=selection,fileId=attachment?.file_id){
-  if(!ready||locked||uploading||!value.trim())return
-  let text=value.trim(),id=choice
+ function send(value=question,choice=selection,files=uploads.files){
+  if(!ready||locked||uploading||(!value.trim()&&!files.length))return
+  let text=value.trim()||'请概括附件的主要内容。',id=choice
   if(text.startsWith('/')){
    const command=text.slice(1)
    const named=skills.find(item=>[item.name,item.id].includes(command.split(/\s+/)[0]))
@@ -221,11 +215,14 @@ export function Chat(){
   if(id&&!chosen){notice('此技能已停用或未授权。',true);return}
   if(text.length>4000){notice('一次最多发送 4000 字，请分段提问。',true);return}
   userScroll.current=false;follow.current='reply';more(false);write('');selectSkill('');highlight(0)
-  void chat.send(text,id,chosen?.name,fileId)
-  attach(undefined)
+  void chat.send(text,id,chosen?.name,files)
+  uploads.clear()
   focus()
  }
  if(!can(shop?'shop_chat':'chat'))return null
+ if(!chat.active)return <section className="chat-empty">{busy?<><p>这个频道还有对话正在执行，完成后将自动切换。</p>
+  <Btn onClick={()=>go(shop?'agent1688':'chat',chat.profile?'profile:'+chat.profile:undefined)}>查看正在执行的对话</Btn></>:<Spin/>}</section>
+ if(chat.profile&&(!profile||profile.channel!==route))return <section className="chat-empty"><p>此智能体已停用、取消共享或不在你的使用范围。</p><Btn onClick={()=>go('studio')}>返回我的智能体</Btn></section>
  const jump=below&&<IconBtn label="滚动到最新回复" className="chat-latest" onClick={bottom}><ArrowDown size={16}/></IconBtn>
  function closeHistory(){
   setHistoryOpen(false)
@@ -235,9 +232,9 @@ export function Chat(){
   {historyOpen&&small&&<button type="button" className="chat-shade" tabIndex={-1} aria-label="关闭历史会话" onClick={closeHistory}/>}
   <ChatHistory items={threads} active={current} sendingTitle={busy?selected?.title||attempt?.question.slice(0,60):undefined} select={switchThread} remove={chat.deleteThread} loading={chat.fetching} error={chat.error}
    request={()=>void chat.history()} close={closeHistory} locked={locked} open={historyOpen} small={small}/>
-  <div className="chat-stage" inert={small&&historyOpen}>
+  <div className="chat-stage" inert={small&&historyOpen} {...uploads.events}>
   <div className="chat-title">
-   <div className="chat-heading"><h1>{shop?'1688 智能体':'业务聊天'}</h1>{ready&&<AboutChat/>}</div>
+   <div className="chat-heading"><h1>{profile?.name||(shop?'1688 智能体':'业务聊天')}</h1>{ready&&<AboutChat/>}</div>
    <div className="chat-actions">
     {!!current&&!!messages.length&&<ExportButton thread={current}/>}
     <button type="button" ref={historyButton} className="chat-toolbtn" aria-label={historyAction} title={historyAction} aria-expanded={historyOpen} aria-controls="chat-history-panel"
@@ -261,17 +258,17 @@ export function Chat(){
      <div className="chat-wrap">
       {empty?<section className="chat-empty">
        {chat.fetching?<Spin/>:<>
-        {ready&&!skill?<ChatWelcome key={welcome}/>:<Welcome variant="borderless" className="jr-welcome" classNames={{title:'jr-welcome-title',description:'jr-welcome-description'}}
-         icon={<Mark size={48}/>} title={ready?skill?.name:'还没有分配聊天模型'}
-         description={ready?skill?.description:can('admin')?'添加模型服务并分配给成员，之后就能在这里直接聊天。':'请联系管理员为你的账号分配模型。'}/>} 
+        {ready&&!skill&&!profile?<ChatWelcome key={welcome}/>:<Welcome variant="borderless" className="jr-welcome" classNames={{title:'jr-welcome-title',description:'jr-welcome-description'}}
+         icon={<Mark size={48}/>} title={ready?skill?.name||profile?.name:'还没有分配聊天模型'}
+         description={ready?skill?.description||profile?.description||'告诉我这次要处理什么。':can('admin')?'添加模型服务并分配给成员，之后就能在这里直接聊天。':'请联系管理员为你的账号分配模型。'}/>}
         {!ready&&can('admin')&&<Btn variant="primary" onClick={()=>go('models')}>配置模型</Btn>}
         {chat.error&&<Btn variant="link" onClick={()=>void chat.history()}>重新加载历史会话</Btn>}
        </>}
       </section>:<>
        {(attempt?[...messages,attempt]:messages).map((m,index)=><Answer key={m.renderKey||current+'-'+index}
         message={m} attempt={m===attempt?attempt:undefined} locked={locked}
-        retry={m===attempt?()=>send(m.question,attempt.selection,attempt.fileId):
-         m.retryable&&ready&&index===messages.length-1&&!attempt?()=>send(m.question,''):undefined}/>)}
+        retry={m===attempt?()=>send(m.question,attempt.selection,attempt.files):
+         m.retryable&&ready&&index===messages.length-1&&!attempt?()=>send(m.question,'',[]):undefined}/>)}
       </>}
      </div>
     </div>
@@ -284,11 +281,19 @@ export function Chat(){
      </div>}
      {skill&&<button className="chat-skill-pill" type="button" aria-label="移除技能" onClick={()=>{selectSkill('');if(question===skillText(skill))write('');focus()}}>
        <Blocks size={14}/>{selection.startsWith('test:')?'试跑 · ':''}{skill.name}<X size={13}/></button>}
-     {attachment&&<button className="chat-skill-pill jr-attach" type="button" title="发送后，模型可读取本次附件。点击移除" onClick={()=>attach(undefined)}>
-      <Paperclip size={14}/><span>{attachment.name}</span> · 发送后供模型读取<X size={13}/></button>}
-     <input type="file" hidden ref={uploader} onChange={e=>{void addFile(e.target.files?.[0]);e.target.value=''}} accept=".xlsx,.pdf,.csv,.txt,.md,.tsv,.json"/>
-     <Sender prefix={!shop&&can('files')&&can('query')?<IconBtn label="添加附件" disabled={locked||uploading} onClick={()=>uploader.current?.click()}>{uploading?<Spin/>:<Paperclip size={17}/>}</IconBtn>:undefined} ref={input} className="chat-compose" aria-label="输入问题" value={question} onChange={s=>{write(s);highlight(0)}}
-      autoSize={{minRows:1,maxRows:6}} placeholder={skill?'使用「'+skill.name+'」提问':empty?shop?can('playbooks')?'问询盘、投放或流量，输入 / 选技能':'问询盘、投放或流量…':'输入问题…':'继续追问…'}
+     {requesting&&<section className="mcp-confirm" aria-label="确认外部工具调用">
+      <h3>将向 {requesting.name} 发送以下参数</h3>
+      <p>{requesting.url} · {requesting.tool}</p>
+      <pre>{JSON.stringify(requesting.args,null,2)}</pre>
+      <div className="actions">
+       <Btn className="sm" disabled={chat.deciding} onClick={()=>void chat.decision(false)}>拒绝</Btn>
+       <Btn className="sm" variant="primary" disabled={chat.deciding} onClick={()=>void chat.decision(true)}>允许本次调用</Btn>
+      </div>
+     </section>}
+     {uploads.strip}
+     {uploads.input}
+     <Sender prefix={uploads.button||undefined} ref={input} className="chat-compose" aria-label="输入问题" value={question} onChange={s=>{write(s);highlight(0)}}
+      autoSize={{minRows:1,maxRows:6}} placeholder={uploads.files.length?'写下需求，直接发送可概括附件内容…':skill?'使用「'+skill.name+'」提问':empty?shop?can('playbooks')?'问询盘、投放或流量，输入 / 选技能':'问询盘、投放或流量…':'输入问题…':'继续追问…'}
       submitType="enter" loading={busy} onSubmit={v=>send(v)} onCancel={chat.stop}
       onKeyDown={e=>{
        if(e.nativeEvent.isComposing||e.keyCode===229)return false
@@ -305,7 +310,7 @@ export function Chat(){
        if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();useSkill(options[menuIndex]||options[0]);return false}
       }}
       suffix={<>{small&&jump}{busy?<button type="button" className="chat-send" aria-label="停止生成" title="停止生成" onClick={chat.stop}><Square size={14} fill="currentColor"/></button>:
-       <button type="button" className="chat-send" aria-label="发送" title="发送" disabled={locked||uploading||!question.trim()} onClick={()=>send()}><ArrowUp size={20} strokeWidth={2.3}/></button>}</>}
+       <button type="button" className="chat-send" aria-label="发送" title="发送" disabled={locked||uploading||(!question.trim()&&!uploads.files.length)} onClick={()=>send()}><ArrowUp size={20} strokeWidth={2.3}/></button>}</>}
      />
     </div>:!empty&&<div className="chat-wrap chat-bottom"><Notice>当前账号尚未分配聊天模型。</Notice></div>}
    </div>

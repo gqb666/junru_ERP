@@ -10,12 +10,12 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.exceptions import RequestValidationError
 from sqlalchemy.exc import SQLAlchemyError,IntegrityError,OperationalError
 from . import operations,admin,assistant,auth,config,db,extract,finance,gateway,reports,trading,deals,slips,shops,permissions,matching,ai_access,skills,chat
-from . import public_edge,chat_inspection
+from . import public_edge,chat_inspection,agent_space,remote_mcp
 from .core import *
 from .models import *
 
 log=logging.getLogger("junru")
-BUILD="3.4.3"
+BUILD="3.4.4"
 PUBLIC=config.ROOT/'web'/'dist'
 SITE="cloud" if os.environ.get("JUNRU_CLOUD_SITE")=="1" else "desktop"
 HOST="127.0.0.1:"+str(config.WEB_PORT)
@@ -158,6 +158,7 @@ def state(req:Request,month:str='',owner:str='',team:str='',channel:str=''):
         grants=rights(u)
         if "admin" in grants:view["permissions"]=permissions.editor(u)
         view.update(skills.snapshot(s,u,info))
+        view["personal"]=agent_space.snapshot(s,u,set(view["assistant_rights"]))
         view.update(operations.snapshot(s,u,view,chosen))
         view["work"]=work_api.runtime(u)
         if "agent" in grants:view["mcp_catalog"]=gateway.capabilities(u)
@@ -172,6 +173,7 @@ def state(req:Request,month:str='',owner:str='',team:str='',channel:str=''):
 COMMANDS={
     'ad_batch':operations.save_batch,'ad_save':operations.save,'ad_void':operations.void,
     'assistant_policy':ai_access.save,
+    'personal_save':agent_space.save,'personal_change':agent_space.change,
     **{k:(lambda s,u,d,action=k:skills.mutate(s,u,d,action)) for k in skills.TRANSITIONS},
     'permissions':permissions.save,'table_note':permissions.save_note,
     'inquiry':lambda s,u,d:trading.add_inquiry(s,u,d,'manual'),
@@ -207,6 +209,11 @@ def command(req:Request,d:dict):
     with db.write() as(s,ws):
         u=auth.current(req,s)
         if action in skills.TRANSITIONS:skills.authorize(s,u,action,data)
+        elif action in ("personal_save","personal_change"):
+            # A user may only create personal assets or mutate their own.
+            if data.get("id"):
+                doc=get(s,Draft,txt(data["id"],"项目编号",48))
+                need(doc.kind in agent_space.KINDS.values() and agent_space.managed(doc,u),"只能管理自己的项目。",403)
         elif action=='table_note':permissions.require_note(u,data)
         elif action in ('draft_save','draft_confirm'):assistant.read_draft(s,u,data.get("id"),write=True)
         else:require(u,COMMAND_RIGHTS[action])
@@ -217,6 +224,23 @@ def command(req:Request,d:dict):
         result=COMMANDS[action](s,u,data)
         s.add(RequestLog(actor_id=u.id,key=key,payload_hash=fp,reply=result))
     return result
+
+@app.post("/api/personal/probe")
+async def probe_mcp(req:Request,d:dict):
+    with db.Session() as s:
+        u=auth.current(req,s)
+        key=u.id
+        connection=agent_space.probe_fields(s,u,d)
+    return await remote_mcp.probe(key,connection)
+
+
+@app.post("/api/personal/decision")
+async def mcp_decision(req:Request,d:dict):
+    only(d,("key","allow"))
+    with db.Session() as s:
+        u=auth.current(req,s)
+        return remote_mcp.decide(u.id,txt(d.get("key"),"请求",48),d.get("allow"))
+
 
 @app.get("/api/chat/history")
 def chat_history(req:Request):

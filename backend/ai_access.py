@@ -15,8 +15,8 @@ BASE = [
  ("shop_chat","1688 智能体","超级管理员、运营和管理层可用，仅查已授权的 1688 店铺","助手"),
  ("query","聊天内查数","调用只读 MCP 工具","助手"),
  ("library","技能库","查看、选择与自动加载技能","助手"),
- ("skill_create","新增技能","新建或导入技能草稿","技能库管理"),
- ("skill_delete","删除技能","普通成员仅可删除本人创建的技能","技能库管理"),
+ ("skill_create","新增技能","企业技能草稿，个人技能由本人管理","技能库管理"),
+ ("skill_delete","删除技能","管理企业技能，普通成员仅可删除本人创建的企业技能","技能库管理"),
  ("playbooks","扩展技能目录","检索技能，按表和个人文件权限运行已审核的云端技能","工作工具"),
  ("files","个人文件和图表","读取本人文件、制作工作簿与图表","工作工具"),
  ("compute","云端 Python","隔离执行，禁用网络，仅使用本次传入数据","工作工具"),
@@ -123,7 +123,12 @@ def require_flag(u,key,model=None):
     need(key in flags(u,model),"当前账号未获授权或功能已停用",403,"FORBIDDEN")
 
 def usable(u,skill,flags_,test=False):
-    if not {"chat","library"}<=flags_:return "需开启业务聊天与技能库"
+    if skill.get("channel")=="agent1688":
+        if not {"shop_chat","library"}<=flags_:return "需开启 1688 智能体与技能库"
+    elif not {"chat","library"}<=flags_:return "需开启业务聊天与技能库"
+    if skill.get("personal"):
+        if test or (skill["creator"]!=u.id and skill["status"]!="已共享") or skill["status"] not in ("仅自己","已共享"):return "未开放"
+        return ""
     if not test:
         if skill['status']!="已发布":return "尚未发布"
         if not configured(u,skill["id"]):return "尚未分配使用权"
@@ -139,10 +144,12 @@ def editor(s,u,catalog):
     active=[k for k in catalog if k["status"]=="已发布"]
     entries=BASE[:-1]+[(i['id'],i['name'],i['description'][:65],"业务技能") for i in active]+BASE[-1:]
     features=[dict(id=k,title=t,help=h,group=g,action=k in ("skill_create","skill_delete")) for k,t,h,g in entries]
+    shop_skills={x["id"] for x in active if x.get("channel")=="agent1688"}
     for feature in features:
-        if feature["id"]=="shop_chat":feature["allowed_roles"]=sorted(SHOP_CHAT_ROLES)
+        if feature["id"] in shop_skills:feature["channel"]="agent1688"
+        if feature["id"]=="shop_chat" or feature["id"] in shop_skills:feature["allowed_roles"]=sorted(SHOP_CHAT_ROLES)
         if feature["group"]=="业务技能":
-            feature["needs_query"]=any(x["tools"] for x in active if x["id"]==feature["id"])
+            feature["needs_query"]=feature["id"] in shop_skills or any(x["tools"] for x in active if x["id"]==feature["id"])
     defaults={r:{k:default_grant(r,k) for k,_,_,_ in entries} for r in ROLES}
     roles={r:{k:p.get("roles",{}).get(r,{}).get(k,v) for k,v in values.items()} for r,values in defaults.items()}
     limits={}
@@ -162,6 +169,7 @@ def editor(s,u,catalog):
         if not tools:blocked["query"]="表权限不足"
         for skill in active:
             if not set(skill["tools"])<=tools:blocked[skill["id"]]="表权限不足"
+            if skill["id"] in shop_skills and "shop_chat" in blocked:blocked[skill["id"]]=blocked["shop_chat"]
         limits[r]=blocked
     members=list(s.scalars(select(User)))
     rules={(v.scope,v.scope_id):v for v in s.scalars(select(Policy))}
@@ -202,7 +210,7 @@ def save(s,u,d):
             need(role in spec["manageable"],"不能修改此角色或成员",403,"FORBIDDEN")
             need(isinstance(row,dict) and set(row)<=set(titles) and all(type(v) is bool for v in row.values()),"功能或权限有误")
             if scope=="roles":need(set(row)==set(titles),"角色权限不完整，请刷新")
-            need(not row.get("shop_chat") or role in SHOP_CHAT_ROLES,"1688 智能体仅限超级管理员、运营和管理层。",403,"FORBIDDEN")
+            need(not any(row.get(f["id"]) and f.get("allowed_roles") and role not in f["allowed_roles"] for f in spec["features"]),"1688 智能体仅限超级管理员、运营和管理层。",403,"FORBIDDEN")
             original=spec[scope][key]
             for k,title in titles.items():
                 if original.get(k)==row.get(k):continue

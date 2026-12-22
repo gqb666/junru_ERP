@@ -76,6 +76,7 @@ def _data_table(data):
     columns=data["columns"]
     formats=data.get("formats") or ["s"]*len(columns)
     main=["店铺","计划名称","商品标题","关键词","解决方案","日期","消耗","展现","点击","询盘","询盘成本","取数状态"]
+    if data.get("action")=="ad_solution_detail":main=["工具","方案ID","核对日期","消耗","点击次数","点击成本","询盘量","询盘转化率","询盘成本"]
     if data.get("action")=="inquiry_compare":main=["店铺","已核买家","平台询盘数","对话买家","CRM 买家","取数状态"]
     if data.get("action")=="inquiry_details":main=["旺旺账号","买家","首条消息","末条消息","买家消息","店铺回复","商品卡片ID","来源"]
     if data.get("action")=="inquiry_messages":main=["旺旺账号","时间","发言方","发言人","原文"]

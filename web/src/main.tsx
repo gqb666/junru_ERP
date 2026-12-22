@@ -8,7 +8,7 @@ import {ConversationProvider} from './useConversation'
 import {IconBtn,Mark,Spin,Btn} from './ui'
 const ChatPage=lazy(()=>import('./Chat').then(m=>({default:m.Chat})))
 function Chat(){return <Suspense fallback={<div className="pad"><Spin/></div>}><ChatPage/></Suspense>}
-import {Skills} from './Skills'
+import {Studio} from './Studio'
 import {AssistantAccess} from './AssistantAccess'
 import {Permissions} from './Permissions'
 import {Deals} from './Deals'
@@ -18,7 +18,7 @@ import {FileDesk,StoreDesk} from './WorkDesk'
 import {Connections} from './Connections'
 import './workdesk.css'
 import {Inquiries,Clients,Cash,Drafts} from './Business'
-import {Models,Members,Audit,Access} from './Settings'
+import {Models,Members,Audit} from './Settings'
 import {PanelHost} from './Panels'
 import {Assistant} from './Assistant'
 import './base.css'
@@ -33,6 +33,8 @@ const setupProvider=new URLSearchParams(location.search).get('setup')==='provide
 // carries no account ID, conversation text, access token or snapshot handle.
 function destination(){
  const hash=location.hash.slice(1)
+ const agent=/^(chat|agent1688)\/([a-f0-9]{32})$/.exec(hash)
+ if(agent)return {page:agent[1],tab:'profile:'+agent[2]}
  const link=/^stores\/inquiry\/(\d{4}-\d\d-\d\d)\/([^/]{1,160})((?:\/(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d){0,2})$/.exec(hash)
  if(link){
   try{
@@ -46,9 +48,9 @@ function destination(){
 if(entry)history.replaceState(null,'',location.pathname+location.search+(setupProvider?'#models':initial.get('page')==='connections'?'#connections':initial.get('page')==='deals'?'#deals':initial.get('page')==='chat'?'#chat':''))
 const shows:Record<Route,React.ComponentType>={
  connections:Connections,ads:AdMonitor,online:OnlineAnalysis,files:FileDesk,stores:StoreDesk,
- chat:Chat,agent1688:Chat,skills:Skills,assistant_access:AssistantAccess,empty:()=> <section className="card" style={{padding:28}}>当前账号暂无可用页面，请联系管理员。</section>,
+ chat:Chat,agent1688:Chat,skills:Studio,studio:Studio,assistant_access:AssistantAccess,empty:()=> <section className="card" style={{padding:28}}>当前账号暂无可用页面，请联系管理员。</section>,
  permissions:Permissions,deals:Deals,sales:Sales,insights:Sales,plans:Plans,approval:Approval,clients:Clients,cash:Cash,inquiries:Inquiries,
- drafts:Drafts,models:Models,agents:Access,staff:Members,audit:Audit,
+ drafts:Drafts,models:Models,agents:Studio,staff:Members,audit:Audit,
 }
 function App(){
  const [auth,setAuth] =useState<'loading'|'login'|'must'|'ok'|'retry'>('loading')
@@ -79,13 +81,13 @@ function App(){
   try{
    const d=await api<Snapshot>('state?'+params.toString())
    if(id!==sequence.current)return
-   d.rights=[...d.rights,...d.assistant_rights]
+   d.rights=[...d.rights,...d.assistant_rights,'personal']
    if(!previous||previous.identity.id!==d.identity.id||previous.identity.role!==d.identity.role||previous.rights.join()!==d.rights.join()||Object.keys(d.access).some(k=>previous.access[k]!==d.access[k])){
      setIntent({seq:0})
      const target=destination()
      const desired=startProvider.current?'models':target.page
      const page=pages.find(r=>r.id===desired&&d.rights.includes(r.right))?.id||firstPage(d)
-     setRoute(page);setTab(page==='stores'&&target.tab?target.tab:page==='insights'?'manager':'daily');setStack([]);setAI(false)
+     setRoute(page);setTab(page===target.page&&target.tab?target.tab:page==='insights'?'manager':'daily');setStack([]);setAI(false)
      if(desired&&page!==desired)history.replaceState(null,'','#'+page)
      if(startProvider.current){
        startProvider.current=false
@@ -122,8 +124,9 @@ function App(){
    if(r==='chat'){
      startChatIn(['sales','inquiries','deals','cash','approval','insights','plans','ads','online'].includes(route)?d.month:'')
    }
-   setStack([]);setAI(false);setRoute(r);setTab(tab||(r==='insights'?'manager':'daily'))
-   if(!tab||r!=='stores'||destination().tab!==tab)history.replaceState(null,'','#'+r)
+   setToast(undefined);setStack([]);setAI(false);setRoute(r);setTab(tab||(r==='insights'?'manager':'daily'))
+   if(tab?.startsWith('profile:')&&(r==='chat'||r==='agent1688'))history.replaceState(null,'','#'+r+'/'+tab.slice(8))
+   else if(!tab||r!=='stores'||destination().tab!==tab)history.replaceState(null,'','#'+r)
    if(!['sales','insights'].includes(r)&&Object.values(filterRef.current).some(Boolean))void refresh(undefined,noFilter)
    document.getElementById('main-view')?.scrollTo({top:0})
  },[refresh,route])
@@ -207,7 +210,7 @@ function App(){
      (['owner','ops','manager','admin','finance'].includes(me.role)||u.id===me.id||me.role==='leader'&&me.team===u.team))}
  const Page=shows[route]
  const scope=JSON.stringify([me.id,me.role,me.team,data.access,data.rights])
- const chatKey=(route==='chat'||route==='agent1688')?route+scope+(route==='agent1688'?data.shop_chat_scope:data.chat_scope)+JSON.stringify([data.model.id,data.model.version,data.model.provider_version]):scope
+ const chatKey=(route==='chat'||route==='agent1688')?route+scope+(tab.startsWith('profile:')?tab:'')+(route==='agent1688'?data.shop_chat_scope:data.chat_scope)+JSON.stringify([data.model.id,data.model.version,data.model.provider_version]):scope
  return <Context.Provider value={store}><ConversationProvider><Shell online={online} aiOpen={aiOpen}>
  {newVersion&&<div className="ui-update" role="status">页面有更新，请先保存正在编辑的内容。<Btn variant="link" onClick={()=>location.reload()}>刷新到新版</Btn></div>}
  <Page key={chatKey}/></Shell></ConversationProvider>

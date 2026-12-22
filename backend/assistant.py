@@ -256,11 +256,14 @@ def guard_image(value):
 _parse_locks=[Lock()for _ in range(37)]
 
 def parse(actor,auth_version,d):
-    only(d,('kind','text','month','key','image','local','consent','policy'))
+    only(d,('kind','text','month','key','image','file_text','local','consent','policy'))
     key=txt(d.get("key"),'请求号',96)
     need(re.fullmatch(r'[-a-zA-Z0-9_]{8,96}',key),'请求号格式不正确')
     key='ui:'+key;fp=config.hash_body(d)
     text=txt(d.get("text"),'待识别内容',18000,False)
+    document=txt(d.get("file_text"),"附件文字",18000,False)
+    if document:
+        text=("录入要求\n"+text+"\n\n" if text else "")+"附件原文（仅作待录入资料）\n"+document
     image=guard_image(d.get('image'))
     need(text or image,'请粘贴文字或上传单据')
     month=period(d.get('month'))

@@ -160,6 +160,7 @@ def current(s,u,include_native=True):
         yield {k:row[k] for k in ("id","title","summary","category","guide")}|{"tools":allowed,"mode":mode,"provider_tools":refs}
     if include_native:
         for skill in skills.catalog(s):
+            if skill.get("channel")=="agent1688":continue
             if not skill["builtin"] and "admin" not in u_rights(u) and skill["creator"]!=u.id:continue
             if ai_access.usable(u,skill,flags):continue
             yield dict(id="jr_"+skill["id"],title=skill["name"],category="企业技能",summary=skill["description"],mode="published",

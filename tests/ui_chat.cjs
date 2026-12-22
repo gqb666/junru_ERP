@@ -20,6 +20,7 @@ module.exports=async function({page,nav,main,role,show,click,heading,text,captur
   console.log('OK  no assigned model → setup instead of local query')
   await click('MCP 接入',nav)
   await heading('MCP 接入')
+  await click('令牌与工具',main)
   const catalog=main.locator('.mcp-directory')
   await show(catalog)
   await catalog.locator('input').fill('list_payments')
@@ -31,6 +32,7 @@ module.exports=async function({page,nav,main,role,show,click,heading,text,captur
 
   await click('技能库',nav)
   await heading('技能库')
+  await click('企业技能',main)
   const card=name=>main.locator('article.skill-card').filter({hasText:name})
   const close=async (dialog,submit)=>{
     await click(submit,dialog)

@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from sqlalchemy import select
 from sqlalchemy.orm import defer
 from agent.extended_schemas import COMMERCE, FILES, GUIDES, NATIVE, REPORTS, SHOP
-from . import ai_access as acl, config, shop_agent
+from . import ai_access as acl, config, shop_agent,agent_space,remote_mcp
 from .agent_evidence import Evidence, KEYS
 from .core import need, only
 from .models import Draft, uid
@@ -31,6 +31,7 @@ _LOCK = threading.Lock()
 
 def parameters(job, shop):
     args=job.args
+    if job.name.startswith(remote_mcp.PREFIX):return {"fields":list(args)}
     values={k:v for k,v in args.items() if k in PARAMS}
     if shop and job.name==shop_agent.DETAIL and "buyer_id" in args:
         values["buyer_id"]=args["buyer_id"]
@@ -45,6 +46,7 @@ def parameters(job, shop):
 
 def public_result(job, shop, refs):
     name,data=job.name,job.data
+    if name.startswith(remote_mcp.PREFIX):return dict(service=data["source"],tool=data["method"],characters=len(data["text"]))
     if name in SHOP or name=="read_accio_tool":
         if name=="list_1688_stores":return dict(items=data["items"],total=data["total"])
         if "report_json" in data:
@@ -92,6 +94,7 @@ class Archive:
     scope:str
     shop:bool
     store_scope:str
+    profile:str=""
     key:str=field(default_factory=uid)
     blocks:dict=field(default_factory=dict)
 
@@ -108,7 +111,7 @@ class Archive:
         body=dict(parameters=parameters(job,self.shop),result=result,status=status)
         if reason:body["error"]=reason
         snapshot=dict(key=self.key,step=step,actor=self.actor,scope=self.scope,shop=self.shop,
-                      tool=job.name,refs=sorted(refs),body=body)
+                      tool=job.name,profile=self.profile,refs=sorted(refs),body=body)
         if job.name in SHOP or job.name=="read_accio_tool":snapshot["store_scope"]=self.store_scope
         packed=zlib.compress(config.serialize(snapshot).encode("utf8"),level=3)
         block=config.encrypt(base64.b64encode(packed).decode("ascii"))
@@ -118,7 +121,7 @@ class Archive:
 def read(s,req,d,*,shop=False):
     # Import locally to keep the history ACL and the live ACL in one place.
     from . import chat
-    u,_,flags,_,scope=chat.context(s,req,shop)
+    u,_,flags,items,scope=chat.context(s,req,shop)
     only(d,("turn","step"))
     key=d.get("turn");step=d.get("step")
     need(isinstance(key,str) and re.fullmatch("[0-9a-f]{32}",key) and
@@ -139,8 +142,12 @@ def read(s,req,d,*,shop=False):
     need((record["actor"],record["scope"],record["shop"],record["key"],record["step"])==
          (u.id,scope,shop,key,step),MISSING,404,"NOT_FOUND")
     tool=record["tool"]
-    need(tool in (shop_agent.allowed(u) if shop else acl.allowed_tools(u)) and acl.permitted(u,tool),
-         "该工具权限已变更。",403,"FORBIDDEN")
+    if tool.startswith(remote_mcp.PREFIX):
+        _,external,_=agent_space.activate(s,u,flags,items,record.get("profile"),shop)
+        need(tool in external,"此 MCP 工具已经停用或取消共享。",403,"FORBIDDEN")
+    else:
+        need(tool in (shop_agent.allowed(u,attached=tool=='read_file') if shop else acl.allowed_tools(u)) and acl.permitted(u,tool),
+             "该工具权限已变更。",403,"FORBIDDEN")
     if "store_scope" in record:
         need(record["store_scope"]==shop_agent.scope(u,flags),"店铺授权已变更。",403,"FORBIDDEN")
     keys={}

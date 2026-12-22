@@ -81,6 +81,8 @@ def purpose(name,args):
         offset=args.get("offset",0)
         if type(offset) is int and offset>0:return f"从第 {offset+1} 段继续核对双方的发言。"
         return "按时间核对买家发言和店铺回复，查看接待情况。"
+    if key in ("ad_plans","ad_records") and args.get("solution_id"):
+        return "按方案编号逐日对照花费和点击，分开同名投放记录。"
     if key=="ad_waste":
         unit={"plan":"计划","item":"商品","keyword":"付费词"}.get(args.get("dimension"),"计划")
         return f"筛出有花费且询盘明确为零的{unit}。"
@@ -154,6 +156,9 @@ def shop_finding(key,data):
             if search==len(entries):
                 return f"本页 {search} 家店的主要入口都是搜索。" if search>1 else "主要流量入口是搜索。"
             return f"本页 {len(entries)} 家店中，{search} 家以搜索为主要入口。"
+    if data.get("action")=="ad_solution_detail":
+        if not data.get("total"):return "该区间暂无可归属到此方案的记录。"
+        if "未归属" in note:return "部分日期尚无编号明细，仅汇总已核对的日期。"
     if key.startswith("ad_"):
         spend,cost,count=(stats.get(k) for k in ("消耗","询盘成本","询盘"))
         if key=="ad_waste" and spend is not None:return f"筛出的零询盘记录合计花费 ¥{spend:,.2f}。"
