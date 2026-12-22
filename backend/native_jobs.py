@@ -3,8 +3,7 @@ from collections import Counter,defaultdict
 from datetime import datetime,timedelta,timezone
 from decimal import Decimal
 from io import BytesIO
-from zipfile import ZipFile,ZIP_DEFLATED
-from xml.etree import ElementTree as XML
+from zipfile import ZipFile
 import base64
 import json
 import re
@@ -65,24 +64,7 @@ def cache_ad(blob,rows,total):
         if leads:values[f"H{r}"]=spend/leads
     subtotal=len(rows)+3
     values.update({f"C{subtotal}":Decimal(total["spend"])/100,f"D{subtotal}":total["clicks"],f"F{subtotal}":total["leads"]})
-    out=BytesIO()
-    ns="{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
-    with ZipFile(BytesIO(blob)) as src,ZipFile(out,"w",compression=ZIP_DEFLATED) as dst:
-        for path in src.namelist():
-            xml=src.read(path)
-            if path=="xl/worksheets/sheet1.xml":
-                tree=XML.fromstring(xml)
-                for cell in tree.iter(ns+"c"):
-                    addr=cell.get("r")
-                    if addr in values:
-                        need(cell.find(ns+"f") is not None,BAD)
-                        val=cell.find(ns+"v")
-                        if val is None:val=XML.SubElement(cell,ns+"v")
-                        val.text=str(values.pop(addr))
-                xml=XML.tostring(tree,encoding="utf-8",xml_declaration=True)
-            dst.writestr(path,xml)
-    need(not values,BAD)
-    return out.getvalue()
+    return excel.cache_formulas(blob,[values])
 
 def advertising(s,u,args):
     month=period(args["month"])

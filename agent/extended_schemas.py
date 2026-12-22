@@ -52,6 +52,18 @@ DRAFTS={"create_inquiry_draft":"起草线上询盘","create_slip_draft":"起草�
 SCOPES={"accio":set(COMMERCE),"native":set(NATIVE),"playbooks":set(GUIDES),"files":set(FILES),"compute":{"run_python"},"shop":set(SHOP),"intake":set(DRAFTS)}
 TABS={"daily":"每日下单登记","inquiries":"运营询盘","cash":"财务回款","contracts":"已审合同","follows":"跟进明细"}
 TABS.update({v[0]:v[3] for v in REPORTS.values()})
+
+# The browser can measure these properties, but cannot supply text or executable
+# content through the upload endpoint. Worksheet labels come from the tool.
+COLOR={"type":"string","pattern":"^#?[0-9a-fA-F]{6}$","maxLength":7}
+SHEET_STYLE={
+    "header_fill":COLOR,"total_fill":COLOR,"title_fill":COLOR,
+    "total_label_only":{"type":"boolean"},
+    "grid":{"type":"string","enum":["full","light","labels","none"]},
+    "widths":{"type":"array","items":{"type":"integer","minimum":1,"maximum":4096},"maxItems":40},
+    "heights":{"type":"array","items":{"type":"integer","minimum":1,"maximum":4096},"maxItems":100},
+}
+
 def register(add,obj,text,nullable,array,ident,day,month,money,num,limit):
     def enum(*items):return dict(type="string",enum=list(items))
     scalar={"type":["string","number","null"],"maxLength":32767}
@@ -119,14 +131,25 @@ def register(add,obj,text,nullable,array,ident,day,month,money,num,limit):
     datasets["description"]="按表名取授权数据。"+"、".join(k+"="+v for k,v in TABS.items())
     custom=dict(columns=array(text(64),40),rows=array(array({"type":["string","number","null"],"maxLength":4000},40),2000))
     data=dict(month=month,title=text(74),dataset=datasets,**custom,store=text(64),seller=text(60),seller_id=ident,customer=text(140),customer_id=ident)
+    labels=array(text(64),40)
+    sheet=optional(dict(name=text(64),heading=text(180),label_align=enum("left","center"),**SHEET_STYLE))
+    ratio=optional(dict(column=text(64),numerator=text(64),denominator=text(64)),["column","numerator","denominator"])
+    layout=optional(dict(sheet_by=text(64),merge=labels,sheets=array(sheet,30),sums=labels,
+                         amounts=labels,percentages=labels,ratios=array(ratio,40),add_total={"type":"boolean"}))
+    layout["description"]=("按模板制表。sheet_by 为分表列名，分表后移除该列。merge 为纵向合并的列名。"
+        "sheets 按分组顺序填写表名、可选的通栏标题 heading、十六进制底色及相对列宽。"
+        "sums 为求和列，ratios 为除法列，percentages 为百分比列。只传列名，不传公式。")
+    book_meta=optional(dict(**meta["properties"],summary=text(800)),list(meta["properties"]))
     for name in ("create_workbook","draw_chart"):
         params=dict(**data)
         if name=="draw_chart":params.update(kind=enum("bar","line","pie"),x=text(64),y=text(64))
+        else:params["layout"]=layout
         inp=optional(params)
-        inp["oneOf"]=[{"required":["dataset"],"not":{"anyOf":[{"required":["columns"]},{"required":["rows"]}]}},
+        custom_only=["columns","rows"]+(["layout"] if name=="create_workbook" else [])
+        inp["oneOf"]=[{"required":["dataset"],"not":{"anyOf":[{"required":[field]} for field in custom_only]}},
                       {"required":["columns","rows"],"not":{"required":["dataset"]}}]
         add(name,("生成可下载的原生 Excel 工作簿" if name=="create_workbook" else "生成可交互图表及带原生图表的 Excel，x、y 使用中文列标题")+
-            "。可传 dataset 或 columns 与等宽 rows。只保存到本人文件区。",inp,meta)
+            "。可传 dataset 或 columns 与等宽 rows。只保存到本人文件区。",inp,book_meta if name=="create_workbook" else meta)
     add("run_python","仅在用户请求计算或运行脚本时使用。云端隔离 Python 3 标准库，输入 data 是解析后的 data_json，用 print 输出。无网络、无系统文件访问。",
         obj(dict(code=text(12000),data_json=text(64000)),["data_json"]),obj(dict(stdout={"type":"string","maxLength":48000},engine=text(40))))
     add("list_1688_stores","按当前账号列出 1688 实体店和智能体查询状态。仅查已授权的 1688 店铺，君如联营仅限历史台账。",obj({}),obj(dict(total=num,items=array(obj(dict(store=text(64),status=text(40))),100))))

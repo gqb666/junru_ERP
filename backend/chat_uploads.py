@@ -3,6 +3,8 @@ import asyncio
 import base64
 import re
 from threading import Lock
+from jsonschema import Draft202012Validator
+from agent.extended_schemas import SHEET_STYLE
 
 from . import admin,ai_access,auth,db
 from .core import Rule,need,only,require,txt
@@ -14,6 +16,7 @@ from .models import uid
 _PENDING={}
 _LOCK=Lock()
 _CAPACITY=64*1024*1024
+STYLE=Draft202012Validator({"type":"object","properties":SHEET_STYLE,"additionalProperties":False})
 
 
 def validate(image):
@@ -43,7 +46,7 @@ def target(d):
 def check(req,d):
     with db.Session() as s:
         u=auth.current(req,s)
-        only(d,("key","channel","image","name","preview"))
+        only(d,("key","channel","image","name","preview","sheet_style"))
         channel,key=target(d)
         model,_=admin.effective(s,u)
         flags=ai_access.flags(u,model)
@@ -62,7 +65,9 @@ def check(req,d):
     if preview:
         need(channel!="entry" and preview.startswith("data:image/jpeg;base64,") and validate(preview),
              "缩略图读取失败。")
-    return owner,dict(name=name,size=size,image=d["image"],preview=preview)
+    style=d.get("sheet_style",{})
+    need(STYLE.is_valid(style) and not (style and channel=="entry"),"表格样式不符合要求。")
+    return owner,dict(name=name,size=size,image=d["image"],preview=preview,style=style)
 
 
 def discard(key):

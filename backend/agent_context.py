@@ -37,7 +37,7 @@ def tool_definitions(allowed,*,catalog=TOOLS):
         props={}
         for k,v in src.items():
             if k in HIDDEN or k in ("file_id","inquiry_file_id"):continue
-            if v.get("type")=="array":
+            if v.get("type") in ("array","object"):
                 props[k]=v
                 continue
             if "enum" in v:

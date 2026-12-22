@@ -123,7 +123,10 @@ class Evidence:
             if tool=="read_file":
                 return {"text":data["text"],"total":data["total"],"more":data["more"],"offset":data["offset"]}
             self.sources.append(dict(title=data["name"],file_id=data["file_id"],file_kind=data["kind"],tool=tool,month=date[:7]))
-            return dict(created=True,kind=data["kind"],size=data["size"])
+            receipt=dict(created=True,kind=data["kind"],size=data["size"])
+            if tool=="create_workbook":
+                receipt["layout"]=data.get("summary","普通明细表，同一工作表逐行展示，未合并数据单元格。")
+            return receipt
         if tool=="run_python":
             self.sources.append(dict(title="云端计算",tool=tool,month=date[:7],route="files"))
             return dict(stdout=data["stdout"][:6000],truncated=len(data["stdout"])>6000)

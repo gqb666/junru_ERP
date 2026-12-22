@@ -116,6 +116,26 @@ def mock_provider(chat_only=False,roles=False):
             if body.get("model") != "demo-1":
                 return self.reply(400, {"error": "Incorrect model assignment"})
             question=next((msg["content"] for msg in reversed(body["messages"]) if msg["role"]=="user"),None)
+            if roles and isinstance(question,list) and question[0]["text"]=="按我之前上传的图片格式导出 Excel":
+                assert len(question)==4 and all(p["image_url"]["url"].startswith("data:image/jpeg;") for p in question[1:])
+                system=body["messages"][0]["content"]
+                assert "历史模板缩略图" in system and system.count('"header_fill"')==3
+                data=[json.loads(m["content"])["data"] for m in body["messages"] if m["role"]=="tool"]
+                if len(data)==2:
+                    assert "3 张工作表" in data[1]["layout"] and data[1]["layout"].count("已纵向合并日期")==3
+                    msg=dict(role="assistant",content="已按原图分成 **君如、智洁、君梦** 三张工作表，每张表的日期已合并。")
+                    return self.reply(200,{"choices":[{"message":msg,"finish_reason":"stop"}]})
+                stores=["君如","智洁","君梦"]
+                tool="shop_1688_ad_matrix"
+                params=dict(stores=stores,start="2026-12-15",end="2026-12-21")
+                if data:
+                    tool="create_workbook"
+                    params=dict(title="分店广告监测表",columns=["店铺","日期","工具","消耗","点击次数","点击成本","询盘量","询盘转化率","询盘成本"],
+                                rows=[[s,"12.15-12.21",r[2] if s=="君如" else r[1],r[4],r[6],r[8],r[9],r[10],r[11]]
+                                      for s in stores for r in data[0]["rows"] if r[0]=="1688"+s])
+                call={"name":tool,"arguments":json.dumps(params,ensure_ascii=False)}
+                msg=dict(role="assistant",content="",tool_calls=[dict(id="file_"+tool,type="function",function=call)])
+                return self.reply(200,{"choices":[{"message":msg,"finish_reason":"tool_calls"}]})
             if roles and isinstance(question,list) and question[0]["text"].startswith("请你按照表格要求依次填写"):
                 assert len(question)==4
                 reports=[json.loads(m["content"])["data"] for m in body["messages"] if m["role"]=="tool"]

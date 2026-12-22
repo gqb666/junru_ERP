@@ -1,6 +1,6 @@
 import {createContext,createElement,useCallback,useContext,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
 import type {MessageFile} from './ChatFiles'
-import {discardPhotos,uploadPhotos,type PhotoFile} from './Attachments'
+import {discardPhotos,uploadPhotos,priorSheetStyle,type PhotoFile} from './Attachments'
 import {api,asMsg,fresh,useApp,type ChatSource,type ChatStep,type ChatThread} from './domain'
 
 export type Message=ChatThread['messages'][number]
@@ -160,7 +160,9 @@ function useChannel(shop:boolean){
    ac.signal.throwIfAborted()
    let photo=0
    const refs=files.map(f=>'file_id' in f?{file_id:f.file_id}:{image_id:ids[photo++]})
-   const request={text:value,profile:profile||undefined,attachments:refs.length?refs:undefined,
+   const prior=!refs.length&&/模板|图片格式|照片|导出|样表|版式|excel|xlsx/i.test(value)
+    ?priorSheetStyle(selected?.messages.slice(-6).reverse().find(m=>m.attachments?.length)?.attachments):undefined
+   const request={text:value,profile:profile||undefined,attachments:refs.length?refs:undefined,prior_style:prior,
      month:chatMonth,skill:selection,policy:[model.id,model.version,model.provider_version],thread_id:current,key}
    resetTimeout()
    await readReply(base,request,ac.signal,event=>{

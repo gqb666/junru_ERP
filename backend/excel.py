@@ -1,5 +1,7 @@
 """XLSX serialization for authorized tables. No formula, macro or URL supplied by users is executable."""
 from io import BytesIO
+from xml.etree import ElementTree as XML
+from zipfile import ZipFile, ZIP_DEFLATED
 import math
 import re
 import unicodedata
@@ -54,6 +56,31 @@ def put(cell,value):
 
 def width(s):
     return sum(2 if unicodedata.east_asian_width(c) in ("F","W") else 1 for c in str(s or ""))
+
+def cache_formulas(blob,sheets):
+    """Supply the server's results to read-only viewers without replacing live formulas."""
+    values={f"xl/worksheets/sheet{i}.xml":dict(cells) for i,cells in enumerate(sheets,1) if cells}
+    if not values:return blob
+    out=BytesIO()
+    ns="{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+    with ZipFile(BytesIO(blob)) as src,ZipFile(out,"w",compression=ZIP_DEFLATED) as dst:
+        for path in src.namelist():
+            xml=src.read(path)
+            if path in values:
+                pending=values.pop(path)
+                tree=XML.fromstring(xml)
+                for cell in tree.iter(ns+"c"):
+                    addr=cell.get("r")
+                    if addr not in pending:continue
+                    need(cell.find(ns+"f") is not None,"工作簿公式位置不符。")
+                    val=cell.find(ns+"v")
+                    if val is None:val=XML.SubElement(cell,ns+"v")
+                    val.text=str(pending.pop(addr))
+                need(not pending,"工作簿公式位置不符。")
+                xml=XML.tostring(tree,encoding="utf-8",xml_declaration=True)
+            dst.writestr(path,xml)
+    need(not values,"工作表数量不符。")
+    return out.getvalue()
 
 def workbook(tables,month,trial=True,chart=None):
     need(tables and len(tables)<=30 and sum(len(t.rows)*len(t.columns) for t in tables)<=650000,

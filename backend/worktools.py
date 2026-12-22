@@ -52,6 +52,11 @@ def save_table(u,t,args,base,trial,draw):
     chart=None
     if draw:chart=excel.chart_data(t,args.get("kind","bar"),args.get("x"),args.get("y"),title)
     name=title.removesuffix(".xlsx")+".xlsx"
+    if "layout" in args:
+        from . import workbook_layout
+        need(not draw and t.key=="custom","模板只用于按列和数据行制作的工作簿。")
+        raw,summary=workbook_layout.render(t,args["layout"],trial)
+        return artifacts.public(artifacts.save(u,name,raw,"workbook"))|dict(summary=summary)
     raw=excel.workbook([t],base,trial,chart)
     return artifacts.public(artifacts.save(u,name,raw,"chart" if draw else "workbook",chart))
 

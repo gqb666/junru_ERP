@@ -18,6 +18,7 @@ TRANSIENT={
 # Preserve the internal error class in chat. Do not forward raw exceptions,
 # merchant payloads, provider messages or the generic draft-amount hint.
 def safe_failure(name,err):
+    if name=="create_workbook" and err.code=="WORKBOOK_LAYOUT":return err
     if err.status in (401,403):
         return Rule("账号或查询权限已变化，请刷新后重试。",err.status,"FORBIDDEN")
     if err.code in TRANSIENT:
@@ -49,6 +50,9 @@ def readonly(name):
 def repairable(job,records):
     exc=job.error
     code=exc.code if isinstance(exc,Rule) else str(exc)
+    if job.name=="create_workbook" and code=="WORKBOOK_LAYOUT":
+        # Rendering stopped before save. Never retry an unknown write outcome.
+        return not any(r["tool"]==job.name and r.get("repairable") for r in records)
     if not readonly(job.name):return False
     if code in ("CALENDAR_MISMATCH","ALIAS_MISMATCH","BASIS_MISMATCH","ATTACHMENT_INDEX"):
         return not any(r["result"].get("error")==exc.message for r in records)

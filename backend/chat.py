@@ -17,7 +17,7 @@ from agent.toolkit import TOOLS, check, wrap
 from . import admin,ai_access as acl,auth,config,db,gateway,skills,agent_space,remote_mcp,chat_media,chat_uploads
 from .core import Rule,get,need,only,period,trace,txt,in_team,day
 from .models import Draft,User,Sale,Customer,Inquiry,Payment,uid
-from . import tool_scope,finance,agent_flow,agent_result,shop_agent,query_runtime,chat_inspection,step_notes,shop_ads,tool_recovery
+from . import tool_scope,finance,agent_flow,agent_result,shop_agent,query_runtime,chat_inspection,step_notes,shop_ads,tool_recovery,chat_templates
 from .agent_context import ConversationScope,KINDS
 from .agent_evidence import Evidence,KEYS
 from .chat_protocol import contains_packet
@@ -237,6 +237,7 @@ class Turn:
     documents:tuple=()
     attachments:tuple=()
     images:tuple=()
+    template:chat_templates.Request|None=None
     profile:dict=field(default_factory=dict)
     external:dict=field(default_factory=dict)
     profile_stamp:str=""
@@ -264,6 +265,10 @@ class Turn:
     def resolve_sync(self,name,raw):
         if name in self.external and name in self.allowed:return remote_mcp.validate(self.external[name],raw)
         need(name in self.allowed and name in acl.TOOL_RIGHTS,"当前账号或技能不能使用此工具。",403,"FORBIDDEN")
+        if name=="create_workbook" and self.template:
+            if self.shop:shop_agent.check_output(name,raw)
+            raw=self.template.apply(raw,self.shop_names)
+            chat_templates.validate(raw)
         if self.skill and self.skill_id.startswith("guide:") and name in ("read_accio_tool","request_accio_action"):
             need(raw.get("name") in self.skill.get("provider_tools",[]),"该工具不属于所选工作流。",403,"FORBIDDEN")
         if name in ATTACHED:
@@ -349,6 +354,8 @@ class Turn:
                  references=sorted(evidence.refs),prior=state_data,model=self.model,
                  binding=self.policy,masked=masked[:2800],aliases=aliases)
         if self.attachments:msg["attachments"]=list(self.attachments)
+        if self.images and self.template and self.template.styles:
+            msg["sheet_styles"]=self.template.styles
         if self.shop:shop_agent.buyer_links(msg)
         encrypted=encode_turn(msg)
         with db.write() as (s,ws):
@@ -389,7 +396,7 @@ def attachment_refs(d):
 def prepare(s,req,d,shop=False):
     need(not any(k in d for k in ("target","clear_target","consent","deep")),
          "聊天已更新。请刷新页面，使用已分配的模型。",409,"STALE_VERSION")
-    only(d,("text","skill","month","key","policy","thread_id","file_id","file_ids","image","image_name","profile","attachments"))
+    only(d,("text","skill","month","key","policy","thread_id","file_id","file_ids","image","image_name","profile","attachments","prior_style"))
     u,model,flags,items,scope=context(s,req,shop)
     text=txt(d.get("text"),"问题",4000)
     base=period(d.get("month"))
@@ -435,7 +442,7 @@ def prepare(s,req,d,shop=False):
         if len(ids)!=1 or documents[ids[0]]["kind"]!="json":allowed.discard("accio_inquiry_files")
     else:allowed.difference_update({"read_file",*ATTACHED})
     thread=txt(d.get("thread_id"),"会话编号",48,False)
-    previous={};last_id="";memory=[];aliases={}
+    previous={};last_id="";memory=[];aliases={};history_for_template=[]
     if thread:
         docs=list(s.scalars(latest(u,thread,agent_flow.MEMORY_TURNS,shop)))
         visible={doc.id:msg for doc,msg in visible_messages(s,u,docs,scope,shop)}
@@ -453,8 +460,13 @@ def prepare(s,req,d,shop=False):
         for doc in docs:
             msg=visible.get(doc.id)
             if not msg or msg.get("binding")!=policy or "masked" not in msg:break
+            history_for_template.append((doc,msg))
             question=msg["question"][:1400];reply=msg["masked"][:1600]
-            if len(question)+len(reply)>budget:break
+            if len(question)+len(reply)>budget:
+                # Continue checking the same consecutive history for a referenced
+                # layout, without forwarding any more text or aliases.
+                budget=0
+                continue
             budget-=len(question)+len(reply)
             memory[0:0]=[dict(role="user",content=question),dict(role="assistant",content=reply)]
             for token,entry in msg.get("aliases",{}).items():aliases.setdefault(token,entry)
@@ -465,6 +477,7 @@ def prepare(s,req,d,shop=False):
     archive=chat_inspection.Archive(u.id,scope,shop,store_scope,profile=profile_id)
     attachments=[]
     images=[]
+    styles=[]
     photos=iter(chat_uploads.take(u.id,u.auth_version,"agent1688" if shop else "chat",upload_key,image_ids))
     for index,ref in enumerate(refs):
         if "file_id" in ref:
@@ -472,6 +485,7 @@ def prepare(s,req,d,shop=False):
             continue
         photo=next(photos)
         images.append(photo["image"])
+        styles.append(photo.get("style",{}))
         item=dict(name=photo["name"],size=photo["size"],kind="image")
         if photo["preview"]:
             archive.blocks["p"+str(index)]=config.encrypt(photo["preview"].split(",",1)[1])
@@ -481,12 +495,19 @@ def prepare(s,req,d,shop=False):
         chat_uploads.validate(d["image"])
         images.append(d["image"])
         attachments.append(dict(name=txt(d.get("image_name") or "图片","图片名称",105),kind="image"))
+    template=None
+    if "create_workbook" in allowed and {"files","query"}<=flags:
+        if images:template=chat_templates.from_photos(text,styles)
+        elif not refs:template=chat_templates.recall(s,text,history_for_template,model.get("vision"),d.get("prior_style"))
+        if not template and chat_templates.STRUCTURE.search(text) and not (
+                chat_templates.DEFAULT.search(text) or chat_templates.SKIP.search(text)):
+            template=chat_templates.Request()
     shop_names=tuple(shop_agent.shops()) if shop else ()
     plans=shop_agent.plan_reports(u,flags,items,profile,skill,shop_names) if shop else None
     return Turn(req,u.id,scope,text,base,previous,thread,last_id,key,policy,selection,skill,allowed,
         ConversationScope(text,base,previous,aliases=evidence.values),evidence,memory,ROLES[u.role],trial,model["model"],file_id=ids[0] if ids else "",documents=tuple(ids),attachments=tuple(attachments),images=tuple(images),shop=shop,
         profile=profile,external=external,profile_stamp=stamp,
-        archive=archive,
+        archive=archive,template=template,
         shop_names=shop_names,plans=plans,concurrency=acl.query_concurrency(u))
 
 
@@ -613,6 +634,7 @@ def outcome(name,d):
         return f'{d["store"].removeprefix("1688")} · {d["window"]} · '+("部分日期已核对" if "未归属" in d["note"] and covered else "已按编号核对" if covered else "暂无可归属数据")
     if name=="load_skill":return "已读取工作流参考"
     if name in NATIVE:return "工作簿已生成"
+    if name=="create_workbook" and d.get("summary"):return d["summary"].split("。")[0]
     if name in FILES:return "已读取附件" if name=="read_file" else "已保存到我的文件"
     if name=="run_python":return "云端计算完成"
     if name=="shop_1688_inquiry_compare":return f'{d["window"]} · {d["total"]} 家店铺'
@@ -824,6 +846,7 @@ async def generate(turn):
         yield log.begin("核对会话权限")
         await anyio.to_thread.run_sync(turn.checkpoint)
         detail=f"衔接最近 {len(turn.memory)//2} 轮对话" if turn.memory else "新问题"
+        if turn.template and turn.template.prior:detail+=" · 已参考本会话的表格模板"
         if turn.skill:detail+=" · 已加载「"+turn.skill["name"]+"」"
         yield log.finish(detail)
         stage,description="阅读问题",""

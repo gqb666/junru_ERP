@@ -2,9 +2,10 @@ import {useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {FileSpreadsheet,FileText,Image as ImageIcon,X} from 'lucide-react'
 import {api,asMsg,type AttachmentInfo} from './domain'
 import {WorkDialog} from './Operations'
+import {sheetStyle,type SheetStyle} from './sheetStyle'
 import './chat-files.css'
 
-export type PhotoFile={kind:'image';name:string;size:number;preview:string;original:Blob;optimized?:Blob}
+export type PhotoFile={kind:'image';name:string;size:number;preview:string;original:Blob;optimized?:Blob;style?:SheetStyle}
 const imageLimit=4*1024**2
 export const imageExtensions='.jpg,.jpeg,.png,.webp'
 
@@ -28,7 +29,7 @@ async function picture(file:File,vision:boolean):Promise<PhotoFile>{
   img.src=url
   await img.decode()
   // Keep the full original for local inspection. Only oversized camera
-  // photos need a smaller model input. Never use the thumbnail as model input.
+  // photos need a smaller model input. Measure the grid before JPEG compression.
   const canvas=document.createElement('canvas')
   const ctx=canvas.getContext('2d',{alpha:false})
   if(!ctx)throw Error()
@@ -50,13 +51,15 @@ async function picture(file:File,vision:boolean):Promise<PhotoFile>{
    }
    if(!optimized)throw Error()
   }
+  render(1024)
+  const style=sheetStyle(ctx.getImageData(0,0,canvas.width,canvas.height))
   let preview=''
   for(const edge of [480,320,192]){
    render(edge)
    preview=canvas.toDataURL('image/jpeg',.84)
    if(preview.length<=65536)break
   }
-  return {kind:'image',name:file.name||'图片',size:file.size,preview,original,optimized}
+  return {kind:'image',name:file.name||'图片',size:file.size,preview,original,optimized,style}
  }catch{throw Error('图片无法打开，请检查文件是否完整。')}
  finally{URL.revokeObjectURL(url)}
 }
@@ -125,7 +128,7 @@ export async function uploadPhotos(files:PhotoFile[],key:string,channel:Channel,
    const image=await dataUrl(file.optimized||file.original)
    signal?.throwIfAborted()
    const result=await api<{id:string}>('chat/upload-image',{key,channel,image,name:file.name,
-    preview:channel==='entry'?undefined:file.preview},signal)
+    preview:channel==='entry'?undefined:file.preview,sheet_style:channel==='entry'?undefined:file.style},signal)
    progress?.(++done)
    return result.id
   }))
@@ -138,6 +141,32 @@ export async function uploadPhotos(files:PhotoFile[],key:string,channel:Channel,
 }
 
 type FileView=AttachmentInfo&{original?:Blob;optimized?:Blob}
+const visiblePreviews=new WeakMap<AttachmentInfo,HTMLImageElement>()
+
+// Older conversations have previews but no measurements. Reuse pixels already
+// displayed in this conversation, without fetching or uploading a file again.
+export function priorSheetStyle(attachments?:AttachmentInfo[]){
+ const photos=attachments?.filter(f=>f.kind==='image')??[]
+ const turn=photos[0]?.preview?.match(/^\/api\/chat\/thumbnail\/([a-f0-9]{32})\//)?.[1]
+ if(!turn||photos.length>30)return
+ const canvas=document.createElement('canvas')
+ const ctx=canvas.getContext('2d',{alpha:false})
+ if(!ctx)return
+ const styles=[]
+ for(const photo of photos){
+  const img=visiblePreviews.get(photo)
+  if(!photo.preview?.startsWith('/api/chat/thumbnail/'+turn+'/')||!img?.complete||!img.naturalWidth||
+    Math.max(img.naturalWidth,img.naturalHeight)>480)return
+  canvas.width=img.naturalWidth
+  canvas.height=img.naturalHeight
+  ctx.drawImage(img,0,0)
+  const style=sheetStyle(ctx.getImageData(0,0,canvas.width,canvas.height))
+  if(!style)return
+  styles.push(style)
+ }
+ return {turn,styles}
+}
+
 function PhotoDialog({photo,close}:{photo:FileView;close:()=>void}){
  const [src,show]=useState(photo.original?undefined:photo.preview)
  useLayoutEffect(()=>{
@@ -169,7 +198,8 @@ export function FileStrip({files,remove,disabled=false}:{files:FileView[];remove
      disabled={disabled} title="移除附件" onClick={()=>remove(i)}><X size={14}/></button>
    if(item.kind==='image'&&item.preview)return <div className="jr-attach jr-photo" key={i+'-'+item.name}>
     <button type="button" className="jr-photo-open" onClick={()=>view(item)} title={info} aria-label={'预览图片 '+item.name} aria-haspopup="dialog">
-     <img alt={item.name} src={item.preview} loading={remove?'eager':'lazy'} decoding="async"/>
+     <img alt={item.name} src={item.preview} loading={remove?'eager':'lazy'} decoding="async"
+      ref={el=>{if(el&&!remove)visiblePreviews.set(item,el);else visiblePreviews.delete(item)}}/>
      <span>{item.name}</span>
      {item.optimized&&<small>发送时压缩</small>}
     </button>
