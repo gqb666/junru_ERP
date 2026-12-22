@@ -1,4 +1,4 @@
-import {memo,useEffect,useId,useState} from 'react'
+import {memo,useEffect,useId,useState,type ReactNode} from 'react'
 import {AnimatePresence,motion,useReducedMotion} from 'motion/react'
 import {Check,ChevronRight,CircleAlert,FileSearch,Search,ShieldCheck,Sparkles,Square,Wallet} from 'lucide-react'
 import {type ChatStep} from './domain'
@@ -16,19 +16,59 @@ function LiveClock({start}:{start:number}){
  return <span aria-hidden="true" className="agent-time">{duration(t)}</span>
 }
 
-function stepText(s:ChatStep,active:boolean){
- if(s.status==='error')return s.tool?s.title:s.detail||s.title
- if(s.caption)return s.status==='done'&&s.reply_ms?s.caption.replace(/^正在/,'已'):s.caption
- if(s.tool)return s.title
- if(s.title==='核对会话权限'){
-  if(active)return '核对会话权限'
-  return s.detail&&s.detail!=='新问题'?s.detail:'会话权限已确认'
- }
- if(active)return ({'阅读问题':'正在理解问题','确认查询范围':'正在核对查询范围','整理查询结果':'正在整理查询结果'} as Record<string,string>)[s.title]||s.title
- if(s.detail?.startsWith('模型选择 · '))return '准备查询'+s.detail.slice(7).replace('查询对象','业务对象')
- if(s.detail==='已根据本轮查询作答'||s.detail==='已回复')return '已整理答复'
- return s.detail||s.title
+// The request is already on its way. Use only topic labels here, never echo
+// the prompt or infer tool calls before the server has actually started one.
+function openingLine(question:string){
+ if(/询盘/.test(question)&&/店铺|家店|三店/.test(question))return '先确认要分析的店铺和询盘范围。'
+ if(/订单|合同|签约/.test(question)&&/回款|到账|收款/.test(question))return '先确认订单和回款的统计范围。'
+ if(/广告|投放/.test(question))return '先梳理要看的投放指标和时间范围。'
+ if(/聊天记录|对话记录|客服/.test(question))return '先确认要查看的对话范围。'
+ return '正在梳理这次提问的重点。'
 }
+
+function Branch({show,id,children}:{show:boolean;id?:string;children:ReactNode}){
+ const reduce=useReducedMotion()
+ return <AnimatePresence>
+  {show&&<motion.span className="agent-branch" id={id} key="note"
+   initial={reduce?false:{height:0,opacity:0}} animate={{height:'auto',opacity:1}}
+   exit={{height:0,opacity:0}} transition={{duration:reduce?0:.19,ease:[.22,.7,.28,1]}}>
+   <span className="agent-step-note">{children}</span>
+  </motion.span>}
+ </AnimatePresence>
+}
+
+type State={live:boolean;stopped:boolean;answering:boolean}
+const Stage=memo(function Stage({step:s,opening,context,live,stopped,answering}:State&{step?:ChatStep;opening?:string;context?:string}){
+ const id=useId()
+ const running=live&&(!s||s.status==='running')
+ const interrupted=stopped&&(!s||s.status==='running')
+ const error=s?.status==='error'
+ const phase=running?'running':interrupted?'stopped':error?'error':'done'
+ const [choice,setChoice]=useState<{phase:string;open:boolean}>()
+ // A manual choice applies to this stage only, until its status changes.
+ const open=choice?.phase===phase?choice.open:running
+ const Icon=error?CircleAlert:interrupted?Square:running?Sparkles:Check
+ const reply=answering&&s?.status==='running'&&!stopped
+ const title=opening?'理解问题':s?.title&&s.title!=='阅读问题'?s.title:'整理答复'
+ const caption=s?.caption
+ const fallback=opening||s?.purpose||(s?.title==='确认查询范围'?'核对匹配到的对象和查询条件。':'正在整理本轮返回的信息。')
+ const note=caption||(error?'这一步没有完成。':interrupted?'已停止处理。':reply?'正在输出答复。':fallback)
+ return <li className={'agent-row'+(running?' running':'')+(error?' step-error':'')} data-stage={opening?'question':'review'} data-status={phase}>
+  <button className="agent-stage agent-tool-line" type="button" aria-expanded={open} aria-controls={open?id:undefined}
+    onClick={()=>setChoice({phase,open:!open})}>
+   <span className="agent-line-icon"><Icon size={14}/></span>
+   <span className="agent-line-title">{title}</span>
+   {(error||interrupted)&&<span className="agent-outcome">{interrupted?'已停止':'未完成'}</span>}
+   <ChevronRight size={13} className="agent-more"/>
+  </button>
+  <Branch show={open} id={id}>
+   <span className="agent-note-text">{caption&&running?
+     Array.from(caption,(char,i)=><span className="agent-char" key={i} style={{animationDelay:Math.min(i*12,84)+'ms'}}>{char}</span>):
+     note}</span>
+   {context&&(!running||context!=='会话权限已确认')&&<span className="agent-context">{context}</span>}
+  </Branch>
+ </li>
+})
 
 function ToolIcon({name}:{name:string}){
  if(name==='find_subjects'||name==='search_customers')return <Search size={14}/>
@@ -36,32 +76,42 @@ function ToolIcon({name}:{name:string}){
  return <FileSearch size={14}/>
 }
 
-const Activity=memo(function Activity({step:s,live,answering,stopped}:{step:ChatStep;live:boolean;answering:boolean;stopped:boolean}){
+// Keep the count visible on narrow screens. Expanded rows retain the exact
+// source range, including both years when the dates span a year boundary.
+function Outcome({text}:{text:string}){
+ const compact=text.replace(/(\d{4})-(\d\d)-(\d\d) 至 \1-(\d\d)-(\d\d)/,
+  (_,y,m,d,m2,d2)=>y+'/'+m+'/'+d+'–'+(m===m2?'':m2+'/')+d2).replace(/ 条记录$/,' 条')
+ if(compact===text)return <span className="agent-outcome">{text}</span>
+ const cut=compact.lastIndexOf(' · ')
+ return <span className="agent-outcome" title={text}>
+  <span className="agent-full">{text}</span>
+  <span className="agent-brief">{cut<0?compact:<><span>{compact.slice(0,cut)}</span><span>{compact.slice(cut)}</span></>}</span>
+ </span>
+}
+
+const Activity=memo(function Activity({step:s,live,stopped}:State&{step:ChatStep}){
  const [expanded,expand]=useState(false)
  const reduce=useReducedMotion()
  const running=live&&s.status==='running'
  const interrupted=stopped&&s.status==='running'
- const title=interrupted?'已停止':stepText(s,running)
  const error=s.status==='error'
  const Icon=error?CircleAlert:interrupted?Square:s.title==='核对会话权限'?ShieldCheck:running?Sparkles:Check
  const icon=s.tool&&!error&&!interrupted?<ToolIcon name={s.tool}/>:<Icon size={14}/>
- const resolved=answering&&s.status==='running'&&!stopped
- const lead=resolved?'正在输出答复':title
  const hint=running?s.summary:s.summary?.split('，')[0]||s.detail
- return <li className={'agent-row'+(running?' running':'')+(error?' step-error':'')} data-tool={s.tool} data-status={interrupted?'stopped':resolved?'answer':s.status}>
+ return <li className={'agent-row'+(running?' running':'')+(error?' step-error':'')} data-tool={s.tool} data-status={interrupted?'stopped':s.status}>
   {s.tool?
    <details className="agent-tool" onToggle={e=>expand(e.currentTarget.open)}>
     <summary>
      <span className="agent-tool-line">
       <span className="agent-line-icon">{icon}</span>
-      <span className="agent-line-title">{lead}</span>
-      {!interrupted&&hint&&<span className="agent-outcome">{hint}</span>}
+      <span className="agent-line-title">{interrupted?'已停止':error?s.title:s.caption||s.title}</span>
+      {!interrupted&&hint&&<Outcome text={hint}/>}
       <ChevronRight size={13} className="agent-more"/>
      </span>
-     {!interrupted&&!error&&(s.purpose||s.finding)&&<span className="agent-step-note">
+     <Branch show={(running||expanded)&&!interrupted&&!error&&!!(s.purpose||s.finding)}>
       {s.purpose&&<span className="agent-purpose">{s.purpose}</span>}
       {s.finding&&<span className="agent-finding">{s.finding}</span>}
-     </span>}
+     </Branch>
     </summary>
     {expanded&&<motion.div className="agent-tool-info" initial={reduce?false:{height:0,opacity:0}}
       animate={{height:'auto',opacity:1}} transition={{duration:reduce?0:.2,ease:[.25,.72,.22,1]}}>
@@ -70,14 +120,13 @@ const Activity=memo(function Activity({step:s,live,answering,stopped}:{step:Chat
    </details>:
    <div className="agent-note">
     <span className="agent-line-icon">{icon}</span>
-    <span className="agent-note-text">{running&&s.caption?
-     Array.from(lead,(char,i)=><span className="agent-char" key={i} style={{animationDelay:Math.min(i*13,90)+'ms'}}>{char}</span>):lead}</span>
+    <span className="agent-note-text">{interrupted?'已停止':s.detail||s.title}</span>
    </div>}
  </li>
 })
 
-type Props={steps:ChatStep[];live:boolean;answering:boolean;stopped:boolean;error:boolean;startedAt?:number;replyMs?:number}
-const AgentSteps=memo(function AgentSteps({steps,live,answering,stopped,error,startedAt,replyMs}:Props){
+type Props=State&{steps:ChatStep[];question:string;error:boolean;startedAt?:number;replyMs?:number}
+const AgentSteps=memo(function AgentSteps({steps,question,live,answering,stopped,error,startedAt,replyMs}:Props){
  const id=useId()
  const reduce=useReducedMotion()
  const [manual,setManual]=useState<{live:boolean;open:boolean}>()
@@ -86,10 +135,14 @@ const AgentSteps=memo(function AgentSteps({steps,live,answering,stopped,error,st
  // phase and folds the live log, even if a user inspected it while waiting.
  const open=manual?.live===live?manual.open:live
  const tools=steps.filter(s=>s.tool).length
- // When a model provides no public note, its tool choice and the next tool
- // row describe the same action. Keep just the tool row once it exists.
- const rows=steps.filter((s,i)=>!(s.model_step&&!s.caption&&s.status==='done'&&
-   s.detail?.startsWith('模型选择 · ')&&steps[i+1]?.tool))
+ // Keep the same first row from submit through the first model event.
+ // Permission checks stay available inside it without shifting the timeline.
+ const check=steps[0]?.title==='核对会话权限'?steps[0]:undefined
+ const first=steps[check?1:0]
+ const intro=!!first?.model_step&&first.title==='阅读问题'
+ const initial=intro||(!first&&live&&check?.status!=='error')
+ const context=check?.status==='done'?(check.detail==='新问题'?'会话权限已确认':check.detail):undefined
+ const rows=initial?steps.slice((check?1:0)+(intro?1:0)):steps
  const elapsed=replyMs??steps.find(s=>s.reply_ms!==undefined)?.reply_ms??steps.reduce((n,s)=>n+(s.duration_ms||0),0)
  const replying=answering&&startedAt!==undefined&&!stopped&&!error
  const concurrent=steps.filter(s=>s.tool&&s.status==='running').length
@@ -108,9 +161,12 @@ const AgentSteps=memo(function AgentSteps({steps,live,answering,stopped,error,st
    {open&&<motion.div id={id} className="agent-fold" key="process"
      initial={{height:0,opacity:0}} animate={{height:'auto',opacity:1}} exit={{height:0,opacity:0}}
      transition={reduce?{duration:0}:{height:{duration:.2,ease:[.25,.72,.22,1]},opacity:{duration:.12}}}>
-    <ol className="agent-timeline" aria-label="执行过程" aria-live={live?'polite':'off'} aria-relevant="additions text">
-     {!steps.length&&<li className="agent-row running"><div className="agent-note"><span className="agent-line-icon"><Sparkles size={14}/></span><span className="agent-note-text">正在连接模型</span></div></li>}
-     {rows.map(s=><Activity key={(live?'live-':'reply-')+s.id} step={s} live={live} answering={answering} stopped={stopped}/>)}
+    {/* A fast reopen during the closing animation must start with folded rows. */}
+    <ol key={live?'live':'history'} className="agent-timeline" aria-label="执行过程" aria-live={live?'polite':'off'} aria-relevant="additions text">
+     {initial&&<Stage opening={openingLine(question)} context={context} step={intro?first:undefined} live={live} answering={answering} stopped={stopped}/>}
+     {rows.map(s=>s.model_step?
+       <Stage key={s.id} step={s} live={live} answering={answering} stopped={stopped}/>:
+       <Activity key={s.id} step={s} live={live} answering={answering} stopped={stopped}/>)}
     </ol>
    </motion.div>}
   </AnimatePresence>

@@ -44,7 +44,7 @@ PURPOSES={
 
 SHOP_PURPOSES={
     "ad_compare":"比较各店获得一条广告询盘要花多少钱。",
-    "ad_matrix":"把各店的花费拆到计划，核对哪些计划带来了询盘。",
+    "ad_matrix":"按计划核对各店的花费和询盘。",
     "ad_plans":"按计划对照花费和询盘，核对投放效率。",
     "ad_solutions":"按推广方案核对点击和询盘转化。",
     "ad_records":"逐日核对每个预算档位的实际投放。",
@@ -87,6 +87,33 @@ def purpose(name,args):
     if key in SHOP_PURPOSES:return SHOP_PURPOSES[key]
     if key in SPECS:return f"核对{SPECS[key].title}，查看店铺实际返回的数据。"
     return ""
+
+
+def review(batch):
+    """Name the next public stage using just the preceding batch's tool types and statuses."""
+    if not batch:return "整理已有结果","查询范围已经覆盖，直接整理已有结果。"
+    failed=sum(not item["result"]["success"] for item in batch)
+    if failed:
+        return "核对查询范围",f"本轮有 {failed} 项未完成，正在核对可用信息。"
+    tools={item["tool"] for item in batch}
+    if tools & {"find_subjects","search_customers"}:
+        return "确认查询范围","核对匹配到的业务对象和查询条件。"
+    if "list_orders" in tools and tools & {"list_payments","cash_summary"}:
+        return "核对订单与回款","分开整理已签金额和实际到账。"
+    shops={n.removeprefix("shop_1688_") for n in tools if n.startswith("shop_1688_")}
+    if len(shops)==len(tools):
+        if "ad_compare" in shops and shops & {"source_compare","inquiry_compare","channel_compare"}:
+            return "对照店铺表现",f"已收到 {len(batch)} 项结果，按店铺分别整理各项指标。"
+        if shops=={"ad_items","ad_keywords"}:
+            return "整理商品与引流词","分别看商品和付费词的表现，避免重复计算花费。"
+        if shops<={"ad_plans","ad_matrix","ad_records","ad_waste"}:
+            if shops=={"ad_waste"}:return "核对零询盘消耗","只统计有花费且询盘量明确为零的记录。"
+            return "核对投放明细","按不同投放记录对照花费与询盘。"
+        if shops<={"inquiry_details","inquiry_compare"}:
+            return "整理询盘记录","按店铺和日期整理已返回的询盘信息。"
+        if len(shops)==1 and (spec:=SPECS.get(next(iter(shops)))):
+            return "整理"+spec.title,f"已收到 {len(batch)} 项结果，正在核对统计范围。"
+    return "整理查询结果",f"已收到 {len(batch)} 项结果，正在提取与问题相关的信息。"
 
 
 def number(value):

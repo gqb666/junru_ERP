@@ -24,6 +24,8 @@ def test_automatic_action_before_result_then_same_history_without_model_caption(
     ticks=[e["step"] for e in msg["events"] if e["type"]=="step" and e["step"].get("tool")]
     starts={s["id"]:s for s in ticks if s["status"]=="running"}
     assert len(starts)==3 and len(ticks)==6 and len(provider.requests)==2
+    final_stage=msg["steps"][-1]
+    assert final_stage["title"]=="对照店铺表现" and "3 项结果" in final_stage["purpose"]
     assert all(s.get("purpose") and not s.get("caption") and "finding" not in s for s in starts.values())
     for step in tools(msg):
         initial=starts[step["id"]]
@@ -98,3 +100,21 @@ def test_grouped_search_terms_and_products_count_unique_ids_only():
     assert notes.finding(FLOW,incomplete)==""
     incomplete["note"]="有店铺未返回可比数据"
     assert "缺少" in notes.finding(FLOW,incomplete)
+
+
+def test_stage_uses_only_the_previous_batch_and_preserves_failed_states():
+    def item(name,ok=True):
+        return dict(tool=name,args={"store":"不可公开"},result={"success":ok,"data":{"phone":"不可公开"}})
+    for calls,title in [
+        ([], "整理已有结果"),
+        ([item("find_subjects")], "确认查询范围"),
+        ([item("list_orders"),item("list_payments")], "核对订单与回款"),
+        ([item("shop_1688_ad_plans")], "核对投放明细"),
+        ([item(DETAIL)], "整理询盘记录"),
+        ([item("shop_1688_ad_items"),item("shop_1688_ad_keywords")], "整理商品与引流词"),
+        ([item("shop_1688_ad_waste")], "核对零询盘消耗"),
+        ([item(AD),item(FLOW,False)], "核对查询范围")
+    ]:
+        heading,explanation=notes.review(calls)
+        assert heading==title and "不可公开" not in explanation
+    assert "1 项未完成" in notes.review([item(AD),item(FLOW,False)])[1]

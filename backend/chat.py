@@ -635,10 +635,10 @@ async def generate(turn):
         detail=f"衔接最近 {len(turn.memory)//2} 轮对话" if turn.memory else "新问题"
         if turn.skill:detail+=" · 已加载「"+turn.skill["name"]+"」"
         yield log.finish(detail)
+        stage,description="阅读问题",""
         while turn.requests<agent_flow.MAX_REQUESTS:
             round_no=turn.requests+1
-            next_step="确认查询范围" if records and records[-1]["tool"] in ("find_subjects","search_customers") else "整理查询结果"
-            yield log.begin("阅读问题" if not records else next_step,turn.model,model=True)
+            yield log.begin(stage,turn.model,model=True,purpose=description)
             pending=[];proposed=set()
             direct=False
             last_at=0
@@ -788,6 +788,7 @@ async def generate(turn):
                     records.append(dict(tool=job.name,args=job.raw,id=f"jr_{round_no}_{len(records)}",round=round_no,result=result,
                         resolved=job.args,subject=subject,title=job.title,repairable=job.repair,filter_label=job.args.get("status","")))
                 if not allow or turn.partial:break
+            stage,description=step_notes.review(records[before:])
             if reused and len(records)==before:
                 yield log.begin("核对查询范围")
                 yield log.finish("本轮结果已覆盖查询条件，未重复查表")
