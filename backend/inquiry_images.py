@@ -16,7 +16,7 @@ def is_image(text):
     return (isinstance(text,str) and len(text)<=4096 and text.isascii() and text.isprintable()
             and _IMAGE.fullmatch(text.strip()) is not None)
 
-def _mime(data):
+def image_mime(data):
     if data.startswith(b"\xff\xd8\xff"):return "image/jpeg"
     if data.startswith(b"\x89PNG\r\n\x1a\n"):return "image/png"
     if data.startswith((b"GIF87a",b"GIF89a")):return "image/gif"
@@ -38,7 +38,7 @@ def load(text):
                     need(time.monotonic()<expiry,"图片加载超时，请稍后重试。",504)
                     need(len(data)+len(chunk)<=_LIMIT,"图片超过 6 MB，请查看消息中的原始链接。",413)
                     data.extend(chunk)
-                mime=_mime(data)
+                mime=image_mime(data)
                 need(mime and mime==response.headers.get("content-type","").split(";")[0].strip().lower(),
                      "该文件无法直接预览，请核对原始链接。",422)
                 return {"mime":mime,"base64":base64.b64encode(data).decode("ascii")}

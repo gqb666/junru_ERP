@@ -18,9 +18,4 @@
 }
 
 
-.mcp-confirm{margin-bottom:8px;border-radius:14px;border:1px solid #bedbd6;background:#f7fbfa;padding:14px;overflow:auto;max-height:44dvh}
-.mcp-confirm h3{font-size:14px;color:#16453d;overflow-wrap:anywhere}
-.mcp-confirm p{color:#566978;overflow-wrap:anywhere;font-size:13px;margin:5px 0}
-.mcp-confirm pre{font-size:13px;max-height:21dvh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:white;border:1px solid var(--line);padding:9px;border-radius:9px;user-select:text}
-.mcp-confirm .actions{display:flex;gap:8px;justify-content:flex-end}
 .chat-heading h1{min-width:0;max-width:min(48vw,500px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

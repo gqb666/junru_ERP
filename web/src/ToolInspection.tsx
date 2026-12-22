@@ -26,6 +26,7 @@ const names:Record<string,string>={
  approved:'已审',entry_amount:'录单金额',self_entered_count:'本人录入',delegated_count:'他人代录',unknown_operator_count:'录入人未知',
  entered_on:'录入日期',entry_time:'录入时间',entry_type:'录入方式',customer_name:'客户',display_name:'名称',name:'名称',amount:'金额',
  items:'明细',people:'人员',products:'商品',groups:'分组',payments:'回款',splits:'分配',matches:'匹配',account:'账号',detail:'说明',
+ service:'服务',tool:'工具',fields:'参数字段',
  more:'还有下一页',size:'文件字节数',characters:'字符数',engine:'运行环境',state:'状态',summary:'摘要',metrics:'指标',scoped:'限定对象',
  first:'首购',repeat:'复购',exact:'精确匹配',last_follow_on:'末次跟进',product_type:'产品类型',lead_on:'询盘日期',won_on:'成交日期',
  acquired_on:'获取日期',sales:'销售额',target:'目标',partial_payments:'部分回款',has_payment_access:'可查回款',needs_choice:'待确认',matched:'匹配'

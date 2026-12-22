@@ -1,5 +1,5 @@
 """Authenticated SSE chat. A separate in-memory MCP session is opened for each query.
-No user credentials, raw database access, or mutating tools are delegated to a model.
+No credentials or raw database access are delegated to a model.
 """
 import asyncio,base64,json,re,zlib
 from contextlib import aclosing
@@ -14,7 +14,7 @@ from mcp.shared.memory import create_connected_server_and_client_session
 from agent import server,merchant
 from agent.extended_schemas import REPORTS,FILES,SHOP,EXTRA,NATIVE,ATTACHED
 from agent.toolkit import TOOLS, check, wrap
-from . import admin,ai_access as acl,auth,config,db,gateway,skills,agent_space,remote_mcp
+from . import admin,ai_access as acl,auth,config,db,gateway,skills,agent_space,remote_mcp,chat_media
 from .core import Rule,get,need,only,period,trace,txt,in_team,day
 from .models import Draft,User,Sale,Customer,Inquiry,Payment,uid
 from . import tool_scope,finance,agent_flow,agent_result,shop_agent,query_runtime,chat_inspection,step_notes,shop_ads,tool_recovery
@@ -126,20 +126,40 @@ def readable(s,u,doc,scope):
     return next((m for _,m in visible_messages(s,u,[doc],scope)),None)
 
 
+def history_profile(s,u,req,shop):
+    profile=txt(getattr(req,"query_params",{}).get("profile"),"智能体",48,False)
+    if profile:
+        chosen=agent_space.available(s,u,profile,"agent")
+        need(agent_space.unpack(chosen)["channel"]==("agent1688" if shop else "chat"),"智能体所属会话不符。",403)
+    return profile
+
+
+def image_source(s,req,turn,key,shop):
+    u,_,_,_,scope=context(s,req,shop)
+    need(re.fullmatch("[0-9a-f]{32}",turn) and re.fullmatch("[0-9a-f]{24}",key),chat_media.MISSING,404)
+    profile=history_profile(s,u,req,shop)
+    doc=s.scalar(select(Draft).filter_by(id=turn,actor_id=u.id).options(defer(Draft.result)))
+    need(doc and (doc.origin==agent_space.thread_origin(profile,shop) if profile else not doc.origin.startswith("ap:")),
+         chat_media.MISSING,404)
+    msg=next((m for _,m in visible_messages(s,u,[doc],scope,shop)),None)
+    need(msg,chat_media.MISSING,404)
+    source=next((src for src,ident in chat_media.sources(msg["answer"]).items() if ident==key),None)
+    need(source,chat_media.MISSING,404)
+    return source
+
+
 def history(s,req,shop=False):
     u,_,_,_,scope=context(s,req,shop)
     out={}
     scopes=[scope] if shop else [scope,s.info.get("legacy_chat_scope")]
     q=select(Draft).filter_by(actor_id=u.id,kind=shop_agent.KIND if shop else KIND).where(Draft.fingerprint.in_(scopes)).order_by(Draft.created_at.desc(),Draft.id.desc()).limit(150)
-    profile=txt(getattr(req,"query_params",{}).get("profile"),"智能体",48,False)
-    if profile:
-        chosen=agent_space.available(s,u,profile,"agent")
-        need(agent_space.unpack(chosen)["channel"]==("agent1688" if shop else "chat"),"智能体所属会话不符。",403)
-        q=q.where(Draft.origin==agent_space.thread_origin(profile,shop))
+    profile=history_profile(s,u,req,shop)
+    if profile:q=q.where(Draft.origin==agent_space.thread_origin(profile,shop))
     else:q=q.where(~Draft.origin.startswith("ap:"))
     for item,msg in visible_messages(s,u,s.scalars(q.options(defer(Draft.result))),scope,shop):
         record=out.setdefault(item.model_name,dict(id=item.model_name,title="",updated_at=item.created_at,messages=[]))
-        record["messages"].insert(0,{k:msg[k] for k in ("question","answer","sources","skill","steps","model","month","retryable","attachments") if k in msg})
+        message={k:msg[k] for k in ("question","answer","sources","skill","steps","model","month","retryable","attachments") if k in msg}
+        record["messages"].insert(0,message|chat_media.public(msg["answer"],item.id,shop,profile))
         record["title"]=msg["question"][:60]
     return dict(threads=list(out.values()))
 
@@ -436,10 +456,12 @@ async def query_one(turn,name,args):
             with db.Session() as s:
                 u=turn.verify(s)
                 doc,current=agent_space.service(s,u,spec["service"])
-                need(doc.version==spec["version"],"MCP 连接已经变化，请重新确认。",409)
+                need(doc.version==spec["version"],"MCP 连接已经变化，请重新提问。",409,"STALE_VERSION")
                 return current
         current=await anyio.to_thread.run_sync(load_connection)
-        return await remote_mcp.exchange(current,(spec["spec"],args))
+        async def before_call():
+            await anyio.to_thread.run_sync(turn.checkpoint)
+        return await remote_mcp.exchange(current,(spec["spec"],args),before_call=before_call)
     call=LocalTool(turn)
     # Leave the MCP cancellation scope before emitting anything to the browser.
     async with create_connected_server_and_client_session(server.build(call,False,turn.allowed-set(turn.external),catalog=shop_agent.CATALOG if turn.shop else None),
@@ -857,22 +879,10 @@ async def generate(turn):
                         job.args=args
                         job.targets=state.targets.copy()
                         job.detail="MCP 服务" if name in turn.external else describe(state,name,args)
-                        if name in turn.external:
-                            question,future=remote_mcp.request(turn.actor,turn.external[name],args)
-                            try:
-                                yield event("mcp_request",request=question)
-                                for _ in range(30):
-                                    done,_=await asyncio.wait({future},timeout=10)
-                                    if done:break
-                                    yield event("heartbeat")
-                                need(future.done() and future.result(),"外部调用已取消或等待确认超时，未发送请求。",409,"MCP_CANCELLED")
-                            finally:remote_mcp.PENDING.pop(question["key"],None)
-                            yield event("mcp_resolved")
                         if args.get("date_basis")=="entered":job.title="查询录单记录"
                     except (ValueError,Rule) as exc:
                         if isinstance(exc,Rule) and exc.status in (401,403):raise
                         job.error=exc
-                    if job.error and name in turn.external:yield event("mcp_resolved")
                     jobs.append(job)
                     turn.attempts+=1
                 async with aclosing(recovered_queries(turn,jobs)) as stream:
@@ -951,7 +961,8 @@ async def generate(turn):
             yield event("delta",text=note)
         await anyio.to_thread.run_sync(turn.persist,answer,masked,log.steps,executed)
         yield event("done",thread_id=turn.thread,sources=evidence.sources,skill=turn.skill["name"] if turn.skill else "",
-                    model=turn.model,steps=log.steps,month=turn.month,attachments=list(turn.attachments))
+                    model=turn.model,steps=log.steps,month=turn.month,attachments=list(turn.attachments),
+                    **chat_media.public(answer,turn.archive.key,turn.shop,turn.profile.get("id")))
     except Rule as exc:
         for step in log.steps:
             if step["status"]=="running":yield log.finish(exc.message,True,step=step)

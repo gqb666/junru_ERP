@@ -3,18 +3,15 @@ import type {MessageFile} from './ChatFiles'
 import {api,asMsg,fresh,useApp,type ChatSource,type ChatStep,type ChatThread} from './domain'
 
 export type Message=ChatThread['messages'][number]
-export type Attempt=Message&{awaiting?:boolean;error:string;stopped:boolean;selection:string;files:MessageFile[];startedAt:number;replyMs?:number}
-type McpRequest={key:string;name:string;url:string;tool:string;args:Record<string,unknown>}
+export type Attempt=Message&{error:string;stopped:boolean;selection:string;files:MessageFile[];startedAt:number;replyMs?:number}
 type Update=
- | {type:'mcp_request';request:McpRequest}
- | {type:'mcp_resolved'|'heartbeat'}
  | {type:'step';step:ChatStep}
  | {type:'progress';id:string;text:string}
  | {type:'reply';duration_ms:number}
  | {type:'delta';text:string}
  | {type:'reset'}
  | {type:'error';message:string}
- | {type:'done';thread_id:string;sources:ChatSource[];skill:string;model:string;month:string;steps:ChatStep[];attachments?:Message['attachments']}
+ | {type:'done';thread_id:string;sources:ChatSource[];skill:string;model:string;month:string;steps:ChatStep[];media?:Message['media'];attachments?:Message['attachments']}
 
 function authError(status:number){
  if(status===401||status===428)window.dispatchEvent(new CustomEvent('auth-reset',{detail:status}))
@@ -61,8 +58,6 @@ function useChannel(shop:boolean){
  const target=tab.startsWith('profile:')?tab.slice(8):''
  const [profile,bind]=useState(visible?target:'')
  const active=visible&&profile===target
- const [requesting,prompt]=useState<McpRequest>()
- const [deciding,decide]=useState(false)
  const base=shop?'chat/1688/':'chat/'
  const {model}=d
  const [threads,setThreads]=useState<ChatThread[]>([]),[current,openThread]=useState('')
@@ -99,7 +94,7 @@ function useChannel(shop:boolean){
  useLayoutEffect(()=>{
   lastId.current=''
   setThreads([]);openThread('');setAttempt(undefined);setError('')
-  prompt(undefined);run(false);remove(false);load('entry')
+  run(false);remove(false);load('entry')
   return()=>{seq.current++;controller.current?.abort();controller.current=null}
  },[binding])
  // Recheck saved history on entry. Never overwrite a live or interrupted turn
@@ -160,12 +155,9 @@ function useChannel(shop:boolean){
    await readReply(base,request,ac.signal,event=>{
     if(controller.current!==ac||ac.signal.aborted)return
     resetTimeout()
-    if(event.type==='mcp_request'){turn.awaiting=true;prompt(event.request);schedule();return}
-    if(event.type==='mcp_resolved'){turn.awaiting=false;prompt(undefined);schedule();return}
-    if(event.type==='heartbeat')return
     if(event.type==='done'){
      finished=true
-     const message:Message={renderKey:turn.renderKey,attachments:event.attachments||attachments,question:value,answer:turn.answer,sources:event.sources||[],skill:event.skill||'',
+     const message:Message={renderKey:turn.renderKey,media:event.media,attachments:event.attachments||attachments,question:value,answer:turn.answer,sources:event.sources||[],skill:event.skill||'',
        model:event.model,month:event.month,steps:event.steps||turn.steps}
      const thread:ChatThread={id:event.thread_id,title:selected?.title||value.slice(0,60),updated_at:new Date().toISOString(),
        messages:[...(selected?.messages||[]),message]}
@@ -190,17 +182,11 @@ function useChannel(shop:boolean){
    if(controller.current===ac){
     if(!finished)setAttempt({...turn,steps:turn.steps?.map(s=>s.status==='running'&&(!ac.signal.aborted||expired)?{...s,status:'error'}:s),
       stopped:ac.signal.aborted&&!expired,error:expired?'模型响应超时，请重试。':turn.error})
-    controller.current=null;prompt(undefined);run(false)
+    controller.current=null;run(false)
    }
   }
  }
- async function decision(allow:boolean){
-  if(!requesting||deciding)return
-  decide(true)
-  try{await api('personal/decision',{key:requesting.key,allow});prompt(now=>now?.key===requesting.key?undefined:now)}
-  catch(e){notice(asMsg(e),true)}finally{decide(false)}
- }
- return {profile,active,requesting,deciding,decision,threads,current,error,fetching,locked,selected,attempt,busy,select,history:()=>load('refresh'),deleteThread,send,stop:()=>controller.current?.abort()}
+ return {profile,active,threads,current,error,fetching,locked,selected,attempt,busy,select,history:()=>load('refresh'),deleteThread,send,stop:()=>controller.current?.abort()}
 }
 
 const Conversation=createContext<ReturnType<typeof useChannel>|null>(null)

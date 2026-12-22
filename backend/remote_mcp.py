@@ -16,7 +16,6 @@ from .models import uid
 
 PREFIX="jr_mcp_"
 PROBES={}
-PENDING={}
 LOCAL_ROUTES=config.HOME/"mcp-local.protected"
 
 
@@ -127,8 +126,8 @@ def tool_spec(item):
                 readonly=bool(item.annotations and item.annotations.readOnlyHint is True))
 
 
-async def exchange(connection,call=None):
-    """Discover on each session, then execute at most one explicitly accepted call."""
+async def exchange(connection,call=None,*,before_call=None):
+    """Discover the session's tools and run the selected tool once if still available."""
     url=httpx.URL(endpoint(connection["url"]))
     mode=transport_mode(str(url))
     need(connection.get("transport",mode)==mode,"MCP 连接方式已变化，请重新测试。",409,"MCP_ROUTE")
@@ -163,6 +162,8 @@ async def exchange(connection,call=None):
                         if not call:return list(tools.values())
                         spec,args=call
                         need(tools.get(spec["name"])==spec,"工具定义已更新，请重新测试连接。",409)
+                        # A service can be disabled while the remote catalogue is loading.
+                        if before_call is not None:await before_call()
                         reply=await session.call_tool(spec["name"],args)
                         need(not reply.isError,"MCP 服务报告工具执行失败。",409)
                         data=reply.structuredContent
@@ -220,22 +221,3 @@ def validate(tool,args):
     if schema.get("additionalProperties") is False:
         need(set(args)<=set(props),"MCP 参数包含未声明字段。")
     return args
-
-
-def request(actor,tool,args):
-    key=uid()
-    future=asyncio.get_running_loop().create_future()
-    PENDING[key]=(actor,future)
-    return dict(key=key,name=tool["name"],url=tool["url"],tool=tool["spec"]["name"],args=args),future
-
-
-def decide(actor,key,allow):
-    pending=PENDING.get(key)
-    need(type(allow) is bool and pending and pending[0]==actor and not pending[1].done(),
-         "此请求不存在或已处理。",404,"NOT_FOUND")
-    PENDING.pop(key,None)
-    future=pending[1]
-    def finish():
-        if not future.done():future.set_result(allow)
-    future.get_loop().call_soon_threadsafe(finish)
-    return {"ok":True}

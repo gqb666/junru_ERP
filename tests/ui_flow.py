@@ -120,7 +120,7 @@ def mock_provider(chat_only=False,roles=False):
             diagnosis="帮我诊断一下三家店铺，下一步应该怎么提高询盘量"
             shop_export="查询君如店铺2026年12.8-12.14的广告工具、消耗、点击次数、点击成本、询盘量、询盘转化率、询盘成本，绘图并制作 Excel"
             files_question="核对两份附件的询盘量，按店铺分别列出结果"
-            if roles and question in ("查产品资料库里的示例型号",compare_ads,diagnosis,shop_export,files_question,"查询一下2026.12.20的询盘人数","1688君如的询盘详情","第一位买家聊了什么？","把9月各投放工具的消耗画个柱状图，给我 Excel。","附件中要核对哪个月？","生成九月广告监测表。"):
+            if roles and question in ("查产品资料库里的示例型号","看一下君如的标志和产品资料","核对资料里的图片与链接",compare_ads,diagnosis,shop_export,files_question,"查询一下2026.12.20的询盘人数","1688君如的询盘详情","第一位买家聊了什么？","把9月各投放工具的消耗画个柱状图，给我 Excel。","附件中要核对哪个月？","生成九月广告监测表。"):
                 exposed={t["function"]["name"] for t in body.get("tools",[])}
                 results=[json.loads(m["content"]) for m in body["messages"] if m["role"]=="tool"]
                 msg={"role":"assistant","content":""}
@@ -133,6 +133,22 @@ def mock_provider(chat_only=False,roles=False):
                     else:
                         assert results[0]["data"]["text"]=="模拟产品 · JR-100"
                         msg["content"]="保温水箱 · JR-100"
+                elif question=="看一下君如的标志和产品资料":
+                    assert "标准 Markdown" in body["messages"][0]["content"]
+                    msg["content"]=('### 君如保温\n\n![君如标志](http://media.example.org:8082/i/2026/12/logo.png "君如保温")\n\n'
+                                    '主营 **不锈钢水箱、保温管道** 和箱泵一体化设备。详细规格请看 [产品手册](https://docs.example.org/catalog?model=jr&year=2026)。\n\n'
+                                    '| 产品 | 应用场景 |\n| :--- | :--- |\n| 不锈钢水箱 | 生活储水、消防供水 |\n| 保温管道 | 集中供热、热水输送 |\n\n'
+                                    '> 选型前请先确认安装位置和可用空间。')
+                elif question=="核对资料里的图片与链接":
+                    msg["content"]=('厂区实拍一\n![厂区标志](http://media.example.org:8082/i/2026/12/one.png)\n\n'
+                                    '厂区实拍二\n![示意图][ref]\n\n'
+                                    '厂区实拍三\n[![产品图](https://gallery.example.net/a(3).png)](https://example.org/product)\n\n'
+                                    '[ref]: https://gallery.example.net/%E5%90%9B.png "产品示意"\n\n'
+                                    '- [x] 已核实\n- [ ] 待补充\n\n~~旧版~~ https://example.org/manual\n\n'
+                                    '见注释[^1]\n\n[^1]: 仅在当前对话查看。\n\n'
+                                    '[无效协议](javascript:alert%281%29) <script>window.fakeInjection=true</script>\n\n'
+                                    '![图片已失效](https://gallery.example.net/unavailable.png)\n\n'
+                                    '~~~md\n![示例](https://example.org/ignored.png)\n~~~')
                 elif question==diagnosis:
                     window={"start":"2026-12-14","end":"2026-12-20"}
                     if not results:
@@ -489,14 +505,22 @@ def main():
                             s.flush()
                 if args.roles:
                     from commerce_fixture import Sample
-                    from backend import commerce,config,inquiry_images,agent_space,remote_mcp
+                    from backend import commerce,config,inquiry_images,agent_space,remote_mcp,chat_media
                     import base64
                     def demo_image(text):
                         assert text=="https://img.alicdn.com/imgextra/demo/junru-logo.jpg?sample=1&preview=standalone"
                         return {"mime":"image/png","base64":base64.b64encode((ROOT/"web/public/junru-icon.png").read_bytes()).decode("ascii")}
                     inquiry_images.load=demo_image
+                    async def demo_markdown_image(source):
+                        if source=="https://gallery.example.net/unavailable.png":
+                            from backend.core import Rule
+                            raise Rule("图片已失效",502)
+                        assert source in ("http://media.example.org:8082/i/2026/12/logo.png","http://media.example.org:8082/i/2026/12/one.png",
+                                          "https://gallery.example.net/a(3).png","https://gallery.example.net/%E5%90%9B.png")
+                        return (ROOT/"web/public/junru-logo.png").read_bytes(),"image/png"
+                    chat_media.load=demo_markdown_image
                     config.write_private(remote_mcp.LOCAL_ROUTES,json.dumps({"origins":["http://example.com:8090"]}).encode())
-                    async def demo_transport(config,call=None):
+                    async def demo_transport(config,call=None,*,before_call=None):
                         assert config["url"] in ("https://example.com/mcp","http://example.org:8090/mcp/public",
                                                  "http://example.com:8090/mcp/12345678-1234-4000-8000-abcdabcdabcd")
                         assert config["token"]=="sample-credential"
@@ -504,6 +528,7 @@ def main():
                             spec,args=call
                             assert spec["name"]=="lookup" and args==dict(name_filter="保温水箱")
                             assert config["transport"]=="local"
+                            await before_call()
                             return dict(source=config["name"],method="lookup",text="模拟产品 · JR-100",truncated=False)
                         return [dict(name="lookup",description="按产品名称查询型号、规格和材质。",readonly=True,
                             schema=dict(type="object",properties=dict(name_filter=dict(type="string")),required=["name_filter"])),

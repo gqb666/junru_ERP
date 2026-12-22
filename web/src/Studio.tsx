@@ -292,6 +292,7 @@ function StudioDialog({kind,picked:{item,mode},done}:{kind:AssetKind;picked:Pick
          </details>
          <details className="studio-group">
           <summary>MCP 工具 <small>{globalTools.length} 个全局服务 · {Object.values(bindings).flat().length} 个专属工具</small><ChevronDown size={15}/></summary>
+          {(globalTools.length>0||servers.length>0)&&<small>智能体会按需直接调用已开放的工具。</small>}
           {globalTools.length>0&&<div className="skill-tool-tags">{globalTools.map(s=><span key={s.id}>{s.name} · 全局</span>)}</div>}
           {servers.map(s=><div className="studio-bind" key={s.id}>
            <b>{s.name}</b>
@@ -314,7 +315,7 @@ function StudioDialog({kind,picked:{item,mode},done}:{kind:AssetKind;picked:Pick
        </details>}
       </>}
       {kind==='mcp'&&tools.length>0&&<section>
-       {global&&<><h3>全局开放的工具</h3><small>成员调用所选工具时由服务器使用本连接的凭据。请按角色选择适合共用的工具。</small></>}
+       {global&&<><h3>全局开放的工具</h3><small>所选角色的智能体可直接调用这些工具，密钥由服务器保管。</small></>}
        <ToolRows items={tools} selected={exposed} update={global?expose:undefined}/>
       </section>}
      </fieldset>}

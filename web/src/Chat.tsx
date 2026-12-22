@@ -53,7 +53,7 @@ export function Chat(){
  const {data:d,can,tab,notice,go,route}=useApp()
  const shop=route==='agent1688'
  const chat=useConversation()
- const {threads,current,selected,attempt,locked,busy,requesting}=chat
+ const {threads,current,selected,attempt,locked,busy}=chat
  const profile=d.personal.find(s=>s.kind==='agent'&&s.id===chat.profile&&usableAsset(s))
  const {model}=d
  const ready=model.mode==='remote'
@@ -281,15 +281,6 @@ export function Chat(){
      </div>}
      {skill&&<button className="chat-skill-pill" type="button" aria-label="移除技能" onClick={()=>{selectSkill('');if(question===skillText(skill))write('');focus()}}>
        <Blocks size={14}/>{selection.startsWith('test:')?'试跑 · ':''}{skill.name}<X size={13}/></button>}
-     {requesting&&<section className="mcp-confirm" aria-label="确认外部工具调用">
-      <h3>将向 {requesting.name} 发送以下参数</h3>
-      <p>{requesting.url} · {requesting.tool}</p>
-      <pre>{JSON.stringify(requesting.args,null,2)}</pre>
-      <div className="actions">
-       <Btn className="sm" disabled={chat.deciding} onClick={()=>void chat.decision(false)}>拒绝</Btn>
-       <Btn className="sm" variant="primary" disabled={chat.deciding} onClick={()=>void chat.decision(true)}>允许本次调用</Btn>
-      </div>
-     </section>}
      {uploads.strip}
      {uploads.input}
      <Sender prefix={uploads.button||undefined} ref={input} className="chat-compose" aria-label="输入问题" value={question} onChange={s=>{write(s);highlight(0)}}

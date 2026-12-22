@@ -118,6 +118,23 @@
 .chat-markdown :is(h1,h2,h3,h4,h5,h6){margin:22px 0 8px;font-size:16px;line-height:1.5;letter-spacing:.005em;font-weight:600;overflow-wrap:anywhere;color:#142f42}
 .chat-markdown :is(h1,h2){font-size:18px}
 .chat-markdown strong{color:#152f42}
+.chat-markdown a{color:var(--teal-dark);text-decoration:underline;text-decoration-color:#86beb6;text-underline-offset:.2em;overflow-wrap:anywhere}
+.chat-markdown a:hover{text-decoration-color:currentColor}
+.chat-markdown img{max-width:100%;height:auto;max-height:min(62dvh,580px);object-fit:contain;border-radius:9px;vertical-align:middle}
+.chat-markdown .md-image{display:inline-block;vertical-align:middle;max-width:100%;line-height:1;border-radius:9px;cursor:zoom-in}
+.chat-markdown .md-image:only-child{display:block;margin:10px 0}
+.chat-markdown .md-unavailable{display:inline-flex;align-items:center;gap:5px;font-size:.95em}
+.chat-markdown>.jr-dialog{width:fit-content;max-width:96vw;max-height:96dvh;padding:16px}
+.chat-markdown>.jr-dialog .jr-dialog-header{margin-bottom:12px}
+.chat-markdown>.jr-dialog h2{margin:0}
+.chat-markdown>.jr-dialog .md-preview{display:block;margin:0 auto 10px;max-height:calc(96dvh - 135px)}
+.chat-markdown>.jr-dialog a{display:inline-flex;gap:5px;align-items:center;font-size:14px}
+.chat-markdown .task-list-item{list-style:none}
+.chat-markdown .task-list-item>input[type=checkbox]{margin:0 .4em 0 -1.4em;accent-color:var(--teal-dark)}
+.chat-markdown .footnotes{border-top:1px solid var(--line);font-size:.92em;color:#536c7c;margin-top:16px}
+.chat-markdown .footnotes h2{font-size:1em;margin:10px 0 4px}
+.chat-markdown sup a{text-decoration:none}
+.chat-markdown :is(del,em){color:inherit}
 .chat-markdown p{margin:8px 0;text-wrap:pretty}
 .chat-markdown :is(ol,ul){margin:8px 0;padding-left:1.45em}
 .chat-markdown li+li{margin-top:8px}

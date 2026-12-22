@@ -1,8 +1,6 @@
 """Disposable users and MCP endpoints only. No requests to third-party hosts."""
 import asyncio
 import json
-from concurrent.futures import ThreadPoolExecutor
-import time
 import httpx
 import pytest
 from backend import agent_space as space,remote_mcp as remote,db
@@ -138,8 +136,10 @@ def test_editing_text_in_place_no_stale_lookup_or_business_history_loss(web,prov
 @pytest.fixture
 def service(monkeypatch):
     calls=[]
-    async def fake(config,call=None):
+    async def fake(config,call=None,*,before_call=None):
         if not call:return [SPEC,SPEC|dict(name="not_selected")]
+        assert before_call is not None
+        await before_call()
         spec,args=call
         calls.append((config["token"],spec["name"],args))
         return dict(text="模拟工程已发货。",source=config["name"],method=spec["name"],truncated=False)
@@ -175,32 +175,27 @@ def test_probe_is_actor_and_endpoint_bound_personal_shares_never_use_anothers_be
     assert len([n for n in provider.tools() if n.startswith(remote.PREFIX)])==1
     assert MCP["token"] not in str(provider.requests)
     assert not service
+    name=next(n for n in provider.tools() if n.startswith(remote.PREFIX))
+    provider.reply(fn(name,title="共享资料查询"))
+    provider.reply("已核实。")
+    events=direct(web,"查共享资料",profile=profile["id"])
+    assert events[-1]["type"]=="done"
+    assert service==[("personal-secret",SPEC["name"],{"title":"共享资料查询"})]
+    assert "personal-secret" not in str(provider.requests)+str(events)
 
 
 def global_mcp(web):
     return save(web,MCP|dict(probe=probe(web),global_item=True,roles=["owner","sales"],global_tools=[SPEC["name"]]))
 
 
-def wait_for_mcp(web,text,answer,before=None):
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        task=pool.submit(post,web,text)
-        for _ in range(150):
-            if remote.PENDING or task.done():break
-            time.sleep(.02)
-        if task.done():raise AssertionError(str(task.result())[-300:])
-        ticket=next(iter(remote.PENDING))
-        try:
-            if before:before(ticket)
-        finally:web.post("personal/decision",dict(key=ticket,allow=answer))
-        events=task.result(timeout=10)
-        web.post("personal/decision",dict(key=ticket,allow=True),404)
-        assert not remote.PENDING and MCP["token"] not in str(events)
-        assert any(x["type"]=="mcp_request" for x in events)
-        return events
+def direct(web,text,**params):
+    events=post(web,text,**params)
+    assert not any(e["type"] in {"mcp_request","mcp_resolved"} for e in events)
+    assert MCP["token"] not in str(events) and MCP["url"] not in str(events)
+    return events
 
 
-@pytest.mark.parametrize("allow",[True,False])
-def test_global_mcp_consent_and_server_held_credentials(web,provider,service,allow):
+def test_global_mcp_direct_and_server_held_credentials(web,provider,service):
     start=web.state()
     entry=global_mcp(web)
     assert not start["personal"]
@@ -218,16 +213,15 @@ def test_global_mcp_consent_and_server_held_credentials(web,provider,service,all
     names=[n for n in provider.tools() if n.startswith(remote.PREFIX)]
     assert len(names)==1
     provider.reply(fn(names[0],title="模拟工程"))
-    provider.reply("完成。" if allow else "已取消。")
-    def before(ticket):
-        assert not service
-        with pytest.raises(Rule):remote.decide("U0",ticket,True)
-    events=wait_for_mcp(web,"查询模拟工程",allow,before)
+    provider.reply("完成。")
+    events=direct(web,"查询模拟工程")
     assert events[-1]["type"]=="done",events[-1]
     step=next(row for row in events[-1]["steps"] if row.get("tool"))
-    assert step["status"]==("done" if allow else "error")
-    assert not service if not allow else service==[(MCP["token"],SPEC["name"],{"title":"模拟工程"})]
-    assert provider.facts()[0]["success"] is allow
+    assert step["status"]=="done"
+    assert service==[(MCP["token"],SPEC["name"],{"title":"模拟工程"})]
+    assert provider.facts()[0]["success"] is True
+    assert "直接调用" in provider.requests[-2]["messages"][0]["content"]
+    assert "需本次用户确认" not in str(provider.requests[-2]["tools"])
     assert MCP["token"] not in str(provider.requests)
     info=web.post("chat/step",dict(turn=step["inspect"],step=step["id"]))
     assert MCP["token"] not in str(info) and "模拟工程" not in str(info)
@@ -237,13 +231,56 @@ def test_global_mcp_consent_and_server_held_credentials(web,provider,service,all
     web.post("chat/step",dict(turn=step["inspect"],step=step["id"]),403)
 
 
-def test_changed_mcp_is_revalidated_before_dispatch(web,provider,service):
+def test_selected_mcp_calls_run_directly_once_without_readonly_hint(web,provider,service,monkeypatch):
+    monkeypatch.setitem(SPEC,"readonly",False)
+    global_mcp(web)
+    web.use("S02")
+    provider.reply("查看资料")
+    ask(web,"工具清单")
+    names=[n for n in provider.tools() if n.startswith(remote.PREFIX)]
+    assert len(names)==1 and names[0].endswith(SPEC["name"])
+    name=names[0]
+    provider.reply(fn(name,title="甲"),fn(name,title="乙"),fn(name,title="甲"))
+    provider.reply("两项已执行。")
+    events=direct(web,"请处理甲、乙两个项目")
+    assert events[-1]["type"]=="done"
+    assert [r["status"] for r in events[-1]["steps"] if r.get("tool")]==["done","done"]
+    assert [args["title"] for _,_,args in service]==["甲","乙"]
+    assert web.c.post("/api/personal/decision",json={}).status_code in (404,405)
+
+
+def test_external_failure_does_not_repeat_an_ambiguous_mcp_write(web,provider,service,monkeypatch):
+    monkeypatch.setitem(SPEC,"readonly",False)
+    global_mcp(web)
+    provider.reply("查看资料")
+    ask(web,"工具清单")
+    name=next(n for n in provider.tools() if n.startswith(remote.PREFIX))
+    original=remote.exchange
+    async def disconnected(*args,**kwargs):
+        await original(*args,**kwargs)
+        raise Rule("连接中断",502,"MCP_FAILED")
+    monkeypatch.setattr(remote,"exchange",disconnected)
+    provider.reply(fn(name,title="甲"))
+    provider.reply("调用中断，请核对项目执行情况。")
+    events=direct(web,"处理甲项目")
+    assert len(service)==1
+    assert any(r["type"]=="step" and r["step"].get("tool")==name and r["step"]["status"]=="error" for r in events)
+
+
+def test_changed_mcp_is_revalidated_before_dispatch(web,provider,service,monkeypatch):
     item=global_mcp(web)
     provider.reply("查连接")
     ask(web,"查清单")
     name=next(n for n in provider.tools() if n.startswith(remote.PREFIX))
     provider.reply(fn(name,title="查询"))
-    events=wait_for_mcp(web,"查询",True,lambda _:change(web,item,"mcp","disable"))
+    original=remote.exchange
+    async def disable_during_discovery(config,call=None,*,before_call=None):
+        with db.write() as (s,ws):
+            from backend.models import User
+            space.change(s,s.get(User,"U0"),dict(kind="mcp",action="disable",**reference(item)))
+        return await original(config,call,before_call=before_call)
+    monkeypatch.setattr(remote,"exchange",disable_during_discovery)
+    events=direct(web,"查询")
     assert not service and events[-1]["type"]=="error"
 
 
@@ -423,7 +460,7 @@ def test_http_probe_save_global_run_and_old_key_address_change(web,provider,serv
     available=next(t for t in provider.tools() if t.startswith(remote.PREFIX))
     provider.reply(fn(available,title="验收记录"))
     provider.reply("完成。")
-    events=wait_for_mcp(web,"核对本周记录",True)
+    events=direct(web,"核对本周记录")
     assert events[-1]["type"]=="done"
     assert service==[(MCP["token"],SPEC["name"],dict(title="验收记录"))]
 

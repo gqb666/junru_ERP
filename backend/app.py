@@ -10,12 +10,12 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.exceptions import RequestValidationError
 from sqlalchemy.exc import SQLAlchemyError,IntegrityError,OperationalError
 from . import operations,admin,assistant,auth,config,db,extract,finance,gateway,reports,trading,deals,slips,shops,permissions,matching,ai_access,skills,chat
-from . import public_edge,chat_inspection,agent_space,remote_mcp
+from . import public_edge,chat_inspection,agent_space,remote_mcp,chat_media
 from .core import *
 from .models import *
 
 log=logging.getLogger("junru")
-BUILD="3.4.5"
+BUILD="3.4.6"
 PUBLIC=config.ROOT/'web'/'dist'
 SITE="cloud" if os.environ.get("JUNRU_CLOUD_SITE")=="1" else "desktop"
 HOST="127.0.0.1:"+str(config.WEB_PORT)
@@ -234,17 +234,20 @@ async def probe_mcp(req:Request,d:dict):
     return await remote_mcp.probe(key,connection)
 
 
-@app.post("/api/personal/decision")
-async def mcp_decision(req:Request,d:dict):
-    only(d,("key","allow"))
-    with db.Session() as s:
-        u=auth.current(req,s)
-        return remote_mcp.decide(u.id,txt(d.get("key"),"请求",48),d.get("allow"))
-
-
 @app.get("/api/chat/history")
 def chat_history(req:Request):
     with db.Session() as s:return chat.history(s,req)
+
+@app.get("/api/chat/image/{turn}/{key}")
+async def chat_image(req:Request,turn:str,key:str,shop:bool=False):
+    from starlette.concurrency import run_in_threadpool
+    def source():
+        with db.Session() as s:return chat.image_source(s,req,turn,key,shop)
+    url=await run_in_threadpool(source)
+    data,mime=await chat_media.load(url)
+    # Do not hold a database connection while fetching the image.
+    need(await run_in_threadpool(source)==url,chat_media.MISSING,404)
+    return Response(data,media_type=mime,headers={"Content-Disposition":"inline","Cross-Origin-Resource-Policy":"same-origin"})
 
 @app.post("/api/chat/step")
 def chat_step(req:Request,d:dict):

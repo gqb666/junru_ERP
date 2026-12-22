@@ -125,8 +125,8 @@ const Activity=memo(function Activity({step:s,live,stopped}:State&{step:ChatStep
  </li>
 })
 
-type Props=State&{waiting?:boolean;steps:ChatStep[];question:string;error:boolean;startedAt?:number;replyMs?:number}
-const AgentSteps=memo(function AgentSteps({waiting,steps,question,live,answering,stopped,error,startedAt,replyMs}:Props){
+type Props=State&{steps:ChatStep[];question:string;error:boolean;startedAt?:number;replyMs?:number}
+const AgentSteps=memo(function AgentSteps({steps,question,live,answering,stopped,error,startedAt,replyMs}:Props){
  const id=useId()
  const reduce=useReducedMotion()
  const [manual,setManual]=useState<{live:boolean;open:boolean}>()
@@ -146,7 +146,7 @@ const AgentSteps=memo(function AgentSteps({waiting,steps,question,live,answering
  const elapsed=replyMs??steps.find(s=>s.reply_ms!==undefined)?.reply_ms??steps.reduce((n,s)=>n+(s.duration_ms||0),0)
  const replying=answering&&startedAt!==undefined&&!stopped&&!error
  const concurrent=steps.filter(s=>s.tool&&s.status==='running').length
- const heading=live&&waiting?'等待你确认外部调用':live?(concurrent>1?concurrent+' 项并行查询':'思考中'):stopped?'已停止':failed?'查看执行记录':replying?'正在回复':'已完成'
+ const heading=live?(concurrent>1?concurrent+' 项并行查询':'思考中'):stopped?'已停止':failed?'查看执行记录':replying?'正在回复':'已完成'
  const summary=tools&&!(live&&concurrent>1&&concurrent===tools)?tools+' 次查询':''
  return <div className={'agent-steps'+(live?' is-live':'')+(failed?' has-error':'')} data-phase={live?'processing':stopped?'stopped':failed?'failed':replying?'replying':'complete'}>
   <button type="button" className="agent-toggle" aria-expanded={open} aria-controls={id} title={open?'收起执行过程':'查看执行过程'}

@@ -1,7 +1,5 @@
-import {memo,useRef,useState} from 'react'
-import Markdown from 'react-markdown'
-import {ReplyTable,replyTables} from './ReplyTable'
-import remarkGfm from 'remark-gfm'
+import {useRef,useState} from 'react'
+import {MessageBody} from './ReplyMarkdown'
 import Bubble from '@ant-design/x/es/bubble/Bubble'
 import {ArrowUpRight,ChevronDown,Copy,FilePenLine,RotateCcw,Table2} from 'lucide-react'
 import {FileCard} from './WorkChart'
@@ -12,32 +10,6 @@ import AgentSteps from './AgentSteps'
 import {FileStrip} from './ChatFiles'
 import {InquiryHistory} from './InquiryHistory'
 import type {Attempt,Message} from './useConversation'
-
-const mdTags=['p','h1','h2','h3','h4','h5','h6','ul','ol','li','strong','em','del','br','hr',
- 'code','pre','blockquote','table','thead','tbody','tr','th','td']
-const mdPlugins=[remarkGfm]
-const htmlPlugins=[replyTables]
-const MessageBody=memo(function MessageBody({text,streaming,onBuyer,buyers}:{text:string;streaming:boolean;buyers?:string[];onBuyer?:(id:string)=>void}){
- // Keep a partially received table row out of the rendered table.
- const lastLine=text.lastIndexOf('\n')+1
- const markdown=streaming&&text.slice(lastLine).trimStart().startsWith('|')?text.slice(0,lastLine):text
- return <div className="chat-markdown">
-  <Markdown skipHtml allowedElements={mdTags} unwrapDisallowed remarkPlugins={mdPlugins} rehypePlugins={htmlPlugins}
-   components={{
-    code:({children})=>onBuyer&&typeof children==='string'&&buyers?.includes(children)?
-     <button type="button" className="inquiry-id-link" title="查看这位买家的聊天记录" onClick={()=>onBuyer(children)}><code>{children}</code></button>:<code>{children}</code>,
-    table:ReplyTable,
-    td:({node,children,...props})=><td {...props}>
-     {typeof node?.properties.dataBar==='number'?<>
-      <span className="reply-bar" aria-hidden="true"><span style={{width:node.properties.dataBar+'%'}}/></span>
-      <span style={{minWidth:node.properties.dataDigits+'ch'}}>{children}</span>
-     </>:children}
-    </td>
-   }}>
-   {markdown}
-  </Markdown>
- </div>
-})
 
 function SourceLink({source:s}:{source:ChatSource}){
  const {data:d,refresh,show,go,can}=useApp()
@@ -87,9 +59,9 @@ export function Answer({message:m,attempt,locked,retry}:{message:Message;attempt
   <Bubble placement="start" variant="borderless" className="chat-answer" streaming={streaming} typing={false}
    classNames={{avatar:'jr-answer-avatar',body:'jr-answer-body',content:'jr-answer-content'}} avatar={<Mark size={29}/>}
    content={m.answer} contentRender={()=><div className={'chat-reply'+(fresh.current?' chat-fresh':'')}>
-    {(streaming||!!steps.length)&&<AgentSteps waiting={attempt?.awaiting} steps={steps} question={m.question} live={streaming&&!answering} answering={answering}
+    {(streaming||!!steps.length)&&<AgentSteps steps={steps} question={m.question} live={streaming&&!answering} answering={answering}
       startedAt={attempt?.startedAt} replyMs={attempt?.replyMs} stopped={!!attempt?.stopped} error={!!attempt?.error}/>}
-    {m.answer&&<MessageBody text={m.answer} streaming={streaming} buyers={buyers} onBuyer={buyers?.length?openBuyer:undefined}/>}
+    {m.answer&&<MessageBody text={m.answer} media={m.media} streaming={streaming} buyers={buyers} onBuyer={buyers?.length?openBuyer:undefined}/>}
     {products.map(s=><FileCard key={s.file_id} item={{file_id:s.file_id!,name:s.title,kind:s.file_kind||'txt',size:0}}/>)}
     {attempt?.error&&<Notice kind="error">{attempt.error}</Notice>}
     {attempt?.stopped&&<small>已停止生成</small>}

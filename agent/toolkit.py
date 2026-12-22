@@ -152,7 +152,7 @@ def write_contracts():
         "requestBody":{"required":True,"content":content(obj({}))},
         "responses":{"200":{"description":"外部目录","content":content(obj(dict(
             items=array(obj(dict(name=text(128),description=text(160),store_scoped={"type":"boolean"},mode={"type":"string","enum":["read","review","managed"]})),10000))))}},"x-read-only":True}}
-    spec={"openapi":"3.1.0","info":{"version":"3.4.5","title":"君如协同智能体工具网关"},
+    spec={"openapi":"3.1.0","info":{"version":"3.4.6","title":"君如协同智能体工具网关"},
         "servers":[{"url":"/api/v1"}],"security":[{"AgentGrant":[]}],
         "components":{"securitySchemes":{"AgentGrant":{"type":"http","scheme":"bearer"}}},"paths":ops}
     for file,value in (("agent-openapi.json",spec),("mcp-tools.json",{"tools":list(TOOLS.values())})):
