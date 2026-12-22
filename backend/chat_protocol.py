@@ -89,7 +89,7 @@ def _decode(packet: str, enabled: set[str]) -> list[dict]:
         raise ProtocolError from None
     require(root.tag in ('calls','function_calls','tool_calls') and not root.attrib)
     # The stream already bounds packet bytes. All transports share the same
-    # per-turn execution budget in chat.generate, including multi-call batches.
+    # per-turn execution budget in the chat graph, including multi-call batches.
     require(not (root.text or '').strip() and len(root)>0)
     out = []
     for node in root:

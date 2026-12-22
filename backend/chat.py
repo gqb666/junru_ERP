@@ -3,7 +3,7 @@ No credentials or raw database access are delegated to a model.
 """
 import asyncio,base64,json,re,zlib
 from contextlib import aclosing
-from dataclasses import dataclass,field,replace
+from dataclasses import dataclass,field
 from datetime import timedelta
 from typing import Any
 import anyio
@@ -17,7 +17,7 @@ from agent.toolkit import TOOLS, check, wrap
 from . import admin,ai_access as acl,auth,config,db,gateway,skills,agent_space,remote_mcp,chat_media,chat_uploads
 from .core import Rule,get,need,only,period,trace,txt,in_team,day
 from .models import Draft,User,Sale,Customer,Inquiry,Payment,uid
-from . import tool_scope,finance,agent_flow,agent_result,shop_agent,query_runtime,chat_inspection,step_notes,shop_ads,tool_recovery,chat_templates
+from . import tool_scope,finance,agent_flow,shop_agent,query_runtime,chat_inspection,shop_ads,tool_recovery,chat_templates
 from . import excel_skill
 from .agent_context import ConversationScope,KINDS
 from .agent_evidence import Evidence,KEYS
@@ -822,27 +822,6 @@ async def dispatch_queries(turn,jobs):
             await asyncio.gather(*tasks,return_exceptions=True)
 
 
-async def recovered_queries(turn,jobs):
-    """Retry failed reads only, after revalidating the original actor and scope."""
-    retry=[]
-    async with aclosing(dispatch_queries(turn,jobs)) as stream:
-        async for job,started in stream:
-            if (not started and isinstance(job.error,Rule) and job.error.code in tool_recovery.TRANSIENT
-                    and tool_recovery.readonly(job.name) and turn.attempts<agent_flow.MAX_CALLS):
-                job.retry=True
-                retry.append(job)
-                turn.attempts+=1
-            yield job,started
-    if not retry:return
-    await asyncio.sleep(1 if any(j.error.code=="CONNECTOR_RATE_LIMITED" for j in retry) else .25)
-    await anyio.to_thread.run_sync(turn.checkpoint)
-    replacements={id(j):replace(j,error=None,step=None,retry=False,previous_step=j.step,
-                                caption="",title="重试 · "+j.title) for j in retry}
-    jobs[:]=[replacements.get(id(j),j) for j in jobs]
-    async with aclosing(dispatch_queries(turn,list(replacements.values()))) as stream:
-        async for item in stream:yield item
-
-
 def record_query(turn,job,executed):
     """Commit results in the order requested, not in response-time order."""
     state=turn.scope_state
@@ -885,239 +864,11 @@ async def generate(turn):
     RUNNING.add(turn.run_key)
     turn.archive.start()
     log=Timeline()
-    clock=asyncio.get_running_loop().time
-    evidence=turn.evidence
-    state=turn.scope_state
-    records=[];executed=[];seen=set()
-    masked=answer=""
-    allow=True
     interrupted=False
     try:
-        yield log.begin("核对会话权限")
-        await anyio.to_thread.run_sync(turn.checkpoint)
-        detail=f"衔接最近 {len(turn.memory)//2} 轮对话" if turn.memory else "新问题"
-        if turn.template and turn.template.prior:detail+=" · 已参考本会话的表格模板"
-        if turn.skill:detail+=" · 已加载「"+turn.skill["name"]+"」"
-        if turn.include_excel_guide:detail+=" · 已加载「"+excel_skill.TITLE+"」"
-        yield log.finish(detail)
-        stage,description="阅读问题",""
-        while turn.requests<agent_flow.MAX_REQUESTS:
-            round_no=turn.requests+1
-            yield log.begin(stage,turn.model,model=True,purpose=description)
-            pending=[];proposed=set()
-            direct=False
-            last_at=0
-            progress_size=0
-            async for kind,value in agent_flow.invoke(turn,records,allow):
-                if kind=="recovery":
-                    yield log.finish("模型未完整返回，正在调整本次请求。")
-                    yield log.begin(value,turn.model,model=True,purpose="保留已完成的查询，不重复执行。")
-                    continue
-                if kind=="progress":
-                    if masked or pending or not isinstance(value,str) or not value:continue
-                    if progress_size+len(value)>80 or not re.fullmatch(r"[\u3400-\u9fff ，。、；：！？…]+",value):continue
-                    if not progress_size or clock()-last_at>0.7:
-                        await anyio.to_thread.run_sync(turn.checkpoint)
-                        last_at=clock()
-                    progress_size+=len(value)
-                    yield log.progress(value)
-                    continue
-                if kind=="format_error":
-                    # Only a failed presentation step may expose the verified
-                    # result view. Never run another query or widen a scope.
-                    need(not pending and not state.blocked and not state.choices,
-                         "未能完成查询，请补充对象或日期后重试。",502)
-                    count=sum(bool(src.get("file_id")) for src in evidence.sources)
-                    visible=[r for r in records if r["tool"] not in shop_agent.GUIDES and r["tool"]!="list_1688_stores"]
-                    text=(f"已生成 {count} 个文件，可在下方下载。模型未完成文字说明，请核对文件和执行记录。"
-                          if count else agent_result.render(visible,agent_flow.MAX_ANSWER))
-                    need(text and len(text)<=agent_flow.MAX_ANSWER,"模型没有完成答复，请重试。",502)
-                    await anyio.to_thread.run_sync(turn.checkpoint)
-                    if masked:yield log.reset()
-                    evidence.buffer=""
-                    masked=text
-                    answer=evidence.visible(masked,True)
-                    direct=True
-                    yield log.reply()
-                    yield event("delta",text=answer)
-                    continue
-                if kind=="reset":
-                    masked=answer=""
-                    evidence.buffer=""
-                    yield log.reset()
-                    continue
-                if kind=="call":
-                    need(allow and isinstance(value,dict) and isinstance(value.get("name"),str)
-                         and value["name"] in turn.allowed and isinstance(value.get("arguments"),dict),
-                         "模型请求了未开放的工具，请核对权限。",403)
-                    raw=dict(value["arguments"])
-                    caption=raw.pop("progress","") if value["name"] not in turn.external else ""
-                    if not isinstance(caption,str) or not re.fullmatch(r"[\u3400-\u9fff ，。、！？]{2,28}",caption):
-                        caption=""
-                    request=(value["name"],config.serialize(raw))
-                    if request not in proposed:
-                        proposed.add(request)
-                        pending.append(dict(name=value["name"],arguments=raw,caption=caption))
-                    continue
-                if kind!="text" or pending:continue
-                need(isinstance(value,str) and len(masked)+len(value)<=agent_flow.MAX_ANSWER,"模型回复过长，请缩小范围。")
-                if not masked or clock()-last_at>0.7:
-                    await anyio.to_thread.run_sync(turn.checkpoint)
-                    last_at=clock()
-                masked+=value
-                part=evidence.visible(value)
-                if part:
-                    if not answer.strip() and part.strip():yield log.reply()
-                    answer+=part
-                    yield event("delta",text=part)
-            await anyio.to_thread.run_sync(turn.checkpoint)
-            if not pending:
-                tail=evidence.visible("",True)
-                if tail:
-                    if not answer.strip() and tail.strip():yield log.reply()
-                    answer+=tail
-                    yield event("delta",text=tail)
-                need(answer.strip(),"模型没有返回答复，请重试。")
-                yield log.finish("已展示本轮 MCP 查询结果" if direct else "已根据本轮查询作答" if executed else "已回复")
-                break
-            if masked:
-                # Some providers send a preamble before a tool call. Keep one answer.
-                masked=answer=""
-                evidence.buffer=""
-                yield log.reset()
-            labels=acl.TOOL_NAMES|{n:info["name"]+" · "+info["spec"]["name"] for n,info in turn.external.items()}
-            selected=list(dict.fromkeys(labels[item["name"]] for item in pending))
-            yield log.finish("模型选择 · "+"、".join(selected))
-            reused=covered=False
-            before=len(records)
-            history=state.calls or state.previous.get("calls",[])
-            pending=tool_recovery.split_ranges(pending,agent_flow.MAX_CALLS,history)
-            if any(p.get("segment") for p in pending):
-                yield log.begin("核对投放日期")
-                yield log.finish("单次最多查询 31 天，已按连续日期分段查询，不重复计算交界日。")
-            for group in groups(pending,turn.concurrency):
-                jobs=[]
-                for item in group:
-                    if turn.attempts>=agent_flow.MAX_CALLS:
-                        turn.partial=True
-                        break
-                    name=item["name"]
-                    if name=="load_skill" and any(r["tool"]==name and r.get("repairable")
-                            and r["args"]==item["arguments"] for r in records):
-                        reused=True
-                        continue
-                    title="查找业务对象" if name=="find_subjects" else "查询"+labels[name]
-                    if name in EXTRA or name in turn.external:title=labels[name]
-                    job=Query(name,item["arguments"],title,item["caption"],segment=item.get("segment",""),span=item.get("span",()))
-                    try:
-                        args=await anyio.to_thread.run_sync(turn.resolve_sync,name,job.raw)
-                        signature=(name,config.serialize(args))
-                        if signature in seen:
-                            reused=True
-                            continue
-                        if agent_result.covered_status(name,args,records):
-                            reused=covered=True
-                            continue
-                        seen.add(signature)
-                        job.args=args
-                        job.targets=state.targets.copy()
-                        job.detail="MCP 服务" if name in turn.external else describe(state,name,args)
-                        if args.get("date_basis")=="entered":job.title="查询录单记录"
-                    except (ValueError,Rule) as exc:
-                        if isinstance(exc,Rule) and exc.status in (401,403):raise
-                        job.error=exc
-                    jobs.append(job)
-                    turn.attempts+=1
-                async with aclosing(recovered_queries(turn,jobs)) as stream:
-                    async for job,started in stream:
-                        if started:
-                            store=job.args.get("store","")
-                            hint=next((s.removeprefix("1688") for s in turn.shop_names if store in (s,s.removeprefix("1688"))),"")
-                            if job.name==shop_agent.DETAIL and job.args.get("view")=="messages":
-                                job.title="1688 询盘聊天记录"
-                            if job.name in shop_ads.LOOKUPS and job.args.get("solution_id"):
-                                job.title="1688 SKA 方案核对" if not job.previous_step else "重试 · 1688 SKA 方案核对"
-                            if job.segment:hint=" · ".join(filter(None,(hint,job.segment)))
-                            frame=log.begin(job.title,"核对条件与可见范围",job.name,caption=job.caption,
-                                            summary=hint,inspect=turn.archive.key,
-                                            purpose=step_notes.purpose(job.name,job.args) if not job.error else "")
-                            job.step=log.steps[-1]
-                            turn.archive.capture(job,"running")
-                            yield frame
-                        elif job.error:
-                            exc=job.error
-                            code=exc.code if isinstance(exc,Rule) else "INVALID_ARGUMENT"
-                            reason=exc.message if isinstance(exc,Rule) else "该工具的参数不完整或不符合要求，请核对条件。"
-                            turn.archive.capture(job,"error",reason)
-                            if job.retry:
-                                yield log.finish(reason+"正在核对授权并重试。",True,step=job.step)
-                                continue
-                            job.repair=tool_recovery.repairable(job,records)
-                            if code=="AMBIGUOUS":yield log.finish("同名对象，等待用户说明",step=job.step)
-                            elif job.repair:yield log.finish(reason+"已请智能体核对条件。",True,step=job.step)
-                            else:yield log.finish(reason,True,step=job.step)
-                            if not job.repair:
-                                state.blocked=True
-                                allow=False
-                        else:
-                            if job.name=="find_subjects" or job.name=="search_customers" and job.args.get("query"):
-                                rows=job.data["items"] if job.name=="find_subjects" else [
-                                    turn.directory.get("customer",row["customer_id"]) for row in job.data["items"]]
-                                state.bind_search(rows,job.data["total"])
-                                job.targets=state.targets.copy()
-                                if state.blocked:allow=False
-                                else:job.detail=KINDS[state.target["kind"]]+" · "+state.target["label"]
-                            old=job.previous_step or tool_recovery.corrected_step(job,records)
-                            if old:
-                                old["recovered"]=True
-                                yield event("step",step=old)
-                            if job.name in shop_agent.SHEETS:
-                                for r in records:
-                                    if r["tool"]=="load_skill" and r.get("repairable") and not r["step"].get("recovered"):
-                                        r["step"]["skipped"]=True
-                                        yield event("step",step=r["step"])
-                            summary=outcome(job.name,job.data)
-                            if job.segment:summary=job.segment+" · "+summary
-                            turn.archive.capture(job,"done")
-                            yield log.finish(job.detail+" · "+summary,summary=summary,step=job.step,
-                                             finding=step_notes.finding(job.name,job.data))
-                for job in jobs:
-                    result,subject=record_query(turn,job,executed)
-                    records.append(dict(tool=job.name,args=job.raw,id=f"jr_{round_no}_{len(records)}",round=round_no,result=result,
-                        resolved=job.args,subject=subject,title=job.title,repairable=job.repair,step=job.step,filter_label=job.args.get("status","")))
-                if not allow or turn.partial:break
-            stage,description=step_notes.review(records[before:])
-            if reused and len(records)==before:
-                if turn.excel_method and not turn.reuse_guides and all(t["name"] in shop_agent.GUIDES for t in pending):
-                    # A repeated optional lookup must not disable the remaining
-                    # data and workbook tools for this turn.
-                    turn.reuse_guides=True
-                    yield log.begin("沿用本轮制表说明")
-                    yield log.finish("已核对过这项技能，继续使用本轮已有资料。")
-                else:
-                    yield log.begin("核对查询范围")
-                    yield log.finish("本轮结果已覆盖查询条件，未重复查表")
-                    allow=False
-                    turn.summarize=covered
-            if turn.attempts>=agent_flow.MAX_CALLS:
-                # Reserve a text-only answer even if a later batch requested
-                # more tools than remain. Never discard the completed queries.
-                turn.summarize=True
-                allow=False
-                if turn.partial:
-                    yield log.begin("汇总已完成的查询")
-                    yield log.finish(f"已执行 {turn.attempts} 次工具调用，剩余请求未执行。")
-            if turn.requests>=agent_flow.MAX_REQUESTS-1:allow=False
-        need(answer.strip(),"模型未完成答复，请重新提问。")
-        if turn.partial:
-            note=f"\n\n> 本次已执行 {turn.attempts} 次工具调用，部分请求尚未执行。以上仅涵盖已返回的数据。"
-            masked+=note
-            answer+=note
-            yield event("delta",text=note)
-        await anyio.to_thread.run_sync(turn.persist,answer,masked,log.steps,executed)
-        yield event("done",thread_id=turn.thread,sources=evidence.sources,skill=turn.skill_name,
-                    model=turn.model,steps=log.steps,month=turn.month,attachments=list(turn.attachments),
-                    **chat_media.public(answer,turn.archive.key,turn.shop,turn.profile.get("id")))
+        from .agent_graph import stream_turn
+        async with aclosing(stream_turn(turn,log)) as frames:
+            async for frame in frames:yield frame
     except Rule as exc:
         interrupted=exc.status not in (401,403,409)
         for step in log.steps:

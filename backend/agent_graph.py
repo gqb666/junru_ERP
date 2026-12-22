@@ -1,0 +1,421 @@
+"""LangGraph execution for business chat, shop chat and their user-created agents.
+
+The compiled graph is shared. Each run gets new control state and a private TurnContext.
+Only the existing SSE projection may leave a node. No checkpoint contains request
+objects, tool payloads, member credentials, attachments or model input.
+"""
+from __future__ import annotations
+
+import asyncio
+from contextlib import aclosing
+from dataclasses import dataclass, field, replace
+import re
+from typing import Literal, TypedDict
+
+import anyio
+from langgraph.graph import END, START, StateGraph
+from langgraph.runtime import Runtime
+from langsmith import tracing_context
+
+from agent.extended_schemas import EXTRA
+from . import (agent_flow, agent_result, ai_access, chat, chat_media, config, excel_skill,
+               shop_ads, shop_agent, step_notes, tool_recovery)
+from .agent_context import KINDS
+from .core import Rule, need
+
+
+class ChatState(TypedDict, total=False):
+    """Routing state only. Keep the member's content in the request context."""
+    allow_tools: bool
+    stage: str
+    description: str
+    retrying: bool
+    repairing: bool
+    retry_length: bool
+    decision: Literal["retry", "tools", "reply", "fallback"]
+    round_no: int
+    before: int
+    batch: int
+    batch_count: int
+    retry_reads: bool
+    more_batches: bool
+    reused: bool
+    covered: bool
+    completed: bool
+
+
+@dataclass(repr=False)
+class TurnContext:
+    turn: chat.Turn
+    log: chat.Timeline
+    records: list[dict] = field(default_factory=list)
+    executed: list[str] = field(default_factory=list)
+    seen: set[tuple[str,str]] = field(default_factory=set)
+    pending: list[dict] = field(default_factory=list)
+    batches: list[list[dict]] = field(default_factory=list)
+    jobs: list[chat.Query] = field(default_factory=list)
+    masked: str = ""
+    answer: str = ""
+
+    @property
+    def labels(self):
+        return ai_access.TOOL_NAMES | {
+            key:info["name"]+" · "+info["spec"]["name"] for key,info in self.turn.external.items()}
+
+    def reset(self,emit):
+        self.masked=self.answer=""
+        self.turn.evidence.buffer=""
+        emit(self.log.reset())
+
+    def delta(self,emit,part):
+        if not part:return
+        if not self.answer.strip() and part.strip():emit(self.log.reply())
+        self.answer+=part
+        emit(chat.event("delta",text=part))
+
+
+async def authorize(state: ChatState, runtime: Runtime[TurnContext]):
+    ctx=runtime.context
+    turn,log,emit=ctx.turn,ctx.log,runtime.stream_writer
+    emit(log.begin("核对会话权限"))
+    await anyio.to_thread.run_sync(turn.checkpoint)
+    detail=f"衔接最近 {len(turn.memory)//2} 轮对话" if turn.memory else "新问题"
+    if turn.template and turn.template.prior:detail+=" · 已参考本会话的表格模板"
+    if turn.skill:detail+=" · 已加载「"+turn.skill["name"]+"」"
+    if turn.include_excel_guide:detail+=" · 已加载「"+excel_skill.TITLE+"」"
+    emit(log.finish(detail))
+    return ChatState(stage="阅读问题",description="",allow_tools=True,retrying=False,
+                     repairing=False,retry_length=False,round_no=turn.requests+1)
+
+
+def proposed_call(turn,value,allowed):
+    need(allowed and isinstance(value,dict) and isinstance(value.get("name"),str)
+         and value["name"] in turn.allowed and isinstance(value.get("arguments"),dict),
+         "模型请求了未开放的工具，请核对权限。",403)
+    raw=dict(value["arguments"])
+    caption=raw.pop("progress","") if value["name"] not in turn.external else ""
+    if not isinstance(caption,str) or not re.fullmatch(r"[\u3400-\u9fff ，。、！？]{2,28}",caption):
+        caption=""
+    return dict(name=value["name"],arguments=raw,caption=caption)
+
+
+async def model(state: ChatState, runtime: Runtime[TurnContext]):
+    """A node runs exactly one metered request, including on capability retries."""
+    ctx=runtime.context
+    turn,log,emit=ctx.turn,ctx.log,runtime.stream_writer
+    clock=asyncio.get_running_loop().time
+    if not state["retrying"]:
+        emit(log.begin(state["stage"],turn.model,model=True,purpose=state["description"]))
+    proposed=set()
+    ctx.pending=[]
+    last_at=0
+    progress_size=len(log.steps[-1].get("caption",""))
+    response=agent_flow.invoke(turn,ctx.records,state["allow_tools"],
+                               repairing=state["repairing"],retry_length=state["retry_length"])
+    async with aclosing(response):
+        async for kind,value in response:
+            if kind=="retry_model":
+                need(not ctx.pending,"未能完整核对工具请求。",502)
+                return ChatState(decision="retry",retrying=True,**value)
+            if kind=="recovery":
+                emit(log.finish("模型未完整返回，正在调整本次请求。"))
+                emit(log.begin(value,turn.model,model=True,purpose="保留已完成的查询，不重复执行。"))
+            elif kind=="progress":
+                if ctx.masked or ctx.pending or not isinstance(value,str) or not value:continue
+                if progress_size+len(value)>80 or not re.fullmatch(r"[\u3400-\u9fff ，。、；：！？…]+",value):continue
+                if not progress_size or clock()-last_at>0.7:
+                    await anyio.to_thread.run_sync(turn.checkpoint)
+                    last_at=clock()
+                progress_size+=len(value)
+                emit(log.progress(value))
+            elif kind=="format_error":
+                return ChatState(decision="fallback")
+            elif kind=="reset":
+                ctx.reset(emit)
+            elif kind=="call":
+                item=proposed_call(turn,value,state["allow_tools"])
+                request=(item["name"],config.serialize(item["arguments"]))
+                if request not in proposed:
+                    proposed.add(request)
+                    ctx.pending.append(item)
+            elif kind=="text" and not ctx.pending:
+                need(isinstance(value,str) and len(ctx.masked)+len(value)<=agent_flow.MAX_ANSWER,
+                     "模型回复过长，请缩小范围。")
+                if not ctx.masked or clock()-last_at>0.7:
+                    await anyio.to_thread.run_sync(turn.checkpoint)
+                    last_at=clock()
+                ctx.masked+=value
+                ctx.delta(emit,turn.evidence.visible(value))
+    await anyio.to_thread.run_sync(turn.checkpoint)
+    if not ctx.pending:
+        ctx.delta(emit,turn.evidence.visible("",True))
+        need(ctx.answer.strip(),"模型没有返回答复，请重试。")
+        emit(log.finish("已根据本轮查询作答" if ctx.executed else "已回复"))
+        return ChatState(decision="reply")
+    if ctx.masked:ctx.reset(emit)
+    labels=ctx.labels
+    selected=dict.fromkeys(labels[item["name"]] for item in ctx.pending)
+    emit(log.finish("模型选择 · "+"、".join(selected)))
+    return ChatState(decision="tools")
+
+
+async def fallback(state: ChatState, runtime: Runtime[TurnContext]):
+    """Present only previously verified facts, with no further tool calls."""
+    ctx=runtime.context
+    turn,log,emit=ctx.turn,ctx.log,runtime.stream_writer
+    scope=turn.scope_state
+    need(not ctx.pending and not scope.blocked and not scope.choices,
+         "未能完成查询，请补充对象或日期后重试。",502)
+    count=sum(bool(src.get("file_id")) for src in turn.evidence.sources)
+    visible=[r for r in ctx.records if r["tool"] not in shop_agent.GUIDES and r["tool"]!="list_1688_stores"]
+    text=(f"已生成 {count} 个文件，可在下方下载。模型未完成文字说明，请核对文件和执行记录。"
+          if count else agent_result.render(visible,agent_flow.MAX_ANSWER))
+    need(text and len(text)<=agent_flow.MAX_ANSWER,"模型没有完成答复，请重试。",502)
+    await anyio.to_thread.run_sync(turn.checkpoint)
+    if ctx.masked:ctx.reset(emit)
+    turn.evidence.buffer=""
+    ctx.masked=text
+    ctx.delta(emit,turn.evidence.visible(text,True))
+    emit(log.finish("已展示本轮 MCP 查询结果"))
+    return ChatState(decision="reply")
+
+
+async def plan_batches(state: ChatState, runtime: Runtime[TurnContext]):
+    ctx=runtime.context
+    turn,log,emit=ctx.turn,ctx.log,runtime.stream_writer
+    scope=turn.scope_state
+    history=scope.calls or scope.previous.get("calls",[])
+    ctx.pending=tool_recovery.split_ranges(ctx.pending,agent_flow.MAX_CALLS,history)
+    if any(p.get("segment") for p in ctx.pending):
+        emit(log.begin("核对投放日期"))
+        emit(log.finish("单次最多查询 31 天，已按连续日期分段查询，不重复计算交界日。"))
+    ctx.batches=list(chat.groups(ctx.pending,turn.concurrency))
+    return ChatState(before=len(ctx.records),batch=0,batch_count=len(ctx.batches),reused=False,covered=False)
+
+
+async def resolve_batch(state: ChatState, runtime: Runtime[TurnContext]):
+    """Resolve each batch after its dependencies have updated the conversation scope."""
+    ctx=runtime.context
+    turn,labels=ctx.turn,ctx.labels
+    scope=turn.scope_state
+    ctx.jobs=[]
+    reused,covered=state["reused"],state["covered"]
+    for item in ctx.batches[state["batch"]]:
+        if turn.attempts>=agent_flow.MAX_CALLS:
+            turn.partial=True
+            break
+        name=item["name"]
+        if name=="load_skill" and any(r["tool"]==name and r.get("repairable")
+                and r["args"]==item["arguments"] for r in ctx.records):
+            reused=True
+            continue
+        title="查找业务对象" if name=="find_subjects" else "查询"+labels[name]
+        if name in EXTRA or name in turn.external:title=labels[name]
+        job=chat.Query(name,item["arguments"],title,item["caption"],segment=item.get("segment",""),span=item.get("span",()))
+        try:
+            args=await anyio.to_thread.run_sync(turn.resolve_sync,name,job.raw)
+            signature=(name,config.serialize(args))
+            if signature in ctx.seen:
+                reused=True
+                continue
+            if agent_result.covered_status(name,args,ctx.records):
+                reused=covered=True
+                continue
+            ctx.seen.add(signature)
+            job.args=args
+            job.targets=scope.targets.copy()
+            job.detail="MCP 服务" if name in turn.external else chat.describe(scope,name,args)
+            if args.get("date_basis")=="entered":job.title="查询录单记录"
+        except (ValueError,Rule) as exc:
+            if isinstance(exc,Rule) and exc.status in (401,403):raise
+            job.error=exc
+        ctx.jobs.append(job)
+        turn.attempts+=1
+    return ChatState(reused=reused,covered=covered,retry_reads=False)
+
+
+
+def begin_job(ctx,job,emit):
+    turn,log=ctx.turn,ctx.log
+    store=job.args.get("store","")
+    hint=next((s.removeprefix("1688") for s in turn.shop_names if store in (s,s.removeprefix("1688"))),"")
+    if job.name==shop_agent.DETAIL and job.args.get("view")=="messages":
+        job.title="1688 询盘聊天记录"
+    if job.name in shop_ads.LOOKUPS and job.args.get("solution_id"):
+        job.title="1688 SKA 方案核对" if not job.previous_step else "重试 · 1688 SKA 方案核对"
+    if job.segment:hint=" · ".join(filter(None,(hint,job.segment)))
+    frame=log.begin(job.title,"核对条件与可见范围",job.name,caption=job.caption,
+                    summary=hint,inspect=turn.archive.key,
+                    purpose=step_notes.purpose(job.name,job.args) if not job.error else "")
+    job.step=log.steps[-1]
+    turn.archive.capture(job,"running")
+    emit(frame)
+
+
+def fail_job(ctx,job,emit,can_retry):
+    turn,log=ctx.turn,ctx.log
+    exc=job.error
+    code=exc.code if isinstance(exc,Rule) else "INVALID_ARGUMENT"
+    reason=exc.message if isinstance(exc,Rule) else "该工具的参数不完整或不符合要求，请核对条件。"
+    turn.archive.capture(job,"error",reason)
+    if (can_retry and code in tool_recovery.TRANSIENT and tool_recovery.readonly(job.name)
+            and turn.attempts<agent_flow.MAX_CALLS):
+        job.retry=True
+        turn.attempts+=1
+        emit(log.finish(reason+"正在核对授权并重试。",True,step=job.step))
+        return
+    job.repair=tool_recovery.repairable(job,ctx.records)
+    if code=="AMBIGUOUS":emit(log.finish("同名对象，等待用户说明",step=job.step))
+    elif job.repair:emit(log.finish(reason+"已请智能体核对条件。",True,step=job.step))
+    else:emit(log.finish(reason,True,step=job.step))
+    if not job.repair:turn.scope_state.blocked=True
+
+
+def complete_job(ctx,job,emit):
+    turn,log=ctx.turn,ctx.log
+    scope=turn.scope_state
+    if job.name=="find_subjects" or job.name=="search_customers" and job.args.get("query"):
+        rows=job.data["items"] if job.name=="find_subjects" else [
+            turn.directory.get("customer",row["customer_id"]) for row in job.data["items"]]
+        scope.bind_search(rows,job.data["total"])
+        job.targets=scope.targets.copy()
+        if not scope.blocked:job.detail=KINDS[scope.target["kind"]]+" · "+scope.target["label"]
+    old=job.previous_step or tool_recovery.corrected_step(job,ctx.records)
+    if old:
+        old["recovered"]=True
+        emit(chat.event("step",step=old))
+    if job.name in shop_agent.SHEETS:
+        for r in ctx.records:
+            if r["tool"]=="load_skill" and r.get("repairable") and not r["step"].get("recovered"):
+                r["step"]["skipped"]=True
+                emit(chat.event("step",step=r["step"]))
+    summary=chat.outcome(job.name,job.data)
+    if job.segment:summary=job.segment+" · "+summary
+    turn.archive.capture(job,"done")
+    emit(log.finish(job.detail+" · "+summary,summary=summary,step=job.step,
+                    finding=step_notes.finding(job.name,job.data)))
+
+
+async def dispatch(ctx,jobs,emit,*,can_retry):
+    # The scheduler owns cross-run user and store permits. Tool completion
+    # updates the timeline immediately, regardless of the eventual record order.
+    async with aclosing(chat.dispatch_queries(ctx.turn,jobs)) as stream:
+        async for job,started in stream:
+            if started:begin_job(ctx,job,emit)
+            elif job.error:fail_job(ctx,job,emit,can_retry)
+            else:complete_job(ctx,job,emit)
+
+
+async def tools(state: ChatState, runtime: Runtime[TurnContext]):
+    ctx=runtime.context
+    await dispatch(ctx,ctx.jobs,runtime.stream_writer,can_retry=True)
+    return ChatState(retry_reads=any(j.retry for j in ctx.jobs))
+
+
+async def retry_reads(state: ChatState, runtime: Runtime[TurnContext]):
+    """Only the failed, transient, read-only subset may use this edge."""
+    ctx=runtime.context
+    retry=[j for j in ctx.jobs if j.retry]
+    await asyncio.sleep(1 if any(j.error.code=="CONNECTOR_RATE_LIMITED" for j in retry) else .25)
+    await anyio.to_thread.run_sync(ctx.turn.checkpoint)
+    replacements={id(j):replace(j,error=None,step=None,retry=False,previous_step=j.step,
+                                caption="",title="重试 · "+j.title) for j in retry}
+    ctx.jobs=[replacements.get(id(j),j) for j in ctx.jobs]
+    await dispatch(ctx,list(replacements.values()),runtime.stream_writer,can_retry=False)
+    return ChatState(retry_reads=False)
+
+
+async def collect(state: ChatState, runtime: Runtime[TurnContext]):
+    ctx=runtime.context
+    turn=ctx.turn
+    for job in ctx.jobs:
+        result,subject=chat.record_query(turn,job,ctx.executed)
+        ctx.records.append(dict(tool=job.name,args=job.raw,id=f"jr_{state['round_no']}_{len(ctx.records)}",
+            round=state["round_no"],result=result,resolved=job.args,subject=subject,title=job.title,
+            repairable=job.repair,step=job.step,filter_label=job.args.get("status","")))
+    ctx.jobs=[]
+    allow=state["allow_tools"] and not turn.scope_state.blocked
+    index=state["batch"]+1
+    return ChatState(batch=index,allow_tools=allow,more_batches=allow and not turn.partial and index<state["batch_count"])
+
+
+async def review(state: ChatState, runtime: Runtime[TurnContext]):
+    ctx=runtime.context
+    turn,log,emit=ctx.turn,ctx.log,runtime.stream_writer
+    allow=state["allow_tools"]
+    stage,description=step_notes.review(ctx.records[state["before"]:])
+    if state["reused"] and len(ctx.records)==state["before"]:
+        if turn.excel_method and not turn.reuse_guides and all(t["name"] in shop_agent.GUIDES for t in ctx.pending):
+            turn.reuse_guides=True
+            emit(log.begin("沿用本轮制表说明"))
+            emit(log.finish("已核对过这项技能，继续使用本轮已有资料。"))
+        else:
+            emit(log.begin("核对查询范围"))
+            emit(log.finish("本轮结果已覆盖查询条件，未重复查表"))
+            allow=False
+            turn.summarize=state["covered"]
+    if turn.attempts>=agent_flow.MAX_CALLS:
+        turn.summarize=True
+        allow=False
+        if turn.partial:
+            emit(log.begin("汇总已完成的查询"))
+            emit(log.finish(f"已执行 {turn.attempts} 次工具调用，剩余请求未执行。"))
+    if turn.requests>=agent_flow.MAX_REQUESTS-1:allow=False
+    ctx.batches=[]
+    ctx.pending=[]
+    return ChatState(stage=stage,description=description,allow_tools=allow,round_no=turn.requests+1,
+                     retrying=False,repairing=False,retry_length=False)
+
+
+async def save(state: ChatState, runtime: Runtime[TurnContext]):
+    ctx=runtime.context
+    turn=ctx.turn
+    need(ctx.answer.strip(),"模型未完成答复，请重新提问。")
+    if turn.partial:
+        note=f"\n\n> 本次已执行 {turn.attempts} 次工具调用，部分请求尚未执行。以上仅涵盖已返回的数据。"
+        ctx.masked+=note
+        ctx.delta(runtime.stream_writer,note)
+    await anyio.to_thread.run_sync(turn.persist,ctx.answer,ctx.masked,ctx.log.steps,ctx.executed)
+    return ChatState(completed=True)
+
+
+def build_chat_graph():
+    graph=StateGraph(ChatState,context_schema=TurnContext)
+    for node in (authorize,model,plan_batches,resolve_batch,tools,retry_reads,collect,review,fallback,save):
+        graph.add_node(node)
+    graph.add_edge(START,"authorize")
+    graph.add_edge("authorize","model")
+    graph.add_conditional_edges("model",lambda s:s["decision"],
+        {"tools":"plan_batches","retry":"model","reply":"save","fallback":"fallback"})
+    graph.add_edge("plan_batches","resolve_batch")
+    graph.add_edge("resolve_batch","tools")
+    graph.add_conditional_edges("tools",lambda s:s["retry_reads"],{True:"retry_reads",False:"collect"})
+    graph.add_edge("retry_reads","collect")
+    graph.add_conditional_edges("collect",lambda s:s["more_batches"],{True:"resolve_batch",False:"review"})
+    graph.add_edge("review","model")
+    graph.add_edge("fallback","save")
+    graph.add_edge("save",END)
+    return graph.compile(checkpointer=False,name="junru_chat")
+
+
+CHAT_GRAPH=build_chat_graph()
+
+
+async def stream_turn(turn,log):
+    """Expose custom SSE frames only. A done event requires a successful save and graph exit."""
+    ctx=TurnContext(turn,log)
+    # A request can plan several batches. Internal graph steps must not replace
+    # or narrow the two separate, metered limits.
+    options={"recursion_limit":4*agent_flow.MAX_REQUESTS+5*agent_flow.MAX_CALLS+8}
+    completed=False
+    with tracing_context(enabled=False,parent=False):
+        stream=CHAT_GRAPH.astream(ChatState(completed=False),config=options,context=ctx,
+                                  stream_mode=["custom","values"],version="v2")
+        async with aclosing(stream):
+            async for part in stream:
+                if part["type"]=="custom":yield part["data"]
+                elif part["type"]=="values":completed=part["data"].get("completed",False)
+    need(completed,"回复尚未保存，请核对会话记录。",502)
+    yield chat.event("done",thread_id=turn.thread,sources=turn.evidence.sources,skill=turn.skill_name,
+                     model=turn.model,steps=log.steps,month=turn.month,attachments=list(turn.attachments),
+                     **chat_media.public(ctx.answer,turn.archive.key,turn.shop,turn.profile.get("id")))

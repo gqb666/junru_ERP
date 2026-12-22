@@ -3,6 +3,7 @@ Keep the checked-out release read-only inside the application container.
 """
 from pathlib import Path
 import json
+import hashlib
 import shutil
 import os
 import re
@@ -12,6 +13,7 @@ import sys
 import time
 import urllib.request
 import socket
+import tempfile
 
 ROOT=Path.home()/"junru-worker"
 SITE=ROOT/"site"
@@ -25,9 +27,12 @@ PORT=17321
 LABEL="junru.workspace=private-trial"
 BASE="python:3.11-slim"
 USER="1000:1000"
+GRAPH_LOCK=REL/"cloud"/"graph-linux311.txt"
+GRAPH=ROOT/"packages"/("graph311-"+hashlib.sha256(GRAPH_LOCK.read_bytes()).hexdigest()[:16])
 SAFE=["--pull=never","--security-opt","no-new-privileges","--log-opt","max-size=5m","--log-opt","max-file=2"]
 APP=["--user",USER,"--read-only","--cap-drop=ALL","--tmpfs=/tmp:rw,noexec,nosuid,size=64m,mode=1777",
-     "-w","/srv/app","-e","PYTHONPATH=/opt/packages:/srv/app","-e","PYTHONDONTWRITEBYTECODE=1","-e","PYTHONUTF8=1",
+     "-w","/srv/app","-e","PYTHONPATH=/opt/graph:/opt/packages:/srv/app","-e","PYTHONDONTWRITEBYTECODE=1","-e","PYTHONUTF8=1",
+     "-v",f"{GRAPH}:/opt/graph:ro",
      "-e","JUNRU_CLOUD_SITE=1","-e","JUNRU_HOME=/state","-e",f"JUNRU_PORT={PORT}",
      "-v",f"{ROOT}/packages/site311:/opt/packages:ro","-v",f"{REL}:/srv/app:ro","-v",f"{SITE}/state:/state",
      "-v","junru-mysql-socket:/srv/mysql:ro"]
@@ -45,6 +50,33 @@ def info(name):
 
 def common(name):
     return [*SAFE,"--name",name,"--label",LABEL,"--label","junru.revision="+REV,"--restart=unless-stopped"]
+
+def prepare_graph():
+    """Build an immutable overlay from pinned offline wheels before stopping any services."""
+    packages=ROOT/"packages"
+    flags=[*SAFE,"--network=none","--user",USER,"--cap-drop=ALL","--read-only","-e","HOME=/tmp",
+           "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=160m,mode=1777","--memory=600m","--pids-limit=48"]
+    def check(path):
+        runtime=[*flags,"-w","/srv/app","-e","PYTHONPATH=/opt/graph:/opt/packages:/srv/app","-e","JUNRU_HOME=/tmp/check",
+                 "-e","JUNRU_SQLITE=sample","-v",f"{path}:/opt/graph:ro","-v",f"{packages}/site311:/opt/packages:ro",
+                 "-v",f"{REL}:/srv/app:ro",BASE,"python","-B"]
+        docker("run","--rm",*runtime,"-m","pip","check")
+        docker("run","--rm",*runtime,"-m","pytest","-q","-p","no:cacheprovider","--tb=short","tests/test_langgraph.py")
+    if GRAPH.is_dir():
+        check(GRAPH)
+        return
+    wheels=packages/"graph-wheels"
+    if not wheels.is_dir():raise RuntimeError("Stage the offline graph wheels before deploying")
+    with tempfile.TemporaryDirectory(dir=packages) as temp:
+        target=Path(temp)/"graph"
+        target.mkdir(mode=0o700)
+        docker("run","--rm",*flags,"-v",f"{target}:/target","-v",f"{wheels}:/wheels:ro",
+            "-v",f"{GRAPH_LOCK}:/graph.txt:ro",BASE,"python","-B","-m","pip","install",
+            "--disable-pip-version-check","--no-cache-dir","--no-index","--find-links=/wheels",
+            "--no-deps","--only-binary=:all:","--no-compile","--require-hashes","--target=/target",
+            "--quiet","-r","/graph.txt")
+        check(target)
+        target.rename(GRAPH)
 
 def provision():
     private=SITE/"private"
@@ -148,6 +180,7 @@ def main():
         raise RuntimeError("Run from a verified revision as the deployment user")
     sys.path.insert(0,str(REL/"cloud"))
     from install_native import install
+    prepare_graph()
     offline_source=install(ROOT)
     provision()
     build_ui()

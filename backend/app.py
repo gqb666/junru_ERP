@@ -11,11 +11,13 @@ from fastapi.exceptions import RequestValidationError
 from sqlalchemy.exc import SQLAlchemyError,IntegrityError,OperationalError
 from . import operations,admin,assistant,auth,config,db,extract,finance,gateway,reports,trading,deals,slips,shops,permissions,matching,ai_access,skills,chat
 from . import public_edge,chat_inspection,agent_space,remote_mcp,chat_media,chat_uploads
+from .agent_graph import CHAT_GRAPH
+from .entry_graph import ENTRY_GRAPH
 from .core import *
 from .models import *
 
 log=logging.getLogger("junru")
-BUILD="3.5.1"
+BUILD="3.6.0"
 PUBLIC=config.ROOT/'web'/'dist'
 SITE="cloud" if os.environ.get("JUNRU_CLOUD_SITE")=="1" else "desktop"
 HOST="127.0.0.1:"+str(config.WEB_PORT)
@@ -102,6 +104,7 @@ def health(req:Request,challenge:str=''):
         if public_edge.public(req):
             return dict(ok=True,app="junru-workspace",version=BUILD,site=SITE,public=True,trial=w.options.get("trial",True))
         return dict(ok=True,app="junru-workspace",version=BUILD,site=SITE,storage="mysql-test" if db.use_mysql()else "sqlite-sample",
+            agent_engine="langgraph",agent_graphs=[CHAT_GRAPH.name,ENTRY_GRAPH.name],
             trial=w.options.get("trial",True),proof=config.sign("service",challenge) if re.fullmatch(r"[a-z0-9]{32}",challenge) else "")
 
 @app.post("/api/local/stop")

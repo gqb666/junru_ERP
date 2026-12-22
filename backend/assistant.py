@@ -265,61 +265,7 @@ def parse(actor,auth_version,d):
         images.append(d["image"])
     need(text or images or ids,'请粘贴文字或上传单据')
     month=period(d.get('month'))
+    from .entry_graph import EntryContext,run_entry
+    ctx=EntryContext(actor,auth_version,d,key,fp,text,images,ids,month)
     with _parse_locks[hash((actor,key))%len(_parse_locks)]:
-        def active(s):
-            user=get(s,User,actor)
-            need(user.enabled and user.auth_version==auth_version and not user.must_change,'登录已失效，请重新进入',401)
-            from .ai_access import require_flag
-            require(user,'draft')
-            require_flag(user,"entry",admin.effective(s,user)[0])
-            return user
-        with db.Session() as s:
-            u=active(s)
-            hint=choice(d.get('kind'),('auto','order','inquiry','slip'),'录入类型')
-            if hint!="auto":require(u,hint)
-            need(not d.get("local"),"智能录入仅支持管理员接入的大模型")
-            prev=draft_exists(s,u,key,fp)
-            if prev:
-                require(u,prev.kind)
-                return open_draft(prev,session=s,user=u)
-            info,_=admin.effective(s,u)
-            need(info["mode"]!="off",'当前账号已停用智能录入',403)
-            need(info['mode']=="remote",'请先在系统设置中添加模型服务并分配模型，或联系管理员')
-            if images or ids:need(info["vision"],'请先启用支持图片的模型')
-            need(d.get('consent') is True,"发送前请确认模型服务和提交内容")
-            images.extend(p["image"] for p in chat_uploads.take(actor,auth_version,"entry",d["key"].strip(),ids))
-        with db.write() as (s,ws):
-            u=active(s)
-            if hint!="auto":require(u,hint)
-            info,provider=admin.effective(s,u,True)
-            need(info["mode"]=="remote" and d.get('policy')==[info['id'],info['version'],info['provider_version']],
-                '模型分配已更换，请刷新并确认新服务',409)
-            model=info['model']
-            trace(s,u,"调用模型解析",provider.id,model)
-        kind,parsed=extract_remote(provider,model,hint,text,images,month)
-        need(hint!='slip' or kind=='slip','当前选择了成交报单，但模型判断类型不同。请补充群报单信息后重试，未登记任何业务。')
-        with db.write() as (s,ws):
-            u=active(s)
-            if kind=="slip" and "slip" not in rights(u):
-                raise Rule("识别为销售群报单，请交给运营在成交表登记",403)
-            require(u,kind)
-            current,_=admin.effective(s,u)
-            need(current["mode"]=="remote" and d.get("policy")==[current['id'],current['version'],current['provider_version']],
-                 "解析期间模型权限已更新，请重新确认",409)
-            prev=draft_exists(s,u,key,fp)
-            if prev:return open_draft(prev,session=s,user=u)
-            staff=[v for v in s.scalars(select(User)) if can_sell(v) and (u.role=='ops' or in_team(u,v.id,v.team))]
-            records=[];warnings=[]
-            for raw,notes in parsed:
-                row,alerts=to_draft(s,u,raw,kind,month,staff,notes)
-                if kind=='slip':shops.populate(s,u,row)
-                if kind=='order' and "edit_contracts" not in rights(u) and row.pop("deal",None):
-                    alerts.append("无成交资料编辑权限，仅提取订单字段")
-                records.append(row);warnings.append(alerts)
-            need(any((i.get('name') or i.get('amount') or i.get('number') or i.get('signed_on') or i.get('account') or i.get('phone') or i.get('platform') or i.get('date'))for i in records),
-                '没有识别到业务字段，请补充合同号、客户或平台账号')
-            need(len(config.serialize(records).encode())<=36000,'单批结果过长，请分批发送')
-            if hint not in ('auto',kind):
-                warnings[0].insert(0,'模型判断为'+dict(slip='成交报单',order='合同订单',inquiry='线上询盘')[kind]+'，请核对录入位置')
-            r=put_draft(s,u,kind,'assistant',model,dict(records=records,warnings=warnings),key,fp)
-            return open_draft(r)
+        return run_entry(ctx)

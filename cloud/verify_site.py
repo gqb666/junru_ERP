@@ -54,6 +54,8 @@ def verify():
     with httpx.Client(base_url=url,timeout=25,headers={"X-Junru":"workspace"},trust_env=False) as c:
         r=c.get("/api/health").raise_for_status().json()
         assert r["version"]==BUILD and r["storage"]=="mysql-test" and r["trial"]
+        assert r["agent_engine"]=="langgraph" and r["agent_graphs"]==["junru_chat","junru_entry"]
+        print("LangGraph chat and draft graphs loaded")
         assert c.get("/").raise_for_status().text.strip()==(config.ROOT/"web"/"dist"/"index.html").read_text(encoding="utf8").strip()
         c.post("/api/session/launch",json={"ticket":issue_ticket()}).raise_for_status()
         try:

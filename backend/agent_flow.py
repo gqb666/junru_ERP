@@ -226,127 +226,123 @@ def decode_calls(text,allowed):
     return [("call",c) for c in doc["calls"]]
 
 
-async def invoke(turn,records,allow_tools):
-    """No provider or network failure triggers a keyword planner or a local answer."""
-    repairing=False
-    retry_length=False
-    while turn.requests<MAX_REQUESTS:
-        native=turn.transport!="json"
-        can_choose=bool(allow_tools and turn.allowed and turn.requests<MAX_REQUESTS-1)
-        planner=not native and can_choose
-        tools=definitions(turn) if native and can_choose else None
-        final=bool(records) and not can_choose and (turn.requests>=MAX_REQUESTS-1 or turn.summarize or repairing)
-        compact=getattr(turn,"compact",False)
-        facts=compact_records(turn,records) if compact else records
-        prompt=final_messages(turn,facts) if final else messages(turn,facts,plain=compact or turn.transport!="native")
-        if retry_length:
-            prompt[0]["content"]+="\n上次模型输出未完成。保留本轮已核对的数据，勿重复已成功的操作。简洁完整地回答，不要复述输入。制表用连续区域填写样式和公式。"
-        if can_choose:
-            prompt[0]["content"]+="\n把相互独立的只读查询放在同一轮，每项分别写明店铺、对象和日期，系统会按成员设置并行处理。需要上一项结果才能确定参数的查询，以及绘图、制表，等拿到结果后再请求。"
-        if can_choose and records:
-            repair={r["tool"] for r in records if r["round"]==records[-1]["round"] and r.get("repairable")}
-            if "create_workbook" in repair:
-                prompt[0]["content"]+="\n上轮制表在保存前未通过格式核对，文件尚未生成。请按提示修正制表参数后再提交一次，沿用已核对的数据。"
-            if "load_skill" in repair:
-                prompt[0]["content"]+="\n读取技能未成功。仅在确有必要时用检索结果中的准确 id 修正，勿重复相同调用。已提供所需方法或数据时直接继续原任务，保留已成功的查询。"
-            if repair-{"create_workbook","load_skill"}:
-                prompt[0]["content"]+="\n上轮有可修正的只读查询失败。先核对错误原因和工具定义，修正日期、参数类型或排序后重新调用失败项。不要重查已成功项，不得扩大原有店铺、对象和权限范围。不能修改写入或授权状态。缺数据须标明，不得补零。"
-        if tools and not repairing and not compact:
-            prompt[0]["content"]+=("\n每轮调用工具前，若支持同时输出公开文字，先用单独一行「【进度】」简述这一步要核对什么，"
-                "例如「【进度】接着对照到账流水，核对未收款。」，以换行符结束。只写当前要执行的操作，避免重复工具名，不含内部推理、原文、参数、姓名或金额。"
-                "不支持时直接调用工具即可。正式回答不要加此标记。")
-        if planner:prompt[0]["content"]+=json_instructions(turn)
-        if repairing:
-            prompt[0]["content"]+=("\n请通过接口的 tool_calls 字段调用工具，正文不要写指令或 XML。"
-                if tools else "\n按原问题用中文完整作答，不要输出工具参数或标记。缺少查询结果就说明未查到，不能猜测金额。")
-        if not can_choose and not records and turn.allowed:
-            raise Rule("模型未能完成查询，请重试或联系管理员检查模型服务。",502)
-        provider,model=await anyio.to_thread.run_sync(turn.meter)
-        turn.requests+=1
-        emitted=False
-        announced=False
-        buf=""
-        content=ModelContent()
-        native_call=False
-        try:
-            async for kind,value in chat_model.stream(provider,model,prompt,tools,streaming=turn.streaming):
-                if kind=="progress":
-                    announced=True
-                    if not planner:yield kind,value
-                    continue
-                emitted=True
-                if planner:
-                    need(kind=="text" and len(buf)+len(value)<=chat_model.MAX_ARGUMENTS,"模型指令格式异常。",502)
-                    buf+=value
-                    # Some JSON-only endpoints switch to normal streamed prose
-                    # as soon as they have the evidence needed to answer.
-                    if records and buf.strip() and not buf.lstrip().startswith(("{","`")):
-                        planner=False
-                        part=content.feed(buf)
-                        buf=""
-                        if part:yield "text",part
-                elif kind=="call":
-                    if not tools and records and isinstance(value,dict) and value.get("name") in turn.allowed:
-                        raise ProtocolError
+async def invoke(turn,records,allow_tools,*,repairing=False,retry_length=False):
+    """Perform one metered request. Only the graph can schedule another attempt."""
+    need(turn.requests<MAX_REQUESTS,"达到本次模型请求上限，请缩小问题范围。",502)
+    native=turn.transport!="json"
+    can_choose=bool(allow_tools and turn.allowed and turn.requests<MAX_REQUESTS-1)
+    planner=not native and can_choose
+    tools=definitions(turn) if native and can_choose else None
+    final=bool(records) and not can_choose and (turn.requests>=MAX_REQUESTS-1 or turn.summarize or repairing)
+    compact=getattr(turn,"compact",False)
+    facts=compact_records(turn,records) if compact else records
+    prompt=final_messages(turn,facts) if final else messages(turn,facts,plain=compact or turn.transport!="native")
+    if retry_length:
+        prompt[0]["content"]+="\n上次模型输出未完成。保留本轮已核对的数据，勿重复已成功的操作。简洁完整地回答，不要复述输入。制表用连续区域填写样式和公式。"
+    if can_choose:
+        prompt[0]["content"]+="\n把相互独立的只读查询放在同一轮，每项分别写明店铺、对象和日期，系统会按成员设置并行处理。需要上一项结果才能确定参数的查询，以及绘图、制表，等拿到结果后再请求。"
+    if can_choose and records:
+        repair={r["tool"] for r in records if r["round"]==records[-1]["round"] and r.get("repairable")}
+        if "create_workbook" in repair:
+            prompt[0]["content"]+="\n上轮制表在保存前未通过格式核对，文件尚未生成。请按提示修正制表参数后再提交一次，沿用已核对的数据。"
+        if "load_skill" in repair:
+            prompt[0]["content"]+="\n读取技能未成功。仅在确有必要时用检索结果中的准确 id 修正，勿重复相同调用。已提供所需方法或数据时直接继续原任务，保留已成功的查询。"
+        if repair-{"create_workbook","load_skill"}:
+            prompt[0]["content"]+="\n上轮有可修正的只读查询失败。先核对错误原因和工具定义，修正日期、参数类型或排序后重新调用失败项。不要重查已成功项，不得扩大原有店铺、对象和权限范围。不能修改写入或授权状态。缺数据须标明，不得补零。"
+    if tools and not repairing and not compact:
+        prompt[0]["content"]+=("\n每轮调用工具前，若支持同时输出公开文字，先用单独一行「【进度】」简述这一步要核对什么，"
+            "例如「【进度】接着对照到账流水，核对未收款。」，以换行符结束。只写当前要执行的操作，避免重复工具名，不含内部推理、原文、参数、姓名或金额。"
+            "不支持时直接调用工具即可。正式回答不要加此标记。")
+    if planner:prompt[0]["content"]+=json_instructions(turn)
+    if repairing:
+        prompt[0]["content"]+=("\n请通过接口的 tool_calls 字段调用工具，正文不要写指令或 XML。"
+            if tools else "\n按原问题用中文完整作答，不要输出工具参数或标记。缺少查询结果就说明未查到，不能猜测金额。")
+    if not can_choose and not records and turn.allowed:
+        raise Rule("模型未能完成查询，请重试或联系管理员检查模型服务。",502)
+    provider,model=await anyio.to_thread.run_sync(turn.meter)
+    turn.requests+=1
+    emitted=False
+    announced=False
+    buf=""
+    content=ModelContent()
+    native_call=False
+    try:
+        async for kind,value in chat_model.stream(provider,model,prompt,tools,streaming=turn.streaming):
+            if kind=="progress":
+                announced=True
+                if not planner:yield kind,value
+                continue
+            emitted=True
+            if planner:
+                need(kind=="text" and len(buf)+len(value)<=chat_model.MAX_ARGUMENTS,"模型指令格式异常。",502)
+                buf+=value
+                # Some JSON-only endpoints switch to normal streamed prose
+                # as soon as they have the evidence needed to answer.
+                if records and buf.strip() and not buf.lstrip().startswith(("{","`")):
+                    planner=False
+                    part=content.feed(buf)
+                    buf=""
+                    if part:yield "text",part
+            elif kind=="call":
+                if not tools and records and isinstance(value,dict) and value.get("name") in turn.allowed:
+                    raise ProtocolError
+                native_call=True
+                yield kind,value
+            elif kind=="text":
+                part=content.feed(value)
+                if part:yield "text",part
+        if planner:
+            for kind,value in decode_calls(buf,turn.allowed):
+                if kind=="call":
                     native_call=True
                     yield kind,value
-                elif kind=="text":
+                else:
                     part=content.feed(value)
                     if part:yield "text",part
-            if planner:
-                for kind,value in decode_calls(buf,turn.allowed):
-                    if kind=="call":
-                        native_call=True
-                        yield kind,value
-                    else:
-                        part=content.feed(value)
-                        if part:yield "text",part
-            for event in content.finish(turn.allowed if tools else set(),native_call):
-                yield event
-            return
-        except (ProtocolError,chat_model.UnexpectedCalls) as exc:
-            if isinstance(exc,chat_model.UnexpectedCalls) and not (records and exc.names<=turn.allowed):raise
-            if content.has_prose:yield "reset",None
-            if repairing or turn.summarize or turn.requests>=MAX_REQUESTS or (not records and turn.allowed and turn.requests>=MAX_REQUESTS-1):
-                if records:
-                    yield "format_error",None
-                    return
-                raise Rule("模型未能生成可读答复，请重试。",502) from None
-            repairing=True
+        for event in content.finish(turn.allowed if tools else set(),native_call):
+            yield event
+        return
+    except (ProtocolError,chat_model.UnexpectedCalls) as exc:
+        if isinstance(exc,chat_model.UnexpectedCalls) and not (records and exc.names<=turn.allowed):raise
+        if content.has_prose:yield "reset",None
+        if repairing or turn.summarize or turn.requests>=MAX_REQUESTS or (not records and turn.allowed and turn.requests>=MAX_REQUESTS-1):
             if records:
-                # Avoid replaying the provider's malformed call in the repair.
-                turn.transport="facts"
-                if not allow_tools or any(r["result"].get("success") and r["tool"] not in ("find_subjects","search_customers") for r in records):
-                    allow_tools=False
-        except Rule as exc:
-            if exc.code in ("CONTEXT_LIMIT","OUTPUT_LIMIT","MODEL_PACKET_LIMIT") and not native_call:
-                if content.has_prose:yield "reset",None
-                if not retry_length and turn.requests<MAX_REQUESTS:
-                    retry_length=True
-                    turn.compact=True
-                    # A committed file or external action must never be repeated
-                    # to get a shorter answer from the provider.
-                    if any(r["result"].get("success") and (r["tool"] in WRITES or r["tool"] in turn.external)
-                           for r in records):
-                        allow_tools=False
-                        turn.summarize=True
-                    yield "recovery","精简重复资料，保留已核对的结果" if exc.code=="CONTEXT_LIMIT" else "重新整理未完成的输出"
-                    continue
-                if any(r["result"].get("success") for r in records):
-                    yield "format_error",None
-                    return
-                raise
-            if exc.code=="EMPTY_COMPLETION" and announced and not emitted and not records and not repairing and turn.requests<MAX_REQUESTS-1:
-                repairing=True
-                continue
-            if exc.code=="EMPTY_COMPLETION" and records and not emitted:
                 yield "format_error",None
                 return
-            raise
-        except chat_model.Unsupported as exc:
-            if emitted:raise Rule("模型回复中断，请重试。",502) from None
-            if exc.option=="tools" and tools:turn.transport="json"
-            elif exc.option=="stream" and turn.streaming:turn.streaming=False
-            elif exc.option=="messages" and records and turn.transport=="native":turn.transport="facts"
-            else:raise Rule(f"模型服务返回 HTTP {exc.status}，请管理员核对接口和模型。",502) from None
-    raise Rule("达到本次模型请求上限，请缩小问题范围。",502)
+            raise Rule("模型未能生成可读答复，请重试。",502) from None
+        repairing=True
+        if records:
+            # Avoid replaying the provider's malformed call in the repair.
+            turn.transport="facts"
+            if not allow_tools or any(r["result"].get("success") and r["tool"] not in ("find_subjects","search_customers") for r in records):
+                allow_tools=False
+    except Rule as exc:
+        if exc.code in ("CONTEXT_LIMIT","OUTPUT_LIMIT","MODEL_PACKET_LIMIT") and not native_call:
+            if content.has_prose:yield "reset",None
+            if not retry_length and turn.requests<MAX_REQUESTS:
+                retry_length=True
+                turn.compact=True
+                # A committed file or external action must never be repeated
+                # to get a shorter answer from the provider.
+                if any(r["result"].get("success") and (r["tool"] in WRITES or r["tool"] in turn.external)
+                       for r in records):
+                    allow_tools=False
+                    turn.summarize=True
+                yield "recovery","精简重复资料，保留已核对的结果" if exc.code=="CONTEXT_LIMIT" else "重新整理未完成的输出"
+            elif any(r["result"].get("success") for r in records):
+                yield "format_error",None
+                return
+            else:raise
+        elif exc.code=="EMPTY_COMPLETION" and announced and not emitted and not records and not repairing and turn.requests<MAX_REQUESTS-1:
+            repairing=True
+        elif exc.code=="EMPTY_COMPLETION" and records and not emitted:
+            yield "format_error",None
+            return
+        else:raise
+    except chat_model.Unsupported as exc:
+        if emitted:raise Rule("模型回复中断，请重试。",502) from None
+        if exc.option=="tools" and tools:turn.transport="json"
+        elif exc.option=="stream" and turn.streaming:turn.streaming=False
+        elif exc.option=="messages" and records and turn.transport=="native":turn.transport="facts"
+        else:raise Rule(f"模型服务返回 HTTP {exc.status}，请管理员核对接口和模型。",502) from None
+    yield "retry_model",dict(allow_tools=allow_tools,repairing=repairing,retry_length=retry_length)
