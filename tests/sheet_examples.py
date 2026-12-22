@@ -1,4 +1,26 @@
-"""Synthetic replies from a model reading the images in sheet_samples.cjs."""
+"""Synthetic model calls for plain text and sample pictures in sheet_samples.cjs."""
+QUOTE="给我一份可编辑的报价单。编号 001 的样品，8 件，每件 25 元，小计跟着数量变。"
+REVISED_QUOTE="单价改成 30 元，另加一笔 12 元的包装费。发我更新后的文件。"
+
+
+def quotation():
+    return dict(title="样品报价单",worksheets=[dict(name="报价单",
+        cells=[["样品报价单"],["编号","品名","数量","单价（元）","小计（元）"],["001","样品",8,25,None]],
+        merges=["A1:E1"],styles=[dict(range="A1:E1",align="center",bold=True,size=15),
+            dict(range="A2:E2",fill="#E3F3F1",bold=True),dict(range="D3:E3",format="money")],
+        calculations=[dict(target="E3",op="multiply",inputs=["C3","D3"])])])
+
+
+def revised_quotation():
+    page=quotation()["worksheets"][0]
+    page["cells"][2][3]=30
+    page["cells"].extend([[None,"包装费",1,12,None],["合计",None,None,None,None]])
+    page["calculations"]=[dict(target="E3:E4",op="multiply",inputs=["C3","D3"]),
+                          dict(target="E5",op="sum",inputs=["E3:E4"])]
+    page["styles"].extend([dict(range="D4:E5",format="money"),dict(range="A5:E5",bold=True)])
+    return dict(title="样品报价单更新版",worksheets=[page])
+
+
 QUESTION="请按图做一份可编辑的 Excel，验收单算出金额和到货率，库位卡单独一页。"
 QUESTION_AUTO="将这张库存表按原图导出 Excel，物料编码保留前导零。"
 

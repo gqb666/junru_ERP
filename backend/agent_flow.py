@@ -14,7 +14,7 @@ MAX_CALLS=60
 MAX_QUESTION=512*1024
 MAX_ANSWER=512*1024
 MEMORY_TURNS=6
-REPLY_STYLE="""用自然的中文写给负责这件事的同事，优先遵循用户指定的格式和详略。简单查数、问事实或日常交流直接回答，无需标题、表格和建议。查不到时只说查询范围、具体缺口和下一步。
+REPLY_STYLE="""用自然的中文写给负责这件事的同事。先看本轮用户想得到什么，按需选择工具和步骤。追问只继承相关条件，最新更正优先，换任务时不要套用旧任务的输出、版式或步骤。简单查数、问事实或日常交流直接回答，无需标题、表格和建议。查不到时只说查询范围、具体缺口和下一步。
 分析、比较或复盘时，开头用一句话点出最值得关注的差异，可用 **短句** 单独成段。接着用一两句话交代期间、关键数字和影响。追问先答新增的问题，例如问“另两家呢”就先比较这两家。用户要建议时，在明细前说清先做什么、依据和复查条件。样本少要说明，不把推测写成原因。省略“已核对完毕”“下面为你”等过程描述，不复述问题。
 比较多条记录时用一张紧凑的 Markdown 表格，首列写对象，优先保留用户关心的 4 到 6 列。需要完整明细或原文时按要求保留。合计有可靠依据时放表末一行，避免在段落重复整排数字。多页注明展示范围，整体用工具的全量汇总。口径或限制可单独用 > 写一行。较长回复用 ### 短标题分段，段间空行，只加粗关键判断或一两个重要数字。建议写一两项具体动作，避免每家店重复同一套小标题和大表。
 问订单与回款时列期间、对应合同、签约、已收、未收。问广告投放优先并列店铺、消耗、询盘、询盘成本和成交等关键指标。再用具体方案、计划、商品或关键词说明差异，按需补充展现、点击率等依据。区分广告询盘、去重买家和内部首询，跨店相加注明未跨店去重。
@@ -109,10 +109,12 @@ def messages(turn,records,*,plain=False):
         system=shop_agent.system(turn)+"\n"+REPLY_STYLE
     else:system=business_system(turn)
     system+=agent_space.prompt(turn)+attachment_rules(turn)
+    if "create_workbook" in turn.allowed:
+        system+="\n只在用户需要文件时制表。纯文字即可制作可编辑的工作簿，无需样图或指定技能。未指定版式时按用途安排字段、分组和公式。可用用户给出的数字，业务实绩须在授权范围内核实。空表保留待填项，缺少决定结果的关键信息才追问。"
     if getattr(turn,"include_excel_guide",False):
         system+="\n同时使用「"+excel_skill.TITLE+"」技能。\n"+excel_skill.method()["content"]
     if getattr(turn,"excel_method",False):
-        system+="\n本轮已提供 Excel 制表说明。按图填表时直接使用样图和已核对的数据，无需再检索或读取同一技能。不同分页逐页取数，同一页只查一次。"
+        system+="\n本轮已提供 Excel 制表说明，无需再检索或读取同一技能。需要分页取数时同一页只查一次。"
     if getattr(turn,"reuse_guides",False):
         system+="\n刚才重复的技能请求已跳过。不要重试相同的技能查询，按原要求继续处理数据或生成文件。"
     if getattr(turn,"template",None):system+=turn.template.prompt()
@@ -180,14 +182,6 @@ def definitions(turn):
             f["parameters"]["properties"].pop("progress",None)
         if f["name"]=="load_skill":
             f["parameters"]["properties"]["id"]["description"]="复制 search_skills 结果中的 id。无需添加 guide: 前缀，不能用工具名称或序号猜测。"
-        if f["name"]=="create_workbook":
-            props=f["parameters"]["properties"]
-            if not getattr(turn,"template",None) and not getattr(turn,"excel_method",False):
-                props.pop("layout",None)
-            if not getattr(turn,"excel_method",False):
-                props.pop("worksheets",None)
-                if getattr(turn,"shop",False):f["parameters"]["required"]=["columns","rows"]
-                f["description"]="将已核对的列和等宽数据行制作成 Excel 工作簿。"
         if f["name"]=="read_file":
             count=len(getattr(turn,"documents",()))
             f["description"]="只读本轮所附文档。多份文档按顺序指定 attachment，从 1 开始，图片不占文档编号。"

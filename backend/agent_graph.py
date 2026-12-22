@@ -80,7 +80,8 @@ async def authorize(state: ChatState, runtime: Runtime[TurnContext]):
     emit(log.begin("核对会话权限"))
     await anyio.to_thread.run_sync(turn.checkpoint)
     detail=f"衔接最近 {len(turn.memory)//2} 轮对话" if turn.memory else "新问题"
-    if turn.template and turn.template.prior:detail+=" · 已参考本会话的表格模板"
+    if turn.template and turn.template.mode=="reference":detail+=" · 已参考本会话的表格模板"
+    elif turn.template and turn.template.previews:detail+=" · 已附上本会话的参考图"
     if turn.skill:detail+=" · 已加载「"+turn.skill["name"]+"」"
     if turn.include_excel_guide:detail+=" · 已加载「"+excel_skill.TITLE+"」"
     emit(log.finish(detail))

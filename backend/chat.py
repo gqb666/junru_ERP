@@ -310,7 +310,7 @@ class Turn:
             if key!="id":raw.pop(key)
             check(name,raw)
             return raw
-        if name=="create_workbook" and (self.template or self.excel_method):
+        if name=="create_workbook":
             if self.shop:shop_agent.check_output(name,raw)
             if self.template:raw=self.template.apply(raw,self.shop_names)
             chat_templates.validate(raw)
@@ -548,9 +548,6 @@ def prepare(s,req,d,shop=False):
     if "create_workbook" in allowed and {"files","query"}<=flags:
         if images:template=chat_templates.from_photos(text,styles,selected=excel_skill.supplied(skill,profile))
         elif not refs:template=chat_templates.recall(s,text,history_for_template,model.get("vision"),d.get("prior_style"))
-        if not template and chat_templates.STRUCTURE.search(text) and not (
-                chat_templates.DEFAULT.search(text) or chat_templates.SKIP.search(text)):
-            template=chat_templates.Request()
     shop_names=tuple(shop_agent.shops()) if shop else ()
     plans=shop_agent.plan_reports(u,flags,items,profile,skill,shop_names) if shop else None
     return Turn(req,u.id,scope,text,base,previous,thread,last_id,key,policy,selection,skill,allowed,

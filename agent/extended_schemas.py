@@ -144,7 +144,7 @@ def register(add,obj,text,nullable,array,ident,day,month,money,num,limit):
     ratio=optional(dict(column=text(64),numerator=text(64),denominator=text(64)),["column","numerator","denominator"])
     layout=optional(dict(sheet_by=text(64),merge=labels,sheets=array(sheet,30),sums=labels,
                          amounts=labels,percentages=labels,ratios=array(ratio,40),add_total={"type":"boolean"}))
-    layout["description"]=("按模板制表。sheet_by 为分表列名，分表后移除该列。merge 为纵向合并的列名。"
+    layout["description"]=("按需求设置明细表版式。仅分表时传 sheet_by，分表后移除该列。merge 为纵向合并的列名。"
         "sheets 按分组顺序填写表名、可选的通栏标题 heading、十六进制底色及相对列宽。"
         "sums 为求和列，ratios 为除法列，percentages 为百分比列。只传列名，不传公式。")
     region=optional(dict(range=AREA,fill=COLOR,color=COLOR,bold={"type":"boolean"},
@@ -161,7 +161,7 @@ def register(add,obj,text,nullable,array,ident,day,month,money,num,limit):
         calculations=array(calculation,2000)),["name","cells"])
     worksheets={**array(worksheet,30),"minItems":1,"description":(
         "独立工作表。适合表单、多层表头、分区及不同列数。cells 从 A1 起含完整标题、表头、数据和页尾，空格填 null。"
-        "image 是参照图片序号。merges 为 A1 区域。styles 指定区域颜色、格式等。calculations 只用本表引用，公式目标留空。"
+        "仅参考样图时填 image 序号。merges 为 A1 区域。styles 指定区域颜色、格式等。calculations 只用本表引用，公式目标留空。"
         "传 worksheets 时仅另传文件名 title。")}
     book_meta=optional(dict(**meta["properties"],summary=text(800)),list(meta["properties"]))
     for name in ("create_workbook","draw_chart"):

@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "version": "3.6.0",
+    "version": "3.6.1",
     "title": "君如协同智能体工具网关"
   },
   "servers": [
@@ -27864,7 +27864,7 @@
                     },
                     "required": [],
                     "additionalProperties": false,
-                    "description": "按模板制表。sheet_by 为分表列名，分表后移除该列。merge 为纵向合并的列名。sheets 按分组顺序填写表名、可选的通栏标题 heading、十六进制底色及相对列宽。sums 为求和列，ratios 为除法列，percentages 为百分比列。只传列名，不传公式。"
+                    "description": "按需求设置明细表版式。仅分表时传 sheet_by，分表后移除该列。merge 为纵向合并的列名。sheets 按分组顺序填写表名、可选的通栏标题 heading、十六进制底色及相对列宽。sums 为求和列，ratios 为除法列，percentages 为百分比列。只传列名，不传公式。"
                   },
                   "worksheets": {
                     "type": "array",
@@ -28057,7 +28057,7 @@
                     },
                     "maxItems": 30,
                     "minItems": 1,
-                    "description": "独立工作表。适合表单、多层表头、分区及不同列数。cells 从 A1 起含完整标题、表头、数据和页尾，空格填 null。image 是参照图片序号。merges 为 A1 区域。styles 指定区域颜色、格式等。calculations 只用本表引用，公式目标留空。传 worksheets 时仅另传文件名 title。"
+                    "description": "独立工作表。适合表单、多层表头、分区及不同列数。cells 从 A1 起含完整标题、表头、数据和页尾，空格填 null。仅参考样图时填 image 序号。merges 为 A1 区域。styles 指定区域颜色、格式等。calculations 只用本表引用，公式目标留空。传 worksheets 时仅另传文件名 title。"
                   }
                 },
                 "required": [],

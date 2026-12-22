@@ -112,7 +112,7 @@ export function Playbooks({back,copy}:{back:()=>void;copy?:(seed:{name:string;de
   </section>:!err&&<Spin/>}
   {selected&&<WorkDialog title={selected.title} close={()=>{open(undefined);fail('')}}>
    {selected.id==='xlsx'&&selected.tools.includes('create_workbook')&&<div className="jr-method-summary">
-    聊天里上传样图，或输入 /Excel 指定制表要求。不同工作表可以有各自的版式。
+    在聊天里直接说想做什么表，也可以上传样图或输入 /Excel。每张工作表都能单独排版。
     {copy&&can('personal')&&selected.manual&&<Btn variant="link" className="sm" onClick={()=>copy({
      name:'我的 Excel 工作簿',description:selected.summary,content:selected.manual!
     })}>复制为我的技能</Btn>}

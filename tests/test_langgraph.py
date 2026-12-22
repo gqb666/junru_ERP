@@ -62,6 +62,18 @@ def test_live_routes_use_graph_and_keep_graph_data_out_of_sse(web,provider,platf
     assert web.c.get("/api/health").json()["agent_graphs"]==["junru_chat","junru_entry"]
 
 
+@pytest.mark.parametrize("channel",["chat","agent1688"])
+def test_open_ended_question_can_finish_with_no_tools_or_sheet_guide(web,platform,provider,nodes,channel):
+    allow3(web)
+    provider.reply("可以直接问客户用途、容量和交付地址。")
+    send=shop if channel=="agent1688" else ask
+    reply=send(web,"给我一句回复客户的话术模板，只要一句话。")
+    assert reply["type"]=="done" and not reply["sources"] and not platform.calls
+    assert nodes==["authorize","model","save"]
+    assert "连续目标按首行" not in provider.requests[0]["messages"][0]["content"]
+    assert not web.c.get("/api/work/files").json()["items"]
+
+
 def test_read_retry_and_model_repair_are_separate_branches(web,provider,nodes,monkeypatch):
     original=chat.query_one
     called=[]

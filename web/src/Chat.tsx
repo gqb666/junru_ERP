@@ -113,7 +113,7 @@ export function Chat(){
  const library=can('library')?[...personalSkills(d),...d.skills].filter(s=>s.usable&&(s.channel==='agent1688')===shop):[]
  const workbook=can('library')&&can('playbooks')&&can('query')&&can('files')
  const skills:Option[]=shop?[...library,...storeSkills]:workbook?[...library,
-  {id:'guide:xlsx',name:'Excel 工作簿',description:'按图片或数据制表，保留布局、合并区域和计算公式。'}]:library
+  {id:'guide:xlsx',name:'Excel 工作簿',description:'说清用途即可制表，也可参考样图，保留布局和公式。'}]:library
  const names=(s:Option)=>s.id==='guide:xlsx'?[s.name,s.id,'excel','xlsx','表格']: [s.name,s.id]
  const trial=can('library')&&can('admin')&&tab.startsWith('test:')?d.skills.find(s=>(s.channel==='agent1688')===shop&&s.id===tab.slice(5)&&s.can_manage&&['草稿','已停用'].includes(s.status)):undefined
  const [guide,loadGuide]=useState<{id:string;name:string;description:string}>()

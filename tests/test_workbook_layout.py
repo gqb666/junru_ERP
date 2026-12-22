@@ -285,3 +285,89 @@ def test_no_save_or_further_writes_after_two_preflight_errors(web,provider):
     assert reply["sources"]==[] and not web.c.get("/api/work/files").json()["items"]
     assert "六位十六进制" in provider.facts(1)[0]["error"]
     assert provider.requests[-1]["tools"] is None
+
+
+@pytest.mark.parametrize("channel",["chat","agent1688"])
+@pytest.mark.parametrize("intervening,export",[
+    (None,"刚才的结果导出 Excel，三家店放同一张表"),
+    ("换个话题，三家店只比较点击数","把结果导出 Excel"),
+    ("不用样图，接下来只对比点击数","请将结果导出excel"),
+])
+def test_current_instructions_supersede_old_images(web,platform,provider,channel,intervening,export):
+    allow3(web)
+    send=shop if channel=="agent1688" else ask
+    provider.reply("已看过样图。")
+    first=send(web,QUESTION,**photos(web,channel))
+    same=dict(thread_id=first["thread_id"])
+    if intervening:
+        provider.reply("按最新要求对比。")
+        send(web,intervening,**same)
+    data=[["君如",10],["智洁",20],["君梦",30]]
+    provider.reply(fn("create_workbook",title="点击对比",columns=["店铺","点击数"],rows=data))
+    provider.reply("已放在一张表。")
+    result=send(web,export,**same)
+    first_request=provider.requests[-2]["messages"]
+    assert "base64," not in str(first_request) and "#FCE4D6" not in str(first_request)
+    raw=web.c.get("/api/work/files/"+result["sources"][0]["file_id"]).raise_for_status().content
+    book=load_workbook(BytesIO(raw),data_only=True)
+    assert len(book.sheetnames)==1
+    assert list(book.active.values)[-3:]==list(map(tuple,data))
+
+
+def test_implicit_reference_requires_compatible_geometry_and_yields_to_new_layout():
+    request=chat_templates.Request(tuple(STYLES),source=QUESTION,mode="hint")
+    args=dict(columns=COLUMNS,rows=ROWS)
+    assert len(request.apply(args)["layout"]["sheets"])==3
+    for other in (args|dict(layout={}),args|dict(layout={"sheet_by":"工具"}),
+                  args|dict(rows=ROWS[:2]),dict(columns=["店铺","工具"],rows=[["甲","工具甲"],["乙","工具乙"]])):
+        assert request.apply(other)==other
+    old=chat_templates.Request((dict(widths=[22,45],header_fill="#FFFF00"),),mode="hint")
+    page=dict(name="人员",cells=[["姓名","工号"],["甲","001"]])
+    assert old.apply(dict(worksheets=[page]))["worksheets"]==[page]
+    assert old.apply(dict(worksheets=[page|dict(image=1)]))["worksheets"][0]["widths"]==[22,45]
+
+
+def test_previous_images_can_supply_content_without_their_pagination(web,provider):
+    provider.reply("已查看。")
+    first=ask(web,QUESTION,**photos(web,"chat"))
+    provider.reply(fn("create_workbook",columns=["店铺","工具"],rows=[["甲","一"],["乙","二"],["丙","三"]]))
+    provider.reply("三组放在一张表。")
+    result=ask(web,"参考之前的图片，把结果放到同一张表再导出。",thread_id=first["thread_id"])
+    inputs=provider.requests[-2]["messages"]
+    assert len(inputs[-1]["content"])==4 and "合成一张表" in inputs[0]["content"]
+    assert "#FCE4D6" not in inputs[0]["content"] and not any(x in str(inputs) for x in SOURCES)
+    raw=web.c.get("/api/work/files/"+result["sources"][0]["file_id"]).raise_for_status().content
+    book=load_workbook(BytesIO(raw))
+    assert len(book.sheetnames)==1 and book.active.max_column==2
+
+
+def test_no_picture_blank_form_and_one_sheet_with_shop_and_tool_columns(web,provider):
+    headers=["店铺","工具","维护人"]
+    rows=[["甲","切管机","甲一"],["乙","电钻","乙二"]]
+    for data in ([],rows):
+        provider.reply(fn("create_workbook",columns=headers,rows=data,layout=dict(sheets=[dict(name="设备登记")])))
+        provider.reply("已生成。")
+        result=ask(web,"给我一张设备登记工作表，列是店铺、工具和维护人。"+("仅保留表头。" if not data else str(data)))
+        assert "逐张辨别" not in provider.requests[-2]["messages"][0]["content"]
+        book=load_workbook(BytesIO(web.c.get("/api/work/files/"+result["sources"][0]["file_id"]).content))
+        assert book.sheetnames==["设备登记"]
+        assert list(book.active.values)==[tuple(headers),*map(tuple,data)]
+
+
+def test_explicit_comparison_keeps_store_column_and_requested_metrics():
+    # Eight columns including the shop are not the eight-column per-shop monitor.
+    columns=COLUMNS[:-1]
+    rows=[row[:-1] for row in [ROWS[0],ROWS[4],ROWS[6]]]
+    table=excel.custom(columns,rows,"自选指标")
+    layout=dict(sheets=[dict(widths=[90]*len(columns))])
+    assert workbook_layout.ad_template(table,layout,{"2026-12-15 至 2026-12-21"}) is table
+    raw,_=workbook_layout.render(table,layout)
+    book=load_workbook(BytesIO(raw))
+    assert len(book.sheetnames)==1 and book.active.max_row==4
+    assert list(book.active.values)[0]==tuple(columns)
+    combined=excel.custom(COLUMNS,[ROWS[0],ROWS[1],ROWS[6]],"店铺对比")
+    raw,_=workbook_layout.render(combined,{})
+    sheet=load_workbook(BytesIO(raw),data_only=True).active
+    assert sheet.max_row==4 and not sheet.merged_cells.ranges
+    assert tuple(sheet.values)[1]==("君如",PERIOD,"SKA-个性化解决方案",20,5,4,1,.2,20)
+    assert sheet["H2"].number_format=="0.00%"

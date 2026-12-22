@@ -30,12 +30,20 @@ def ad_column(name):
     return AD_ALIASES.get(label,label)
 
 
+def split_column(headers,layout):
+    if layout.get("sheet_by"):return layout["sheet_by"]
+    if len(layout.get("sheets",[]))>1:
+        # Older multi-page shop exports supplied ordered styles but no sheet_by.
+        return next((h for h in ("店铺","店铺名称") if h in headers),None)
+    return None
+
+
 def ad_template(table,layout,windows):
     """Fill omitted calculated columns of an eight-column monitor from raw counts."""
     sizes={len(s["widths"]) for s in layout.get("sheets",[]) if s.get("widths")}
-    if sizes!={len(AD_COLUMNS)}:return table
+    if sizes!={len(AD_COLUMNS)} or not table.rows:return table
     keys=list(map(ad_column,table.columns))
-    group=layout.get("sheet_by") or next((h for h in ("店铺","店铺名称") if h in keys),None)
+    group=split_column(table.columns,layout)
     if group and group not in keys:return table
     expected=([group] if group else [])+list(AD_COLUMNS)
     if not {"工具","消耗","点击次数","询盘量"}<=set(keys) or set(keys)-set(expected) or len(set(keys))!=len(keys):
@@ -71,14 +79,11 @@ def number(value):
 def groups(table,layout):
     """Partition rows in first-seen order. Never infer a group from a number or filename."""
     headers=table.columns.copy()
-    split=layout.get("sheet_by")
-    if not split:
-        split=next((h for h in ("店铺","店铺名称") if h in headers and
-                    ("工具" in map(ad_column,headers) or len(layout.get("sheets",[]))>1)),None)
+    split=split_column(headers,layout)
     require(not split or split in headers and len(headers)>1,"分表字段必须是表头中的一列。")
     at=headers.index(split) if split else None
     if split:headers.pop(at)
-    pages={}
+    pages={} if split else {"":[]}
     for row in table.rows:
         label=row[at] if split else ""
         if split:
@@ -110,7 +115,10 @@ def groups(table,layout):
 def prepare(headers,rows,layout):
     """Use the column meanings, never a particular file, date, shop order or row count."""
     keys=list(map(ad_column,headers))
+    # Extra dimensions must retain the metric checks, without borrowing the
+    # per-store monitor's merged dates or appending an unrequested total.
     ad=set(AD_COLUMNS)<=set(keys) and len(set(keys))==len(keys)
+    monitor=ad and len(keys)==len(AD_COLUMNS)
     def column(label):
         if label in headers:return headers.index(label)
         require(ad and ad_column(label) in keys,"模板中的列名与数据表头不一致，请核对。")
@@ -126,7 +134,7 @@ def prepare(headers,rows,layout):
     label=next((i for i in range(len(headers)) if i not in merge),0)
     if ad:
         label=keys.index("工具")
-        if "merge" not in layout:merge.add(keys.index("日期"))
+        if monitor and "merge" not in layout:merge.add(keys.index("日期"))
         # Some models enter a period just once, as it appears in a merged cell.
         date_col=keys.index("日期")
         if date_col in merge:
@@ -145,7 +153,7 @@ def prepare(headers,rows,layout):
     if sums or calculated:
         require(not any(is_total(row) for row in (rows[:-1] if total else rows)),
                 "每张表只在末行保留一次合计，请勿同时传小计和全店合计。")
-        if not total and layout.get("add_total",ad):
+        if rows and not total and layout.get("add_total",monitor):
             require(label not in sums|divisors|calculated|rates|amounts|merge,"请保留一列文字作为合计标签。")
             row=[None]*len(headers)
             row[label]="总计"
@@ -311,5 +319,5 @@ def render(table,layout,trial=False):
         descriptions.append(detail)
         caches.append(values)
     raw=excel.checked_template(book,caches)
-    summary=f"按模板生成并复核 {len(caches)} 张工作表。"+"。".join(descriptions)
+    summary=f"已生成并复核 {len(caches)} 张工作表。"+"。".join(descriptions)
     return raw,summary[:800]

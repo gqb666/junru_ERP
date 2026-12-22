@@ -290,4 +290,4 @@ def render(pages,trial=False):
         cache.append(values)
         notes.append(note)
     raw=excel.checked_template(book,cache)
-    return raw,(f"按图生成并复核 {len(notes)} 张工作表。"+"。".join(notes))[:800]
+    return raw,(f"已生成并复核 {len(notes)} 张工作表。"+"。".join(notes))[:800]

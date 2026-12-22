@@ -11,7 +11,7 @@ from agent.toolkit import check,TOOLS
 from backend import chat_templates,cloud,excel_skill,sheet_grid,shop_agent
 from backend.core import Rule
 from cloud import workbook_review
-from sheet_examples import forms,inventory,QUESTION
+from sheet_examples import forms,inventory,quotation,QUOTE,QUESTION
 from test_agent import ask,fn,provider
 from test_agent_space import save,AGENT,SKILL
 from test_commerce import platform
@@ -103,7 +103,8 @@ def test_skill_recall_both_access_checks_and_no_photo_in_regular_questions(web,p
     shop(web,"你好")
     req=provider.requests[-1]
     f=next(t["function"] for t in req["tools"] if t["function"]["name"]=="create_workbook")
-    assert "worksheets" not in f["parameters"]["properties"]
+    assert {"layout","worksheets"}<=f["parameters"]["properties"].keys()
+    assert not ({"dataset","month","store"} & f["parameters"]["properties"].keys())
     assert "连续目标" not in req["messages"][0]["content"]
     web.launch()
     grant(web,users={"P01":{"files":False}})
@@ -182,7 +183,7 @@ def test_exclusive_grid_input_and_no_unchecked_fields(scope):
 @pytest.mark.parametrize("channel",["agent1688","chat"])
 def test_personal_excel_copy_keeps_edits_and_grid_on_a_short_request(web,provider,platform,channel):
     allow3(web)
-    body=excel_skill.method()["content"].replace("先确认用户要的是","按班组区分，先确认用户要的是")
+    body="按班组区分。\n"+excel_skill.method()["content"]
     item=save(web,SKILL|dict(name="仓管制表",channel=channel,content=body))
     provider.reply(fn("create_workbook",worksheets=[dict(name="复核",cells=[["库位","工号"],["A-01","007"]])]))
     provider.reply("已经按班组区分。")
@@ -197,6 +198,49 @@ def test_personal_excel_copy_keeps_edits_and_grid_on_a_short_request(web,provide
 
 def calc(target,op,*inputs):
     return dict(target=target,op=op,inputs=list(inputs))
+
+
+@pytest.mark.parametrize("channel,custom",[("chat",False),("agent1688",False),("chat",True),("agent1688",True)])
+def test_free_text_without_upload_or_skill_uses_full_authorized_workbook_tool(web,provider,platform,channel,custom):
+    allow3(web)
+    assert not web.state()["model"].get("vision")
+    profile=save(web,AGENT|dict(channel=channel))["id"] if custom else ""
+    send=shop if channel=="agent1688" else ask
+    assert not excel_skill.REQUEST.search(QUOTE)
+    provider.reply(fn("create_workbook",**quotation()))
+    provider.reply("样品小计 200 元。")
+    reply=send(web,QUOTE,profile=profile)
+    assert reply["type"]=="done" and not reply["attachments"] and not platform.calls
+    first=provider.requests[0]
+    assert first["messages"][-1]["content"]==QUOTE
+    assert "逐张辨别" not in first["messages"][0]["content"]
+    params=next(t["function"]["parameters"] for t in first["tools"] if t["function"]["name"]=="create_workbook")
+    Draft202012Validator(params).validate(quotation())
+    assert {"worksheets","layout"}<=params["properties"].keys()
+    assert ("dataset" in params["properties"])==(channel=="chat")
+    receipt=provider.facts()[-1]["data"]["layout"]
+    assert "1 个公式" in receipt and "按图" not in receipt
+    raw=web.c.get("/api/work/files/"+reply["sources"][0]["file_id"]).raise_for_status().content
+    book=load_workbook(BytesIO(raw))
+    assert book.sheetnames==["报价单"] and book.active["A3"].value=="001"
+    assert "C3*D3" in book.active["E3"].value and str(book.active.merged_cells)=="A1:E1"
+    assert load_workbook(BytesIO(raw),data_only=True).active["E3"].value==200
+    provider.reply("调整数量后，小计会跟着更新。")
+    answer=send(web,"现在只解释一下小计怎么算，不再生成文件。",profile=profile,thread_id=reply["thread_id"])
+    assert answer["type"]=="done" and not answer["sources"]
+    assert len(web.c.get("/api/work/files").json()["items"])==1
+
+
+def test_free_text_layout_repair_does_not_depend_on_guide_keyword(web,provider):
+    params=quotation()
+    bad=dict(params["worksheets"][0],calculations=[calc("E3","unknown","C3","D3")])
+    provider.reply(fn("create_workbook",worksheets=[bad]))
+    provider.reply(fn("create_workbook",**params))
+    provider.reply("已完成。")
+    reply=ask(web,QUOTE)
+    assert not provider.facts()[0]["success"] and "calculations" in provider.facts()[0]["error"]
+    assert provider.facts()[1]["success"] and len(reply["sources"])==1
+    assert len(web.c.get("/api/work/files").json()["items"])==1
 
 
 @pytest.mark.parametrize("options,reason",[

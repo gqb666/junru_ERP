@@ -116,6 +116,28 @@ def mock_provider(chat_only=False,roles=False):
             if body.get("model") != "demo-1":
                 return self.reply(400, {"error": "Incorrect model assignment"})
             question=next((msg["content"] for msg in reversed(body["messages"]) if msg["role"]=="user"),None)
+            if roles:
+                from sheet_examples import QUOTE,REVISED_QUOTE,quotation,revised_quotation
+                if question in (QUOTE,REVISED_QUOTE):
+                    system=body["messages"][0]["content"]
+                    assert "逐张辨别" not in system and "连续目标按首行" not in system
+                    assert "base64," not in str(body["messages"])
+                    revised=question==REVISED_QUOTE
+                    if revised:assert any(m["content"]==QUOTE for m in body["messages"] if m["role"]=="user")
+                    outputs=[json.loads(m["content"]) for m in body["messages"] if m["role"]=="tool"]
+                    if not outputs:
+                        inputs={t["function"]["name"]:t["function"]["parameters"] for t in body["tools"]}
+                        fields=inputs["create_workbook"]["properties"]
+                        assert {"layout","worksheets"}<=fields.keys() and "dataset" not in fields
+                        params=revised_quotation() if revised else quotation()
+                        call=dict(name="create_workbook",arguments=json.dumps(params,ensure_ascii=False))
+                        msg=dict(role="assistant",content="",tool_calls=[dict(id="text_xlsx",type="function",function=call)])
+                        return self.reply(200,{"choices":[{"message":msg,"finish_reason":"tool_calls"}]})
+                    assert len(outputs)==1 and outputs[0]["success"]
+                    assert ("3 个公式" if revised else "1 个公式") in outputs[0]["data"]["layout"]
+                    reply=("样品 **240 元**，包装费 **12 元**，合计 **252 元**。原报价单已保留。" if revised else
+                           "8 件样品，合计 **200 元**。修改数量或单价后，小计会自动更新。")
+                    return self.reply(200,{"choices":[{"message":dict(role="assistant",content=reply),"finish_reason":"stop"}]})
             if roles and isinstance(question,str) and question.startswith("长清单复查"):
                 assert len(question)>4000 and question.endswith("问题末行")
                 reply="### 清单复查\n\n"+("库存核对完成，保留物料编码。\n\n"*900)+"完整回复末行"
