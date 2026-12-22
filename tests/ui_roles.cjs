@@ -122,6 +122,52 @@ async function checkShopExport(chat,input,save){
  assert(await reply.evaluate(el=>el.scrollWidth<=el.clientWidth+1))
  await save('手机1688投放图表与下载')
 }
+async function checkWorkbookSkill(chat,input,save){
+ phase='Excel 工作簿技能 · 两张不同的图片'
+ const data=await chat.evaluate(require(path.resolve('tests/sheet_samples.cjs')))
+ const files=data.map(x=>({name:'样表.png',mimeType:'image/png',buffer:Buffer.from(x,'base64')}))
+ await chat.setViewportSize(desktop)
+ await click('新对话',chat)
+ await input.fill('/Excel')
+ const option=chat.getByRole('option',{name:/Excel 工作簿/})
+ await show(option)
+ await save('选择Excel技能')
+ await option.click()
+ await show(chat.locator('.chat-skill-pill',{hasText:'Excel 工作簿'}))
+ await chat.locator('.chat-bottom input[type=file]').setInputFiles(files.slice(0,2))
+ await show(chat.locator('.chat-bottom .jr-photo').nth(1))
+ await input.fill('请按图做一份可编辑的 Excel，验收单算出金额和到货率，库位卡单独一页。')
+ await save('两种版式待发送')
+ await input.press('Enter')
+ const reply=chat.locator('.chat-turn').last(),file=reply.locator('.jr-download')
+ await show(file)
+ assert.match(await reply.innerText(),/209\.50/)
+ await save('两种版式导出')
+ await chat.setViewportSize(mobile)
+ await chat.reload()
+ await show(file)
+ const download=async(name)=>{
+  const [result]=await Promise.all([chat.waitForEvent('download'),file.click()])
+  assert.equal(result.suggestedFilename(),name+'.xlsx')
+  assert.equal(await result.failure(),null)
+  if(output)await result.saveAs(path.join(output,name+'.xlsx'))
+ }
+ await download('到货验收与库位')
+ assert(await reply.evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+ await save('手机两种版式')
+ await click('新对话',chat)
+ await chat.locator('.chat-bottom input[type=file]').setInputFiles(files[2])
+ await show(chat.locator('.chat-bottom .jr-photo'))
+ await input.fill('将这张库存表按原图导出 Excel，物料编码保留前导零。')
+ await input.press('Enter')
+ await show(file)
+ await download('库存表')
+ await save('手机库存表自动识别')
+ await chat.setViewportSize(desktop)
+ await click('新对话',chat)
+ console.log('OK  Excel skill via slash and auto, unrelated images, different headers, mobile reload and downloads')
+}
+
 async function checkWideSheets(chat,input,save){
  phase='三张超宽表格截图紧凑排列'
  const heights=[119,103,72]
@@ -420,6 +466,7 @@ async function checkShopUploads(chat,input,save){
  await click('新对话',chat)
  await checkPhotos(chat,input,save)
  await checkWideSheets(chat,input,save)
+ await checkWorkbookSkill(chat,input,save)
  console.log('OK  1688 documents, image paste, removing, typing, drop, reload, mobile')
 }
 

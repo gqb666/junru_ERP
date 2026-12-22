@@ -39,6 +39,9 @@ def parameters(job, shop):
         if args.get(kind+"_id")==ref.get("id") and ref.get("label"):
             values[{"order":"external_no","customer":"customer","seller":"seller"}[kind]]=ref["label"]
     if job.name in FILES and "rows" in args:values["input_rows"]=len(args["rows"])
+    if job.name=="create_workbook" and "worksheets" in args:
+        values["input_sheets"]=len(args["worksheets"])
+        values["input_rows"]=sum(len(sheet["cells"]) for sheet in args["worksheets"])
     if job.name=="write_file" and "content" in args:values["characters"]=len(args["content"])
     if job.name=="write_file" and "name" in args:values["name"]=args["name"]
     return values
@@ -146,7 +149,7 @@ def read(s,req,d,*,shop=False):
         _,external,_=agent_space.activate(s,u,flags,items,record.get("profile"),shop)
         need(tool in external,"此 MCP 工具已经停用或取消共享。",403,"FORBIDDEN")
     else:
-        need(tool in (shop_agent.allowed(u,attached=tool=='read_file') if shop else acl.allowed_tools(u)) and acl.permitted(u,tool),
+        need(tool in (shop_agent.allowed(u,attached=tool in ("read_file","accio_workbook_check")) if shop else acl.allowed_tools(u)) and acl.permitted(u,tool),
              "该工具权限已变更。",403,"FORBIDDEN")
     if "store_scope" in record:
         need(record["store_scope"]==shop_agent.scope(u,flags),"店铺授权已变更。",403,"FORBIDDEN")

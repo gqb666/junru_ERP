@@ -3,13 +3,13 @@ business chat's history. Both endpoint selection and dispatch are server-side.""
 from datetime import date,timedelta
 from agent.extended_schemas import SHOP,GUIDES
 from agent.toolkit import TOOLS
-from . import ai_access as acl,commerce,config,playbooks,permissions,shop_ads
+from . import ai_access as acl,commerce,config,playbooks,permissions,shop_ads,excel_skill
 from .core import need,day
 from .wangwang import account
 
 KIND="shop_chat_turn"
 SHEETS={"create_workbook","draw_chart"}
-OUTPUT_FIELDS={"title","columns","rows","kind","x","y","layout"}
+OUTPUT_FIELDS={"title","columns","rows","kind","x","y","layout","worksheets"}
 DETAIL="shop_1688_inquiry_details"
 BUYERS={"shop_1688_inquiry_compare",DETAIL}
 # This schema is only mounted on the authenticated, in-memory shop chat MCP.
@@ -35,8 +35,12 @@ def shop_catalog():
         base=TOOLS[name]
         fields={k:v for k,v in base["inputSchema"]["properties"].items() if k in OUTPUT_FIELDS}
         shape=dict(type="object",properties=fields,required=["columns","rows"],additionalProperties=False)
+        if name=="create_workbook":
+            shape.pop("required")
+            shape["oneOf"]=[dict(required=["columns","rows"],**{"not":{"required":["worksheets"]}}),
+                dict(required=["worksheets"],**{"not":{"anyOf":[{"required":[k]} for k in ("columns","rows","layout")]}})]
         description=("绘制交互图表，同时生成含全部列和原生图表的 Excel。x 和 y 是列标题，y 为数值列。"
-                     if name=="draw_chart" else "将查询结果的列和数据行制作成 Excel 工作簿。按模板导出时一次提交所有分组。")
+                     if name=="draw_chart" else "制作 Excel。规则表格用 columns 和 rows，独立版式用 worksheets。一次提交全部工作表。")
         catalog[name]=base|dict(inputSchema=shape,description=description)
     return catalog
 
@@ -127,14 +131,15 @@ def scope(u,flags):
 
 def allowed(u,*,attached=False):
     available=set(SHOP)|set(GUIDES)|SHEETS
-    if attached:available.add("read_file")
+    if attached:available.update({"read_file","accio_workbook_check"})
     return acl.allowed_tools(u)&available
 
 def book(row,tools):
     # Only platform workflows, including the Accio Work installation index.
     # A company-created document called "1688-..." is never read from Draft.
     name=row["id"]
-    links=[t for t in dict.fromkeys([*row["tools"],*playbooks.shop_tools(name)]) if t in tools and t in SHOP]
+    scope=SHEETS if name==excel_skill.ID else SHOP
+    links=[t for t in dict.fromkeys([*row["tools"],*playbooks.shop_tools(name)]) if t in tools and t in scope]
     return {k:row[k] for k in ("id","title","category","summary")}|dict(
         tools=links,mode="mapped" if links else "guide" if row["mode"]=="guide" else "dependency")
 
@@ -144,7 +149,9 @@ def guides(u,query="",offset=0,limit=500):
     terms=query.lower().replace("-"," ").split()
     rows=[]
     for row in playbooks.index().values():
-        if row["category"]!="1688" or not row["id"].startswith("1688-"):continue
+        if row["id"]==excel_skill.ID:
+            if not excel_skill.SCOPE<=acl.flags(u):continue
+        elif row["category"]!="1688" or not row["id"].startswith("1688-"):continue
         if not all(t in " ".join([row["title"],row["id"].replace("-"," "),row["summary"]]).lower() for t in terms):continue
         rows.append(book(row,tools))
     rows.sort(key=lambda x:(x["id"]!=query,not x["tools"],x["title"]))
@@ -153,6 +160,7 @@ def guides(u,query="",offset=0,limit=500):
 def get_guide(u,name):
     need("load_skill" in allowed(u),"当前账号未开放店铺技能。",403,"FORBIDDEN")
     row=playbooks.index().get(name)
+    if row and name==excel_skill.ID and excel_skill.SCOPE<=acl.flags(u):return row
     need(row and row["category"]=="1688" and name.startswith("1688-"),"只能加载 1688 店铺工作流。",403,"FORBIDDEN")
     return row
 
@@ -179,7 +187,8 @@ def guide_call(u,name,args):
 def check_output(name,args):
     if name in SHEETS:
         schema=CATALOG[name]["inputSchema"]
-        need(set(args)<=schema["properties"].keys() and set(schema["required"])<=set(args),
+        required={"worksheets"} if name=="create_workbook" and "worksheets" in args else {"columns","rows"}
+        need(set(args)<=schema["properties"].keys() and required<=set(args),
              "只能用本次店铺查询结果制作图表或 Excel。",403,"FORBIDDEN")
 
 def output(u,name,args,evidence):
@@ -187,6 +196,8 @@ def output(u,name,args,evidence):
     from . import excel,worktools
     need(name in SHEETS and acl.permitted(u,name),"当前账号未开放个人文件。",403,"FORBIDDEN")
     check_output(name,args)
+    if name=="create_workbook" and "worksheets" in args:
+        return worktools.save_sheets(u,args,trial=False)
     t=excel.custom(args["columns"],args["rows"],args.get("title") or "1688 店铺数据")
     if "layout" in args:
         from .workbook_layout import ad_template
@@ -217,7 +228,11 @@ def system(turn):
     msg+="\n技能中给出店铺的方案简称和编号时，把它当作该店内部叫法。查单个方案时用 shop_1688_ad_plans 或 shop_1688_ad_records，传该店 store、solution_id 字符串和报表日期。不要按简称搜索平台计划，创建与开始日不能当作报表起点。"
     msg+="\n同名 SKA 要按已核实的方案编号区分。带简称的单项已在同名汇总和全店中，不能重复相加。按实际可核对的日期给出消耗、点击次数、点击成本、询盘量、询盘转化率及询盘成本。部分缺失单列并标日期。分段查询合计按总消耗、总点击、总询盘重算，不能平均百分比。"
     if getattr(turn,"template",None):
-        msg+="\n按图片填表或导出时，沿用用户对每家店的工具名称更正。例如用户确认某店的搜索展播对应品牌包时，把该店品牌包的实际数据只填进搜索展播一次，勿跨店套用。按同一报表期间查齐各页，再核对各店消耗、点击和询盘。"
+        msg+="\n只在广告投放样表中应用对应的广告规则。沿用用户对该店工具名的更正，原名与简称只计一次。按同一报表期间查齐各页，核对消耗、点击和询盘。多店同一版式可把店铺列放进 rows，用 layout.sheet_by 按店分表。不要强加其他样表没有的字段或分组。"
+    if getattr(turn,"excel_method",False):
+        msg+="\n也可以仅依据用户主动提供的图片、文件和数字制表，明确为附件数据。无需查询无关店铺，不读取内部台账；不同结构用 worksheets。"
+    if "accio_workbook_check" in turn.allowed:
+        msg+="\n核对本轮所附 Excel 的公式和错引可用 accio_workbook_check，无需文件编号。静态检查不能证明业务口径正确。"
     if getattr(turn,"plans",None) and turn.plans.labels:
         msg+="\n填写图片、表格中的广告工具时先查 shop_1688_ad_matrix，按模板顺序逐店填写。投放报表会按本店配置自动核对内部简称，检查 summary 中按编号分列的六项指标。简称前的 SKA- 可省略。按编号的汇总优先于分页和预算档位，不把同名合计代入某一项，不因平台原名不同就写未返回。若仍有疑问按该编号核对。明确区分模板小计与全店总计。"
     if BUYERS<=turn.allowed:msg+="\n"+INQUIRY_RULES+"\n"+SHOP_INQUIRY_RULES

@@ -83,9 +83,12 @@ def _source(path):
 
 def index():
     from .accio_library import target
+    from . import excel_skill
     installed=_source(config.HOME/"playbooks.json")
     cloud=_source(target())
-    return {**installed,**cloud}
+    entries={**installed,**cloud}
+    entries[excel_skill.ID]=excel_skill.card(entries.get(excel_skill.ID))
+    return entries
 
 def inventory():
     from .accio_library import target,status
@@ -93,6 +96,7 @@ def inventory():
     cloud=_source(target())
     source={k:dict(origin="both" if k in installed and k in cloud else "official" if k in cloud else "installed",
                    version=row["version"],scripts=row["scripts"]) for k,row in {**installed,**cloud}.items()}
+    source.setdefault("xlsx",dict(origin="builtin",version="builtin",scripts=False))
     return dict(installed=len(installed),cloud=len(cloud),overlap=len(installed.keys()&cloud.keys()),
                 sources=source,sync=status())
 

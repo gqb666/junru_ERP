@@ -116,6 +116,32 @@ def mock_provider(chat_only=False,roles=False):
             if body.get("model") != "demo-1":
                 return self.reply(400, {"error": "Incorrect model assignment"})
             question=next((msg["content"] for msg in reversed(body["messages"]) if msg["role"]=="user"),None)
+            if roles and isinstance(question,list):
+                from sheet_examples import QUESTION,QUESTION_AUTO,forms,inventory
+                text=question[0]["text"]
+                if text in (QUESTION,QUESTION_AUTO):
+                    system=body["messages"][0]["content"]
+                    inputs={row["function"]["name"]:row["function"]["parameters"] for row in body["tools"]}
+                    assert "worksheets" in inputs["create_workbook"]["properties"] and "Excel 工作簿" in system
+                    if text==QUESTION:
+                        assert len(question)==3 and '"A2:A3"' in system and '"A1:G1"' in system
+                        assert "shop_1688_ad_matrix" in inputs and "list_orders" not in inputs
+                    else:assert len(question)==2 and '"header_row":1' in system
+                    outputs=[json.loads(m["content"]) for m in body["messages"] if m["role"]=="tool"]
+                    if not outputs:
+                        params=forms() if text==QUESTION else inventory()
+                        call={"name":"create_workbook","arguments":json.dumps(params,ensure_ascii=False)}
+                        msg=dict(role="assistant",content="",tool_calls=[dict(id="sample_xlsx",type="function",function=call)])
+                        return self.reply(200,{"choices":[{"message":msg,"finish_reason":"tool_calls"}]})
+                    assert outputs[-1]["success"],outputs[-1]
+                    receipt=outputs[-1]["data"]["layout"]
+                    if text==QUESTION:
+                        assert "10 个公式" in receipt and "1 个合并区域" in receipt
+                        reply="验收单金额合计 **209.50 元**，到货率 **85.71%**。库位卡已单独放在第二张工作表。"
+                    else:
+                        assert "3 列" in receipt and "合计" not in receipt
+                        reply="已按原图保留三列，物料编码的前导零已保留。"
+                    return self.reply(200,{"choices":[{"message":dict(role="assistant",content=reply),"finish_reason":"stop"}]})
             if roles and isinstance(question,list) and question[0]["text"]=="按我之前上传的图片格式导出 Excel":
                 assert len(question)==4 and all(p["image_url"]["url"].startswith("data:image/jpeg;") for p in question[1:])
                 system=body["messages"][0]["content"]

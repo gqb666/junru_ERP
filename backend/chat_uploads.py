@@ -4,7 +4,7 @@ import base64
 import re
 from threading import Lock
 from jsonschema import Draft202012Validator
-from agent.extended_schemas import SHEET_STYLE
+from agent.extended_schemas import IMAGE_STYLE
 
 from . import admin,ai_access,auth,db
 from .core import Rule,need,only,require,txt
@@ -16,7 +16,7 @@ from .models import uid
 _PENDING={}
 _LOCK=Lock()
 _CAPACITY=64*1024*1024
-STYLE=Draft202012Validator({"type":"object","properties":SHEET_STYLE,"additionalProperties":False})
+STYLE=Draft202012Validator({"type":"object","properties":IMAGE_STYLE,"additionalProperties":False})
 
 
 def validate(image):

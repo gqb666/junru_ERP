@@ -260,7 +260,7 @@ class ConversationScope:
             store=self.aliases[f["store"]]
             need(store["type"]=="店铺","请选择店铺")
             f["store"]=store["label"]
-        if "month" in props:
+        if "month" in props and not (name=="create_workbook" and "worksheets" in f):
             when={k:v for k,v in f.items() if k in TEMPORAL}
             via_alias=any(isinstance(raw.get(k),str) and raw[k] in self.aliases for k in ("external_no","subject"))
             if not when and (name not in ("get_order","get_payment","search_customers") or name=="get_order" and via_alias):

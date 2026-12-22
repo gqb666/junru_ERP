@@ -38,6 +38,7 @@ def report(s,u,tool,args):
 def product(s,u,args,draw=False):
     base=period(args.get("month") or day()[:7])
     trial=bool(s.get(Workspace,"main").options.get("trial",True))
+    if not draw and "worksheets" in args:return save_sheets(u,args,trial)
     key=args.get("dataset")
     if key:
         t=dataset(s,u,key,base,args)
@@ -45,6 +46,13 @@ def product(s,u,args,draw=False):
         need(not any(k in args for k in ("seller","seller_id","customer","customer_id","store")),"自定义表格不能附带业务筛选")
         t=excel.custom(args.get("columns"),args.get("rows"),args.get("title") or "数据表")
     return save_table(u,t,args,base,trial,draw)
+
+def save_sheets(u,args,trial):
+    from . import sheet_grid
+    need(set(args)<={"title","worksheets"},"独立工作表不能与其他数据源混用。")
+    name=txt(args.get("title") or "工作簿","文件名",80).removesuffix(".xlsx")+".xlsx"
+    raw,summary=sheet_grid.render(args["worksheets"],trial)
+    return artifacts.public(artifacts.save(u,name,raw,"workbook"))|dict(summary=summary)
 
 def save_table(u,t,args,base,trial,draw):
     """Render an already prepared table. No lookups or filters at this stage."""

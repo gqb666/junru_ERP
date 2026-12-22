@@ -10748,7 +10748,7 @@
     },
     {
       "name": "create_workbook",
-      "description": "生成可下载的原生 Excel 工作簿。可传 dataset 或 columns 与等宽 rows。只保存到本人文件区。",
+      "description": "制作 Excel。独立版式传 worksheets，规则表格传 columns 和 rows，内部表可传 dataset，三选一。只保存到本人文件区。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -10944,7 +10944,7 @@
                         "minimum": 1,
                         "maximum": 4096
                       },
-                      "maxItems": 100
+                      "maxItems": 2000
                     }
                   },
                   "required": [],
@@ -11022,6 +11022,199 @@
             "required": [],
             "additionalProperties": false,
             "description": "按模板制表。sheet_by 为分表列名，分表后移除该列。merge 为纵向合并的列名。sheets 按分组顺序填写表名、可选的通栏标题 heading、十六进制底色及相对列宽。sums 为求和列，ratios 为除法列，percentages 为百分比列。只传列名，不传公式。"
+          },
+          "worksheets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64,
+                  "pattern": "\\S"
+                },
+                "image": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "cells": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": [
+                        "string",
+                        "number",
+                        "null"
+                      ],
+                      "maxLength": 4000
+                    },
+                    "maxItems": 40
+                  },
+                  "maxItems": 2000,
+                  "minItems": 1
+                },
+                "merges": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z]{1,2}[1-9][0-9]{0,3}(:[A-Za-z]{1,2}[1-9][0-9]{0,3})?$",
+                    "maxLength": 13
+                  },
+                  "maxItems": 2000
+                },
+                "styles": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "range": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z]{1,2}[1-9][0-9]{0,3}(:[A-Za-z]{1,2}[1-9][0-9]{0,3})?$",
+                        "maxLength": 13
+                      },
+                      "fill": {
+                        "type": "string",
+                        "pattern": "^#?[0-9a-fA-F]{6}$",
+                        "maxLength": 7
+                      },
+                      "color": {
+                        "type": "string",
+                        "pattern": "^#?[0-9a-fA-F]{6}$",
+                        "maxLength": 7
+                      },
+                      "bold": {
+                        "type": "boolean"
+                      },
+                      "size": {
+                        "type": "integer",
+                        "minimum": 6,
+                        "maximum": 72
+                      },
+                      "align": {
+                        "type": "string",
+                        "enum": [
+                          "left",
+                          "center",
+                          "right"
+                        ]
+                      },
+                      "border": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "thin",
+                          "light",
+                          "medium"
+                        ]
+                      },
+                      "format": {
+                        "type": "string",
+                        "enum": [
+                          "text",
+                          "integer",
+                          "number",
+                          "money",
+                          "percent",
+                          "date"
+                        ]
+                      },
+                      "decimals": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 8
+                      }
+                    },
+                    "required": [
+                      "range"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "maxItems": 2000
+                },
+                "grid": {
+                  "type": "string",
+                  "enum": [
+                    "full",
+                    "light",
+                    "labels",
+                    "none"
+                  ]
+                },
+                "widths": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 4096
+                  },
+                  "maxItems": 40
+                },
+                "heights": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 4096
+                  },
+                  "maxItems": 2000
+                },
+                "calculations": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "target": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z]{1,2}[1-9][0-9]{0,3}(:[A-Za-z]{1,2}[1-9][0-9]{0,3})?$",
+                        "maxLength": 13
+                      },
+                      "op": {
+                        "type": "string",
+                        "enum": [
+                          "add",
+                          "subtract",
+                          "multiply",
+                          "divide",
+                          "sum",
+                          "average",
+                          "min",
+                          "max",
+                          "count"
+                        ]
+                      },
+                      "inputs": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z]{1,2}[1-9][0-9]{0,3}(:[A-Za-z]{1,2}[1-9][0-9]{0,3})?$",
+                          "maxLength": 13
+                        },
+                        "maxItems": 2,
+                        "minItems": 1
+                      }
+                    },
+                    "required": [
+                      "target",
+                      "op",
+                      "inputs"
+                    ],
+                    "additionalProperties": false,
+                    "description": "二元运算用两个单元格，汇总用一个区域。向下填充时给出首行的相对引用。如 target 为 E3:E9，op 为 multiply，inputs 为 C3、D3。合计可用 target E10，op sum，inputs 仅 E3:E9。"
+                  },
+                  "maxItems": 2000
+                }
+              },
+              "required": [
+                "name",
+                "cells"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 30,
+            "minItems": 1,
+            "description": "独立工作表。适合表单、多层表头、分区及不同列数。cells 从 A1 起含完整标题、表头、数据和页尾，空格填 null。image 是参照图片序号。merges 为 A1 区域。styles 指定区域颜色、格式等。calculations 只用本表引用，公式目标留空。传 worksheets 时仅另传文件名 title。"
           }
         },
         "required": [],
@@ -11047,6 +11240,11 @@
                   "required": [
                     "layout"
                   ]
+                },
+                {
+                  "required": [
+                    "worksheets"
+                  ]
                 }
               ]
             }
@@ -11057,8 +11255,76 @@
               "rows"
             ],
             "not": {
-              "required": [
-                "dataset"
+              "anyOf": [
+                {
+                  "required": [
+                    "dataset"
+                  ]
+                },
+                {
+                  "required": [
+                    "worksheets"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "required": [
+              "worksheets"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "month"
+                  ]
+                },
+                {
+                  "required": [
+                    "dataset"
+                  ]
+                },
+                {
+                  "required": [
+                    "columns"
+                  ]
+                },
+                {
+                  "required": [
+                    "rows"
+                  ]
+                },
+                {
+                  "required": [
+                    "store"
+                  ]
+                },
+                {
+                  "required": [
+                    "seller"
+                  ]
+                },
+                {
+                  "required": [
+                    "seller_id"
+                  ]
+                },
+                {
+                  "required": [
+                    "customer"
+                  ]
+                },
+                {
+                  "required": [
+                    "customer_id"
+                  ]
+                },
+                {
+                  "required": [
+                    "layout"
+                  ]
+                }
               ]
             }
           }

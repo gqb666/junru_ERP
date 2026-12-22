@@ -1,6 +1,5 @@
 """Worksheet layouts for create_workbook. Only server-authored arithmetic is executable."""
 from decimal import Decimal
-from io import BytesIO
 import re
 from statistics import median
 
@@ -205,6 +204,11 @@ def formulas(ws,rows,first,sums,ratios,total):
 def fill(color):
     return PatternFill("solid",fgColor=color.strip().lstrip("#").upper())
 
+def foreground(bg):
+    rgb=bg.fgColor.rgb[-6:]
+    luminance=sum(int(rgb[j:j+2],16)*w for j,w in ((0,.299),(2,.587),(4,.114)))
+    return "000000" if luminance>145 else "FFFFFF"
+
 
 def draw(ws,headers,rows,style,layout):
     ad,label,merge,sums,amounts,rates,ratios,total=prepare(headers,rows,layout)
@@ -223,9 +227,9 @@ def draw(ws,headers,rows,style,layout):
     if heading:
         if len(headers)>1:ws.merge_cells(start_row=1,start_column=1,end_row=1,end_column=len(headers))
         excel.put(ws["A1"],heading)
-        ws["A1"].font=font
         ws["A1"].alignment=mid
-        ws["A1"].fill=fill(style.get("title_fill","FCE4D6"))
+        ws["A1"].fill=fill(style.get("title_fill","FFFFFF"))
+        ws["A1"].font=Font(name="微软雅黑",size=10,color=foreground(ws["A1"].fill))
         ws.row_dimensions[1].height=17
     grid=style.get("grid","full")
     def border(color):
@@ -233,11 +237,10 @@ def draw(ws,headers,rows,style,layout):
         return Border(left=line,right=line,top=line,bottom=line)
     dark=border("000000")
     light=border("DDDDDD")
-    head=fill(style.get("header_fill","FFFF00"))
-    rgb=head.fgColor.rgb[-6:]
-    shade=sum(int(rgb[j:j+2],16)*w for j,w in ((0,.299),(2,.587),(4,.114)))
-    title_font=font if shade>145 else Font(name="微软雅黑",size=10,color="FFFFFF")
-    bottom=fill(style.get("total_fill","FFF2CC"))
+    head=fill(style.get("header_fill","FFFFFF"))
+    title_font=Font(name="微软雅黑",size=10,color=foreground(head))
+    bottom=fill(style.get("total_fill","FFFFFF"))
+    bottom_font=Font(name="微软雅黑",size=10,color=foreground(bottom))
     ws.row_dimensions[first-1].height=18
     sizes=style.get("widths",[])
     defaults=dict(zip(AD_COLUMNS,[13.5,25,16,13,20,13,22,20]))
@@ -268,7 +271,9 @@ def draw(ws,headers,rows,style,layout):
             align=style.get("label_align","left" if grid=="labels" and offset else "center")
             cell.alignment=left if i==label and align=="left" else mid
             if grid!="none":cell.border=dark if grid=="full" or grid=="labels" and i<=label else light
-            if total and r==last and i not in merge and (not style.get("total_label_only") or i==label):cell.fill=bottom
+            if total and r==last and i not in merge and (not style.get("total_label_only") or i==label):
+                cell.fill=bottom
+                cell.font=bottom_font
             if i in rates:cell.number_format="0.00%"
             elif i in amounts or i in ratios:cell.number_format="0.00"
             elif ad and i in sums:cell.number_format="0"
@@ -293,6 +298,7 @@ def draw(ws,headers,rows,style,layout):
 
 def render(table,layout,trial=False):
     book=Workbook()
+    book._named_styles["Normal"].font=Font(name="Microsoft YaHei",size=10)
     book.remove(book.active)
     book.properties.creator="君如协同"
     caches=[]
@@ -304,7 +310,6 @@ def render(table,layout,trial=False):
         values,detail=draw(ws,headers,rows,style,layout)
         descriptions.append(detail)
         caches.append(values)
-    out=BytesIO()
-    book.save(out)
-    summary=f"按模板生成 {len(caches)} 张工作表。"+"。".join(descriptions)
-    return excel.cache_formulas(out.getvalue(),caches),summary[:800]
+    raw=excel.checked_template(book,caches)
+    summary=f"按模板生成并复核 {len(caches)} 张工作表。"+"。".join(descriptions)
+    return raw,summary[:800]

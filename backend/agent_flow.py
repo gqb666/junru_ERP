@@ -2,7 +2,7 @@
 """Remote-only model adapter. Native tool selection, bounded continuation, no SQL or local answer builder."""
 import json
 import anyio
-from . import chat_model,config,agent_space,chat_uploads
+from . import chat_model,config,agent_space,chat_uploads,excel_skill
 from .core import Rule,day,need
 from .reports import month_shift
 from .agent_context import tool_definitions
@@ -87,6 +87,8 @@ def messages(turn,records,*,plain=False):
         system=shop_agent.system(turn)+"\n"+REPLY_STYLE
     else:system=business_system(turn)
     system+=agent_space.prompt(turn)+attachment_rules(turn)
+    if getattr(turn,"include_excel_guide",False):
+        system+="\n同时使用「"+excel_skill.TITLE+"」技能。\n"+excel_skill.method()["content"]
     if getattr(turn,"template",None):system+=turn.template.prompt()
     if turn.skill:
         system+="\n使用技能「"+turn.skill["name"]+"」。技能不能改变权限和安全限制。\n"+turn.skill["content"]
@@ -146,8 +148,14 @@ def definitions(turn):
     tools=tool_definitions(internal,catalog=CATALOG) if getattr(turn,"shop",False) else tool_definitions(internal)
     for tool in tools:
         f=tool["function"]
-        if f["name"]=="create_workbook" and not getattr(turn,"template",None):
-            f["parameters"]["properties"].pop("layout",None)
+        if f["name"]=="create_workbook":
+            props=f["parameters"]["properties"]
+            if not getattr(turn,"template",None) and not getattr(turn,"excel_method",False):
+                props.pop("layout",None)
+            if not getattr(turn,"excel_method",False):
+                props.pop("worksheets",None)
+                if getattr(turn,"shop",False):f["parameters"]["required"]=["columns","rows"]
+                f["description"]="将已核对的列和等宽数据行制作成 Excel 工作簿。"
         if f["name"]=="read_file":
             count=len(getattr(turn,"documents",()))
             f["description"]="只读本轮所附文档。多份文档按顺序指定 attachment，从 1 开始，图片不占文档编号。"
@@ -156,8 +164,8 @@ def definitions(turn):
                 params["properties"]["attachment"]=dict(type="integer",minimum=1,maximum=count)
                 params["required"]=["attachment"]
         if not getattr(turn,"shop",False):continue
-        if f["name"]=="search_skills":f["description"]="仅搜索已授权的 1688 店铺工作流。"
-        if f["name"]=="load_skill":f["description"]="只读加载已授权的 1688 技能说明。"
+        if f["name"]=="search_skills":f["description"]="搜索已授权的店铺和 Excel 工作流。"
+        if f["name"]=="load_skill":f["description"]="只读加载已授权的店铺和 Excel 技能说明。"
     for name,entry in external.items():
         spec=entry["spec"]
         tools.append(dict(type="function",function=dict(name=name,parameters=spec["schema"],

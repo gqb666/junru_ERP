@@ -217,8 +217,14 @@ def test_shop_ad_file_after_two_queries(web,platform,provider,actor,tool):
     assert [s["tool"] for s in result["steps"] if s.get("tool")]==["shop_1688_ad_compare","shop_1688_ad_matrix",tool]
     assert len(platform.calls)==2
     definitions={i["function"]["name"]:i["function"]["parameters"] for i in provider.requests[0]["tools"]}
-    assert definitions[tool]["required"]==["columns","rows"]
-    assert set(definitions[tool]["properties"])=={"columns","rows","title","progress",*axes}
+    expected={"columns","rows","title","progress",*axes}
+    if tool=="create_workbook":
+        # The template skill may instead supply independent worksheets.
+        expected.update({"layout","worksheets"})
+        assert definitions[tool]["required"]==[]
+        assert definitions[tool]["properties"]["worksheets"]["items"]["required"]==["name","cells"]
+    else:assert definitions[tool]["required"]==["columns","rows"]
+    assert set(definitions[tool]["properties"])==expected
     assert provider.facts()[-1]["data"]["created"]
     file,=[s for s in result["sources"] if s.get("file_id")]
     assert file["file_id"] not in str(provider.requests)

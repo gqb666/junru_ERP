@@ -15,7 +15,7 @@ const names:Record<string,string>={
  label:'名称',min_spend:'最低消耗',sort:'排序',dimension:'维度',product:'商品',group_by:'分组依据',by_person:'按人汇总',
  assigned:'已分配',bucket:'区间',converted:'已转化',date_basis:'日期依据',entry_scope:'录单范围',online:'线上',payment_status:'收款状态',
  review:'审核',stage:'阶段',status:'状态',team:'分组',kind:'类型',query:'搜索内容',customer:'客户',seller:'销售',external_no:'单号',
- number:'流水号',payer:'付款方',dataset:'报表',title:'标题',columns:'列名',x:'横轴',y:'纵轴',length:'读取长度',mode:'模式',input_rows:'输入行数',
+ number:'流水号',payer:'付款方',dataset:'报表',title:'标题',columns:'列名',x:'横轴',y:'纵轴',length:'读取长度',mode:'模式',input_rows:'输入行数',input_sheets:'工作表数',
  as_of:'截至日期',total:'记录数',group_total:'分组数',approved_count:'已审核',pending_count:'待审核',rejected_count:'已退回',
  approved_orders:'已审订单',pending_orders:'待审订单',rejected_orders:'退回订单',net_sales:'净签约额',adjustments:'调整金额',
  allocated_cash:'已分配回款',signed_month_collected:'签约月已收',receivable_end:'期末未收',sales_target:'销售目标',cash_budget:'预算回款',

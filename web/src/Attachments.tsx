@@ -161,10 +161,9 @@ export function priorSheetStyle(attachments?:AttachmentInfo[]){
   canvas.height=img.naturalHeight
   ctx.drawImage(img,0,0)
   const style=sheetStyle(ctx.getImageData(0,0,canvas.width,canvas.height))
-  if(!style)return
-  styles.push(style)
+  styles.push(style??{})
  }
- return {turn,styles}
+ if(styles.some(style=>Object.keys(style).length))return {turn,styles}
 }
 
 function PhotoDialog({photo,close}:{photo:FileView;close:()=>void}){

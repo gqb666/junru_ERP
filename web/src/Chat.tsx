@@ -111,12 +111,15 @@ export function Chat(){
   return()=>{active=false}
  },[shop,d.shop_chat_scope])
  const library=can('library')?[...personalSkills(d),...d.skills].filter(s=>s.usable&&(s.channel==='agent1688')===shop):[]
- const skills:Option[]=shop?[...library,...storeSkills]:library
+ const workbook=can('library')&&can('playbooks')&&can('query')&&can('files')
+ const skills:Option[]=shop?[...library,...storeSkills]:workbook?[...library,
+  {id:'guide:xlsx',name:'Excel 工作簿',description:'按图片或数据制表，保留布局、合并区域和计算公式。'}]:library
+ const names=(s:Option)=>s.id==='guide:xlsx'?[s.name,s.id,'excel','xlsx','表格']: [s.name,s.id]
  const trial=can('library')&&can('admin')&&tab.startsWith('test:')?d.skills.find(s=>(s.channel==='agent1688')===shop&&s.id===tab.slice(5)&&s.can_manage&&['草稿','已停用'].includes(s.status)):undefined
  const [guide,loadGuide]=useState<{id:string;name:string;description:string}>()
  const skill=trial&&selection===tab?trial:guide?.id===selection?guide:skills.find(s=>s.id===selection)
  const slash=question.match(/^\/([^\s]*)$/)
- const options=slash?skills.filter(s=>[s.name,s.id].some(name=>shop?name.toLowerCase().includes(slash[1].toLowerCase()):name.toLowerCase().startsWith(slash[1].toLowerCase()))).slice(0,shop?skills.length:7):[]
+ const options=slash?skills.filter(s=>names(s).some(name=>shop?name.toLowerCase().includes(slash[1].toLowerCase()):name.toLowerCase().startsWith(slash[1].toLowerCase()))).slice(0,shop?skills.length:7):[]
  useEffect(()=>{
   if(!slash||!options.length)return
   document.querySelector<HTMLElement>('.chat-slash [aria-selected="true"]')?.scrollIntoView({block:'nearest'})
@@ -127,6 +130,7 @@ export function Chat(){
  }
  useEffect(()=>{
   if(tab==='daily')return
+  if(tab==='guide:xlsx'&&!workbook)return
   if(shop){
    const selected=trial||skills.find(s=>s.id===tab)
    if(selected&&selection!==tab)useSkill(selected)
@@ -206,9 +210,11 @@ export function Chat(){
   let text=value.trim()||'请概括附件的主要内容。',id=choice
   if(text.startsWith('/')){
    const command=text.slice(1)
-   const named=skills.find(item=>[item.name,item.id].includes(command.split(/\s+/)[0]))
+   const keyword=command.split(/\s+/)[0].toLowerCase()
+   const named=skills.find(item=>names(item).some(name=>name.toLowerCase()===keyword))
    if(!named){notice('没有找到这项技能。输入 / 查看可用技能。',true);return}
-   text=command.slice(command.split(/\s+/)[0].length).trim()
+   text=command.slice(keyword.length).trim()
+   if(named.id==='guide:xlsx')text=text.replace(/^工作簿(?:\s+|$)/,'')
    if(!text){useSkill(named);return}
    id=named.id
   }

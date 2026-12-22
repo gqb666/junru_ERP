@@ -33,6 +33,7 @@ const setupProvider=new URLSearchParams(location.search).get('setup')==='provide
 // carries no account ID, conversation text, access token or snapshot handle.
 function destination(){
  const hash=location.hash.slice(1)
+ if(hash==='chat/excel'||hash==='agent1688/excel')return {page:hash.split('/')[0],tab:'guide:xlsx'}
  const agent=/^(chat|agent1688)\/([a-f0-9]{32})$/.exec(hash)
  if(agent)return {page:agent[1],tab:'profile:'+agent[2]}
  const link=/^stores\/inquiry\/(\d{4}-\d\d-\d\d)\/([^/]{1,160})((?:\/(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d){0,2})$/.exec(hash)
@@ -126,6 +127,7 @@ function App(){
    }
    setToast(undefined);setStack([]);setAI(false);setRoute(r);setTab(tab||(r==='insights'?'manager':'daily'))
    if(tab?.startsWith('profile:')&&(r==='chat'||r==='agent1688'))history.replaceState(null,'','#'+r+'/'+tab.slice(8))
+   else if(tab==='guide:xlsx'&&(r==='chat'||r==='agent1688'))history.replaceState(null,'','#'+r+'/excel')
    else if(!tab||r!=='stores'||destination().tab!==tab)history.replaceState(null,'','#'+r)
    if(!['sales','insights'].includes(r)&&Object.values(filterRef.current).some(Boolean))void refresh(undefined,noFilter)
    document.getElementById('main-view')?.scrollTo({top:0})

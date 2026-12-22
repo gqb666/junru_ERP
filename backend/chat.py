@@ -12,12 +12,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import defer
 from mcp.shared.memory import create_connected_server_and_client_session
 from agent import server,merchant
-from agent.extended_schemas import REPORTS,FILES,SHOP,EXTRA,NATIVE,ATTACHED
+from agent.extended_schemas import REPORTS,FILES,SHOP,EXTRA,NATIVE,ATTACHED,WRITES
 from agent.toolkit import TOOLS, check, wrap
 from . import admin,ai_access as acl,auth,config,db,gateway,skills,agent_space,remote_mcp,chat_media,chat_uploads
 from .core import Rule,get,need,only,period,trace,txt,in_team,day
 from .models import Draft,User,Sale,Customer,Inquiry,Payment,uid
 from . import tool_scope,finance,agent_flow,agent_result,shop_agent,query_runtime,chat_inspection,step_notes,shop_ads,tool_recovery,chat_templates
+from . import excel_skill
 from .agent_context import ConversationScope,KINDS
 from .agent_evidence import Evidence,KEYS
 from .chat_protocol import contains_packet
@@ -43,6 +44,7 @@ def context(s,req,shop=False):
 
 def chosen_skill(u,items,flags,key,shop=False):
     if not key:return None
+    if key==excel_skill.KEY:return excel_skill.selected(flags)
     if key.startswith("guide:"):
         if shop:return shop_agent.selected(u,key)
         from sqlalchemy.orm import object_session
@@ -238,12 +240,21 @@ class Turn:
     attachments:tuple=()
     images:tuple=()
     template:chat_templates.Request|None=None
+    excel_method:bool=False
     profile:dict=field(default_factory=dict)
     external:dict=field(default_factory=dict)
     profile_stamp:str=""
 
     @property
     def run_key(self):return (self.actor,self.shop)
+
+    @property
+    def skill_name(self):
+        return self.skill["name"] if self.skill else excel_skill.TITLE if self.excel_method else ""
+
+    @property
+    def include_excel_guide(self):
+        return self.excel_method and not excel_skill.supplied(self.skill,self.profile)
 
     def verify(self,s):
         u,model,flags,items,scope=context(s,self.req,self.shop)
@@ -265,9 +276,9 @@ class Turn:
     def resolve_sync(self,name,raw):
         if name in self.external and name in self.allowed:return remote_mcp.validate(self.external[name],raw)
         need(name in self.allowed and name in acl.TOOL_RIGHTS,"当前账号或技能不能使用此工具。",403,"FORBIDDEN")
-        if name=="create_workbook" and self.template:
+        if name=="create_workbook" and (self.template or self.excel_method):
             if self.shop:shop_agent.check_output(name,raw)
-            raw=self.template.apply(raw,self.shop_names)
+            if self.template:raw=self.template.apply(raw,self.shop_names)
             chat_templates.validate(raw)
         if self.skill and self.skill_id.startswith("guide:") and name in ("read_accio_tool","request_accio_action"):
             need(raw.get("name") in self.skill.get("provider_tools",[]),"该工具不属于所选工作流。",403,"FORBIDDEN")
@@ -350,11 +361,11 @@ class Turn:
             kind={"合同":"order","客户":"client","流水":"receipt","销售":"seller"}.get(alias["type"])
             if kind and alias.get("key"):evidence.refs.add((kind,alias["key"]))
         msg=dict(question=self.text,answer=answer,sources=evidence.sources,month=self.month,
-                 skill=self.skill["name"] if self.skill else "",steps=steps,
+                 skill=self.skill_name,steps=steps,
                  references=sorted(evidence.refs),prior=state_data,model=self.model,
                  binding=self.policy,masked=masked[:2800],aliases=aliases)
         if self.attachments:msg["attachments"]=list(self.attachments)
-        if self.images and self.template and self.template.styles:
+        if self.images and self.template and any(self.template.styles):
             msg["sheet_styles"]=self.template.styles
         if self.shop:shop_agent.buyer_links(msg)
         encrypted=encode_turn(msg)
@@ -419,8 +430,11 @@ def prepare(s,req,d,shop=False):
     allowed=acl.allowed_tools(u) if "query" in flags else set()
     if shop:
         allowed=shop_agent.allowed(u,attached=bool(ids))
-        if skill and (skill["tools"] or selection.startswith("guide:")):
+        if skill and selection!=excel_skill.KEY and (skill["tools"] or selection.startswith("guide:")):
             allowed.intersection_update(set(skill["tools"])|shop_agent.SHEETS|{"read_file","load_skill","list_1688_stores"})
+    elif selection==excel_skill.KEY:
+        # A format selection should not remove the user's authorized read tools.
+        allowed.difference_update(WRITES-shop_agent.SHEETS-{"accio_workbook_check"})
     elif skill and not skill["builtin"] and not skill.get("personal"):
         permitted=set(skill["tools"])
         if selection.startswith("guide:"):permitted.update({"read_file","write_file","create_workbook","draw_chart","load_skill"})
@@ -494,10 +508,11 @@ def prepare(s,req,d,shop=False):
     if d.get("image"):
         chat_uploads.validate(d["image"])
         images.append(d["image"])
+        styles.append({})
         attachments.append(dict(name=txt(d.get("image_name") or "图片","图片名称",105),kind="image"))
     template=None
     if "create_workbook" in allowed and {"files","query"}<=flags:
-        if images:template=chat_templates.from_photos(text,styles)
+        if images:template=chat_templates.from_photos(text,styles,selected=excel_skill.supplied(skill,profile))
         elif not refs:template=chat_templates.recall(s,text,history_for_template,model.get("vision"),d.get("prior_style"))
         if not template and chat_templates.STRUCTURE.search(text) and not (
                 chat_templates.DEFAULT.search(text) or chat_templates.SKIP.search(text)):
@@ -507,7 +522,7 @@ def prepare(s,req,d,shop=False):
     return Turn(req,u.id,scope,text,base,previous,thread,last_id,key,policy,selection,skill,allowed,
         ConversationScope(text,base,previous,aliases=evidence.values),evidence,memory,ROLES[u.role],trial,model["model"],file_id=ids[0] if ids else "",documents=tuple(ids),attachments=tuple(attachments),images=tuple(images),shop=shop,
         profile=profile,external=external,profile_stamp=stamp,
-        archive=archive,template=template,
+        archive=archive,template=template,excel_method=excel_skill.auto(text,template,flags,allowed,skill,profile),
         shop_names=shop_names,plans=plans,concurrency=acl.query_concurrency(u))
 
 
@@ -848,6 +863,7 @@ async def generate(turn):
         detail=f"衔接最近 {len(turn.memory)//2} 轮对话" if turn.memory else "新问题"
         if turn.template and turn.template.prior:detail+=" · 已参考本会话的表格模板"
         if turn.skill:detail+=" · 已加载「"+turn.skill["name"]+"」"
+        if turn.include_excel_guide:detail+=" · 已加载「"+excel_skill.TITLE+"」"
         yield log.finish(detail)
         stage,description="阅读问题",""
         while turn.requests<agent_flow.MAX_REQUESTS:
@@ -1041,7 +1057,7 @@ async def generate(turn):
             answer+=note
             yield event("delta",text=note)
         await anyio.to_thread.run_sync(turn.persist,answer,masked,log.steps,executed)
-        yield event("done",thread_id=turn.thread,sources=evidence.sources,skill=turn.skill["name"] if turn.skill else "",
+        yield event("done",thread_id=turn.thread,sources=evidence.sources,skill=turn.skill_name,
                     model=turn.model,steps=log.steps,month=turn.month,attachments=list(turn.attachments),
                     **chat_media.public(answer,turn.archive.key,turn.shop,turn.profile.get("id")))
     except Rule as exc:

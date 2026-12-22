@@ -35,7 +35,7 @@ function ProviderMethods({rows}:{rows:Method[]}){
 }
 type Guide={method_details?:Method[];id:string;title:string;summary:string;category:string;guide?:string;manual?:string;shortened?:boolean;provider_tools?:string[];mode:Mode;tools:string[]}
 const kind=(item:Guide)=>hasProgram(item.tools)?'program':item.mode
-export function Playbooks({back}:{back:()=>void}){
+export function Playbooks({back,copy}:{back:()=>void;copy?:(seed:{name:string;description:string;content:string})=>void}){
  const {data,can,go,submit,notice}=useApp()
  const [items,set]=useState<Guide[]>(),[q,search]=useState(''),[filter,group]=useState(''),[mode,select]=useState('')
  const [selected,open]=useState<Guide>(),[err,fail]=useState(''),[busy,wait]=useState(false)
@@ -103,7 +103,7 @@ export function Playbooks({back}:{back:()=>void}){
     </div>
    </div>
    <Table rows={available} rowKey={r=>r.id} id="guide-list" limit={30} onRow={r=>void peek(r)} empty={<Empty title={items.length?'没有匹配的技能':'当前环境还没有扩展技能'}/>} columns={[
-     {title:'技能',render:r=><div className="jr-guide-title"><strong>{r.title}</strong><small>{['both','official'].includes(catalog?.sources[r.id]?.origin||'')?'云端技能':'已导入'}</small></div>},
+     {title:'技能',render:r=><div className="jr-guide-title"><strong>{r.title}</strong><small>{catalog?.sources[r.id]?.origin==='builtin'?'系统内置':['both','official'].includes(catalog?.sources[r.id]?.origin||'')?'云端技能':'已导入'}</small></div>},
      {title:'分类',render:r=>r.category},
      {title:'可用范围',render:r=><StateTag tone={r.mode==='mapped'?'green':r.mode==='guide'?'blue':'gray'}>{modes[kind(r)]}</StateTag>},
      {title:'用途',render:r=><div className="jr-guide-summary">{r.summary}</div>},
@@ -111,6 +111,12 @@ export function Playbooks({back}:{back:()=>void}){
    ]}/>
   </section>:!err&&<Spin/>}
   {selected&&<WorkDialog title={selected.title} close={()=>{open(undefined);fail('')}}>
+   {selected.id==='xlsx'&&selected.tools.includes('create_workbook')&&<div className="jr-method-summary">
+    聊天里上传样图，或输入 /Excel 指定制表要求。不同工作表可以有各自的版式。
+    {copy&&can('personal')&&selected.manual&&<Btn variant="link" className="sm" onClick={()=>copy({
+     name:'我的 Excel 工作簿',description:selected.summary,content:selected.manual!
+    })}>复制为我的技能</Btn>}
+   </div>}
    {selected.tools.includes('accio_workbook_check')?<WorkbookCheck/>:hasProgram(selected.tools)?<NativeTask tools={selected.tools}/>:<>
     <p className="jr-method-summary">{selected.summary}</p>
     {selected.mode==='dependency'&&<Notice>这项技能需要其他应用或账号。你可以先在聊天中准备资料、核对步骤。</Notice>}
@@ -128,9 +134,11 @@ export function Playbooks({back}:{back:()=>void}){
    <FormError value={err}/>
    <div className="jr-form-buttons">
     {can('skill_create')&&<Btn busy={busy} onClick={()=>void draft(selected)}><BookOpen size={15}/>转为企业技能草稿</Btn>}
+    {selected.id==='xlsx'&&can('shop_chat')&&selected.tools.includes('create_workbook')&&
+     <Btn variant="primary" onClick={()=>go('agent1688','guide:xlsx')}><MessageSquarePlus size={15}/>在 1688 智能体中使用</Btn>}
     {can('shop_chat')&&selected.category==='1688'&&selected.id.startsWith('1688-')?
      <Btn variant="primary" onClick={()=>go('agent1688','guide:'+selected.id)}><MessageSquarePlus size={15}/>在 1688 智能体中使用</Btn>:
-     can('chat')&&<Btn variant={hasProgram(selected.tools)?'plain':'primary'} onClick={()=>go('chat','guide:'+selected.id)}><MessageSquarePlus size={15}/>{selected.mode==='dependency'?'参考方法提问':'在聊天中使用'}</Btn>}
+     can('chat')&&(selected.id!=='xlsx'||selected.tools.includes('create_workbook'))&&<Btn variant={hasProgram(selected.tools)?'plain':'primary'} onClick={()=>go('chat','guide:'+selected.id)}><MessageSquarePlus size={15}/>{selected.mode==='dependency'?'参考方法提问':'在聊天中使用'}</Btn>}
    </div>
   </WorkDialog>}
  </div>

@@ -82,6 +82,29 @@ def cache_formulas(blob,sheets):
     need(not values,"工作表数量不符。")
     return out.getvalue()
 
+def checked_template(book,caches):
+    """Validate serialized sheet structure and cached results before publishing a file."""
+    from openpyxl import load_workbook
+    stream=BytesIO()
+    book.save(stream)
+    raw=cache_formulas(stream.getvalue(),caches)
+    verify=load_workbook(BytesIO(raw),data_only=True,keep_links=False)
+    try:
+        need(verify.sheetnames==book.sheetnames and len(caches)==len(verify.sheetnames),"工作表清单核对失败。")
+        for original,saved,cache in zip(book,verify,caches):
+            need(original.merged_cells.ranges==saved.merged_cells.ranges and
+                 original.max_column==saved.max_column and original.max_row==saved.max_row,
+                 "表格范围或合并单元格核对失败。")
+            for row in saved:
+                for cell in row:
+                    need(cell.data_type!="e" and not getattr(cell,"hyperlink",None),"工作簿中有错误值或外部链接。")
+            for addr,want in cache.items():
+                got=saved[addr].value
+                need(type(got) in (int,float) and math.isclose(got,float(want),rel_tol=1e-12,abs_tol=1e-12),
+                     "工作簿公式结果核对失败。")
+    finally:verify.close()
+    return raw
+
 def workbook(tables,month,trial=True,chart=None):
     need(tables and len(tables)<=30 and sum(len(t.rows)*len(t.columns) for t in tables)<=650000,
          "导出内容过多，请缩小统计范围")

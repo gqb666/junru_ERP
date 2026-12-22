@@ -56,13 +56,21 @@ TABS.update({v[0]:v[3] for v in REPORTS.values()})
 # The browser can measure these properties, but cannot supply text or executable
 # content through the upload endpoint. Worksheet labels come from the tool.
 COLOR={"type":"string","pattern":"^#?[0-9a-fA-F]{6}$","maxLength":7}
+AREA={"type":"string","pattern":r"^[A-Za-z]{1,2}[1-9][0-9]{0,3}(:[A-Za-z]{1,2}[1-9][0-9]{0,3})?$","maxLength":13}
+PIXELS={"type":"integer","minimum":1,"maximum":4096}
 SHEET_STYLE={
     "header_fill":COLOR,"total_fill":COLOR,"title_fill":COLOR,
     "total_label_only":{"type":"boolean"},
     "grid":{"type":"string","enum":["full","light","labels","none"]},
-    "widths":{"type":"array","items":{"type":"integer","minimum":1,"maximum":4096},"maxItems":40},
-    "heights":{"type":"array","items":{"type":"integer","minimum":1,"maximum":4096},"maxItems":100},
+    "widths":{"type":"array","items":PIXELS,"maxItems":40},
+    "heights":{"type":"array","items":PIXELS,"maxItems":2000},
 }
+# Extra geometry is a hint for the model, never an instruction to merge or
+# overwrite data. Only accept addresses and dimensions from the browser.
+IMAGE_STYLE={**SHEET_STYLE,
+    "row_heights":{"type":"array","items":PIXELS,"maxItems":2000},
+    "header_row":{"type":"integer","minimum":1,"maximum":2000},
+    "spans":{"type":"array","items":AREA,"maxItems":2000}}
 
 def register(add,obj,text,nullable,array,ident,day,month,money,num,limit):
     def enum(*items):return dict(type="string",enum=list(items))
@@ -139,17 +147,38 @@ def register(add,obj,text,nullable,array,ident,day,month,money,num,limit):
     layout["description"]=("按模板制表。sheet_by 为分表列名，分表后移除该列。merge 为纵向合并的列名。"
         "sheets 按分组顺序填写表名、可选的通栏标题 heading、十六进制底色及相对列宽。"
         "sums 为求和列，ratios 为除法列，percentages 为百分比列。只传列名，不传公式。")
+    region=optional(dict(range=AREA,fill=COLOR,color=COLOR,bold={"type":"boolean"},
+        size=dict(type="integer",minimum=6,maximum=72),align=enum("left","center","right"),
+        border=enum("none","thin","light","medium"),format=enum("text","integer","number","money","percent","date"),
+        decimals=dict(type="integer",minimum=0,maximum=8)),["range"])
+    calculation=obj(dict(target=AREA,op=enum("add","subtract","multiply","divide","sum","average","min","max","count"),
+                         inputs={**array(AREA,2),"minItems":1}))
+    calculation["description"]=("二元运算用两个单元格，汇总用一个区域。向下填充时给出首行的相对引用。"
+        "如 target 为 E3:E9，op 为 multiply，inputs 为 C3、D3。合计可用 target E10，op sum，inputs 仅 E3:E9。")
+    worksheet=optional(dict(name=text(64),image=dict(type="integer",minimum=1),
+        cells={**custom["rows"],"minItems":1},merges=array(AREA,2000),styles=array(region,2000),
+        grid=SHEET_STYLE["grid"],widths=SHEET_STYLE["widths"],heights=SHEET_STYLE["heights"],
+        calculations=array(calculation,2000)),["name","cells"])
+    worksheets={**array(worksheet,30),"minItems":1,"description":(
+        "独立工作表。适合表单、多层表头、分区及不同列数。cells 从 A1 起含完整标题、表头、数据和页尾，空格填 null。"
+        "image 是参照图片序号。merges 为 A1 区域。styles 指定区域颜色、格式等。calculations 只用本表引用，公式目标留空。"
+        "传 worksheets 时仅另传文件名 title。")}
     book_meta=optional(dict(**meta["properties"],summary=text(800)),list(meta["properties"]))
     for name in ("create_workbook","draw_chart"):
         params=dict(**data)
         if name=="draw_chart":params.update(kind=enum("bar","line","pie"),x=text(64),y=text(64))
-        else:params["layout"]=layout
+        else:params.update(layout=layout,worksheets=worksheets)
         inp=optional(params)
-        custom_only=["columns","rows"]+(["layout"] if name=="create_workbook" else [])
+        custom_only=["columns","rows"]+(["layout","worksheets"] if name=="create_workbook" else [])
         inp["oneOf"]=[{"required":["dataset"],"not":{"anyOf":[{"required":[field]} for field in custom_only]}},
                       {"required":["columns","rows"],"not":{"required":["dataset"]}}]
-        add(name,("生成可下载的原生 Excel 工作簿" if name=="create_workbook" else "生成可交互图表及带原生图表的 Excel，x、y 使用中文列标题")+
-            "。可传 dataset 或 columns 与等宽 rows。只保存到本人文件区。",inp,book_meta if name=="create_workbook" else meta)
+        if name=="create_workbook":
+            inp["oneOf"][1]["not"]={"anyOf":[{"required":["dataset"]},{"required":["worksheets"]}]}
+            inp["oneOf"].append({"required":["worksheets"],
+                "not":{"anyOf":[{"required":[k]} for k in params if k not in ("title","worksheets")]}})
+        add(name,("制作 Excel。独立版式传 worksheets，规则表格传 columns 和 rows，内部表可传 dataset，三选一。"
+                  if name=="create_workbook" else "生成可交互图表及带原生图表的 Excel，x、y 使用中文列标题。可传 dataset 或 columns 与等宽 rows。")+
+            "只保存到本人文件区。",inp,book_meta if name=="create_workbook" else meta)
     add("run_python","仅在用户请求计算或运行脚本时使用。云端隔离 Python 3 标准库，输入 data 是解析后的 data_json，用 print 输出。无网络、无系统文件访问。",
         obj(dict(code=text(12000),data_json=text(64000)),["data_json"]),obj(dict(stdout={"type":"string","maxLength":48000},engine=text(40))))
     add("list_1688_stores","按当前账号列出 1688 实体店和智能体查询状态。仅查已授权的 1688 店铺，君如联营仅限历史台账。",obj({}),obj(dict(total=num,items=array(obj(dict(store=text(64),status=text(40))),100))))
