@@ -58,22 +58,35 @@ def chosen_skill(u,items,flags,key,shop=False):
     need(not acl.usable(u,item,flags,test),"当前账号无法使用此技能，请核对技能和表权限",403,"FORBIDDEN")
     return item
 
-def encode_turn(msg):
-    """Keep large timelines under MySQL TEXT without dropping sources or steps."""
+def encode_turn(msg,blocks=None):
+    """Keep the common case inline. Long turns share the existing encrypted archive."""
     raw=config.serialize(msg)
-    if len(raw.encode("utf-8"))>47000:
-        # Older builds can still display the answer and check every reference.
-        # They won't use packed state as follow-up context.
-        summary={k:msg[k] for k in ("question","answer","references","model","month","skill")}
+    data=raw.encode("utf8")
+    if len(data)<=47000:return config.encrypt(raw)
+    # Preserve backwards-readable v1 timelines when only the trace is large.
+    summary={k:msg[k] for k in ("question","answer","references","model","month","skill")}
+    if len(config.serialize(summary).encode("utf8"))<47000:
         extra=config.serialize({k:v for k,v in msg.items() if k not in summary})
-        packed=base64.b64encode(zlib.compress(extra.encode("utf-8"))).decode("ascii")
-        raw=config.serialize(dict(summary,steps=[],sources=[],packed_v1=packed))
-    encrypted=config.encrypt(raw)
-    need(len(encrypted)<64000,"回复过长，未保存，请缩小查询范围。")
-    return encrypted
+        packed=base64.b64encode(zlib.compress(extra.encode("utf8"))).decode("ascii")
+        v1=config.serialize(dict(summary,steps=[],sources=[],packed_v1=packed))
+        if len(v1.encode("utf8"))<=47000:return config.encrypt(v1)
+    # Bind overflow to its encrypted pointer and never place plaintext in result.
+    packed=base64.b64encode(zlib.compress(data,level=3)).decode("ascii")
+    stub=dict(question="长消息",answer="请使用新版君如协同查看完整记录。",steps=[],sources=[],
+              references=[],month=msg["month"],skill="",model=msg["model"])
+    if len(packed)<46000 or blocks is None:
+        return config.encrypt(config.serialize(stub|dict(packed_v2=packed)))
+    blocks["turn_v2"]=config.encrypt(packed)
+    return config.encrypt(config.serialize(stub|dict(block_v2=config.hash_body(blocks["turn_v2"]))))
 
-def decode_turn(encrypted):
+def decode_turn(encrypted,load_block=None):
     msg=json.loads(config.decrypt(encrypted))
+    if "block_v2" in msg:
+        block=load_block() if load_block else None
+        need(block and config.hash_body(block)==msg["block_v2"],"这条会话的完整内容暂时无法读取。",409)
+        msg["packed_v2"]=config.decrypt(block)
+    if "packed_v2" in msg:
+        return json.loads(zlib.decompress(base64.b64decode(msg["packed_v2"],validate=True)))
     packed=msg.pop("packed_v1",None)
     if packed:
         msg.update(json.loads(zlib.decompress(base64.b64decode(packed,validate=True))))
@@ -87,7 +100,10 @@ def visible_messages(s,u,docs,scope,shop=False):
     for doc in docs:
         if not doc or doc.kind!=(shop_agent.KIND if shop else KIND) or doc.actor_id!=u.id:continue
         if doc.fingerprint!=scope and (shop or doc.fingerprint!=s.info.get("legacy_chat_scope")):continue
-        msg=decode_turn(doc.payload_enc)
+        def load_block():
+            return s.scalar(select(Draft.result["turn_v2"].as_string()).where(
+                Draft.id==doc.id,Draft.actor_id==u.id,Draft.fingerprint==doc.fingerprint,Draft.kind==doc.kind))
+        msg=decode_turn(doc.payload_enc,load_block)
         # Older builds could save a provider command as the answer. Keep the
         # original record, but never render or forward the broken response.
         if contains_packet(msg.get("answer","")) or contains_packet(msg.get("masked","")):
@@ -200,6 +216,7 @@ def delete(s,req,data,shop=False):
         doc.fingerprint=""
         doc.version+=1
     trace(s,u,"删除个人会话",key)
+    chat_inspection.discard(u.id,shop)
     return {"ok":True}
 
 @dataclass
@@ -234,6 +251,8 @@ class Turn:
     plans:shop_ads.PlanReports|None=None
     concurrency:int=acl.DEFAULT_QUERY_CONCURRENCY
     summarize:bool=False
+    compact:bool=False
+    reuse_guides:bool=False
     partial:bool=False
     attempts:int=0
     documents:tuple=()
@@ -276,6 +295,21 @@ class Turn:
     def resolve_sync(self,name,raw):
         if name in self.external and name in self.allowed:return remote_mcp.validate(self.external[name],raw)
         need(name in self.allowed and name in acl.TOOL_RIGHTS,"当前账号或技能不能使用此工具。",403,"FORBIDDEN")
+        if name=="load_skill":
+            from . import playbooks
+            # Keep the public MCP strict. A chat model can echo a slash command,
+            # the UI's guide: key or the display title instead of the catalog ID.
+            keys=set(raw)&{"id","name","skill_id"}
+            need(len(keys)==1 and set(raw)-keys<={"offset"},"请按技能检索返回的 id 读取，可选填 offset。",
+                 422,"GUIDE_LOOKUP")
+            key=keys.pop()
+            with db.Session() as s:
+                u=self.verify(s)
+                code=playbooks.chat_guide_id(s,u,raw[key],self.shop)
+            raw={**raw,"id":code}
+            if key!="id":raw.pop(key)
+            check(name,raw)
+            return raw
         if name=="create_workbook" and (self.template or self.excel_method):
             if self.shop:shop_agent.check_output(name,raw)
             if self.template:raw=self.template.apply(raw,self.shop_names)
@@ -368,7 +402,7 @@ class Turn:
         if self.images and self.template and any(self.template.styles):
             msg["sheet_styles"]=self.template.styles
         if self.shop:shop_agent.buyer_links(msg)
-        encrypted=encode_turn(msg)
+        encrypted=encode_turn(msg,self.archive.blocks)
         with db.write() as (s,ws):
             u=self.verify(s)
             last=s.scalar(latest(u,self.thread,shop=self.shop))
@@ -409,7 +443,7 @@ def prepare(s,req,d,shop=False):
          "聊天已更新。请刷新页面，使用已分配的模型。",409,"STALE_VERSION")
     only(d,("text","skill","month","key","policy","thread_id","file_id","file_ids","image","image_name","profile","attachments","prior_style"))
     u,model,flags,items,scope=context(s,req,shop)
-    text=txt(d.get("text"),"问题",4000)
+    text=txt(d.get("text"),"问题",agent_flow.MAX_QUESTION)
     base=period(d.get("month"))
     key=txt(d.get("key"),"请求号",96)
     need(re.fullmatch("[-a-zA-Z0-9_]{8,96}",key),"请求号格式不正确")
@@ -647,7 +681,7 @@ def outcome(name,d):
     if d.get("action")=="ad_solution_detail":
         covered=d["summary"] and d["summary"][0]["value"] is not None
         return f'{d["store"].removeprefix("1688")} · {d["window"]} · '+("部分日期已核对" if "未归属" in d["note"] and covered else "已按编号核对" if covered else "暂无可归属数据")
-    if name=="load_skill":return "已读取工作流参考"
+    if name=="load_skill":return "已读取「"+d["title"]+"」"
     if name in NATIVE:return "工作簿已生成"
     if name=="create_workbook" and d.get("summary"):return d["summary"].split("。")[0]
     if name in FILES:return "已读取附件" if name=="read_file" else "已保存到我的文件"
@@ -857,6 +891,7 @@ async def generate(turn):
     records=[];executed=[];seen=set()
     masked=answer=""
     allow=True
+    interrupted=False
     try:
         yield log.begin("核对会话权限")
         await anyio.to_thread.run_sync(turn.checkpoint)
@@ -874,6 +909,10 @@ async def generate(turn):
             last_at=0
             progress_size=0
             async for kind,value in agent_flow.invoke(turn,records,allow):
+                if kind=="recovery":
+                    yield log.finish("模型未完整返回，正在调整本次请求。")
+                    yield log.begin(value,turn.model,model=True,purpose="保留已完成的查询，不重复执行。")
+                    continue
                 if kind=="progress":
                     if masked or pending or not isinstance(value,str) or not value:continue
                     if progress_size+len(value)>80 or not re.fullmatch(r"[\u3400-\u9fff ，。、；：！？…]+",value):continue
@@ -888,7 +927,10 @@ async def generate(turn):
                     # result view. Never run another query or widen a scope.
                     need(not pending and not state.blocked and not state.choices,
                          "未能完成查询，请补充对象或日期后重试。",502)
-                    text=agent_result.render(records,agent_flow.MAX_ANSWER)
+                    count=sum(bool(src.get("file_id")) for src in evidence.sources)
+                    visible=[r for r in records if r["tool"] not in shop_agent.GUIDES and r["tool"]!="list_1688_stores"]
+                    text=(f"已生成 {count} 个文件，可在下方下载。模型未完成文字说明，请核对文件和执行记录。"
+                          if count else agent_result.render(visible,agent_flow.MAX_ANSWER))
                     need(text and len(text)<=agent_flow.MAX_ANSWER,"模型没有完成答复，请重试。",502)
                     await anyio.to_thread.run_sync(turn.checkpoint)
                     if masked:yield log.reset()
@@ -960,6 +1002,10 @@ async def generate(turn):
                         turn.partial=True
                         break
                     name=item["name"]
+                    if name=="load_skill" and any(r["tool"]==name and r.get("repairable")
+                            and r["args"]==item["arguments"] for r in records):
+                        reused=True
+                        continue
                     title="查找业务对象" if name=="find_subjects" else "查询"+labels[name]
                     if name in EXTRA or name in turn.external:title=labels[name]
                     job=Query(name,item["arguments"],title,item["caption"],segment=item.get("segment",""),span=item.get("span",()))
@@ -1025,6 +1071,11 @@ async def generate(turn):
                             if old:
                                 old["recovered"]=True
                                 yield event("step",step=old)
+                            if job.name in shop_agent.SHEETS:
+                                for r in records:
+                                    if r["tool"]=="load_skill" and r.get("repairable") and not r["step"].get("recovered"):
+                                        r["step"]["skipped"]=True
+                                        yield event("step",step=r["step"])
                             summary=outcome(job.name,job.data)
                             if job.segment:summary=job.segment+" · "+summary
                             turn.archive.capture(job,"done")
@@ -1037,10 +1088,17 @@ async def generate(turn):
                 if not allow or turn.partial:break
             stage,description=step_notes.review(records[before:])
             if reused and len(records)==before:
-                yield log.begin("核对查询范围")
-                yield log.finish("本轮结果已覆盖查询条件，未重复查表")
-                allow=False
-                turn.summarize=covered
+                if turn.excel_method and not turn.reuse_guides and all(t["name"] in shop_agent.GUIDES for t in pending):
+                    # A repeated optional lookup must not disable the remaining
+                    # data and workbook tools for this turn.
+                    turn.reuse_guides=True
+                    yield log.begin("沿用本轮制表说明")
+                    yield log.finish("已核对过这项技能，继续使用本轮已有资料。")
+                else:
+                    yield log.begin("核对查询范围")
+                    yield log.finish("本轮结果已覆盖查询条件，未重复查表")
+                    allow=False
+                    turn.summarize=covered
             if turn.attempts>=agent_flow.MAX_CALLS:
                 # Reserve a text-only answer even if a later batch requested
                 # more tools than remain. Never discard the completed queries.
@@ -1061,17 +1119,24 @@ async def generate(turn):
                     model=turn.model,steps=log.steps,month=turn.month,attachments=list(turn.attachments),
                     **chat_media.public(answer,turn.archive.key,turn.shop,turn.profile.get("id")))
     except Rule as exc:
+        interrupted=exc.status not in (401,403,409)
         for step in log.steps:
-            if step["status"]=="running":yield log.finish(exc.message,True,step=step)
+            if step["status"]=="running":
+                step.pop("inspect",None)
+                yield log.finish(exc.message,True,step=step)
+            elif not interrupted and step.pop("inspect",None):
+                yield event("step",step=step)
         yield event("error",message=exc.message)
     except Exception as exc:
         import logging
         logging.getLogger("junru").warning("chat incomplete (%s)",type(exc).__name__)
         for step in log.steps:
+            had_detail=step.pop("inspect",None)
             if step["status"]=="running":yield log.finish("此步骤未完成",True,step=step)
+            elif had_detail:yield event("step",step=step)
         yield event("error",message="本次对话未完成，请稍后重试。")
     finally:
-        turn.archive.close()
+        turn.archive.close(interrupted)
         RUNNING.discard(turn.run_key)
 
 

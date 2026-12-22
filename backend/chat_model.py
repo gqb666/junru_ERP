@@ -10,9 +10,10 @@ import httpx
 
 from . import admin, config
 from .core import Rule, need
+from .chat_protocol import MAX_PACKET_CHARS
 
-MAX_BYTES = 1024 * 1024
-MAX_ARGUMENTS = 32768
+MAX_BYTES = 8 * 1024 * 1024
+MAX_ARGUMENTS = MAX_PACKET_CHARS
 TOTAL_SECONDS = 100
 _END = object()
 
@@ -29,6 +30,8 @@ class Unsupported(Exception):
 def _status(code, optional):
     if code == 200:
         return
+    if code == 413:
+        raise context_limit()
     if optional and code in (400, 404, 405, 422):
         raise Unsupported(code)
     if code in (401, 403):
@@ -40,6 +43,17 @@ def _status(code, optional):
     raise Rule(f"模型服务返回 HTTP {code}，请核对地址和模型 ID", 502)
 
 
+def context_limit():
+    return Rule("本轮资料超出了当前模型的上下文容量。",502,"CONTEXT_LIMIT")
+
+
+def over_context(message):
+    value=message.casefold()
+    return any(part in value for part in ("context_length_exceeded","maximum context length","context window exceeded",
+               "context window limit","input is too long","prompt is too long","prompt too long","message too long",
+               "input token limit","request too large","上下文长度超过","超出上下文","消息过长","输入过长"))
+
+
 async def _frames(response, deadline):
     """Bound decoded bytes even when a peer never terminates a line.
 
@@ -47,7 +61,10 @@ async def _frames(response, deadline):
     first non-whitespace byte rather than relying on the requested format.
     """
     source = response.aiter_bytes()
-    total = 0
+    # Limit a single unfinished event. Complete frames are consumed immediately.
+    # Counting repeated model names, timestamps and SSE headers as answer text
+    # used to reject short replies split into many small pieces.
+    size = 0
     pending = bytearray()
     data = []
     is_json = None
@@ -58,8 +75,6 @@ async def _frames(response, deadline):
             chunk = await anext(source, None)
         eof = chunk is None
         if not eof:
-            total += len(chunk)
-            need(total <= MAX_BYTES, "模型响应过长，请缩小查询范围", 502)
             if previous_cr and chunk.startswith(b"\n"):
                 chunk = chunk[1:]
             previous_cr = chunk.endswith(b"\r")
@@ -74,28 +89,34 @@ async def _frames(response, deadline):
                 continue
             is_json = pending.lstrip().startswith(b"{")
         if is_json:
+            need(len(pending)<=MAX_BYTES,"模型返回的单个数据包过长。",502,"MODEL_PACKET_LIMIT")
             if eof:
                 yield json.loads(pending)
                 yield _END
                 return
             continue
         if not eof and b"\r" not in chunk and b"\n" not in chunk:
+            need(size+len(pending)<=MAX_BYTES,"模型返回的单个数据包过长。",502,"MODEL_PACKET_LIMIT")
             continue
         if eof:
             pending.extend(b"\n\n")
         lines = pending.split(b"\n")
         pending = lines.pop()
         for line in lines:
+            need(size+len(line)<=MAX_BYTES,"模型返回的单个数据包过长。",502,"MODEL_PACKET_LIMIT")
             if line.startswith(b"data:"):
+                size+=len(line)+1
                 data.append(line[5:].removeprefix(b" "))
             elif not line and data:
                 value = b"\n".join(data).strip()
                 data.clear()
+                size=0
                 if value == b"[DONE]":
                     yield _END
                     return
                 if value:
                     yield json.loads(value)
+        need(size+len(pending)<=MAX_BYTES,"模型返回的单个数据包过长。",502,"MODEL_PACKET_LIMIT")
         if eof:
             return
 
@@ -114,7 +135,7 @@ def _append_calls(acc, fragments):
         need(isinstance(name, str) and isinstance(args, str), "模型返回的工具参数格式有误", 502)
         part["name"] += name
         need(len(part["name"]) <= 128, "模型返回的工具名称过长", 502)
-        part["args"].append(args)
+        if args:part["args"].append(args)
 
 
 def _complete_calls(acc, allowed):
@@ -125,7 +146,7 @@ def _complete_calls(acc, allowed):
             raise UnexpectedCalls({value["name"] for value in acc.values()})
         need(name in allowed, "模型请求了未开放的查询工具", 502)
         raw = "".join(acc[index]["args"])
-        need(len(raw) <= MAX_ARGUMENTS, "模型返回的查询参数过长", 502)
+        need(len(raw) <= MAX_ARGUMENTS, "本次工具参数没有完整接收，尚未执行。", 502,"MODEL_PACKET_LIMIT")
         try:
             args = json.loads(raw)
         except (ValueError, RecursionError):
@@ -228,6 +249,7 @@ async def stream(provider, model, messages, tools=None, *, streaming=True):
         body.update(tools=tools, tool_choice="auto")
     allowed = {t["function"]["name"] for t in tools or []}
     calls = {}
+    tool_chars=0
     public=PublicText()
     update=PublicUpdate()
     complete = has_text = False
@@ -240,7 +262,7 @@ async def stream(provider, model, messages, tools=None, *, streaming=True):
                 response = await stack.enter_async_context(client.stream(
                     "POST", base + "/chat/completions", headers=headers, json=body))
             try:
-                _status(response.status_code, streaming or bool(tools))
+                _status(response.status_code, streaming or bool(tools) or response.status_code in (400,422))
             except Unsupported as exc:
                 # Only an explicit capability mismatch warrants a second metered call.
                 if exc.status in (400,422):
@@ -249,6 +271,9 @@ async def stream(provider, model, messages, tools=None, *, streaming=True):
                         sample += part[:4096-len(sample)]
                         if len(sample)>=4096:break
                     message = sample.decode("utf-8","ignore").lower()
+                    try:message=json.dumps(json.loads(message),ensure_ascii=False)
+                    except ValueError:pass
+                    if over_context(message):raise context_limit() from None
                     if "reasoning_content" in message and any(t in message for t in ("required","must","missing","缺少","必须")):
                         # Some models require retaining private provider reasoning to
                         # continue tool messages. Re-answer from verified public facts.
@@ -257,11 +282,14 @@ async def stream(provider, model, messages, tools=None, *, streaming=True):
                             "unrecognized","not permitted","unknown parameter","不支持","不可用")):
                         if tools and any(h in message for h in ("tool","function","工具")):exc.option="tools"
                         elif streaming and ("stream" in message or "流式" in message):exc.option="stream"
+                if not (streaming or tools):_status(exc.status,False)
                 raise
             async for frame in _frames(response, deadline):
                 if frame is _END:
                     complete = True
                     break
+                if isinstance(frame,dict) and frame.get("error") and over_context(str(frame["error"])[:4096]):
+                    raise context_limit()
                 need(isinstance(frame, dict) and not frame.get("error"), "模型服务返回异常，请重试", 502)
                 choices = frame["choices"]
                 if choices == []:  # Usage-only frame.
@@ -269,6 +297,8 @@ async def stream(provider, model, messages, tools=None, *, streaming=True):
                 choice = choices[0]
                 finish = choice.get("finish_reason")
                 if finish:
+                    if finish=="length":
+                        raise Rule("当前模型提前结束了输出，本次未完成的工具请求不会执行。",502,"OUTPUT_LIMIT")
                     need(finish in ("stop", "tool_calls"), "模型回复被截断或拦截，请调整问题后重试", 502)
                     complete = True
                 message = choice.get("delta") or choice.get("message") or {}
@@ -287,6 +317,9 @@ async def stream(provider, model, messages, tools=None, *, streaming=True):
                             yield kind,part
                 if message.get("tool_calls"):
                     _append_calls(calls, message["tool_calls"])
+                    tool_chars+=sum(len((c.get("function") or {}).get("arguments") or "")+1
+                                    for c in message["tool_calls"])
+                    need(tool_chars<=MAX_ARGUMENTS*2,"模型返回的工具数据包过长，尚未执行。",502,"MODEL_PACKET_LIMIT")
         need(complete, "模型连接提前中断，请重试", 502)
         tail=public.feed("",final=True)
         for kind,part in update.feed(tail,final=True):

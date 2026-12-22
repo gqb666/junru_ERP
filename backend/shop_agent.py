@@ -180,7 +180,7 @@ def guide_call(u,name,args):
     row=get_guide(u,args["id"])
     text=row["manual"] or row["guide"]
     at=args.get("offset",0)
-    need(0<=at<=len(text),"请从有效段落继续读取。")
+    need(0<=at<=len(text),"请从有效段落继续读取。",422,"GUIDE_LOOKUP")
     part=text[at:at+6400]
     return book(row,allowed(u))|dict(guide=part,offset=at,total=len(text),more=at+len(part)<len(text),provider_tools=[])
 

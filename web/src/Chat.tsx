@@ -220,7 +220,6 @@ export function Chat(){
   }
   const chosen=trial&&id===tab?trial:guide?.id===id?guide:skills.find(s=>s.id===id)
   if(id&&!chosen){notice('此技能已停用或未授权。',true);return}
-  if(text.length>4000){notice('一次最多发送 4000 字，请分段提问。',true);return}
   userScroll.current=false;follow.current='reply';more(false);write('');selectSkill('');highlight(0)
   void chat.send(text,id,chosen?.name,files)
   uploads.clear()

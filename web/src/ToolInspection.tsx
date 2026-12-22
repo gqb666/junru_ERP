@@ -26,12 +26,13 @@ const names:Record<string,string>={
  approved:'已审',entry_amount:'录单金额',self_entered_count:'本人录入',delegated_count:'他人代录',unknown_operator_count:'录入人未知',
  entered_on:'录入日期',entry_time:'录入时间',entry_type:'录入方式',customer_name:'客户',display_name:'名称',name:'名称',amount:'金额',
  items:'明细',people:'人员',products:'商品',groups:'分组',payments:'回款',splits:'分配',matches:'匹配',account:'账号',detail:'说明',
- service:'服务',tool:'工具',fields:'参数字段',
+ service:'服务',tool:'工具',fields:'参数字段',skill_title:'技能名称',guide_length:'正文字符数',guide_more:'还有后文',
  more:'还有下一页',size:'文件字节数',characters:'字符数',engine:'运行环境',state:'状态',summary:'摘要',metrics:'指标',scoped:'限定对象',
  first:'首购',repeat:'复购',exact:'精确匹配',last_follow_on:'末次跟进',product_type:'产品类型',lead_on:'询盘日期',won_on:'成交日期',
  acquired_on:'获取日期',sales:'销售额',target:'目标',partial_payments:'部分回款',has_payment_access:'可查回款',needs_choice:'待确认',matched:'匹配'
 }
 const enums:Record<string,Record<string,string>>={
+ mode:{mapped:'已接入工具',guide:'文字方法',published:'已发布',dependency:'需要外部环境'},
  device:{ALL:'全部设备',PC:'电脑端',WIRELESS:'移动端'},view:{messages:'聊天原文',buyers:'买家明细'},
  date_basis:{entered:'首次录入时间',signed:'合同签订日'},entry_scope:{owner:'归属销售',operator:'实际录入人'},
  dimension:{plan:'投放计划',item:'推广商品',keyword:'引流词'},sort:{spend:'消耗',clicks:'点击',inquiries:'询盘',ctr:'点击率',cpc:'点击成本',cpl:'询盘成本'},
@@ -104,6 +105,10 @@ function Result({data}:{data:Data}){
   })}
  </>
 }
+function GuideResult({data}:{data:Data}){
+ const {total,more,title,...fields}=data
+ return <Result data={{...fields,guide_length:total,guide_more:more}}/>
+}
 const priority=['store','stores','date','start','end','month','view','buyer_id','device','days','offset','limit']
 function ordered(params:Data,order=priority){
  const keys=[...new Set([...order,...Object.keys(params)])].filter(k=>Object.hasOwn(params,k))
@@ -134,16 +139,17 @@ export function ToolInspection({step,stopped,time}:{step:ChatStep;stopped:boolea
    {snapshot&&<button type="button" aria-pressed={json} onClick={()=>showJSON(!json)}>{json?<LayoutList size={14}/>:<Braces size={14}/>}{json?'简明视图':'JSON'}</button>}
   </div>
   {!inspect||stopped?<><p className="agent-tool-range">{stopped?'已停止生成。':step.detail||step.summary}</p>
-   {!inspect&&<p className="trace-note">旧版未保存这次调用的参数和结果明细。</p>}</>:
+   {!inspect&&<p className="trace-note">此步骤只保留了执行摘要。</p>}</>:
+   failure.includes('执行记录不存在或已不可见')?<><p className="agent-tool-range">{step.detail||step.summary}</p><p className="trace-note">当前只能查看执行摘要。</p></>:
    failure?<div className="trace-failure">{failure}<button type="button" onClick={()=>retry(n=>n+1)}><RotateCcw size={13}/>重新读取</button></div>:
    !snapshot?<p className="trace-wait">正在读取本次调用…</p>:
    json?<pre className="trace-json" tabIndex={0}>{JSON.stringify({tool:step.tool,...snapshot},null,2)}</pre>:
    <>
     {Object.keys(snapshot.parameters).length?<Fields data={ordered(snapshot.parameters)}/>:<p className="trace-empty">没有可展示的参数。</p>}
     {!visible?<><div className="trace-result-title"><b>请求结果</b></div><p className="trace-wait">{running?'等待工具返回…':'正在读取结果…'}</p></>:
-     snapshot.result?<Result data={snapshot.result}/>:<><div className="trace-result-title"><b>请求结果</b></div><p className="trace-failure">{snapshot.error||step.detail}</p></>}
-    {step.detail&&step.summary&&!running&&!snapshot.result?.window&&<p className="agent-tool-range">{step.detail}</p>}
+     snapshot.result?step.tool==='load_skill'?<GuideResult data={snapshot.result}/>:<Result data={snapshot.result}/>:<><div className="trace-result-title"><b>请求结果</b></div><p className="trace-failure">{snapshot.error||step.detail}</p></>}
+    {step.tool!=='load_skill'&&step.detail&&step.summary&&!running&&!snapshot.result?.window&&<p className="agent-tool-range">{step.detail}</p>}
    </>}
-  {step.tool&&!step.tool.includes('accio')&&!json&&<code className="trace-method">{step.tool}</code>}
+  {step.tool!== 'load_skill'&&step.tool&&!step.tool.includes('accio')&&!json&&<code className="trace-method">{step.tool}</code>}
  </section>
 }

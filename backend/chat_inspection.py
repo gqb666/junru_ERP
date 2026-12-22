@@ -3,6 +3,7 @@ import base64
 import json
 import re
 import threading
+import time
 import zlib
 from dataclasses import dataclass, field
 
@@ -26,13 +27,27 @@ customer seller external_no number payer dataset title columns x y length mode
 TABLE = ("store","window","action","title","at","columns","formats","rows","total","offset","more","summary","note")
 MISSING = "这条执行记录不存在或已不可见。"
 _LIVE = {}
+_INTERRUPTED = {}
 _LOCK = threading.Lock()
+_MAX_TEMP_BYTES = 16 * 1024 * 1024
+_TEMP_SECONDS = 600
+
+
+def _prune(actor=None,shop=None):
+    now=time.monotonic()
+    for key,(until,archive,_) in list(_INTERRUPTED.items()):
+        if until<=now or (actor,shop)==(archive.actor,archive.shop):del _INTERRUPTED[key]
+
+
+def discard(actor,shop):
+    with _LOCK:_prune(actor,shop)
 
 
 def parameters(job, shop):
     args=job.args
     if job.name.startswith(remote_mcp.PREFIX):return {"fields":list(args)}
     values={k:v for k,v in args.items() if k in PARAMS}
+    if job.name=="load_skill" and job.data and job.data.get("title"):values["skill_title"]=job.data["title"]
     if shop and job.name==shop_agent.DETAIL and "buyer_id" in args:
         values["buyer_id"]=args["buyer_id"]
     for kind,ref in job.targets.items():
@@ -102,10 +117,24 @@ class Archive:
     blocks:dict=field(default_factory=dict)
 
     def start(self):
-        with _LOCK:_LIVE[self.key]=self
+        with _LOCK:
+            _prune(self.actor,self.shop)
+            _LIVE[self.key]=self
 
-    def close(self):
-        with _LOCK:_LIVE.pop(self.key,None)
+    def close(self,interrupted=False):
+        with _LOCK:
+            _LIVE.pop(self.key,None)
+            if not interrupted:return
+            # An interrupted reply isn't a saved conversation. Only keep the
+            # encrypted tool snapshots until the next request or their expiry.
+            self.blocks={k:v for k,v in self.blocks.items() if k.startswith("s")}
+            size=sum(map(len,self.blocks.values()))
+            if not 0<size<=_MAX_TEMP_BYTES:return
+            _prune(self.actor,self.shop)
+            used=sum(n for _,_,n in _INTERRUPTED.values())
+            while used+size>_MAX_TEMP_BYTES:
+                used-=_INTERRUPTED.pop(next(iter(_INTERRUPTED)))[2]
+            _INTERRUPTED[self.key]=(time.monotonic()+_TEMP_SECONDS,self,size)
 
     def capture(self,job,status,reason=""):
         step=job.step["id"]
@@ -131,7 +160,9 @@ def read(s,req,d,*,shop=False):
          isinstance(step,str) and re.fullmatch("[1-9][0-9]{0,5}",step),"执行记录编号有误。")
     need("query" in flags,"当前账号没有聊天查数权限。",403,"FORBIDDEN")
     with _LOCK:
+        _prune()
         archive=_LIVE.get(key)
+        if not archive and key in _INTERRUPTED:archive=_INTERRUPTED[key][1]
         block=archive.blocks.get("s"+step) if archive and (archive.actor,archive.scope,archive.shop)==(u.id,scope,shop) else None
     if not block:
         allowed=(Draft.id==key,Draft.actor_id==u.id,Draft.kind==(shop_agent.KIND if shop else chat.KIND),
@@ -145,8 +176,9 @@ def read(s,req,d,*,shop=False):
     need((record["actor"],record["scope"],record["shop"],record["key"],record["step"])==
          (u.id,scope,shop,key,step),MISSING,404,"NOT_FOUND")
     tool=record["tool"]
-    if tool.startswith(remote_mcp.PREFIX):
+    if record.get("profile") or tool.startswith(remote_mcp.PREFIX):
         _,external,_=agent_space.activate(s,u,flags,items,record.get("profile"),shop)
+    if tool.startswith(remote_mcp.PREFIX):
         need(tool in external,"此 MCP 工具已经停用或取消共享。",403,"FORBIDDEN")
     else:
         need(tool in (shop_agent.allowed(u,attached=tool in ("read_file","accio_workbook_check")) if shop else acl.allowed_tools(u)) and acl.permitted(u,tool),

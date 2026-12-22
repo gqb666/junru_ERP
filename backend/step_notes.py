@@ -96,6 +96,8 @@ def review(batch):
     if not batch:return "整理已有结果","查询范围已经覆盖，直接整理已有结果。"
     failed=sum(not item["result"]["success"] for item in batch)
     if failed:
+        if all(item["tool"]=="load_skill" and item.get("repairable") for item in batch if not item["result"]["success"]):
+            return "核对技能名称","核对可用的技能，保留已查到的数据。"
         return "核对查询范围",f"本轮有 {failed} 项未完成，正在核对可用信息。"
     tools={item["tool"] for item in batch}
     if tools & {"find_subjects","search_customers"}:

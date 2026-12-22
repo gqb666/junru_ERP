@@ -116,6 +116,10 @@ def mock_provider(chat_only=False,roles=False):
             if body.get("model") != "demo-1":
                 return self.reply(400, {"error": "Incorrect model assignment"})
             question=next((msg["content"] for msg in reversed(body["messages"]) if msg["role"]=="user"),None)
+            if roles and isinstance(question,str) and question.startswith("长清单复查"):
+                assert len(question)>4000 and question.endswith("问题末行")
+                reply="### 清单复查\n\n"+("库存核对完成，保留物料编码。\n\n"*900)+"完整回复末行"
+                return self.reply(200,{"choices":[{"message":{"role":"assistant","content":reply},"finish_reason":"stop"}]})
             if roles and isinstance(question,list):
                 from sheet_examples import QUESTION,QUESTION_AUTO,forms,inventory
                 text=question[0]["text"]
@@ -164,13 +168,18 @@ def mock_provider(chat_only=False,roles=False):
                 return self.reply(200,{"choices":[{"message":msg,"finish_reason":"tool_calls"}]})
             if roles and isinstance(question,list) and question[0]["text"].startswith("请你按照表格要求依次填写"):
                 assert len(question)==4
-                reports=[json.loads(m["content"])["data"] for m in body["messages"] if m["role"]=="tool"]
-                if not reports:
-                    params={"stores":["君如","智洁","君梦"],"start":"2026-12-15","end":"2026-12-21"}
-                    call={"name":"shop_1688_ad_matrix","arguments":json.dumps(params,ensure_ascii=False)}
+                reports=[json.loads(m["content"]) for m in body["messages"] if m["role"]=="tool"]
+                sequence=[("shop_1688_ad_matrix",dict(stores=["君如","智洁","君梦"],start="2026-12-15",end="2026-12-21")),
+                          ("search_skills",dict(query="Excel")),
+                          ("load_skill",dict(id="invalid-sheet-example")),
+                          ("load_skill",dict(id="guide:xlsx"))]
+                if len(reports)<len(sequence):
+                    tool,params=sequence[len(reports)]
+                    call={"name":tool,"arguments":json.dumps(params,ensure_ascii=False)}
                     msg=dict(role="assistant",content="",tool_calls=[dict(id="compare_sheets",type="function",function=call)])
                     return self.reply(200,{"choices":[{"message":msg,"finish_reason":"tool_calls"}]})
-                data=reports[0]
+                assert len(reports)==4 and not reports[2]["success"] and reports[3]["data"]["id"]=="xlsx"
+                data=reports[0]["data"]
                 rows={r[2]:r for r in data["rows"] if r[0]=="1688君如"}
                 assert set(rows)=={"跨境9.2","SKA-个性化解决方案"}
                 assert all(str(sid) in str(data["summary"]) for sid in (123001,123002))

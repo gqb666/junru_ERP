@@ -94,10 +94,10 @@ const Activity=memo(function Activity({step:s,live,stopped}:State&{step:ChatStep
  const reduce=useReducedMotion()
  const running=live&&s.status==='running'
  const interrupted=stopped&&s.status==='running'
- const error=s.status==='error'&&!s.recovered
+ const error=s.status==='error'&&!s.recovered&&!s.skipped
  const Icon=error?CircleAlert:interrupted?Square:s.title==='核对会话权限'?ShieldCheck:running?Sparkles:Check
  const icon=s.tool&&!error&&!interrupted?<ToolIcon name={s.tool}/>:<Icon size={14}/>
- const hint=s.recovered?'已通过重试恢复':running?s.summary:s.summary?.split('，')[0]||s.detail
+ const hint=s.recovered?'已通过重试恢复':s.skipped?'已跳过，沿用本轮资料':running?s.summary:s.summary?.split('，')[0]||s.detail
  return <li className={'agent-row'+(running?' running':'')+(error?' step-error':'')} data-tool={s.tool} data-status={interrupted?'stopped':s.status}>
   {s.tool?
    <details className="agent-tool" onToggle={e=>expand(e.currentTarget.open)}>
@@ -130,7 +130,7 @@ const AgentSteps=memo(function AgentSteps({steps,question,live,answering,stopped
  const id=useId()
  const reduce=useReducedMotion()
  const [manual,setManual]=useState<{live:boolean;open:boolean}>()
- const failed=error||steps.some(s=>s.status==='error'&&!s.recovered)
+ const failed=error||steps.some(s=>s.status==='error'&&!s.recovered&&!s.skipped)
  // Manual toggles last for the current phase. The first answer token changes
  // phase and folds the live log, even if a user inspected it while waiting.
  const open=manual?.live===live?manual.open:live

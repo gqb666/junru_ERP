@@ -12,7 +12,8 @@ from .core import Rule
 # the model while tool selection is enabled. Never scan user text for commands.
 _MARKER = re.compile(r"(?:[<＜]|&lt;)\s*/?\s*[|｜]\s*DSML", re.I)
 _OPEN = re.compile(r"[<＜]\s*(/?)\s*[|｜]\s*DSML\s*[|｜]\s*(?=[a-z_])", re.I)
-_LIMIT = 32768
+# One complete structured response, including multi-sheet workbook cells.
+MAX_PACKET_CHARS = 2 * 1024 * 1024
 
 
 class ProtocolError(Exception):
@@ -39,7 +40,7 @@ class ModelContent:
     def feed(self, text: str) -> str:
         if self.packet:
             self.packet += text
-            if len(self.packet) > _LIMIT:
+            if len(self.packet) > MAX_PACKET_CHARS:
                 raise ProtocolError
             return ""
         text = self.hold + text
@@ -47,7 +48,7 @@ class ModelContent:
         start = _MARKER.search(text)
         if start:
             self.packet = text[start.start():]
-            if len(self.packet) > _LIMIT:
+            if len(self.packet) > MAX_PACKET_CHARS:
                 raise ProtocolError
             text = text[:start.start()]
         else:

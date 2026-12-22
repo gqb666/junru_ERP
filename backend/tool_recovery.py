@@ -19,6 +19,7 @@ TRANSIENT={
 # merchant payloads, provider messages or the generic draft-amount hint.
 def safe_failure(name,err):
     if name=="create_workbook" and err.code=="WORKBOOK_LAYOUT":return err
+    if name=="load_skill" and err.code=="GUIDE_LOOKUP" and err.status==422:return err
     if err.status in (401,403):
         return Rule("账号或查询权限已变化，请刷新后重试。",err.status,"FORBIDDEN")
     if err.code in TRANSIENT:
@@ -54,6 +55,7 @@ def repairable(job,records):
         # Rendering stopped before save. Never retry an unknown write outcome.
         return not any(r["tool"]==job.name and r.get("repairable") for r in records)
     if not readonly(job.name):return False
+    if job.name=="load_skill" and code in ("GUIDE_LOOKUP","INVALID_ARGUMENT"):return True
     if code in ("CALENDAR_MISMATCH","ALIAS_MISMATCH","BASIS_MISMATCH","ATTACHMENT_INDEX"):
         return not any(r["result"].get("error")==exc.message for r in records)
     if code not in ("INVALID_ARGUMENT","SHOP_FAILED") or job.name not in SHOP:return False

@@ -103,10 +103,34 @@ def inventory():
 def full_text(name):
     return index().get(name,{}).get("manual","")
 
+
+def chat_guide_id(s,u,value,shop=False):
+    """Resolve a UI selection or a title only within this member's current catalog."""
+    from . import shop_agent,excel_skill
+    name=value.strip().removeprefix("guide:").strip() if isinstance(value,str) else ""
+    if shop:
+        need(not name.casefold().startswith("jr_"),"1688 智能体不能读取内部业务技能。",403,"FORBIDDEN")
+        rows=shop_agent.guides(u,limit=len(index()))["items"]
+    else:
+        rows=list(current(s,u))
+    ids={v["id"] for v in rows}
+    if name in ids:return name
+    match=name.casefold()
+    found={k for k in ids if k.casefold()==match}
+    if not found:
+        title="".join(match.split())
+        found={r["id"] for r in rows if "".join(r["title"].casefold().split())==title}
+        if match in ("excel","/excel","/xlsx","/表格") and excel_skill.ID in ids:
+            found.add(excel_skill.ID)
+    need(len(found)==1,"未匹配到唯一可用的技能。请按检索结果中的 id 读取，已有制表说明时可继续填表。",
+         422,"GUIDE_LOOKUP")
+    return found.pop()
+
+
 def read_page(s,u,name,offset):
     row=one(s,u,name)
     content=full_text(name) or row["guide"]
-    need(type(offset) is int and 0<=offset<=len(content),"技能段落位置不正确。")
+    need(type(offset) is int and 0<=offset<=len(content),"技能段落位置不正确，请从有效位置读取。",422,"GUIDE_LOOKUP")
     chunk=content[offset:offset+6400]
     return row|dict(guide=chunk,offset=offset,total=len(content),more=offset+len(chunk)<len(content))
 
