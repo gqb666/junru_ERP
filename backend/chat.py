@@ -17,7 +17,7 @@ from agent.toolkit import TOOLS, check, wrap
 from . import admin,ai_access as acl,auth,config,db,gateway,skills
 from .core import Rule,get,need,only,period,trace,txt,in_team,day
 from .models import Draft,User,Sale,Customer,Inquiry,Payment,uid
-from . import tool_scope,finance,agent_flow,agent_result,shop_agent,query_runtime,chat_inspection
+from . import tool_scope,finance,agent_flow,agent_result,shop_agent,query_runtime,chat_inspection,step_notes
 from .agent_context import ConversationScope,KINDS
 from .agent_evidence import Evidence,KEYS
 from .chat_protocol import contains_packet
@@ -388,23 +388,25 @@ class Timeline:
         self.since={}
         self.started=asyncio.get_running_loop().time()
 
-    def begin(self,title,detail="",tool=None,*,caption="",model=False,summary="",inspect=""):
+    def begin(self,title,detail="",tool=None,*,caption="",model=False,summary="",inspect="",purpose=""):
         row=dict(id=str(len(self.steps)+1),title=title,detail=detail,status="running")
         self.since[row["id"]]=asyncio.get_running_loop().time()
         if tool:row["tool"]=tool
         if inspect:row["inspect"]=inspect
+        if purpose:row["purpose"]=purpose
         if caption:row["caption"]=caption
         if summary:row["summary"]=summary
         if model:row["model_step"]=True
         self.steps.append(row)
         return event("step",step=row)
 
-    def finish(self,detail="",failed=False,*,summary="",step=None):
+    def finish(self,detail="",failed=False,*,summary="",step=None,finding=""):
         row=step if step is not None else self.steps[-1]
         elapsed=asyncio.get_running_loop().time()-self.since.pop(row["id"])
         row.update(status="error" if failed else "done",duration_ms=max(1,round(elapsed*1000)))
         if detail:row["detail"]=detail
         row.pop("summary",None)
+        if finding:row["finding"]=finding
         if summary:row["summary"]=summary
         return event("step",step=row)
 
@@ -751,7 +753,8 @@ async def generate(turn):
                             if job.name==shop_agent.DETAIL and job.args.get("view")=="messages":
                                 job.title="1688 询盘聊天记录"
                             frame=log.begin(job.title,"核对条件与可见范围",job.name,caption=job.caption,
-                                            summary=hint,inspect=turn.archive.key)
+                                            summary=hint,inspect=turn.archive.key,
+                                            purpose=step_notes.purpose(job.name,job.args) if not job.error else "")
                             job.step=log.steps[-1]
                             turn.archive.capture(job,"running")
                             yield frame
@@ -778,7 +781,8 @@ async def generate(turn):
                                 else:job.detail=KINDS[state.target["kind"]]+" · "+state.target["label"]
                             summary=outcome(job.name,job.data)
                             turn.archive.capture(job,"done")
-                            yield log.finish(job.detail+" · "+summary,summary=summary,step=job.step)
+                            yield log.finish(job.detail+" · "+summary,summary=summary,step=job.step,
+                                             finding=step_notes.finding(job.name,job.data))
                 for job in jobs:
                     result,subject=record_query(turn,job,executed)
                     records.append(dict(tool=job.name,args=job.raw,id=f"jr_{round_no}_{len(records)}",round=round_no,result=result,

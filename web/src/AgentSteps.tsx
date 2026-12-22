@@ -52,10 +52,16 @@ const Activity=memo(function Activity({step:s,live,answering,stopped}:{step:Chat
   {s.tool?
    <details className="agent-tool" onToggle={e=>expand(e.currentTarget.open)}>
     <summary>
-     <span className="agent-line-icon">{icon}</span>
-     <span className="agent-line-title">{lead}</span>
-     {!interrupted&&hint&&<span className="agent-outcome">{hint}</span>}
-     <ChevronRight size={13} className="agent-more"/>
+     <span className="agent-tool-line">
+      <span className="agent-line-icon">{icon}</span>
+      <span className="agent-line-title">{lead}</span>
+      {!interrupted&&hint&&<span className="agent-outcome">{hint}</span>}
+      <ChevronRight size={13} className="agent-more"/>
+     </span>
+     {!interrupted&&!error&&(s.purpose||s.finding)&&<span className="agent-step-note">
+      {s.purpose&&<span className="agent-purpose">{s.purpose}</span>}
+      {s.finding&&<span className="agent-finding">{s.finding}</span>}
+     </span>}
     </summary>
     {expanded&&<motion.div className="agent-tool-info" initial={reduce?false:{height:0,opacity:0}}
       animate={{height:'auto',opacity:1}} transition={{duration:reduce?0:.2,ease:[.25,.72,.22,1]}}>

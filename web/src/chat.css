@@ -253,8 +253,8 @@
 .is-live .agent-row{animation:agent-appear .22s var(--ease) both}
 .agent-row+.agent-row{margin-top:3px}
 .agent-row:not(:last-child)::after{content:"";position:absolute;left:8px;top:25px;bottom:-7px;border-left:1px solid #e0e8e9;pointer-events:none}
-.agent-note,.agent-tool summary{display:flex;align-items:baseline;min-width:0;gap:9px;line-height:1.65;padding:4px 0}
-.agent-tool summary{list-style:none;cursor:pointer;border-radius:5px}
+.agent-note,.agent-tool-line{display:flex;align-items:baseline;min-width:0;gap:9px;line-height:1.65;padding:4px 0}
+.agent-tool summary{display:block;list-style:none;cursor:pointer;border-radius:5px}
 .agent-tool summary:focus-visible{outline-offset:-1px}
 .agent-tool summary::-webkit-details-marker{display:none}
 .agent-line-icon{display:inline-flex;flex:none;width:17px;align-items:center;justify-content:center;color:#82919b;transform:translateY(2px)}
@@ -265,11 +265,16 @@
 .agent-outcome{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:#72828d;font-size:12px}
 .agent-tool[open] .agent-outcome,.agent-tool[open] .agent-line-title{white-space:normal;overflow-wrap:anywhere}
 .agent-tool[open] .agent-line-title{max-width:42%}
-.agent-tool[open] summary{align-items:flex-start}
+.agent-tool[open] .agent-tool-line{align-items:flex-start}
 .agent-more{flex:none;align-self:center}
 .agent-tool-info{min-width:0;overflow:hidden;margin:0 8px 5px 26px}
 .agent-note-text{overflow-wrap:anywhere}
+.agent-step-note{display:flex;flex-wrap:wrap;gap:1px 7px;margin:-2px 8px 0 26px;padding-bottom:6px;font-size:13px;line-height:1.65;overflow-wrap:anywhere;color:#607687}
+.agent-finding{color:#147369;font-weight:500}
+.running .agent-purpose{color:#335f61}
 @media(prefers-reduced-motion:no-preference){
+ .is-live .agent-purpose,.is-live .agent-finding{animation:agent-pop .25s var(--ease) backwards}
+ @keyframes agent-pop{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
  .agent-char{animation:fade-in .18s ease-out backwards}
  .chat-fresh .chat-markdown{animation:fade-in .14s ease-out .15s backwards}
 }
@@ -318,8 +323,9 @@
  .chat-markdown{font-size:14px}
  .chat-markdown :is(h1,h2,h3,h4){font-size:16px}
  .agent-timeline{padding:4px 0 7px 1px}
- .agent-note,.agent-tool summary{gap:7px}
- .agent-tool[open] summary{display:grid;grid-template-columns:17px 1fr 14px;row-gap:3px}
+ .agent-note,.agent-tool-line{gap:7px}
+ .agent-step-note{margin-left:24px;margin-right:0}
+ .agent-tool[open] .agent-tool-line{display:grid;grid-template-columns:17px 1fr 14px;row-gap:3px}
  .agent-tool[open] .agent-line-title{max-width:none}
  .agent-tool[open] .agent-outcome{grid-column:2}
  .agent-tool[open] .agent-more{grid-column:3;grid-row:1}
