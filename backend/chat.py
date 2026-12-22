@@ -9,6 +9,7 @@ from typing import Any
 import anyio
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
+from sqlalchemy.orm import defer
 from mcp.shared.memory import create_connected_server_and_client_session
 from agent import server
 from agent.extended_schemas import REPORTS,FILES,SHOP,EXTRA,NATIVE,ATTACHED
@@ -16,7 +17,7 @@ from agent.toolkit import TOOLS, check, wrap
 from . import admin,ai_access as acl,auth,config,db,gateway,skills
 from .core import Rule,get,need,only,period,trace,txt,in_team,day
 from .models import Draft,User,Sale,Customer,Inquiry,Payment,uid
-from . import tool_scope,finance,agent_flow,agent_result,shop_agent,query_runtime
+from . import tool_scope,finance,agent_flow,agent_result,shop_agent,query_runtime,chat_inspection
 from .agent_context import ConversationScope,KINDS
 from .agent_evidence import Evidence,KEYS
 from .chat_protocol import contains_packet
@@ -93,6 +94,12 @@ def visible_messages(s,u,docs,scope,shop=False):
         if shop:shop_agent.buyer_links(msg)
         messages.append((doc,msg))
         for kind,key in msg.get("references",[]):keys.setdefault(kind,set()).add(key)
+    visible=visible_refs(s,u,keys)
+    for doc,msg in messages:
+        if all((k,v) in visible for k,v in msg.get("references",[])):yield doc,msg
+
+
+def visible_refs(s,u,keys):
     visible=set()
     entities={"client":Customer,"seller":User,"inquiry":Inquiry,"order":Sale,"receipt":Payment}
     grants=rights(u)
@@ -111,8 +118,7 @@ def visible_messages(s,u,docs,scope,shop=False):
                     if not in_team(u,row.id,row.team):continue
                 elif not in_team(u,row.owner_id,row.team) or kind=="client" and row.stage=="已关联":continue
                 visible.add((kind,row.id))
-    for doc,msg in messages:
-        if all((k,v) in visible for k,v in msg.get("references",[])):yield doc,msg
+    return visible
 
 
 def readable(s,u,doc,scope):
@@ -124,7 +130,7 @@ def history(s,req,shop=False):
     out={}
     scopes=[scope] if shop else [scope,s.info.get("legacy_chat_scope")]
     q=select(Draft).filter_by(actor_id=u.id,kind=shop_agent.KIND if shop else KIND).where(Draft.fingerprint.in_(scopes)).order_by(Draft.created_at.desc(),Draft.id.desc()).limit(150)
-    for item,msg in visible_messages(s,u,s.scalars(q),scope,shop):
+    for item,msg in visible_messages(s,u,s.scalars(q.options(defer(Draft.result))),scope,shop):
         record=out.setdefault(item.model_name,dict(id=item.model_name,title="",updated_at=item.created_at,messages=[]))
         record["messages"].insert(0,{k:msg[k] for k in ("question","answer","sources","skill","steps","model","month","retryable") if k in msg})
         record["title"]=msg["question"][:60]
@@ -137,12 +143,13 @@ def delete(s,req,data,shop=False):
     key=txt(data.get("id"),"会话",48)
     q=select(Draft).filter_by(actor_id=u.id,kind=shop_agent.KIND if shop else KIND,model_name=key)
     if shop:q=q.where(Draft.fingerprint==scope)
-    docs=list(s.scalars(q))
+    docs=list(s.scalars(q.options(defer(Draft.result))))
     need(docs,"会话不存在",404,"NOT_FOUND")
     # The trial DB account has UPDATE but no DELETE on jr2_drafts. Erase the
     # encrypted question/answer itself, then detach the tombstone from the chat.
     for doc in docs:
         doc.payload_enc=""
+        doc.result=None
         doc.kind="chat_removed"
         doc.status="已删除"
         doc.model_name=""
@@ -172,6 +179,7 @@ class Turn:
     role:str
     trial:bool
     model:str
+    archive:chat_inspection.Archive
     requests:int=0
     transport:str="native"
     streaming:bool=True
@@ -277,15 +285,15 @@ class Turn:
             u=self.verify(s)
             last=s.scalar(latest(u,self.thread,shop=self.shop))
             need((last.id if last else "")==self.last,"会话已更新或已删除，请刷新后重试。",409)
-            doc=Draft(id=uid(),kind=shop_agent.KIND if self.shop else KIND,status="已完成",origin="1688" if self.shop else "chat",request_key=self.key,model_name=self.thread,
-                      actor_id=u.id,fingerprint=self.scope,payload_enc=encrypted)
+            doc=Draft(id=self.archive.key,kind=shop_agent.KIND if self.shop else KIND,status="已完成",origin="1688" if self.shop else "chat",request_key=self.key,model_name=self.thread,
+                      actor_id=u.id,fingerprint=self.scope,payload_enc=encrypted,result=self.archive.blocks or None)
             s.add(doc)
             for name in results:trace(s,u,"聊天查询 · "+name,self.thread,"",doc.id)
             trace(s,u,"保存个人会话",self.thread,"",doc.id)
 
 
 def latest(u,thread,count=1,shop=False):
-    return select(Draft).filter_by(actor_id=u.id,kind=shop_agent.KIND if shop else KIND,model_name=thread).order_by(Draft.created_at.desc(),Draft.id.desc()).limit(count)
+    return select(Draft).options(defer(Draft.result)).filter_by(actor_id=u.id,kind=shop_agent.KIND if shop else KIND,model_name=thread).order_by(Draft.created_at.desc(),Draft.id.desc()).limit(count)
 
 
 def model_key(model):
@@ -350,8 +358,10 @@ def prepare(s,req,d,shop=False):
     else:thread=uid()
     trial=bool(s.get(Workspace,"main").options.get("trial",True))
     evidence=Evidence(aliases)
+    store_scope=scope if shop else shop_agent.scope(u,flags) if "shop" in flags else ""
     return Turn(req,u.id,scope,text,base,previous,thread,last_id,key,policy,selection,skill,allowed,
         ConversationScope(text,base,previous,aliases=evidence.values),evidence,memory,ROLES[u.role],trial,model["model"],file_id=file_id,shop=shop,
+        archive=chat_inspection.Archive(u.id,scope,shop,store_scope),
         shop_names=tuple(shop_agent.shops()) if shop else (),concurrency=acl.query_concurrency(u))
 
 
@@ -378,10 +388,11 @@ class Timeline:
         self.since={}
         self.started=asyncio.get_running_loop().time()
 
-    def begin(self,title,detail="",tool=None,*,caption="",model=False,summary=""):
+    def begin(self,title,detail="",tool=None,*,caption="",model=False,summary="",inspect=""):
         row=dict(id=str(len(self.steps)+1),title=title,detail=detail,status="running")
         self.since[row["id"]]=asyncio.get_running_loop().time()
         if tool:row["tool"]=tool
+        if inspect:row["inspect"]=inspect
         if caption:row["caption"]=caption
         if summary:row["summary"]=summary
         if model:row["model_step"]=True
@@ -446,7 +457,9 @@ def outcome(name,d):
     if name=="run_python":return "云端计算完成"
     if name=="shop_1688_inquiry_compare":return f'{d["window"]} · {d["total"]} 家店铺'
     if name==shop_agent.DETAIL and d["action"]=="inquiry_messages":
-        return f'{d["window"]} · {d["summary"][0]["value"]} 条消息'
+        first=d["offset"]+1
+        page=f'第 {first}–{first+len(d["rows"])-1} 段 · ' if d["rows"] and (d["offset"] or d["more"]) else ""
+        return f'{d["store"].removeprefix("1688")} · {d["window"]} · {page}共 {d["summary"][0]["value"]} 条消息'
     if name==shop_agent.DETAIL:
         store=d["store"].removeprefix("1688")
         status=" · 对话未取全" if "对话不全" in d["note"] else ""
@@ -606,6 +619,7 @@ async def generate(turn):
         yield event("error",message="上一条回复仍在生成，请稍后再试。")
         return
     RUNNING.add(turn.run_key)
+    turn.archive.start()
     log=Timeline()
     clock=asyncio.get_running_loop().time
     evidence=turn.evidence
@@ -734,13 +748,18 @@ async def generate(turn):
                         if started:
                             store=job.args.get("store","")
                             hint=next((s.removeprefix("1688") for s in turn.shop_names if store in (s,s.removeprefix("1688"))),"")
-                            frame=log.begin(job.title,"核对条件与可见范围",job.name,caption=job.caption,summary=hint)
+                            if job.name==shop_agent.DETAIL and job.args.get("view")=="messages":
+                                job.title="1688 询盘聊天记录"
+                            frame=log.begin(job.title,"核对条件与可见范围",job.name,caption=job.caption,
+                                            summary=hint,inspect=turn.archive.key)
                             job.step=log.steps[-1]
+                            turn.archive.capture(job,"running")
                             yield frame
                         elif job.error:
                             exc=job.error
                             code=exc.code if isinstance(exc,Rule) else "INVALID_ARGUMENT"
                             reason=exc.message if isinstance(exc,Rule) else "该工具的参数不完整或不符合要求，请核对条件。"
+                            turn.archive.capture(job,"error",reason)
                             job.repair=code in ("CALENDAR_MISMATCH","ALIAS_MISMATCH","BASIS_MISMATCH") and not any(
                                 r["result"].get("error")==reason for r in records)
                             if code=="AMBIGUOUS":yield log.finish("同名对象，等待用户说明",step=job.step)
@@ -758,6 +777,7 @@ async def generate(turn):
                                 if state.blocked:allow=False
                                 else:job.detail=KINDS[state.target["kind"]]+" · "+state.target["label"]
                             summary=outcome(job.name,job.data)
+                            turn.archive.capture(job,"done")
                             yield log.finish(job.detail+" · "+summary,summary=summary,step=job.step)
                 for job in jobs:
                     result,subject=record_query(turn,job,executed)
@@ -797,7 +817,9 @@ async def generate(turn):
         for step in log.steps:
             if step["status"]=="running":yield log.finish("此步骤未完成",True,step=step)
         yield event("error",message="本次对话未完成，请稍后重试。")
-    finally:RUNNING.discard(turn.run_key)
+    finally:
+        turn.archive.close()
+        RUNNING.discard(turn.run_key)
 
 
 async def send(req,d,shop=False):

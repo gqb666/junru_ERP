@@ -10,12 +10,12 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.exceptions import RequestValidationError
 from sqlalchemy.exc import SQLAlchemyError,IntegrityError,OperationalError
 from . import operations,admin,assistant,auth,config,db,extract,finance,gateway,reports,trading,deals,slips,shops,permissions,matching,ai_access,skills,chat
-from . import public_edge
+from . import public_edge,chat_inspection
 from .core import *
 from .models import *
 
 log=logging.getLogger("junru")
-BUILD="3.4.0"
+BUILD="3.4.1"
 PUBLIC=config.ROOT/'web'/'dist'
 SITE="cloud" if os.environ.get("JUNRU_CLOUD_SITE")=="1" else "desktop"
 HOST="127.0.0.1:"+str(config.WEB_PORT)
@@ -222,6 +222,10 @@ def command(req:Request,d:dict):
 def chat_history(req:Request):
     with db.Session() as s:return chat.history(s,req)
 
+@app.post("/api/chat/step")
+def chat_step(req:Request,d:dict):
+    with db.Session() as s:return chat_inspection.read(s,req,d)
+
 @app.post("/api/chat/delete")
 def delete_chat(req:Request,d:dict):
     with db.write() as (s,ws):return chat.delete(s,req,d)
@@ -240,6 +244,10 @@ def shop_skills(req:Request):
 @app.get("/api/chat/1688/history")
 def shop_history(req:Request):
     with db.Session() as s:return chat.history(s,req,shop=True)
+
+@app.post("/api/chat/1688/step")
+def shop_step(req:Request,d:dict):
+    with db.Session() as s:return chat_inspection.read(s,req,d,shop=True)
 
 @app.post("/api/chat/1688/delete")
 def delete_shop_chat(req:Request,d:dict):

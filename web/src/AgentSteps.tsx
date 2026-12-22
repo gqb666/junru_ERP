@@ -1,7 +1,8 @@
 import {memo,useEffect,useId,useState} from 'react'
 import {AnimatePresence,motion,useReducedMotion} from 'motion/react'
-import {Check,ChevronRight,CircleAlert,FileSearch,LoaderCircle,Search,ShieldCheck,Square,Wallet} from 'lucide-react'
+import {Check,ChevronRight,CircleAlert,FileSearch,Search,ShieldCheck,Sparkles,Square,Wallet} from 'lucide-react'
 import {type ChatStep} from './domain'
+import {ToolInspection} from './ToolInspection'
 
 const duration=(n:number)=>(Math.max(100,n)/1000).toFixed(1)+' 秒'
 const timing=(ms?:number)=>ms===undefined?'':ms<1000?ms+' 毫秒':duration(ms)
@@ -36,29 +37,30 @@ function ToolIcon({name}:{name:string}){
 }
 
 const Activity=memo(function Activity({step:s,live,answering,stopped}:{step:ChatStep;live:boolean;answering:boolean;stopped:boolean}){
+ const [expanded,expand]=useState(false)
+ const reduce=useReducedMotion()
  const running=live&&s.status==='running'
  const interrupted=stopped&&s.status==='running'
  const title=interrupted?'已停止':stepText(s,running)
  const error=s.status==='error'
- const Icon=error?CircleAlert:interrupted?Square:running?LoaderCircle:s.title==='核对会话权限'?ShieldCheck:Check
- const icon=s.tool&&!running&&!error&&!interrupted?<ToolIcon name={s.tool}/>:<Icon size={14} className={running?'is-loading':''}/>
+ const Icon=error?CircleAlert:interrupted?Square:s.title==='核对会话权限'?ShieldCheck:running?Sparkles:Check
+ const icon=s.tool&&!error&&!interrupted?<ToolIcon name={s.tool}/>:<Icon size={14}/>
  const resolved=answering&&s.status==='running'&&!stopped
  const lead=resolved?'正在输出答复':title
  const hint=running?s.summary:s.summary?.split('，')[0]||s.detail
  return <li className={'agent-row'+(running?' running':'')+(error?' step-error':'')} data-tool={s.tool} data-status={interrupted?'stopped':resolved?'answer':s.status}>
   {s.tool?
-   <details className="agent-tool">
+   <details className="agent-tool" onToggle={e=>expand(e.currentTarget.open)}>
     <summary>
      <span className="agent-line-icon">{icon}</span>
      <span className="agent-line-title">{lead}</span>
      {!interrupted&&hint&&<span className="agent-outcome">{hint}</span>}
      <ChevronRight size={13} className="agent-more"/>
     </summary>
-    <div className="agent-tool-info">
-     {s.detail&&s.summary&&<span className="agent-tool-range">{s.detail}</span>}
-     <code>{s.tool}</code><span>{running?'进行中':timing(s.duration_ms)}</span>
-     {s.caption&&<span>{s.title}</span>}
-    </div>
+    {expanded&&<motion.div className="agent-tool-info" initial={reduce?false:{height:0,opacity:0}}
+      animate={{height:'auto',opacity:1}} transition={{duration:reduce?0:.2,ease:[.25,.72,.22,1]}}>
+     <ToolInspection step={s} stopped={interrupted} time={timing(s.duration_ms)}/>
+    </motion.div>}
    </details>:
    <div className="agent-note">
     <span className="agent-line-icon">{icon}</span>
@@ -101,8 +103,8 @@ const AgentSteps=memo(function AgentSteps({steps,live,answering,stopped,error,st
      initial={{height:0,opacity:0}} animate={{height:'auto',opacity:1}} exit={{height:0,opacity:0}}
      transition={reduce?{duration:0}:{height:{duration:.2,ease:[.25,.72,.22,1]},opacity:{duration:.12}}}>
     <ol className="agent-timeline" aria-label="执行过程" aria-live={live?'polite':'off'} aria-relevant="additions text">
-     {!steps.length&&<li className="agent-row running"><div className="agent-note"><span className="agent-line-icon"><LoaderCircle className="is-loading" size={14}/></span>正在连接模型</div></li>}
-     {rows.map(s=><Activity key={s.id} step={s} live={live} answering={answering} stopped={stopped}/>)}
+     {!steps.length&&<li className="agent-row running"><div className="agent-note"><span className="agent-line-icon"><Sparkles size={14}/></span><span className="agent-note-text">正在连接模型</span></div></li>}
+     {rows.map(s=><Activity key={(live?'live-':'reply-')+s.id} step={s} live={live} answering={answering} stopped={stopped}/>)}
     </ol>
    </motion.div>}
   </AnimatePresence>

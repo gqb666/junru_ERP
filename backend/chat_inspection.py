@@ -1,0 +1,150 @@
+"""On-demand, per-invocation business details. Never replay a tool on a click."""
+import base64
+import json
+import re
+import threading
+import zlib
+from dataclasses import dataclass, field
+
+from sqlalchemy import select
+from sqlalchemy.orm import defer
+from agent.extended_schemas import COMMERCE, FILES, GUIDES, NATIVE, REPORTS, SHOP
+from . import ai_access as acl, config, shop_agent
+from .agent_evidence import Evidence, KEYS
+from .core import need, only
+from .models import Draft, uid
+
+# A closed list of resolved, business-facing inputs. Never retain the model's
+# raw packet, internal record IDs, upload contents, scripts or transport data.
+PARAMS = frozenset("""
+store stores date start end month days device limit offset page view keyword
+campaign_id solution_id item plan solution strategy tag channel category audience
+label min_spend sort dimension product group_by by_person assigned bucket converted
+date_basis entry_scope online payment_status review stage status team kind query
+customer seller external_no number payer dataset title columns x y length mode
+""".split())
+TABLE = ("store","window","action","title","at","columns","formats","rows","total","offset","more","summary","note")
+MISSING = "这条执行记录不存在或已不可见。"
+_LIVE = {}
+_LOCK = threading.Lock()
+
+
+def parameters(job, shop):
+    args=job.args
+    values={k:v for k,v in args.items() if k in PARAMS}
+    if shop and job.name==shop_agent.DETAIL and "buyer_id" in args:
+        values["buyer_id"]=args["buyer_id"]
+    for kind,ref in job.targets.items():
+        if args.get(kind+"_id")==ref.get("id") and ref.get("label"):
+            values[{"order":"external_no","customer":"customer","seller":"seller"}[kind]]=ref["label"]
+    if job.name in FILES and "rows" in args:values["input_rows"]=len(args["rows"])
+    if job.name=="write_file" and "content" in args:values["characters"]=len(args["content"])
+    if job.name=="write_file" and "name" in args:values["name"]=args["name"]
+    return values
+
+
+def public_result(job, shop, refs):
+    name,data=job.name,job.data
+    if name in SHOP or name=="read_accio_tool":
+        if name=="list_1688_stores":return dict(items=data["items"],total=data["total"])
+        if "report_json" in data:
+            # Only the business API's projected report, never a provider response.
+            report=json.loads(data["report_json"])
+            if not isinstance(report,dict) or "rows" not in report:
+                return dict(store=data.get("store"),date=data.get("date"),metrics=report)
+            data=report
+        if not shop:
+            need(data.get("action")!="inquiry_messages" and "旺旺账号" not in data.get("columns",[]),
+                 "当前会话不能查看原文。",403,"FORBIDDEN")
+        return {k:data[k] for k in TABLE if k in data}
+    if name in FILES or name in NATIVE:
+        result={k:data[k] for k in ("name","kind","size","offset","total","more","summary") if k in data}
+        if name=="read_file":result["characters"]=len(data.get("text",""))
+        return result
+    if name=="run_python":
+        return dict(characters=len(data.get("stdout","")),engine=data.get("engine"))
+    if name in GUIDES or name in COMMERCE:
+        def summary(item):
+            return {k:item[k] for k in ("title","category","mode","summary","total","more","state","status") if k in item}
+        result=summary(data)
+        if "items" in data:result["items"]=[summary(r) for r in data["items"]]
+        return result
+    # Use the same business field filtering as the model, but do not mutate
+    # the live model's alias numbering or source order on out-of-order replies.
+    evidence=Evidence()
+    projected=evidence.record(name,job.args,data,job.args.get("month",""))
+    refs.update(evidence.refs)
+    if name in REPORTS:
+        return {k:projected[k] for k in (*TABLE,"month") if k in projected}
+    def display(v):
+        if isinstance(v,list):return [display(item) for item in v]
+        if isinstance(v,dict):return {k:display(item) for k,item in v.items()}
+        if isinstance(v,str) and v in evidence.values:
+            ref=evidence.values[v]
+            if ref["type"] not in ("账号","信息"):return ref["label"]
+        return v
+    return display(projected)
+
+
+@dataclass
+class Archive:
+    actor:str
+    scope:str
+    shop:bool
+    store_scope:str
+    key:str=field(default_factory=uid)
+    blocks:dict=field(default_factory=dict)
+
+    def start(self):
+        with _LOCK:_LIVE[self.key]=self
+
+    def close(self):
+        with _LOCK:_LIVE.pop(self.key,None)
+
+    def capture(self,job,status,reason=""):
+        step=job.step["id"]
+        refs={(KEYS[k],v["id"]) for k,v in job.targets.items()}
+        result=public_result(job,self.shop,refs) if status=="done" else None
+        body=dict(parameters=parameters(job,self.shop),result=result,status=status)
+        if reason:body["error"]=reason
+        snapshot=dict(key=self.key,step=step,actor=self.actor,scope=self.scope,shop=self.shop,
+                      tool=job.name,refs=sorted(refs),body=body)
+        if job.name in SHOP or job.name=="read_accio_tool":snapshot["store_scope"]=self.store_scope
+        packed=zlib.compress(config.serialize(snapshot).encode("utf8"),level=3)
+        block=config.encrypt(base64.b64encode(packed).decode("ascii"))
+        with _LOCK:self.blocks["s"+step]=block
+
+
+def read(s,req,d,*,shop=False):
+    # Import locally to keep the history ACL and the live ACL in one place.
+    from . import chat
+    u,_,flags,_,scope=chat.context(s,req,shop)
+    only(d,("turn","step"))
+    key=d.get("turn");step=d.get("step")
+    need(isinstance(key,str) and re.fullmatch("[0-9a-f]{32}",key) and
+         isinstance(step,str) and re.fullmatch("[1-9][0-9]{0,5}",step),"执行记录编号有误。")
+    need("query" in flags,"当前账号没有聊天查数权限。",403,"FORBIDDEN")
+    with _LOCK:
+        archive=_LIVE.get(key)
+        block=archive.blocks.get("s"+step) if archive and (archive.actor,archive.scope,archive.shop)==(u.id,scope,shop) else None
+    if not block:
+        allowed=(Draft.id==key,Draft.actor_id==u.id,Draft.kind==(shop_agent.KIND if shop else chat.KIND),
+                 Draft.fingerprint==scope)
+        doc=s.scalar(select(Draft).where(*allowed).options(defer(Draft.result)))
+        message=next((m for _,m in chat.visible_messages(s,u,[doc],scope,shop)),None)
+        need(message and any(r.get("inspect")==key and r["id"]==step for r in message.get("steps",[])),MISSING,404,"NOT_FOUND")
+        block=s.scalar(select(Draft.result["s"+step].as_string()).where(*allowed))
+    need(block,MISSING,404,"NOT_FOUND")
+    record=json.loads(zlib.decompress(base64.b64decode(config.decrypt(block),validate=True)))
+    need((record["actor"],record["scope"],record["shop"],record["key"],record["step"])==
+         (u.id,scope,shop,key,step),MISSING,404,"NOT_FOUND")
+    tool=record["tool"]
+    need(tool in (shop_agent.allowed(u) if shop else acl.allowed_tools(u)) and acl.permitted(u,tool),
+         "该工具权限已变更。",403,"FORBIDDEN")
+    if "store_scope" in record:
+        need(record["store_scope"]==shop_agent.scope(u,flags),"店铺授权已变更。",403,"FORBIDDEN")
+    keys={}
+    for kind,item in record["refs"]:keys.setdefault(kind,set()).add(item)
+    visible=chat.visible_refs(s,u,keys)
+    need(all((k,i) in visible for k,i in record["refs"]),MISSING,404,"NOT_FOUND")
+    return record["body"]

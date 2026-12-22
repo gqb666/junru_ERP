@@ -166,6 +166,7 @@ export function Chat(){
  function positionReply(){
   const scroll=feed.current
   if(!scroll||follow.current==='manual')return
+  if(scroll.querySelector('.agent-tool[open]'))return
   const turn=scroll.querySelector<HTMLElement>('.chat-turn:last-child')
   const answer=turn?.querySelector<HTMLElement>('.chat-answer')
   if(turn&&answer&&turn.querySelector('.chat-markdown')&&follow.current==='reply'){

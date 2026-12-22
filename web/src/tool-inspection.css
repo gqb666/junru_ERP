@@ -1,0 +1,61 @@
+/* Tool details stay inside the conversation. Wide reports scroll locally. */
+.trace-panel{
+ --trace-border:#dee9e9;--trace-muted:#5a7282;
+ background:#f7fafa;border:1px solid var(--trace-border);border-radius:12px;
+ margin:5px 0 8px;padding:12px 15px 14px;min-width:0;max-width:100%;
+ color:#244454;line-height:1.62;overflow-wrap:anywhere;font-variant-numeric:tabular-nums
+}
+.trace-panel p{margin:0}
+.trace-panel-head,.trace-result-title{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-height:23px}
+.trace-panel-head b,.trace-result-title b{font-size:13px;font-weight:600;color:#173d4c}
+.trace-panel-head span,.trace-result-title span,.trace-range{font-size:12px;color:var(--trace-muted)}
+.trace-panel button{display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:28px;font-size:12px;color:#087b70;padding:3px 8px;border-radius:6px}
+.trace-panel-head button{margin-left:auto;border:1px solid var(--trace-border);background:white}
+.trace-panel button:hover{border-color:#b3dcd5;background:#e9f6f3}
+.trace-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,193px),1fr));gap:6px 18px;margin:9px 0 0}
+.trace-fields>div{display:flex;align-items:baseline;min-width:0;gap:9px}
+.trace-fields dt{flex:none;color:var(--trace-muted);font-size:12px}
+.trace-fields dd{margin:0;color:#1a4051;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere}
+.trace-result-title{border-top:1px solid var(--trace-border);margin-top:12px;padding-top:11px}
+.trace-range{margin-top:3px}
+.trace-stats{display:flex;flex-wrap:wrap;gap:4px 18px;margin-top:7px;font-size:12px;color:var(--trace-muted)}
+.trace-stats b{font-weight:600;color:#153d4b}
+.trace-panel :is(.trace-note,.trace-empty,.agent-tool-range,.trace-wait){font-size:12px;color:var(--trace-muted);margin-top:8px}
+.trace-panel .trace-wait{width:fit-content}
+.trace-method{display:block;margin-top:8px;font:11px/1.6 Consolas,monospace;color:#607888;overflow-wrap:anywhere}
+.trace-panel .trace-failure{color:#a5482d;margin-top:7px}
+.trace-table,.trace-messages,.trace-json{
+ max-height:min(336px,43dvh);overflow:auto;overscroll-behavior:contain;
+ background:white;border-radius:8px;border:1px solid var(--trace-border);
+ margin:9px 0 0;scrollbar-width:thin;scrollbar-color:#bbced3 transparent
+}
+.trace-table table{width:max-content;min-width:100%;border-collapse:separate;border-spacing:0;font-size:12px}
+.trace-table th,.trace-table td{padding:7px 11px;text-align:left;max-width:300px;overflow-wrap:anywhere;vertical-align:top;border-bottom:1px solid #e8efef}
+.trace-table th{position:sticky;top:0;z-index:1;white-space:nowrap;background:#edf4f5;color:#446173;font-weight:500}
+.trace-table th:first-child,.trace-table td:first-child{position:sticky;left:0;box-shadow:1px 0 #e2ebec}
+.trace-table th:first-child{z-index:2}
+.trace-table td:first-child{background:#fbfdfd}
+.trace-table td{white-space:pre-wrap;max-width:225px}
+.trace-table [data-numeric]{text-align:right;white-space:nowrap}
+.trace-table tr:last-child td{border-bottom:0}
+.trace-table tr:hover td{background:#f2faf8}
+.trace-messages{list-style:none;padding:0}
+.trace-messages li{padding:9px 12px;border-bottom:1px solid #e8efef}
+.trace-messages li:last-child{border:0}
+.trace-messages li>div{display:flex;align-items:baseline;gap:2px 10px;flex-wrap:wrap;font-size:12px;color:var(--trace-muted)}
+.trace-messages li b{font-weight:600;color:#305877}
+.trace-messages li[data-side=店铺] b{color:#087b70}
+.trace-messages li small{font-size:12px;color:#607987}
+.trace-messages li p{margin:3px 0 0;white-space:pre-wrap;color:#163b4b;font-size:13px}
+.trace-json{padding:10px 13px;font:12px/1.7 Consolas,monospace;color:#284558;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:2}
+@media(max-width:730px){
+ .trace-panel{padding:10px 11px 11px}
+ .trace-fields{gap:5px}
+ .trace-fields dt{min-width:58px}
+ .trace-panel-head,.trace-result-title{gap:4px 8px}
+ .trace-panel-head button{min-height:32px;padding-inline:6px}
+ .trace-messages li{padding:8px 10px}
+ .trace-table th,.trace-table td{padding:7px 9px;max-width:170px}
+ .trace-table td:first-child,.trace-table th:first-child{max-width:112px;white-space:normal}
+ .trace-panel .trace-note{font-size:11px}
+}

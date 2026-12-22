@@ -418,7 +418,7 @@ def main():
                 await asyncio.sleep(.65)
             if turn.shop and turn.text.startswith("帮我诊断一下三家店铺") and name in (
                 "shop_1688_ad_compare","shop_1688_ad_matrix","shop_1688_source_compare"):
-                await asyncio.sleep(1.4)
+                await asyncio.sleep(2.8 if name=="shop_1688_ad_compare" else 4.3)
             return await query(turn,name,params)
         chat.query_one=paced_query
         env = os.environ.copy()
