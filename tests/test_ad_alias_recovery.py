@@ -304,3 +304,179 @@ def test_global_ad_skill_is_text_only_and_does_not_survive_deleting_its_sentence
     provider.reply("请补充编号。")
     shop(web,"君如跨境9.2")
     assert "123001" not in str(provider.requests[-1])
+
+MATRIX="shop_1688_ad_matrix"
+SOLUTIONS="shop_1688_ad_solutions"
+SHEET="请你按照表格要求依次填写三个店铺，分别为：君如、智洁、君梦"
+
+
+def template_skill(web,platform,*,auto=True,roles=None):
+    allow3(web)
+    platform.ska_examples=True
+    data=dict(kind="skill",channel="agent1688",name="投放核对",description="核对投放与广告花费",
+              auto=auto,global_item=True,roles=roles or ["owner","ops","manager"],
+              content="君如的「跨境9.2」是方案 ID 123001，2026-09-01 创建，2026-09-02 开始。\n"
+                      "君如的「SKA-个性化解决方案」是方案 ID 123002，2026-08-31 开始。\n"
+                      "本段说明不能由图片触发。")
+    return data,web.cmd("personal_save",**data)
+
+
+def facts_by_label(row):
+    return {item["label"]:item["value"] for item in row["summary"]}
+
+
+@pytest.mark.parametrize("role",["U0","P01","B01"])
+def test_template_question_without_alias_gets_split_rows_before_pagination(web,platform,provider,role):
+    template_skill(web,platform)
+    web.use(role)
+    provider.reply(fn(MATRIX,stores=["君如","智洁","君梦"],**WINDOW))
+    provider.reply("已核对。")
+    answer=shop(web,SHEET)
+    assert answer["type"]=="done" and answer["skill"]==""
+    assert "本段说明不能由图片触发" not in str(provider.requests)
+    data=provider.facts()[0]["data"]
+    items={row[2]:row for row in data["rows"] if row[0]=="1688君如"}
+    assert set(items)=={"跨境9.2","SKA-个性化解决方案"}
+    assert items["跨境9.2"][4:12]==[630,3500,105,.03,6,21,.2,30]
+    assert items["SKA-个性化解决方案"][4:12]==[420,3500,42,.012,10,7,.16666667,60]
+    assert not any("跨境" in str(row) for row in data["rows"] if row[0]!="1688君如")
+    summaries=facts_by_label(data)
+    assert "123001" in summaries["君如 · 跨境9.2"] and "询盘转化率 20.00%" in summaries["君如 · 跨境9.2"]
+    assert "123002" in summaries["君如 · SKA-个性化解决方案"]
+    assert sum(row[4] for row in data["rows"])==pytest.approx(summaries["消耗"])
+    assert sum(row[9] for row in data["rows"])==summaries["询盘"]
+    assert "不能由图片" not in str(data) and "900" not in summaries["君如 · 跨境9.2"]
+    step=next(s for s in answer["steps"] if s.get("tool")==MATRIX)
+    snapshot=web.post("chat/1688/step",dict(turn=step["inspect"],step=step["id"]))
+    assert snapshot["result"]["rows"]==data["rows"] and "已核对方案编号" in step["summary"]
+
+
+def test_template_reuses_evidence_for_pages_summaries_and_targeted_lookups(web,platform,provider):
+    template_skill(web,platform)
+    provider.reply(fn(PLANS,store="君如",limit=1,**WINDOW),
+                   fn(SOLUTIONS,store="君如",**WINDOW),
+                   fn("shop_1688_ad_compare",stores=["君如"],**WINDOW))
+    provider.reply(fn(PLANS,store="君如",limit=1,offset=1,**WINDOW),
+                   fn(RECORDS,store="君如",**WINDOW),
+                   fn(PLANS,store="君如",plan="SKA-跨境9.2",**WINDOW))
+    provider.reply("完成。")
+    result=shop(web,SHEET)
+    assert result["type"]=="done"
+    pages,groups,comparison,more,daily,one=[f["data"] for f in provider.facts()]
+    for d in (pages,groups,comparison,more,daily):
+        totals=facts_by_label(d)
+        assert totals["消耗"]==1050 and totals["点击"]==147 and totals["询盘"]==28
+        assert "630.00" in totals["君如 · 跨境9.2"] and "420.00" in totals["君如 · SKA-个性化解决方案"]
+    assert pages["rows"][0][0]=="跨境9.2" and more["rows"][0][0]=="SKA-个性化解决方案"
+    assert {r[0] for r in groups["rows"]}=={"跨境9.2","SKA-个性化解决方案"}
+    assert daily["total"]==14 and comparison["rows"][0][-3]=="跨境9.2"
+    assert one["action"]=="ad_solution_detail" and one["rows"][0][1]=="123001"
+    assert one["rows"][0][3:]==[630,105,6,21,.2,30]
+    paths=[c["args"]["apiPath"] for c in platform.calls if c["name"]=="1688_query_shop_data"]
+    assert Counter(paths)=={"/ad/customer":1,"/ad/crowd":1}
+    provider.reply(fn(MATRIX,stores=["君如"],**WINDOW))
+    provider.reply("已再次复查。")
+    shop(web,SHEET,thread_id=result["thread_id"])
+    assert len([c for c in platform.calls if c["name"]=="1688_query_shop_data"])==4
+
+
+def test_template_does_not_import_unassigned_disabled_or_business_skills(web,platform,provider):
+    from test_agent import ask
+    _,row=template_skill(web,platform,roles=["owner"])
+    web.use("P01")
+    provider.reply(fn(PLANS,store="君如",**WINDOW))
+    provider.reply("普通报表。")
+    shop(web,SHEET)
+    assert "跨境9.2" not in str(provider.facts())
+    web.launch()
+    provider.reply(fn(PLANS,store="君如",**WINDOW))
+    provider.reply("普通报表。")
+    ask(web,SHEET)
+    assert "跨境9.2" not in str(provider.facts())
+    from test_agent_space import change
+    change(web,row,"skill","disable")
+    provider.reply(fn(MATRIX,stores=["君如"],**WINDOW))
+    provider.reply("技能已停用。")
+    shop(web,SHEET)
+    assert "123001" not in str(provider.facts())
+    assert not any(c["args"]["apiPath"]=="/ad/crowd" for c in platform.calls if c["name"]=="1688_query_shop_data")
+
+
+def test_template_manual_only_and_bound_profile(web,platform,provider):
+    from test_agent_space import AGENT,save
+    _,skill=template_skill(web,platform,auto=False)
+    profile=save(web,AGENT|dict(channel="agent1688",skills=[skill["id"]]))
+    for params,matched in [({},False),({"profile":profile["id"]},True),({"skill":skill["id"]},True)]:
+        provider.reply(fn(SOLUTIONS,store="君如",**WINDOW))
+        provider.reply("已核实。")
+        shop(web,SHEET,**params)
+        assert ("123001" in str(provider.facts()))==matched
+
+
+def test_template_incomplete_identity_keeps_unknown_and_totals_separate(web,platform,provider,monkeypatch):
+    install_alias(web,platform,monkeypatch)
+    provider.reply(fn(SOLUTIONS,store="君如",**WINDOW))
+    provider.reply("部分日期已核实。")
+    result=shop(web,SHEET)
+    data=provider.facts()[0]["data"]
+    totals=facts_by_label(data)
+    assert totals["消耗"]==126 and totals["询盘"]==3
+    assert "1/7 天" in totals["君如 · 跨境9.2"] and "20.00" in totals["君如 · 跨境9.2"]
+    assert "2026-12-21" in totals["君如 · 待归属"]
+    assert {row[0]:row[3] for row in data["rows"]}=={"跨境9.2":20,"SKA-个性化解决方案":100,"个性模式方案（待归属）":6}
+    assert result["type"]=="done"
+
+
+def test_ambiguous_shop_or_alias_can_never_be_automatically_assigned():
+    text="君如与君梦的「同名」是方案 ID 123001。没有店铺的「试投」方案 ID 123002。君如「冲突」是方案 ID 123003。"
+    text+="君如「冲突」是方案 ID 123004。智洁「调整」是方案 ID 123006。君梦「秋季」对应 123005。"
+    text+="君如「额外产品」的商品ID：123009。君如「预算」：123456。"
+    assert shop_ads.mappings(shop_ads.declarations(text,STORES))=={"智洁":{"123006":"调整"},"君梦":{"123005":"秋季"}}
+
+def test_audience_unavailable_keeps_unassigned_rows_without_duplicating_cost(web,platform,provider,monkeypatch):
+    template_skill(web,platform)
+    def offline(op,**data):
+        if op=="call" and data.get("args",{}).get("apiPath")=="/ad/crowd":
+            return dict(success=False,errorMsg="no report today")
+        return platform.dispatch(op,**data)
+    monkeypatch.setattr(commerce,"rpc",offline)
+    provider.reply(fn(MATRIX,stores=["君如"],**WINDOW))
+    provider.reply("该店的同名方案缺少编号。")
+    result=shop(web,SHEET)
+    data=provider.facts()[0]["data"]
+    assert data["total"]==1 and data["rows"][0][2]=="个性模式方案（待归属）"
+    assert facts_by_label(data)["消耗"]==1050 and "君如 · 待归属" in facts_by_label(data)
+    assert "123001" not in str(data) and "123002" not in str(data)
+    assert any("部分方案待归属" in step.get("summary","") for step in result["steps"])
+
+
+def test_revoke_auto_skill_while_reading_prevents_release_of_previous_numbers(web,platform,provider,monkeypatch):
+    from test_agent_space import reference
+    from backend import agent_space
+    from backend.models import User
+    _,item=template_skill(web,platform)
+    def revoke(op,**data):
+        if op=="call" and data.get("args",{}).get("apiPath")=="/ad/crowd":
+            with db.write() as (s,ws):
+                agent_space.change(s,s.get(User,"U0"),dict(kind="skill",action="disable",**reference(item)))
+        return platform.dispatch(op,**data)
+    monkeypatch.setattr(commerce,"rpc",revoke)
+    provider.reply(fn(PLANS,store="君如",**WINDOW))
+    outcome=shop(web,SHEET)
+    assert outcome["type"]=="error" and len(provider.requests)==1
+    assert "123001" not in str(provider.requests)+str(outcome)
+    assert not web.c.get("/api/chat/1688/history").json()["threads"]
+
+
+def test_filter_by_alias_or_platform_name_is_scoped_to_matching_store(web,platform,provider):
+    template_skill(web,platform)
+    provider.reply(fn(SOLUTIONS,store="君如",solution="SKA-跨境09.02",**WINDOW),
+                   fn(PLANS,store="君如",plan="个性模式方案",**WINDOW),
+                   fn(SOLUTIONS,store="智洁",solution="SKA-跨境09.02",**WINDOW))
+    provider.reply("按各自范围核对。")
+    result=shop(web,SHEET)
+    assert result["type"]=="done"
+    single,both,other=[r["data"] for r in provider.facts()]
+    assert single["total"]==1 and facts_by_label(single)["消耗"]==630 and "123002" not in str(single)
+    assert both["total"]==2 and facts_by_label(both)["消耗"]==1050
+    assert other["total"]==0 and "123001" not in str(other)

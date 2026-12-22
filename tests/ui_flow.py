@@ -116,6 +116,25 @@ def mock_provider(chat_only=False,roles=False):
             if body.get("model") != "demo-1":
                 return self.reply(400, {"error": "Incorrect model assignment"})
             question=next((msg["content"] for msg in reversed(body["messages"]) if msg["role"]=="user"),None)
+            if roles and isinstance(question,list) and question[0]["text"].startswith("请你按照表格要求依次填写"):
+                assert len(question)==4
+                reports=[json.loads(m["content"])["data"] for m in body["messages"] if m["role"]=="tool"]
+                if not reports:
+                    params={"stores":["君如","智洁","君梦"],"start":"2026-12-15","end":"2026-12-21"}
+                    call={"name":"shop_1688_ad_matrix","arguments":json.dumps(params,ensure_ascii=False)}
+                    msg=dict(role="assistant",content="",tool_calls=[dict(id="compare_sheets",type="function",function=call)])
+                    return self.reply(200,{"choices":[{"message":msg,"finish_reason":"tool_calls"}]})
+                data=reports[0]
+                rows={r[2]:r for r in data["rows"] if r[0]=="1688君如"}
+                assert set(rows)=={"跨境9.2","SKA-个性化解决方案"}
+                assert all(str(sid) in str(data["summary"]) for sid in (123001,123002))
+                lines=["### 君如 · 同名方案核对","","| 工具 | 消耗 | 点击次数 | 点击成本 | 询盘量 | 询盘转化率 | 询盘成本 |",
+                       "|---|---:|---:|---:|---:|---:|---:|"]
+                for name in ("SKA-个性化解决方案","跨境9.2"):
+                    r=rows[name]
+                    lines.append(f"|{name if name.startswith('SKA') else 'SKA-'+name}|{r[4]:,.2f}|{r[6]}|{r[8]:.2f}|{r[9]}|{r[10]:.2%}|{r[11]:.2f}|")
+                lines.extend(["","两项合计 **1,050.00 元**，共 **28 条询盘**。"])
+                return self.reply(200,{"choices":[{"message":{"role":"assistant","content":"\n".join(lines)},"finish_reason":"stop"}]})
             if roles and isinstance(question,list) and question[0]["text"]=="请概括附件的主要内容。":
                 assert len(question)==2
                 image=question[1]["image_url"]["url"]
@@ -560,6 +579,7 @@ def main():
                     remote_mcp.exchange=demo_transport
                     sample=Sample()
                     sample.message_examples=True
+                    sample.ska_examples=True
                     sample.install()
                     sample.active=True
                     commerce.sync(auto=True)

@@ -216,7 +216,7 @@ class Broker:
                 valid(KEY.fullmatch(shop))
                 params["_meta"]={"connectId":"ali1688:"+shop}
         items=[
-            dict(id=1,method="initialize",params=dict(protocolVersion="2025-06-18",capabilities={},clientInfo=dict(name="junru-shop",version="3.4.7"))),
+            dict(id=1,method="initialize",params=dict(protocolVersion="2025-06-18",capabilities={},clientInfo=dict(name="junru-shop",version="3.4.8"))),
             dict(method="notifications/initialized"),
             dict(id=2,method="tools/call" if name else "tools/list",params=params)]
         packet=b"".join(encode({"jsonrpc":"2.0",**r})+b"\n" for r in items)

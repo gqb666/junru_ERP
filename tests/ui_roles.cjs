@@ -122,6 +122,75 @@ async function checkShopExport(chat,input,save){
  assert(await reply.evaluate(el=>el.scrollWidth<=el.clientWidth+1))
  await save('手机1688投放图表与下载')
 }
+async function checkWideSheets(chat,input,save){
+ phase='三张超宽表格截图紧凑排列'
+ const heights=[119,103,72]
+ const data=await chat.evaluate(heights=>heights.map((height,n)=>{
+  const c=document.createElement('canvas')
+  c.width=960;c.height=height*2
+  const g=c.getContext('2d')
+  const rows=[['全站推店','首位展示','SKA-竞争抢夺','SKA-店铺新客','SKA-个性化解决方案','搜索展播','SKA-跨境9.2'],
+              ['核心商家成长计划','全站推店','关键词卡位','首位展示','精准获客（全店引新）','精准获客（人群超市）'],
+              ['全站推店','精准获客行业B买','关键词卡位','找工厂解决方案']][n]
+  const step=c.height/(rows.length+2)
+  g.fillStyle='white';g.fillRect(0,0,c.width,c.height)
+  g.fillStyle='#ffee40';g.fillRect(0,0,c.width,step)
+  g.fillStyle='#f9eade';g.fillRect(0,c.height-step,c.width,step)
+  g.font='15px sans-serif';g.textBaseline='middle';g.fillStyle='#333'
+  ;['日期','工具','消耗','点击次数','点击成本','询盘量','询盘转化率','询盘成本'].forEach((v,i)=>g.fillText(v,[4,100,320,420,530,640,732,850][i],step/2))
+  ;[...rows,'总计'].forEach((v,i)=>g.fillText(v,100,step*(i+1.5)))
+  g.strokeStyle='#aabbc6'
+  for(const x of [0,94,310,410,520,630,722,840,959])g.strokeRect(x,0,1,c.height)
+  for(let i=0;i<=rows.length+2;i++)g.strokeRect(0,step*i,c.width,1)
+  return c.toDataURL('image/png').split(',')[1]
+ }),heights)
+ await chat.setViewportSize({width:1440,height:910})
+ await click('新对话',chat)
+ const question='请你按照表格要求依次填写三个店铺，分别为：君如、智洁、君梦'
+ await input.fill(question)
+ await chat.locator('.chat-bottom input[type=file]').setInputFiles(data.map(x=>({name:'image.png',mimeType:'image/png',buffer:Buffer.from(x,'base64')})))
+ const compact=async (selector,sent)=>{
+  const strip=chat.locator(selector).last()
+  const photos=strip.locator('.jr-photo img')
+  await show(photos.nth(2))
+  const layout=await photos.evaluateAll(async els=>Promise.all(els.map(async el=>{
+   await el.decode()
+   const box=el.getBoundingClientRect()
+   const tile=el.closest('.jr-photo').getBoundingClientRect()
+   const list=el.closest('.chat-file-strip').getBoundingClientRect()
+   return {start:box.left,end:box.right,y:box.top,w:box.width,tile:tile.width,h:el.naturalHeight,right:list.right}
+  })))
+  assert.deepEqual(layout.map(r=>r.h),heights)
+  assert(layout.every(r=>Math.abs(r.tile-r.w)<1&&Math.abs(r.y-layout[0].y)<1&&r.w>=70),JSON.stringify(layout))
+  for(let i=1;i<3;i++)assert(layout[i].start-layout[i-1].end>=7&&layout[i].start-layout[i-1].end<=13)
+  if(sent)assert(layout[2].right-layout[2].end<10)
+  assert(await strip.evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+ }
+ const draft='.chat-bottom .chat-file-strip',saved='.chat-turn:last-child .files-sent'
+ await compact(draft,false)
+ await save('宽表待发送')
+ await click('发送',chat)
+ const turn=chat.locator('.chat-turn').last()
+ await show(btn('复制 Markdown',turn))
+ await compact(saved,true)
+ const table=turn.locator('.chat-markdown table')
+ assert.match(await table.locator('tr').filter({hasText:'SKA-跨境9.2'}).innerText(),/630\.00/)
+ assert.match(await table.locator('tr').filter({hasText:'SKA-个性化解决方案'}).innerText(),/420\.00/)
+ await chat.reload()
+ await compact(saved,true)
+ await chat.waitForTimeout(350)
+ await save('桌面宽表回复')
+ await chat.setViewportSize(mobile)
+ await chat.waitForTimeout(350)
+ await compact(saved,true)
+ await save('手机宽表回复')
+ await chat.setViewportSize({width:320,height:630})
+ await compact(saved,true)
+ await chat.setViewportSize(desktop)
+ await click('新对话',chat)
+ console.log('OK  wide table thumbnails aligned before sending, in reply and history at 1440/390/320')
+}
+
 async function checkPhotos(chat,input,save){
  phase='多张图片、表格混传与缩略图'
  // Local JPEG, PNG and WebP samples. No camera files or external assets.
@@ -332,6 +401,7 @@ async function checkShopUploads(chat,input,save){
  assert.equal(await input.inputValue(),'请核对截图中的开始日期')
  await click('新对话',chat)
  await checkPhotos(chat,input,save)
+ await checkWideSheets(chat,input,save)
  console.log('OK  1688 documents, image paste, removing, typing, drop, reload, mobile')
 }
 

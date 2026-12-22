@@ -1,13 +1,15 @@
 .photo-transfer{display:inline-block;color:#5a7480;font-size:13px;line-height:26px;font-variant-numeric:tabular-nums}
 .chat-file-well{margin:0 0 8px;min-width:0}
 .compose>.chat-file-strip{--photo-height:70px;max-height:clamp(105px,32dvh,208px);margin:8px 10px 0}
-.chat-file-strip{--photo-height:86px;display:flex;align-items:flex-start;flex-wrap:wrap;gap:10px;min-width:0;max-height:clamp(112px,33dvh,240px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:6px 5px 3px 1px}
+.chat-file-strip{--photo-height:86px;container-type:inline-size;display:flex;align-items:flex-start;flex-wrap:wrap;gap:10px;min-width:0;max-height:clamp(112px,33dvh,240px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:6px 5px 3px 1px}
 .chat-file-strip.files-sent{--photo-height:76px;justify-content:flex-end;margin:0 0 6px auto;padding-right:1px}
 .chat-file-strip .jr-attach{position:relative;min-width:0;color:#34475d;box-sizing:border-box}
 .jr-attach-remove{flex:none;display:grid;place-items:center;width:24px;height:24px;border-radius:50%;color:#647789}
 .jr-attach-remove:hover{background:#e4ecef;color:#173545}
+/* Give the flex item and the image the same definite cap, even for a panoramic sheet. */
+.chat-file-strip .jr-photo{--thumb-width:calc(var(--photo-height)*1.72);flex:none;max-width:var(--thumb-width)}
 .jr-photo-open{display:grid;justify-items:center;grid-template-columns:minmax(0,1fr);gap:5px;max-width:100%;border-radius:10px;cursor:zoom-in}
-.jr-photo-open img{display:block;object-fit:contain;height:var(--photo-height);min-width:calc(var(--photo-height)*.82);max-width:min(100%,calc(var(--photo-height)*1.72));background:#f4f7f8;border-radius:10px;outline:1px solid #0d3a5014;outline-offset:-1px}
+.jr-photo-open img{display:block;object-fit:contain;height:var(--photo-height);min-width:calc(var(--photo-height)*.82);max-width:var(--thumb-width);background:#f4f7f8;border-radius:10px;outline:1px solid #0d3a5014;outline-offset:-1px}
 .jr-photo-open:hover img,.jr-photo-open:focus-visible img{outline-color:#369d92}
 .jr-photo .jr-photo-open span{display:block;width:0;min-width:100%;font-size:11px;font-weight:400;line-height:1.35;text-align:center;color:#637688;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .jr-photo-open small{font-size:10px;line-height:1.2;color:#637688}
@@ -26,7 +28,7 @@
 .chat-file-strip:has(.jr-photo) .jr-document{align-self:center;margin-bottom:15px}
 @media(max-width:730px){
  .chat-file-strip,.chat-file-strip.files-sent{--photo-height:74px;gap:11px;max-height:clamp(106px,28dvh,212px);padding-right:6px}
- .jr-photo-open img{max-width:min(100%,106px)}
+ .chat-file-strip .jr-photo{--thumb-width:106px;--thumb-width:clamp(72px,calc((100cqi - 23px)/3),106px)}
  .jr-photo .jr-attach-remove{width:25px;height:25px}
  .jr-document .jr-attach-remove{width:28px;height:28px}
  .chat-file-strip .jr-document{padding:6px 7px;max-width:min(100%,200px)}

@@ -229,6 +229,7 @@ class Turn:
     file_id:str=""
     shop:bool=False
     shop_names:tuple=()
+    plans:shop_ads.PlanReports|None=None
     concurrency:int=acl.DEFAULT_QUERY_CONCURRENCY
     summarize:bool=False
     partial:bool=False
@@ -248,6 +249,10 @@ class Turn:
         need(u.id==self.actor and scope==self.scope,"权限已变更，请刷新后重新提问",403,"FORBIDDEN")
         need(model["mode"]=="remote" and self.policy==model_key(model),
              "模型配置已更新，请刷新后重新提问。",409,"STALE_VERSION")
+        if self.plans and self.plans.versions:
+            current={i["id"]:i["version"] for i in items if i["id"] in self.plans.versions and i.get("auto")
+                     and not acl.usable(u,i,flags)}
+            need(current==self.plans.versions,"投放方案配置已更新，请重新提问。",409,"STALE_VERSION")
         if self.profile_stamp:
             _,_,stamp=agent_space.activate(s,u,flags,items,self.profile.get("id"),self.shop)
             need(stamp==self.profile_stamp,"智能体、技能或 MCP 设置已更新，请重新提问。",409,"STALE_VERSION")
@@ -280,7 +285,8 @@ class Turn:
             args=self.scope_state.resolve(name,raw,None,catalog=shop_agent.CATALOG)
             context=[*self.profile.get("skills",[]),*([self.skill] if self.skill else [])]
             guidance=dict(channel="agent1688",content="\n".join([self.profile.get("content",""),*(v["content"] for v in context)]))
-            return shop_ads.bind(name,args,guidance,self.text,self.previous.get("calls",()))
+            return shop_ads.bind(name,args,guidance,self.text,self.previous.get("calls",()),
+                                 self.plans.labels if self.plans else None)
         if self.directory is None:
             with db.Session() as s:
                 u=self.verify(s)
@@ -308,10 +314,10 @@ class Turn:
             if self.shop and tool==shop_agent.DETAIL:
                 value=shop_agent.inquiry(args)
             elif self.shop and tool in shop_ads.LOOKUPS and "solution_id" in args:
-                value=shop_ads.lookup(tool,args)
+                value=shop_ads.lookup(tool,args,self.plans)
             elif self.shop and tool in merchant.AD_TOOLS:
                 need(acl.permitted(u,tool),"广告查询权限已变化",403,"FORBIDDEN")
-                value=shop_ads.sa.run(tool.removeprefix("shop_1688_"),args,exclude_joint=True)
+                value=self.plans.run(tool.removeprefix("shop_1688_"),args)
             elif self.shop and tool in shop_agent.GUIDES:
                 value=shop_agent.guide_call(u,tool,args)
             elif self.shop and tool in shop_agent.SHEETS:
@@ -475,11 +481,13 @@ def prepare(s,req,d,shop=False):
         chat_uploads.validate(d["image"])
         images.append(d["image"])
         attachments.append(dict(name=txt(d.get("image_name") or "图片","图片名称",105),kind="image"))
+    shop_names=tuple(shop_agent.shops()) if shop else ()
+    plans=shop_agent.plan_reports(u,flags,items,profile,skill,shop_names) if shop else None
     return Turn(req,u.id,scope,text,base,previous,thread,last_id,key,policy,selection,skill,allowed,
         ConversationScope(text,base,previous,aliases=evidence.values),evidence,memory,ROLES[u.role],trial,model["model"],file_id=ids[0] if ids else "",documents=tuple(ids),attachments=tuple(attachments),images=tuple(images),shop=shop,
         profile=profile,external=external,profile_stamp=stamp,
         archive=archive,
-        shop_names=tuple(shop_agent.shops()) if shop else (),concurrency=acl.query_concurrency(u))
+        shop_names=shop_names,plans=plans,concurrency=acl.query_concurrency(u))
 
 
 class LocalTool:
@@ -618,6 +626,10 @@ def outcome(name,d):
         return f'{store} · {d["window"]} · 已核 {d["total"]} 个买家账号{status}' if d["total"] else d["note"].split("。")[0]
     if name in SHOP and "rows" in d:
         store=d.get("store","")
+        note=d.get("note","")
+        if note.startswith((shop_ads.SPLIT_NOTE,shop_ads.PARTIAL_NOTE)):
+            status="部分方案待归属" if note.startswith(shop_ads.PARTIAL_NOTE) else "已核对方案编号"
+            return f'{d["window"]} · {d["total"]} 条记录 · {status}'
         prefix=store.removeprefix("1688")+" · " if store and "、" not in store else ""
         if not d["total"] and d.get("note","").startswith("平台未提供"):
             return prefix+d["window"]+" · 平台未提供"

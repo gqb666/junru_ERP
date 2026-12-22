@@ -92,6 +92,31 @@ def shops():
     with commerce.LOCK:idx=commerce.load()
     return [name for name,b in idx.get("stores",{}).items() if b.get("shared") and not b.get("stale") and not idx.get("expired")]
 
+def plan_reports(u,flags,items,profile,selected,shops):
+    """Read only opted-in data definitions, not extra skill instructions.
+
+    Attachments can contain template names that are absent from the user's
+    question. Resolve those names only when an authorized ad tool runs.
+    """
+    texts=[profile.get("content",""),*(item["content"] for item in profile.get("skills",()))]
+    if selected:texts.append(selected["content"])
+    versions={}
+    # Include known shop names in conflict checks even if one is currently hidden.
+    known=commerce.alias_names(False)
+    active={name.removeprefix("1688") for name in shops}
+    def declarations(text):
+        return [v for v in shop_ads.declarations(text,known) if v[0] in active]
+    entries=[v for text in texts for v in declarations(text)]
+    if "library" in flags:
+        for item in items:
+            if item.get("channel")!="agent1688" or not item.get("auto") or acl.usable(u,item,flags):continue
+            rules=declarations(item["content"])
+            if rules:
+                versions[item["id"]]=item["version"]
+                entries.extend(rules)
+    return shop_ads.PlanReports(shop_ads.mappings(entries),versions)
+
+
 def scope(u,flags):
     with commerce.LOCK:idx=commerce.load()
     # Changing a binding also invalidates old model context and in-flight requests.
@@ -188,6 +213,8 @@ def system(turn):
     msg+="\n进店搜索词与付费引流词分开。搜索词以实际截止日为准，滞后时单独标注，不与所查期间合并。对话或汇总暂未返回时，说明缺少的来源，不能据此认定店铺漏接、接待不及时或未产生询盘。"
     msg+="\n技能中给出店铺的方案简称和编号时，把它当作该店内部叫法。查单个方案时用 shop_1688_ad_plans 或 shop_1688_ad_records，传该店 store、solution_id 字符串和报表日期。不要按简称搜索平台计划，创建与开始日不能当作报表起点。"
     msg+="\n同名 SKA 要按已核实的方案编号区分。带简称的单项已在同名汇总和全店中，不能重复相加。按实际可核对的日期给出消耗、点击次数、点击成本、询盘量、询盘转化率及询盘成本。部分缺失单列并标日期。分段查询合计按总消耗、总点击、总询盘重算，不能平均百分比。"
+    if getattr(turn,"plans",None) and turn.plans.labels:
+        msg+="\n填写图片、表格中的广告工具时先查 shop_1688_ad_matrix，按模板顺序逐店填写。投放报表会按本店配置自动核对内部简称，检查 summary 中按编号分列的六项指标。简称前的 SKA- 可省略。按编号的汇总优先于分页和预算档位，不把同名合计代入某一项，不因平台原名不同就写未返回。若仍有疑问按该编号核对。明确区分模板小计与全店总计。"
     if BUYERS<=turn.allowed:msg+="\n"+INQUIRY_RULES+"\n"+SHOP_INQUIRY_RULES
     else:msg+="\n当前账号无权查询平台买家明细和人数。不可用日报或其他指标替代。"
     return msg

@@ -11,6 +11,7 @@ class Sample:
         self.calls=[]
         self.problem=""
         self.message_examples=False
+        self.ska_examples=False
         self.rows={("sample-shop-"+str(i)):dict(company="模拟"+name+"有限公司",title="",seller=i<4)
                    for i,name in enumerate(("君如","君梦","智洁","非商家"),1)}
         self.tools=[dict(name=n,description=t,readonly=r,schema=dict(type="object",properties=p,required=list(p)))
@@ -58,7 +59,19 @@ class Sample:
                       "收藏商品数量":1,"加入购物车数量":2,"旺旺询盘数":3*i,"表单询盘数":0,"电话询盘数":0,
                       "seller_user_id":"sensitive","buyer_name":"hidden","phone":"13800000000","secret":"hidden"}
                 path=d["args"]["apiPath"]
-                if path=="/ad/customer":
+                if self.ska_examples and i==1 and day=="20261215" and q["endDate"]=="20261221" and path in ("/ad/customer","/ad/crowd"):
+                    out=[]
+                    for date in range(15,22):
+                        for sid,spend,clicks,total in [(123001,90,15,3),(123002,60,6,1)]:
+                            if path=="/ad/customer":
+                                out.append(base|{"统计时间":"202612"+str(date),"消耗金额/元":spend,"点击量":clicks,
+                                    "询盘数量":total,"计划名称":"个性模式方案","解决方案名称":"个性模式方案",
+                                    "广告产品分类，按BP页面展示分类":"SKA专属定制方案","解决方案类型":34})
+                            else:
+                                out.append({"统计时间":"202612"+str(date),"消耗":spend,"点击pv":clicks,"询盘uv":900,
+                                    "ID类型":"campaign","标签类型":"TOTAL","解决方案类型":34,
+                                    "计划ID/解决方案ID":sid+10,"解决方案ID":sid})
+                elif path=="/ad/customer":
                     out=[base,base|{"计划名称":"保温工程 · 场景推广","预算":120,"消耗金额/元":15.31*i,"曝光量":400*i,"点击量":10*i,"询盘数量":0,"成交金额":0,"成交数量":0},
                          base|{"计划名称":"消防水箱 · 精准推广","预算":100,"消耗金额/元":20.02*i,"曝光量":100*i,"点击量":5*i,"询盘数量":1,"成交金额":0,"成交数量":0}]
                 elif path=="/ad/item":

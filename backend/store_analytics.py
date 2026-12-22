@@ -243,15 +243,19 @@ def audience_table(raw,kind,args,period):
     order_by(rows,7,"spend")
     return table(cols,rows,period,"按平台返回的计划或方案 ID 区分。人群及归因周期可能重叠，不跨标签累加。")
 
-def campaign_table(link,action,args):
+def campaign_table(link,action,args,*,store=None,plan_rows=None):
     start,end=between(args);period=window(start,end)
     k=action
     if action=="ad_waste":
         k={"plan":"ad_plans","item":"ad_items","keyword":"ad_keywords"}[args.get("dimension","plan")]
         need(not any(args.get(x) for x in ("solution","plan","label","category")) or k=="ad_plans",
              "按商品或关键词筛选时不能套用计划级条件。")
-    raw=ad_read(link,k,args,start,end)
-    if k in ("ad_audience","ad_regions"):return audience_table(raw,k,args,period)
+    if plan_rows:
+        records=plan_rows(store,link,start,end)
+    else:
+        raw=ad_read(link,k,args,start,end)
+        if k in ("ad_audience","ad_regions"):return audience_table(raw,k,args,period)
+        records=filtered_records(raw,args)
     fields=[("plan","计划名称"),("solution","解决方案"),("category","广告产品"),("budget","预算档位"),("label","计划标签"),("plan_type","计划类型"),("kind","推广类型"),("solution_type","方案类型"),("spot","CPT广告位")]
     if k=="ad_items":fields=[("item","商品ID"),("product","商品标题"),("plan","计划名称"),("solution","解决方案"),("label","方案标签"),("plan_type","计划类型")]
     if k=="ad_keywords":fields=[("keyword","关键词"),("item","商品ID")]
@@ -259,7 +263,7 @@ def campaign_table(link,action,args):
     if k=="ad_trend":fields=[("date","日期")]
     if k=="ad_records":fields=[("date","日期")]+fields
     sections=defaultdict(list)
-    for dims,r in filtered_records(raw,args):
+    for dims,r in records:
         key=tuple(dims[field] for field,_ in fields)
         if k=="ad_records":key+=(len(sections),)
         sections[key].append(r)
@@ -507,7 +511,7 @@ def named(key,raw,args):
             ("预占数量","witholdingQuantity","#")],"商品 "+args["item"])
     raise Rule("暂不支持该口径。",422)
 
-def breakdown(action,args,private):
+def breakdown(action,args,private,*,plan_rows=None):
     """Keep a fair per-store sample for chat, and every row for the browser/export."""
     shops=compare_shops(args,private)
     ads=action=="ad_matrix"
@@ -527,9 +531,9 @@ def breakdown(action,args,private):
         try:
             link=authorized(name,private)
             if ads:
-                raw=ad_read(link,action,args,start,end)
+                records=plan_rows(name,link,start,end) if plan_rows else filtered_records(ad_read(link,action,args,start,end),args)
                 buckets=defaultdict(list)
-                for d,r in filtered_records(raw,args):
+                for d,r in records:
                     buckets[(d["plan"],d["solution"],d["category"])].append(r)
                 for dims,items in buckets.items():
                     values=ad_metrics(items)
@@ -568,11 +572,11 @@ def breakdown(action,args,private):
     if not complete:note+=" 有店铺未返回数据，已标明状态。"
     return table(cols,output,period,note,ad_summary(ad_metrics(all_rows)) if ads and complete else [])
 
-def compare(action,args,private):
+def compare(action,args,private,*,plan_rows=None):
     if action=="inquiry_compare":
         from . import merchant_inquiries
         return merchant_inquiries.compare(args,private)
-    if action in ("ad_matrix","channel_compare"):return breakdown(action,args,private)
+    if action in ("ad_matrix","channel_compare"):return breakdown(action,args,private,plan_rows=plan_rows)
     stores=compare_shops(args,private)
     ad=action=="ad_compare"
     if ad:
@@ -587,13 +591,14 @@ def compare(action,args,private):
         try:
             link=authorized(store,private)
             if ad:
-                raw=ad_read(link,action,args,start,end)
+                records=plan_rows(store,link,start,end) if plan_rows else filtered_records(ad_read(link,action,args,start,end),args)
+                plans=defaultdict(list)
+                raw=[]
+                for dims,r in records:
+                    raw.append(r)
+                    if dims["plan"]:plans[dims["plan"]].append(r)
                 if not raw:raise Rule("无匹配记录",409,"EMPTY")
                 vals=ad_metrics(raw)
-                plans=defaultdict(list)
-                for r in raw:
-                    name=dimensions(r)["plan"]
-                    if name:plans[name].append(r)
                 high=max(plans,key=lambda x:ad_metrics(plans[x])["spend"] or 0,default=None)
                 dates={iso(r["统计时间"]) for r in raw}
                 row=[store]+[vals[k] for k,_,_ in KEY_METRICS[:12]]+[high,len(dates)]
@@ -632,14 +637,14 @@ def compare(action,args,private):
     if partial:note="有店铺未返回可比数据，留空项不能按零计。"+note
     return table(cols,rows,period,note,summary)
 
-def run(action,args,*,private=False,full=False,previews=None,original=False,exclude_joint=False):
+def run(action,args,*,private=False,full=False,previews=None,original=False,exclude_joint=False,plan_rows=None):
     need(action in m.SPECS and type(args) is dict,"请选择查询项目。")
     try:check("shop_1688_"+action,args)
     except ValueError:raise Rule("请核对店铺、日期和查询条件。") from None
     spec=m.SPECS[action]
     if exclude_joint and spec.provider==m.ADAPTER:args=args|{"_exclude_joint":True}
     if action in m.COMPARE:
-        data=compare(action,args,private)
+        data=compare(action,args,private,plan_rows=plan_rows)
         store="、".join(dict.fromkeys(row[0] for row in data["rows"]))
     else:
         store=store_name(args["store"],private)
@@ -654,7 +659,7 @@ def run(action,args,*,private=False,full=False,previews=None,original=False,excl
         if action=="inquiry_details":
             from . import merchant_inquiries
             data=merchant_inquiries.details(link,store,args,previews,original=original)
-        elif spec.provider==m.ADAPTER:data=campaign_table(link,action,args)
+        elif spec.provider==m.ADAPTER:data=campaign_table(link,action,args,store=store,plan_rows=plan_rows)
         else:
             try:response=request(link,spec.provider,business_args(action,args))
             except Rule as e:
