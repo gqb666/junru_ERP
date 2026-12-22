@@ -3,6 +3,7 @@ import {AnimatePresence,motion} from 'motion/react'
 import {AlertCircle,ArrowDownRight,ArrowLeft,ArrowRight,ArrowUp,Check,CheckCheck,ChevronDown,ChevronLeft,ChevronRight,CircleHelp,Clipboard,Cloud,File,FileCheck,FileText,History,Inbox,Laptop,MessageCircle,Minimize2,Paperclip,Plus,RotateCcw,ShieldCheck,Sparkles,SquarePen,Table2,Trash2,TrendingUp,UsersRound,X} from 'lucide-react'
 import {AnyRow,api,asMsg,AssistantIntent,cash,Draft,DraftKind,fresh,isMatch,matchOrder,monthCn,origins,pct,Snapshot,Store,useApp,when,sum,toCents} from './domain'
 import {AssistantMark,Btn,Empty,FormError,IconBtn,Notice,Pair,Select,Spin,StateTag,Tabs} from './ui'
+import {discardPhotos,FileStrip,imageExtensions,useAttachments,uploadPhotos,type PhotoFile} from './Attachments'
 import {SlipFields} from './Slips'
 import {OrderFields,InquiryFields,validateRecord} from './Editors'
 type Mode=DraftKind|'auto'
@@ -24,8 +25,7 @@ export function Assistant({open,intent,hide}:{open:boolean;intent:AssistantInten
  const model=d.model
  const canDraft=can('draft')&&can('entry')
  const [mode,choose]=useState<Mode>('auto')
- const [phase,setPhase] =useState<Phase>('input'),[text,write]=useState(''),[image,setImage]=useState(''),[fileName,nameFile]=useState('')
- const [fileText,setFileText]=useState('')
+ const [phase,setPhase] =useState<Phase>('input'),[text,write]=useState('')
  const [draft,setDraft]=useState<Draft>(),[records,setRecords]=useState<AnyRow[]>([]),[idx,setIndex]=useState(0)
  const [busy,load]=useState(''),[err,setError]=useState('')
  const [consent,accept]=useState(false),[done,setDone]=useState<AnyRow>(),[discard,setDiscard]=useState(false)
@@ -36,7 +36,18 @@ export function Assistant({open,intent,hide}:{open:boolean;intent:AssistantInten
  const pending=d.drafts.filter(r=>r.status==='待确认')
  const types:[Mode,string][]=[['auto','自动'],...(can('order')?[['order','录订单'] as [Mode,string]]:[]),
     ...(can('inquiry')?[['inquiry','线上客户'] as [Mode,string]]:[]),...(can('slip')?[['slip','成交报单'] as [Mode,string]]:[])]
- function clearFile(){nameFile('');setImage('');setFileText('');if(file.current)file.current.value=''}
+ const {files,add,clear:clearFile,remove,uploading}=useAttachments(async(f:File)=>{
+   const form=new FormData();form.append('file',f)
+   const doc=await api<{text:string}>('assistant/read-file',form)
+   return {name:f.name,kind:f.name.split('.').pop()?.toLowerCase()||'txt',size:f.size,text:doc.text}
+ },remote&&!!model.vision,setError,()=>textarea.current?.focus())
+ const photos=files.filter((item):item is PhotoFile=>'original' in item)
+ const documents=files.flatMap(f=>'text' in f?[f.text]:[])
+ function attach(items:FileList|null){
+  if(!items?.length||busy||!canDraft)return
+  accept(false);setError('');add(items)
+ }
+ function detach(index:number){remove(index);accept(false);setError('')}
  function toInput(kind?:Mode,clear=false){
    if(kind)choose(kind)
    setPhase('input');setError('');setDiscard(false);setDraft(undefined);setIndex(0);setRecords([]);setDone(undefined);accept(false)
@@ -63,7 +74,7 @@ export function Assistant({open,intent,hide}:{open:boolean;intent:AssistantInten
    toInput(next,phase!=='input'||next!==mode)
    if(intent.sample)write(demo(ctx,next))
  },[open,intent,busy])
- useEffect(()=>{parseKey.current=fresh()},[text,image,fileText,mode,model.version,model.provider_version,d.month])
+ useEffect(()=>{parseKey.current=fresh()},[text,files,mode,model.version,model.provider_version,d.month])
  useEffect(()=>{accept(false)},[model.version,model.provider_version,model.id])
  useEffect(()=>{if(open)scroll.current?.scrollTo({top:0,behavior:'instant'})},[open,idx,phase])
  useEffect(()=>{
@@ -73,37 +84,24 @@ export function Assistant({open,intent,hide}:{open:boolean;intent:AssistantInten
    if(!open)return
    const paste=(e:ClipboardEvent)=>{
      if(phase!=='input'||busy)return
-     const blob=Array.from(e.clipboardData?.files||[]).find(f=>f.type.startsWith('image/'))
-     if(blob){e.preventDefault();void readFile(blob)}
+     if(e.defaultPrevented||!e.clipboardData?.files.length)return
+     e.preventDefault();attach(e.clipboardData.files)
    }
    document.addEventListener('paste',paste);return()=>document.removeEventListener('paste',paste)
  })
- async function readFile(f?:File){
-  if(!f||busy)return
-  load('正在读取文件');setError('')
-  try{
-   if(f.type.startsWith('image/')){
-     if(!remote||!model.vision)throw Error('图片需要启用支持图片的模型，也可以复制图片中的文字。')
-     if(f.size>4*1024**2)throw Error('请选择 4 MB 以内的图片')
-     const url=await new Promise<string>((ok,bad)=>{const reader=new FileReader();reader.onload=()=>ok(String(reader.result));reader.onerror=()=>bad(Error('无法读取图片'));reader.readAsDataURL(f)})
-     setImage(url);setFileText('')
-   }else{
-     const form=new FormData();form.append('file',f)
-     const out=await api('assistant/read-file',form)
-     setFileText(out.text);setImage('')
-   }
-   nameFile(f.name);accept(false)
-  }catch(e){setError(asMsg(e))}finally{load('');if(file.current)file.current.value=''}
- }
  async function parse(){
-   if(!text.trim()&&!image&&!fileText){setError('请先粘贴内容，或试试示例');return}
-   if(busy)return
+   if(!text.trim()&&!files.length){setError('请先粘贴内容，或试试示例');return}
+   if(busy||uploading||!consent)return
    if(!remote){setError("请先配置模型服务并分配模型");return}
-   load('模型识别中');setError('')
+   const key=parseKey.current
+   load(photos.length?'正在上传图片':'模型识别中');setError('')
    try{
-     const p=await api<Draft>('assistant/parse',{text,image,file_text:fileText,kind:mode,key:parseKey.current,month:d.month,consent:remote&&consent,policy:[model.id,model.version,model.provider_version]})
+     const ids=await uploadPhotos(photos,key,'entry')
+     load('模型识别中')
+     const p=await api<Draft>('assistant/parse',{text,image_ids:ids.length?ids:undefined,
+      file_texts:documents.length?documents:undefined,kind:mode,key,month:d.month,consent:remote&&consent,policy:[model.id,model.version,model.provider_version]})
      present(p);void refresh()
-   }catch(e){setError(asMsg(e));if(remote)void refresh()}finally{load('')}
+   }catch(e){if(photos.length)discardPhotos(key,'entry');setError(asMsg(e));if(remote)void refresh()}finally{load('')}
  }
  const errors=records.map(row=>validateRecord(draft?.kind||'order',row,d))
  async function later(){
@@ -153,20 +151,20 @@ export function Assistant({open,intent,hide}:{open:boolean;intent:AssistantInten
     {canDraft&&<Tabs small items={types} value={mode} on={v=>chooseMode(v as Mode)}/>} 
     {!remote&&<div className="model-setup"><Notice kind="warn">{model.mode==='blocked'?'模型服务已停用。':"尚未分配可用的大模型。"}{can('admin')?'填入服务地址和密钥，选择模型后即可识别。':'请联系管理员分配模型。'}</Notice>
      {can('admin')&&<Btn variant="soft" onClick={()=>go('models')}>配置模型</Btn>}</div>}
-    <div className="compose" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();void readFile(e.dataTransfer.files[0])}}>
-     {fileName&&<div className="attachment">{image?<img alt="待识别单据" src={image}/>:<FileText size={16}/>}<span>{fileName}</span><IconBtn label="移除附件" onClick={clearFile}><X size={15}/></IconBtn></div>}
-     {fileText&&<details className="entry-file-preview"><summary>查看附件文字 · {fileText.length} 字</summary><pre>{fileText}</pre></details>}
-     <textarea ref={textarea} aria-label="输入待解析内容" value={text} readOnly={!!busy} onChange={e=>{write(e.target.value);setError('')}} maxLength={18000} placeholder={fileName?'补充录入要求，例如按合同签订日登记，备注交付时间…':hints} onKeyDown={e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&(!remote||consent)){e.preventDefault();void parse()}}}/>
+    <div className="compose" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();attach(e.dataTransfer.files)}}>
+     <FileStrip files={files} remove={detach} disabled={!!busy}/>
+     {files.map((item,i)=>'text' in item&&<details key={i} className="entry-file-preview"><summary>查看{item.name} · {item.text.length} 字</summary><pre>{item.text}</pre></details>)}
+     <textarea ref={textarea} aria-label="输入待解析内容" value={text} readOnly={!!busy} onChange={e=>{write(e.target.value);setError('')}} maxLength={18000} placeholder={files.length?'补充录入要求，例如按合同签订日登记，备注交付时间…':hints} onKeyDown={e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&(!remote||consent)){e.preventDefault();void parse()}}}/>
      <div className="between">
      <div className="inline">
-      <input ref={file} hidden type="file" accept={'.pdf,.txt,.xlsx,.csv,.tsv'+(remote&&model.vision?',.png,.jpeg,.jpg,.webp':'')} onChange={e=>void readFile(e.target.files?.[0])}/>
+      <input ref={file} hidden type="file" multiple accept={'.pdf,.txt,.xlsx,.csv,.tsv'+(remote&&model.vision?','+imageExtensions:'')} onChange={e=>{attach(e.target.files);e.target.value=''}}/>
       <IconBtn label="添加文件" onClick={()=>file.current?.click()} disabled={!!busy}><Paperclip size={17}/></IconBtn>
       <span className="char-count">{text.length?text.length+' 字':'可拖入文件'}</span></div>
-      <Btn variant="primary" disabled={!!busy||!remote||!consent} onClick={()=>void parse()} busy={!!busy}>{busy||'开始解析'}{!busy&&<ArrowUp size={16}/>}</Btn>
+      <Btn variant="primary" disabled={!!busy||uploading||!remote||!consent} onClick={()=>void parse()} busy={!!busy||uploading}>{busy||(uploading?'读取附件中':'开始解析')}{!busy&&<ArrowUp size={16}/>}</Btn>
      </div>
     </div>
     {remote&&<div className="model-line"><span><Cloud size={14}/>{model.provider+' · '+model.model}</span>{can('admin')&&<Btn variant="link" onClick={()=>go('models')}>配置模型</Btn>}</div>}
-    {remote&&<label className="checkbox remote-consent"><input type="checkbox" checked={consent} onChange={e=>accept(e.target.checked)}/>同意将本次文字{image?'和图片':fileText?'和附件内容':''}发往 {model.endpoint} 解析{model.plaintext?'（HTTP 明文传输）':''}{model.quota>0?'，今日已用 '+model.used+'/'+model.quota+' 次':''}</label>}
+    {remote&&<label className="checkbox remote-consent"><input type="checkbox" checked={consent} disabled={uploading||!!busy} onChange={e=>accept(e.target.checked)}/>同意将本次文字{photos.length&&documents.length?'、图片和附件内容':photos.length?'和图片':documents.length?'和附件内容':''}发往 {model.endpoint} 解析{model.plaintext?'（HTTP 明文传输）':''}{model.quota>0?'，今日已用 '+model.used+'/'+model.quota+' 次':''}</label>}
 
     {<div className="assurance"><ShieldCheck size={15}/>先生成草稿，你确认后才会录入。</div>}
     <FormError value={err}/>
@@ -187,9 +185,10 @@ export function Assistant({open,intent,hide}:{open:boolean;intent:AssistantInten
    </>}
    {phase==='review'&&draft&&records[idx]&&<>
     <div className="review-title"><div><h2>核对{title}</h2><p>{editable?'请核对提取结果，可直接修改。':draft.status==='待确认'?'只读草稿，无法修改或确认。':'初始提取结果 · '+draft.status}</p></div><StateTag>{draft.status}</StateTag></div>
-    {draft.kind!=='slip'&&can('slip')&&editable&&(text||image)&&<Btn variant="link" className="reroute" onClick={()=>toInput('slip')}>按历史群报单重新识别</Btn>}
+    {draft.kind!=='slip'&&can('slip')&&editable&&(text||files.length>0)&&<Btn variant="link" className="reroute" onClick={()=>toInput('slip')}>按历史群报单重新识别</Btn>}
     {draft.kind==='slip'&&editable&&<Notice>已审订单会自动进入成交表，无需重复录入群报单。</Notice>}
-    {(text||image)&&<details className="source-text"><summary>查看原文{fileName?' · '+fileName:''}</summary>{image&&<img src={image} alt="原始单据"/>}<p>{text}</p></details>}
+    {(text||files.length>0)&&<details className="source-text"><summary>查看原文{files.length?' · '+files.length+' 个附件':''}</summary><FileStrip files={files}/><p>{text}</p>
+     {files.map((item,i)=>'text' in item&&<p key={i}>{item.name}<br/>{item.text}</p>)}</details>}
     {records.length>1&&<div className="batch-pages">{records.map((_,i)=><button key={i} type="button" className={(i===idx?'active ':'')+(errors[i]?.length?'check':'')} onClick={()=>{setIndex(i);setError('')}}>{i+1}</button>)}</div>}
     {!!draft.warnings?.[idx]?.length&&<Notice kind="warn">{uniqueWarnings(draft.warnings[idx]).join('。')}</Notice>}
     <fieldset disabled={!editable||!!busy} className="extracted">

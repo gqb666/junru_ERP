@@ -122,6 +122,165 @@ async function checkShopExport(chat,input,save){
  assert(await reply.evaluate(el=>el.scrollWidth<=el.clientWidth+1))
  await save('手机1688投放图表与下载')
 }
+async function checkPhotos(chat,input,save){
+ phase='多张图片、表格混传与缩略图'
+ // Local JPEG, PNG and WebP samples. No camera files or external assets.
+ const data=await chat.evaluate(()=>['君如','君梦','智洁'].map((store,i)=>{
+  const canvas=document.createElement('canvas')
+  canvas.width=600;canvas.height=464
+  const ctx=canvas.getContext('2d')
+  ctx.fillStyle=['#137c75','#365b92','#775996'][i]
+  ctx.fillRect(0,0,600,464)
+  ctx.fillStyle='white'
+  ctx.font='bold 47px sans-serif'
+  ctx.fillText(store+' · 询盘',40,80)
+  ctx.font='bold 96px sans-serif'
+  ctx.fillText([12,8,6][i]+'',40,205)
+  const series=[[30,52,41,69,92,76,123],[65,98,32,63,83,44,72],[89,80,55,68,50,37,64]][i]
+  series.forEach((n,j)=>{
+   ctx.fillStyle=j===6?'#fff':'#ffffff88'
+   ctx.fillRect(40+j*76,415-n*1.5,55,n*1.5)
+  })
+  return canvas.toDataURL(['image/png','image/jpeg','image/webp'][i])
+ }))
+ const asFile=(n,name)=>({name,mimeType:data[n].slice(5,data[n].indexOf(';')),buffer:Buffer.from(data[n].split(',')[1],'base64')})
+ const paste=(value,name='image.png')=>input.evaluate((el,{value,name})=>{
+   const dt=new DataTransfer()
+   const bytes=Uint8Array.from(atob(value.split(',')[1]),c=>c.charCodeAt(0))
+   dt.items.add(new File([bytes],name,{type:value.slice(5,value.indexOf(';'))}))
+   el.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:dt}))
+ },{value,name})
+ const question='对比这三张投放截图，结合表格核对询盘量。'
+ const picker=chat.locator('.chat-bottom input[type=file]'),strip=chat.locator('.chat-bottom .chat-file-strip')
+ const photos=strip.locator('.jr-photo img')
+ const doc={name:'三店询盘.csv',mimeType:'text/csv',buffer:Buffer.from('店铺,询盘量\n君如,12\n君梦,8\n智洁,6')}
+ await input.fill(question)
+ await picker.setInputFiles([asFile(0,'image.png'),doc,asFile(1,'君梦店铺本周投放和询盘数据截图.jpg')])
+ await paste(data[0])
+ await paste(data[0])
+ await show(photos.nth(3))
+ assert.equal(await photos.count(),4)
+ assert.equal(await btn('移除附件 image.png',strip).count(),3)
+ await btn('移除附件 image.png',strip).nth(1).click()
+ await btn('移除附件 image.png',strip).last().click()
+ await paste(data[2],'智洁.webp')
+ await show(photos.nth(2))
+ await photos.evaluateAll(list=>Promise.all(list.map(el=>el.decode())))
+ assert.equal(await input.inputValue(),question)
+ assert.equal(await strip.locator('.jr-attach').count(),4)
+ assert(await strip.locator('.jr-photo-open span').evaluateAll(nodes=>nodes.every(el=>getComputedStyle(el).fontSize==='11px'&&el.clientWidth>50&&el.clientWidth<=el.parentElement.clientWidth)))
+ await chat.mouse.move(22,22)
+ assert(await photos.evaluateAll(xs=>xs.every(el=>el.getBoundingClientRect().width>=72&&el.getBoundingClientRect().height>=70)))
+ await chat.waitForTimeout(250)
+ await save('桌面多图和文件')
+ await photos.nth(1).click()
+ const modal=chat.getByRole('dialog',{name:'君梦店铺本周投放和询盘数据截图.jpg'})
+ await show(modal)
+ await modal.locator('img[src^="blob:"]').evaluate(el=>el.decode())
+ assert((await modal.locator('img').getAttribute('src')).startsWith('blob:'))
+ await save('桌面预览原图')
+ await chat.keyboard.press('Escape')
+ await modal.waitFor({state:'detached'})
+ await chat.setViewportSize(mobile)
+ await chat.waitForTimeout(300)
+ const fits=()=>strip.evaluate(el=>el.scrollWidth<=el.clientWidth+1&&document.documentElement.scrollWidth<=innerWidth)
+ assert(await fits())
+ await save('手机多图和文件')
+ await chat.setViewportSize({width:320,height:600})
+ assert(await fits())
+ assert(await input.evaluate(el=>el.getBoundingClientRect().bottom<innerHeight))
+ await chat.setViewportSize(mobile)
+ const requests=[]
+ const observe=req=>{if(req.url().endsWith('/api/chat/upload-image')||req.url().endsWith('/api/chat/1688/stream'))requests.push(req)}
+ chat.on('request',observe)
+ await click('发送',chat)
+ const turn=chat.locator('.chat-turn').last()
+ await show(btn('复制 Markdown',turn))
+ chat.off('request',observe)
+ assert.equal(requests.length,4)
+ const submitted=requests.at(-1).postDataJSON()
+ assert(!JSON.stringify(submitted).includes('base64,'))
+ assert.equal(submitted.attachments.length,4)
+ assert.match(await turn.locator('.chat-markdown').innerText(),/三张图和表格一致/)
+ assert.equal(await strip.count(),0)
+ const sent=turn.locator('.files-sent')
+ const saved=sent.locator('img')
+ const imagesReady=async()=>{
+  await show(saved.nth(2))
+  assert.equal(await saved.count(),3)
+  assert.equal(await sent.locator('.jr-attach-remove').count(),0)
+  assert.deepEqual(await sent.locator('.jr-attach').evaluateAll(xs=>xs.map(el=>el.querySelector('img')?.alt||el.querySelector('b').textContent)),['image.png','三店询盘.csv','君梦店铺本周投放和询盘数据截图.jpg','智洁.webp'])
+  await saved.evaluateAll(xs=>Promise.all(xs.map(el=>el.decode())))
+  assert(await saved.evaluateAll(xs=>xs.every(el=>el.getAttribute('src').startsWith('/api/chat/thumbnail/')&&el.naturalWidth===480)))
+ }
+ await imagesReady()
+ await save('手机多图回复')
+ await chat.reload()
+ await imagesReady()
+ await chat.setViewportSize(desktop)
+ await chat.waitForTimeout(320)
+ await save('多图回复与历史')
+ await click('新对话',chat)
+ assert.equal(await chat.locator('.jr-photo').count(),0)
+ phase='连续选择多张同名截图和上传重试'
+ await picker.setInputFiles(data.map((_,n)=>asFile(n,'image.png')))
+ await show(photos.nth(2))
+ await chat.waitForTimeout(300)
+ await save('多张同名截图')
+ await chat.setViewportSize(mobile)
+ await chat.waitForTimeout(300)
+ await save('手机多张同名截图')
+ await picker.setInputFiles(Array.from({length:9},(_,i)=>asFile(i%3,'image.png')))
+ await show(photos.nth(11))
+ assert.equal(await photos.count(),12)
+ assert(await strip.evaluate(el=>el.scrollHeight>el.clientHeight&&el.scrollWidth<=el.clientWidth+1))
+ assert(await input.evaluate(el=>el.getBoundingClientRect().bottom<innerHeight))
+ await click('新对话',chat)
+ assert.equal(await photos.count(),0)
+ // A real >4 MiB PNG generated in the local test page. Exercise the wire
+ // limit, progress, interrupted response, cleanup and retry with no text.
+ const large=await input.evaluate(async el=>{
+  const canvas=document.createElement('canvas')
+  canvas.width=1500;canvas.height=1200
+  const ctx=canvas.getContext('2d'),pixels=ctx.createImageData(1500,1200)
+  let seed=12345
+  for(let i=0;i<pixels.data.length;i+=4){
+   seed=(Math.imul(seed,1664525)+1013904223)>>>0
+   pixels.data[i]=seed>>>24;pixels.data[i+1]=seed>>>16&255;pixels.data[i+2]=seed>>>8&255;pixels.data[i+3]=255
+  }
+  ctx.putImageData(pixels,0,0)
+  const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'))
+  const dt=new DataTransfer()
+  dt.items.add(new File([blob],'大图.png',{type:'image/png'}))
+  el.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:dt}))
+  return blob.size
+ })
+ assert(large>4*1024*1024)
+ await show(strip.getByText('发送时压缩',{exact:true}))
+ let release
+ const gate=new Promise(resolve=>{release=resolve})
+ const upload='**/api/chat/upload-image'
+ await chat.route(upload,async route=>{
+  const response=await route.fetch()
+  assert.equal(response.status(),200)
+  await gate
+  await route.fulfill({status:503,json:{error:'模拟图片传输中断'}})
+ },{times:1})
+ const cleaned=chat.waitForResponse(res=>res.url().endsWith('/api/chat/discard-images')&&res.ok())
+ await click('发送',chat)
+ await show(turn.getByText('正在上传图片 · 0 / 1',{exact:true}))
+ release()
+ await cleaned
+ await show(turn.getByText('模拟图片传输中断',{exact:true}))
+ await click('重试',turn)
+ await show(turn.locator('.chat-markdown').getByText('已读取压缩后的大图。',{exact:true}))
+ await show(turn.locator('.files-sent .jr-photo img'))
+ await chat.setViewportSize(desktop)
+ await click('新对话',chat)
+ console.log('OK  12 photos, large PNG, interrupted upload, cleanup, retry and image-only prompt')
+ console.log('OK  multi-photo picker, successive paste, duplicate names, delete, PNG/JPEG/WebP, mixed order, preview, mobile, model payload, thumbnail history')
+}
+
 async function checkShopUploads(chat,input,save){
  phase='1688智能体上传附件和需求'
  await chat.setViewportSize({width:1440,height:940})
@@ -172,6 +331,7 @@ async function checkShopUploads(chat,input,save){
  await btn('移除附件 截图.png',chat).click()
  assert.equal(await input.inputValue(),'请核对截图中的开始日期')
  await click('新对话',chat)
+ await checkPhotos(chat,input,save)
  console.log('OK  1688 documents, image paste, removing, typing, drop, reload, mobile')
 }
 

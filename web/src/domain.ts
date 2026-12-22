@@ -52,7 +52,7 @@ export const noFilter:Filter={owner:'',team:'',channel:''}
 export interface Slip{ id:string;actor_id:string;version:number;origin:string;created_at:string;team:string;row:AnyRow;amount:number;gross:number|null;status:string;order_id?:string }
 export interface ChatStep {id:string;title:string;status:'running'|'done'|'error';detail?:string;tool?:string;inspect?:string;duration_ms?:number;model_step?:boolean;recovered?:boolean;caption?:string;summary?:string;purpose?:string;finding?:string;reply_ms?:number}
 export interface ChatSource {title:string;stores?:string[];buyer?:string;buyers?:string[];file_id?:string;file_kind?:string;tool:string;month:string;period?:string;route?:Route;tab?:string;id?:string;kind?:'order'|'client'|'deal'|'receipt'|'inquiry'}
-export interface AttachmentInfo{name:string;kind:string;size?:number}
+export interface AttachmentInfo{name:string;kind:string;size?:number;preview?:string}
 export interface ChatThread {id:string;title:string;updated_at:string;messages:{renderKey?:string;media?:Record<string,string>;attachments?:AttachmentInfo[];question:string;answer:string;retryable?:boolean;skill:string;sources:ChatSource[];model?:string;month?:string;steps?:ChatStep[]}[]}
 export interface Skill {channel?:'agent1688'|'chat';auto?:boolean;id:string;name:string;description:string;content?:string;tools:string[];status:'草稿'|'已发布'|'已停用'|'回收站';version:number;builtin:boolean;author:string;can_delete:boolean;can_edit:boolean;can_manage:boolean;usable:boolean;reason?:string;updated_at?:string}
 export interface OutputFile{id:string;name:string;source:string;created:string;size:number;kind:string}
@@ -124,12 +124,12 @@ export function useApp(){const value=useContext(Context);if(!value)throw Error('
 export class ApiError extends Error{
  constructor(message:string,public status:number,public trace=''){super(message)}
 }
-export async function api<T=AnyRow>(url:string,d?:AnyRow|FormData):Promise<T>{
+export async function api<T=AnyRow>(url:string,d?:AnyRow|FormData,signal?:AbortSignal):Promise<T>{
  let response:Response
  try{
   const form=d instanceof FormData
   response=await fetch('/api/'+url,{method:d?'POST':'GET',cache:'no-store',credentials:'same-origin',
-   headers:{'X-Junru':'workspace',...(!form&&d?{'Content-Type':'application/json'}:{})},body:form?d:d?JSON.stringify(d):undefined,signal:AbortSignal.timeout(85000)})
+   headers:{'X-Junru':'workspace',...(!form&&d?{'Content-Type':'application/json'}:{})},body:form?d:d?JSON.stringify(d):undefined,signal:signal?AbortSignal.any([AbortSignal.timeout(85000),signal]):AbortSignal.timeout(85000)})
  }catch{throw new ApiError('暂时无法连接君如协同，请保留输入并重试',0)}
  const body=await response.json().catch(()=>({error:'服务响应异常'}))
  if(!response.ok){

@@ -1,10 +1,10 @@
 """The model sees only the material explicitly selected by the user. No model can call a write."""
 from __future__ import annotations
-import base64,json,re
+import json,re
 from threading import Lock
 import httpx
 from sqlalchemy import select
-from . import db,config,admin
+from . import db,config,admin,chat_uploads
 from .models import *
 from .core import *
 from .reports import attrs
@@ -86,7 +86,7 @@ def list_models(base,key):
     except Rule:raise
     except (ValueError,KeyError,TypeError,RecursionError,httpx.HTTPError):raise Rule('无法获取模型，请核对地址、密钥或手工填写',502)from None
 
-def extract_remote(p,model,kind,text,image,month):
+def extract_remote(p,model,kind,text,images,month):
     slip={k:"" for k in slips.FIELDS if k!="owner_id"}
     slip["owner"]="";slip["owner_evidence"]=""
     instruction=(
@@ -113,8 +113,8 @@ def extract_remote(p,model,kind,text,image,month):
         "日期格式 YYYY-MM-DD，当年参考 "+month[:4]+"，今天为 "+day()+"。金额转为人民币元，最多两位小数，不带货币符号和千分位。"
         "channel 和 platform 标准名称 "+'、'.join(ORDER_CHANNELS)+"。category=首购、复购或待核。不能把复购直接归为线下。"
     )
-    content=text
-    if image:content=[dict(type="text",text=text or '请识别图片'),{"type":"image_url","image_url":{"url":image}}]
+    if len(images)>1:instruction+="本次有多张图片。按顺序核对全部图片，属于同一单据的多页合并，不重复录入。"
+    content=chat_uploads.content(text or '请识别图片',images)
     raw=invoke(p,model,[dict(role="system",content=instruction),dict(role="user",content=content)]).strip()
     if raw.startswith('```') and raw.endswith('```'):
         raw=raw[3:-3].strip().removeprefix('json').strip()
@@ -128,7 +128,7 @@ def extract_remote(p,model,kind,text,image,month):
         if "kind" in row:need(row['kind']==result,'请把不同类型的业务分开发送',502)
         if result=='slip':
             account=row.get('lead_account')
-            if account and not image and (not isinstance(account,str) or account not in text):
+            if account and not images and (not isinstance(account,str) or account not in text):
                 row['lead_account']=''
             name=row.get('owner')
             proof=row.get('owner_evidence')
@@ -242,30 +242,28 @@ def resolve_draft(s,u,d):
     return dict(id=saved[0]["id"],kind=target.kind,ids=target.result['ids'],date=saved[0]["date"],
         message=saved[0]["message"] if len(items)==1 else f"{len(items)} 条已全部登记"+dict(order="，等待审核",inquiry="并分配",slip="至成交表")[target.kind])
 
-def guard_image(value):
-    if not value:return ""
-    need(isinstance(value,str) and len(value)<6500000,'请选择 4 MB 内的图片')
-    parts=value.split(',',1)
-    allowed={'data:image/png;base64':b'\x89PNG\r\n\x1a\n','data:image/jpeg;base64':b'\xff\xd8\xff','data:image/webp;base64':b'RIFF'}
-    need(len(parts)==2 and parts[0] in allowed,'图片只支持 PNG、JPEG、WebP')
-    try:raw=base64.b64decode(parts[1],validate=True)
-    except ValueError:raise Rule('图片读取失败')from None
-    need(len(raw)<=4*1024**2 and raw.startswith(allowed[parts[0]]),'图片格式或大小不符合要求')
-    return value
-
 _parse_locks=[Lock()for _ in range(37)]
 
 def parse(actor,auth_version,d):
-    only(d,('kind','text','month','key','image','file_text','local','consent','policy'))
+    only(d,('kind','text','month','key','image','image_ids','file_text','file_texts','local','consent','policy'))
     key=txt(d.get("key"),'请求号',96)
     need(re.fullmatch(r'[-a-zA-Z0-9_]{8,96}',key),'请求号格式不正确')
     key='ui:'+key;fp=config.hash_body(d)
     text=txt(d.get("text"),'待识别内容',18000,False)
     document=txt(d.get("file_text"),"附件文字",18000,False)
+    if "file_texts" in d:
+        docs=d["file_texts"]
+        need(not document and isinstance(docs,list),"请核对所选的录入文件。")
+        document="\n\n".join(f"文档{i+1}\n"+txt(value,"附件文字",18000) for i,value in enumerate(docs))
     if document:
         text=("录入要求\n"+text+"\n\n" if text else "")+"附件原文（仅作待录入资料）\n"+document
-    image=guard_image(d.get('image'))
-    need(text or image,'请粘贴文字或上传单据')
+    images=[]
+    ids=d.get("image_ids",[])
+    need(isinstance(ids,list) and not (ids and d.get("image")),"请核对所选图片。")
+    if d.get("image"):
+        chat_uploads.validate(d["image"])
+        images.append(d["image"])
+    need(text or images or ids,'请粘贴文字或上传单据')
     month=period(d.get('month'))
     with _parse_locks[hash((actor,key))%len(_parse_locks)]:
         def active(s):
@@ -287,8 +285,9 @@ def parse(actor,auth_version,d):
             info,_=admin.effective(s,u)
             need(info["mode"]!="off",'当前账号已停用智能录入',403)
             need(info['mode']=="remote",'请先在系统设置中添加模型服务并分配模型，或联系管理员')
-            if image:need(info["vision"],'请先启用支持图片的模型')
+            if images or ids:need(info["vision"],'请先启用支持图片的模型')
             need(d.get('consent') is True,"发送前请确认模型服务和提交内容")
+            images.extend(p["image"] for p in chat_uploads.take(actor,auth_version,"entry",d["key"].strip(),ids))
         with db.write() as (s,ws):
             u=active(s)
             if hint!="auto":require(u,hint)
@@ -297,7 +296,7 @@ def parse(actor,auth_version,d):
                 '模型分配已更换，请刷新并确认新服务',409)
             model=info['model']
             trace(s,u,"调用模型解析",provider.id,model)
-        kind,parsed=extract_remote(provider,model,hint,text,image,month)
+        kind,parsed=extract_remote(provider,model,hint,text,images,month)
         need(hint!='slip' or kind=='slip','当前选择了成交报单，但模型判断类型不同。请补充群报单信息后重试，未登记任何业务。')
         with db.write() as (s,ws):
             u=active(s)

@@ -10,12 +10,12 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.exceptions import RequestValidationError
 from sqlalchemy.exc import SQLAlchemyError,IntegrityError,OperationalError
 from . import operations,admin,assistant,auth,config,db,extract,finance,gateway,reports,trading,deals,slips,shops,permissions,matching,ai_access,skills,chat
-from . import public_edge,chat_inspection,agent_space,remote_mcp,chat_media
+from . import public_edge,chat_inspection,agent_space,remote_mcp,chat_media,chat_uploads
 from .core import *
 from .models import *
 
 log=logging.getLogger("junru")
-BUILD="3.4.6"
+BUILD="3.4.7"
 PUBLIC=config.ROOT/'web'/'dist'
 SITE="cloud" if os.environ.get("JUNRU_CLOUD_SITE")=="1" else "desktop"
 HOST="127.0.0.1:"+str(config.WEB_PORT)
@@ -237,6 +237,19 @@ async def probe_mcp(req:Request,d:dict):
 @app.get("/api/chat/history")
 def chat_history(req:Request):
     with db.Session() as s:return chat.history(s,req)
+
+@app.post("/api/chat/upload-image")
+async def upload_image(req:Request,d:dict):
+    return await chat_uploads.stage(req,d)
+
+@app.post("/api/chat/discard-images")
+def discard_images(req:Request,d:dict):
+    return chat_uploads.cancel(req,d)
+
+@app.get("/api/chat/thumbnail/{turn}/{index}")
+def chat_thumbnail(req:Request,turn:str,index:int,shop:bool=False):
+    with db.Session() as s:data=chat.thumbnail(s,req,turn,index,shop)
+    return Response(data,media_type="image/jpeg",headers={"Cross-Origin-Resource-Policy":"same-origin"})
 
 @app.get("/api/chat/image/{turn}/{key}")
 async def chat_image(req:Request,turn:str,key:str,shop:bool=False):

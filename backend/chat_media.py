@@ -56,13 +56,17 @@ def sources(answer):
     return urls
 
 
-def public(answer,turn,shop,profile):
-    media=sources(answer)
-    if not media:return {}
+def channel_query(shop,profile):
     query={}
     if shop:query["shop"]="1"
     if profile:query["profile"]=profile
-    suffix="?"+urlencode(query) if query else ""
+    return "?"+urlencode(query) if query else ""
+
+
+def public(answer,turn,shop,profile):
+    media=sources(answer)
+    if not media:return {}
+    suffix=channel_query(shop,profile)
     return {"media":{src:f"/api/chat/image/{turn}/{key}{suffix}" for src,key in media.items()}}
 
 

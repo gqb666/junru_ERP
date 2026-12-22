@@ -14,7 +14,7 @@ from mcp.shared.memory import create_connected_server_and_client_session
 from agent import server,merchant
 from agent.extended_schemas import REPORTS,FILES,SHOP,EXTRA,NATIVE,ATTACHED
 from agent.toolkit import TOOLS, check, wrap
-from . import admin,ai_access as acl,auth,config,db,gateway,skills,agent_space,remote_mcp,chat_media
+from . import admin,ai_access as acl,auth,config,db,gateway,skills,agent_space,remote_mcp,chat_media,chat_uploads
 from .core import Rule,get,need,only,period,trace,txt,in_team,day
 from .models import Draft,User,Sale,Customer,Inquiry,Payment,uid
 from . import tool_scope,finance,agent_flow,agent_result,shop_agent,query_runtime,chat_inspection,step_notes,shop_ads,tool_recovery
@@ -134,15 +134,30 @@ def history_profile(s,u,req,shop):
     return profile
 
 
-def image_source(s,req,turn,key,shop):
+def visible_reply(s,req,turn,shop):
     u,_,_,_,scope=context(s,req,shop)
-    need(re.fullmatch("[0-9a-f]{32}",turn) and re.fullmatch("[0-9a-f]{24}",key),chat_media.MISSING,404)
+    need(re.fullmatch("[0-9a-f]{32}",turn),chat_media.MISSING,404)
     profile=history_profile(s,u,req,shop)
     doc=s.scalar(select(Draft).filter_by(id=turn,actor_id=u.id).options(defer(Draft.result)))
     need(doc and (doc.origin==agent_space.thread_origin(profile,shop) if profile else not doc.origin.startswith("ap:")),
          chat_media.MISSING,404)
     msg=next((m for _,m in visible_messages(s,u,[doc],scope,shop)),None)
     need(msg,chat_media.MISSING,404)
+    return msg
+
+
+def thumbnail(s,req,turn,index,shop):
+    msg=visible_reply(s,req,turn,shop)
+    files=msg.get("attachments",[])
+    need(0<=index<len(files) and files[index].get("preview"),chat_media.MISSING,404)
+    block=s.scalar(select(Draft.result["p"+str(index)].as_string()).where(Draft.id==turn))
+    need(block,chat_media.MISSING,404)
+    return base64.b64decode(config.decrypt(block),validate=True)
+
+
+def image_source(s,req,turn,key,shop):
+    msg=visible_reply(s,req,turn,shop)
+    need(re.fullmatch("[0-9a-f]{24}",key),chat_media.MISSING,404)
     source=next((src for src,ident in chat_media.sources(msg["answer"]).items() if ident==key),None)
     need(source,chat_media.MISSING,404)
     return source
@@ -220,7 +235,7 @@ class Turn:
     attempts:int=0
     documents:tuple=()
     attachments:tuple=()
-    image:str=""
+    images:tuple=()
     profile:dict=field(default_factory=dict)
     external:dict=field(default_factory=dict)
     profile_stamp:str=""
@@ -349,15 +364,32 @@ def model_key(model):
     return [model["id"],model["version"],model.get("provider_version",0)]
 
 
+def attachment_refs(d):
+    """Keep visual order while read_file numbers only documents."""
+    if "attachments" in d:
+        need(not any(key in d for key in ("file_id","file_ids","image","image_name")),"请只提供一组附件。")
+        refs=d["attachments"]
+        need(isinstance(refs,list),"请核对所选附件。")
+        for ref in refs:
+            only(ref,("file_id","image_id"))
+            need(len(ref)==1 and isinstance(ref.get("file_id",ref.get("image_id")),str),"请核对所选附件。")
+        return refs
+    need(not (d.get("file_id") and d.get("file_ids")),"请只提供一组附件。")
+    ids=d.get("file_ids",[d["file_id"]] if d.get("file_id") else [])
+    need(isinstance(ids,list) and all(isinstance(i,str) for i in ids),"请核对所选附件。")
+    return [{"file_id":i} for i in ids]
+
+
 def prepare(s,req,d,shop=False):
     need(not any(k in d for k in ("target","clear_target","consent","deep")),
          "聊天已更新。请刷新页面，使用已分配的模型。",409,"STALE_VERSION")
-    only(d,("text","skill","month","key","policy","thread_id","file_id","file_ids","image","image_name","profile"))
+    only(d,("text","skill","month","key","policy","thread_id","file_id","file_ids","image","image_name","profile","attachments"))
     u,model,flags,items,scope=context(s,req,shop)
     text=txt(d.get("text"),"问题",4000)
     base=period(d.get("month"))
     key=txt(d.get("key"),"请求号",96)
     need(re.fullmatch("[-a-zA-Z0-9_]{8,96}",key),"请求号格式不正确")
+    upload_key=key
     key=("chat1688:" if shop else "chat:")+key
     need(not s.scalar(select(Draft.id).filter_by(actor_id=u.id,request_key=key)),"这条消息已保存，请查看历史会话。",409)
     profile_id=txt(d.get("profile"),"智能体",48,False)
@@ -367,9 +399,13 @@ def prepare(s,req,d,shop=False):
     need(model["mode"]=="remote","尚未分配聊天模型，请联系管理员配置。",409,"MODEL_REQUIRED")
     policy=model_key(model)
     need(d.get("policy")==policy,"模型配置已更新，请刷新页面。",409,"STALE_VERSION")
+    refs=attachment_refs(d)
+    ids=[r["file_id"] for r in refs if "file_id" in r]
+    image_ids=[r["image_id"] for r in refs if "image_id" in r]
+    need(len(ids)<=300 and len(set(ids))==len(ids),"请核对所选附件。")
     allowed=acl.allowed_tools(u) if "query" in flags else set()
     if shop:
-        allowed=shop_agent.allowed(u,attached=bool(d.get("file_id") or d.get("file_ids")))
+        allowed=shop_agent.allowed(u,attached=bool(ids))
         if skill and (skill["tools"] or selection.startswith("guide:")):
             allowed.intersection_update(set(skill["tools"])|shop_agent.SHEETS|{"read_file","load_skill","list_1688_stores"})
     elif skill and not skill["builtin"] and not skill.get("personal"):
@@ -379,28 +415,19 @@ def prepare(s,req,d,shop=False):
     if skill and not skill.get("personal"):external={}
     allowed.update(external)
     allowed.difference_update({"list_files","download_file"})
-    need(not (d.get("file_id") and d.get("file_ids")),"请只提供一组附件。")
-    ids=d.get("file_ids",[d["file_id"]] if d.get("file_id") else [])
-    need(type(ids) is list and len(ids)<=300 and all(isinstance(v,str) for v in ids)
-         and len(set(ids))==len(ids),"请核对所选附件。")
-    attachments=[]
-    if ids or d.get("image"):
+    if refs or d.get("image"):
         need("files" in flags and "query" in flags,"此账号未开启文件读取。",403,"FORBIDDEN")
+    if image_ids or d.get("image"):need(model.get("vision"),"请先启用支持图片的模型。")
+    documents={}
     if ids:
         from . import artifacts
         need("read_file" in allowed,"此技能或账号未开启文件读取",403,"FORBIDDEN")
         for file_id in ids:
             meta=artifacts.read(u,file_id,True)
-            attachments.append({k:meta[k] for k in ("name","kind","size")})
-        if len(ids)!=1 or attachments[0]["kind"]!="xlsx":allowed.discard("accio_workbook_check")
-        if len(ids)!=1 or attachments[0]["kind"]!="json":allowed.discard("accio_inquiry_files")
+            documents[file_id]={k:meta[k] for k in ("name","kind","size")}
+        if len(ids)!=1 or documents[ids[0]]["kind"]!="xlsx":allowed.discard("accio_workbook_check")
+        if len(ids)!=1 or documents[ids[0]]["kind"]!="json":allowed.discard("accio_inquiry_files")
     else:allowed.difference_update({"read_file",*ATTACHED})
-    image=""
-    if d.get("image"):
-        from .assistant import guard_image
-        need(model.get("vision"),"请先启用支持图片的模型。")
-        image=guard_image(d["image"])
-        attachments.append(dict(name=txt(d.get("image_name") or "图片","图片名称",105),kind="image"))
     thread=txt(d.get("thread_id"),"会话编号",48,False)
     previous={};last_id="";memory=[];aliases={}
     if thread:
@@ -429,10 +456,29 @@ def prepare(s,req,d,shop=False):
     trial=bool(s.get(Workspace,"main").options.get("trial",True))
     evidence=Evidence(aliases)
     store_scope=scope if shop else shop_agent.scope(u,flags) if "shop" in flags else ""
+    archive=chat_inspection.Archive(u.id,scope,shop,store_scope,profile=profile_id)
+    attachments=[]
+    images=[]
+    photos=iter(chat_uploads.take(u.id,u.auth_version,"agent1688" if shop else "chat",upload_key,image_ids))
+    for index,ref in enumerate(refs):
+        if "file_id" in ref:
+            attachments.append(documents[ref["file_id"]])
+            continue
+        photo=next(photos)
+        images.append(photo["image"])
+        item=dict(name=photo["name"],size=photo["size"],kind="image")
+        if photo["preview"]:
+            archive.blocks["p"+str(index)]=config.encrypt(photo["preview"].split(",",1)[1])
+            item["preview"]=f"/api/chat/thumbnail/{archive.key}/{index}"+chat_media.channel_query(shop,profile_id)
+        attachments.append(item)
+    if d.get("image"):
+        chat_uploads.validate(d["image"])
+        images.append(d["image"])
+        attachments.append(dict(name=txt(d.get("image_name") or "图片","图片名称",105),kind="image"))
     return Turn(req,u.id,scope,text,base,previous,thread,last_id,key,policy,selection,skill,allowed,
-        ConversationScope(text,base,previous,aliases=evidence.values),evidence,memory,ROLES[u.role],trial,model["model"],file_id=ids[0] if ids else "",documents=tuple(ids),attachments=tuple(attachments),image=image,shop=shop,
+        ConversationScope(text,base,previous,aliases=evidence.values),evidence,memory,ROLES[u.role],trial,model["model"],file_id=ids[0] if ids else "",documents=tuple(ids),attachments=tuple(attachments),images=tuple(images),shop=shop,
         profile=profile,external=external,profile_stamp=stamp,
-        archive=chat_inspection.Archive(u.id,scope,shop,store_scope,profile=profile_id),
+        archive=archive,
         shop_names=tuple(shop_agent.shops()) if shop else (),concurrency=acl.query_concurrency(u))
 
 

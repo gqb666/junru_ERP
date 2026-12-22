@@ -284,7 +284,7 @@ export function Chat(){
      {uploads.strip}
      {uploads.input}
      <Sender prefix={uploads.button||undefined} ref={input} className="chat-compose" aria-label="输入问题" value={question} onChange={s=>{write(s);highlight(0)}}
-      autoSize={{minRows:1,maxRows:6}} placeholder={uploads.files.length?'写下需求，直接发送可概括附件内容…':skill?'使用「'+skill.name+'」提问':empty?shop?can('playbooks')?'问询盘、投放或流量，输入 / 选技能':'问询盘、投放或流量…':'输入问题…':'继续追问…'}
+      autoSize={{minRows:1,maxRows:6}} placeholder={uploads.files.length?'写下要求，或直接发送…':skill?'使用「'+skill.name+'」提问':empty?shop?can('playbooks')?'问询盘、投放或流量，输入 / 选技能':'问询盘、投放或流量…':'输入问题…':'继续追问…'}
       submitType="enter" loading={busy} onSubmit={v=>send(v)} onCancel={chat.stop}
       onKeyDown={e=>{
        if(e.nativeEvent.isComposing||e.keyCode===229)return false

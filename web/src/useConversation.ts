@@ -1,9 +1,10 @@
 import {createContext,createElement,useCallback,useContext,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
 import type {MessageFile} from './ChatFiles'
+import {discardPhotos,uploadPhotos,type PhotoFile} from './Attachments'
 import {api,asMsg,fresh,useApp,type ChatSource,type ChatStep,type ChatThread} from './domain'
 
 export type Message=ChatThread['messages'][number]
-export type Attempt=Message&{error:string;stopped:boolean;selection:string;files:MessageFile[];startedAt:number;replyMs?:number}
+export type Attempt=Message&{transfer?:string;error:string;stopped:boolean;selection:string;files:MessageFile[];startedAt:number;replyMs?:number}
 type Update=
  | {type:'step';step:ChatStep}
  | {type:'progress';id:string;text:string}
@@ -129,14 +130,12 @@ function useChannel(shop:boolean){
   const ac=new AbortController()
   controller.current=ac
   seq.current++
-  const image=files.find(f=>'image' in f)
-  const documents=files.flatMap(f=>'file_id' in f?[f.file_id]:[])
-  const attachments=files.map(({name,kind,size})=>({name,kind,size}))
+  const photos=files.filter((f):f is PhotoFile=>'original' in f)
+  const attachments=files.map(f=>'original' in f?f:{name:f.name,kind:f.kind,size:f.size})
   const turn:Attempt={question:value,files,attachments,selection,skill,month:chatMonth,model:model.model,answer:'',sources:[],error:'',stopped:false,
     steps:[],startedAt:performance.now(),renderKey:fresh()}
-  const request={text:value,profile:profile||undefined,file_ids:documents.length?documents:undefined,
-    image:image&&'image' in image?image.image:undefined,image_name:image?.name,month:chatMonth,skill:selection,policy:[model.id,model.version,model.provider_version],
-    thread_id:current,key:fresh()}
+  const key=fresh(),channel=shop?'agent1688':'chat'
+  if(photos.length)turn.transfer='正在上传图片 · 0 / '+photos.length
   setAttempt({...turn});run(true)
   let frame=0,timeout=0,expired=false,finished=false
   const schedule=()=>{
@@ -152,6 +151,18 @@ function useChannel(shop:boolean){
   }
   resetTimeout()
   try{
+   const ids=await uploadPhotos(photos,key,channel,ac.signal,done=>{
+    if(controller.current!==ac||ac.signal.aborted)return
+    turn.transfer='正在上传图片 · '+done+' / '+photos.length
+    resetTimeout();schedule()
+   })
+   turn.transfer=undefined
+   ac.signal.throwIfAborted()
+   let photo=0
+   const refs=files.map(f=>'file_id' in f?{file_id:f.file_id}:{image_id:ids[photo++]})
+   const request={text:value,profile:profile||undefined,attachments:refs.length?refs:undefined,
+     month:chatMonth,skill:selection,policy:[model.id,model.version,model.provider_version],thread_id:current,key}
+   resetTimeout()
    await readReply(base,request,ac.signal,event=>{
     if(controller.current!==ac||ac.signal.aborted)return
     resetTimeout()
@@ -176,6 +187,7 @@ function useChannel(shop:boolean){
     schedule()
    })
   }catch(e){
+   if(photos.length)discardPhotos(key,channel)
    if(!ac.signal.aborted)turn.error=e instanceof TypeError?'连接中断，请重试':asMsg(e)
   }finally{
    window.cancelAnimationFrame(frame);window.clearTimeout(timeout)

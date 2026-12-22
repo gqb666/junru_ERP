@@ -116,6 +116,26 @@ def mock_provider(chat_only=False,roles=False):
             if body.get("model") != "demo-1":
                 return self.reply(400, {"error": "Incorrect model assignment"})
             question=next((msg["content"] for msg in reversed(body["messages"]) if msg["role"]=="user"),None)
+            if roles and isinstance(question,list) and question[0]["text"]=="请概括附件的主要内容。":
+                assert len(question)==2
+                image=question[1]["image_url"]["url"]
+                assert image.startswith("data:image/jpeg;base64,") and 500000<len(image)<5600000
+                return self.reply(200,{"choices":[{"message":{"role":"assistant","content":"已读取压缩后的大图。"},"finish_reason":"stop"}]})
+            if roles and isinstance(question,list):
+                assert question[0]=={"type":"text","text":"对比这三张投放截图，结合表格核对询盘量。"}
+                assert all(p["type"]=="image_url" for p in question[1:])
+                urls=[p["image_url"]["url"] for p in question[1:]]
+                assert len(urls)==len(set(urls))==3
+                assert [x.split(";")[0] for x in urls]==["data:image/png","data:image/jpeg","data:image/webp"]
+                assert "图片1、文档1（CSV）、图片2、图片3" in body["messages"][0]["content"]
+                results=[json.loads(m["content"]) for m in body["messages"] if m["role"]=="tool"]
+                msg=dict(role="assistant",content="")
+                if not results:
+                    msg["tool_calls"]=[dict(id="read_1",type="function",function={"name":"read_file","arguments":"{}"})]
+                else:
+                    assert len(results)==1 and "君如,12" in results[0]["data"]["text"]
+                    msg["content"]="三张图和表格一致。君如 **12 条**、君梦 **8 条**、智洁 **6 条**，按店铺相加共 **26 条**。"
+                return self.reply(200,{"choices":[{"message":msg,"finish_reason":"tool_calls" if not results else "stop"}]})
             compare_ads="对比 12 月 19 日三家店的投放，给些建议"
             diagnosis="帮我诊断一下三家店铺，下一步应该怎么提高询盘量"
             shop_export="查询君如店铺2026年12.8-12.14的广告工具、消耗、点击次数、点击成本、询盘量、询盘转化率、询盘成本，绘图并制作 Excel"
@@ -384,6 +404,9 @@ def mock_provider(chat_only=False,roles=False):
             kind, row = fixture_for(body["messages"])
             if kind is None:
                 return self.reply(422, {"error": "Unknown test fixture"})
+            if kind=="slip" and isinstance(question,list):
+                assert len(question)==3 and all(p["type"]=="image_url" for p in question[1:])
+                assert "第二份材料仅作核对" in question[0]["text"]
             calls.append(kind)
             content = json.dumps({"kind": kind, "records": [row]}, ensure_ascii=False)
             self.reply(200, {"choices": [{"message": {"role": "assistant", "content": content}}]})

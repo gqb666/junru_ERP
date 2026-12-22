@@ -311,7 +311,7 @@
  @supports ((background-clip:text) or (-webkit-background-clip:text)){
   .agent-row.running:nth-child(3n+1){--sweep-delay:-.3s}
   .agent-row.running:nth-child(3n+2){--sweep-delay:-.15s}
-  .agent-steps.is-live .agent-heading,.agent-steps .agent-row.running :is(.agent-line-title,.agent-outcome,.trace-wait){
+  .photo-transfer,.agent-steps.is-live .agent-heading,.agent-steps .agent-row.running :is(.agent-line-title,.agent-outcome,.trace-wait){
    background-image:linear-gradient(106deg,#405677 35%,#758fb8 45%,#bbcee8 50%,#7b94bc 55%,#405677 65%);
    background-size:230% 100%;background-clip:text;-webkit-background-clip:text;color:transparent;-webkit-text-fill-color:transparent;
    animation:agent-sweep 2s linear var(--sweep-delay,0s) infinite

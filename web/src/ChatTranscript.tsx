@@ -7,7 +7,7 @@ import {copy,noFilter,useApp,type ChatSource} from './domain'
 import {Btn,Mark,Notice} from './ui'
 import {pages} from './Shell'
 import AgentSteps from './AgentSteps'
-import {FileStrip} from './ChatFiles'
+import {FileStrip} from './Attachments'
 import {InquiryHistory} from './InquiryHistory'
 import type {Attempt,Message} from './useConversation'
 
@@ -59,7 +59,8 @@ export function Answer({message:m,attempt,locked,retry}:{message:Message;attempt
   <Bubble placement="start" variant="borderless" className="chat-answer" streaming={streaming} typing={false}
    classNames={{avatar:'jr-answer-avatar',body:'jr-answer-body',content:'jr-answer-content'}} avatar={<Mark size={29}/>}
    content={m.answer} contentRender={()=><div className={'chat-reply'+(fresh.current?' chat-fresh':'')}>
-    {(streaming||!!steps.length)&&<AgentSteps steps={steps} question={m.question} live={streaming&&!answering} answering={answering}
+    {streaming&&attempt.transfer?<span role="status" className="photo-transfer">{attempt.transfer}</span>:
+     (streaming||!!steps.length)&&<AgentSteps steps={steps} question={m.question} live={streaming&&!answering} answering={answering}
       startedAt={attempt?.startedAt} replyMs={attempt?.replyMs} stopped={!!attempt?.stopped} error={!!attempt?.error}/>}
     {m.answer&&<MessageBody text={m.answer} media={m.media} streaming={streaming} buyers={buyers} onBuyer={buyers?.length?openBuyer:undefined}/>}
     {products.map(s=><FileCard key={s.file_id} item={{file_id:s.file_id!,name:s.title,kind:s.file_kind||'txt',size:0}}/>)}
