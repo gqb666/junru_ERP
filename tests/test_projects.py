@@ -186,3 +186,28 @@ def test_developer_resume_after_saved_edit_does_not_repeat_write(web,provider,mo
     meta=detail(web,row)
     assert meta["version"]==2 and len(meta["activity"])==2
     assert sum(r["kind"]=="edit" for r in meta["activity"])==1
+
+
+def test_offline_pytest_runtime_loads_without_host_packages(tmp_path):
+    """Exercise the deployment package selection, including standalone py.py."""
+    from pathlib import Path
+    import sys
+    from cloud.developer_runtime import stage_test_packages
+    runtime=tmp_path/"test-runtime"
+    runtime.mkdir()
+    stage_test_packages(Path(pytest.__file__).resolve().parent.parent,runtime)
+    source=tmp_path/"project"
+    source.mkdir()
+    (source/"test_sum.py").write_text("def test_total():\n    assert 20+22==42\n",encoding="utf8")
+    code="""import os,sys
+from pathlib import Path
+sys.path.insert(0,sys.argv[1])
+os.environ["PYTEST_DISABLE_PLUGIN_AUTOLOAD"]="1"
+import py,pytest
+assert Path(py.__file__).resolve().parent==Path(sys.argv[1]).resolve()
+sys.exit(pytest.main(["-q","-p","no:cacheprovider","test_sum.py"]))
+"""
+    proc=subprocess.run([sys.executable,"-IBS","-c",code,str(runtime)],cwd=source,
+                        timeout=30,capture_output=True,text=True)
+    assert proc.returncode==0,proc.stderr or proc.stdout
+    assert "1 passed" in proc.stdout

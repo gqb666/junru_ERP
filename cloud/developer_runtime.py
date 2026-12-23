@@ -11,6 +11,16 @@ import subprocess
 import tempfile
 
 
+def stage_test_packages(site,target):
+    """pytest includes a top-level py.py compatibility module outside its package."""
+    for name in ("pytest","_pytest","packaging","iniconfig","pluggy","pygments","colorama"):
+        source=site/name
+        if source.is_dir():shutil.copytree(source,target/name,ignore=shutil.ignore_patterns("__pycache__"))
+    for name in ("py.py","typing_extensions.py"):
+        source=site/name
+        if source.is_file():shutil.copyfile(source,target/name)
+
+
 def stage(root,docker,safe,user,base,revision):
     packages=root/"packages"
     target=packages/("developer-"+revision)
@@ -38,9 +48,7 @@ def stage(root,docker,safe,user,base,revision):
             'cp -L /usr/local/bin/node /target/node; '
             'for f in /usr/lib/*/libstdc++.so.6 /usr/lib/*/libgcc_s.so.1 /usr/lib/*/libatomic.so.1; '
             'do if [ -f "$f" ]; then cp -L "$f" /target/; fi; done; chmod 555 /target/*')
-        for name in ("pytest","_pytest","packaging","iniconfig","pluggy","pygments"):
-            src=packages/"site311"/name
-            if src.is_dir():shutil.copytree(src,test/name,ignore=shutil.ignore_patterns("__pycache__"))
+        stage_test_packages(packages/"site311",test)
         for f in test.rglob("*"):f.chmod(0o755 if f.is_dir() else 0o444)
         docker(*flags,"-v",f"{bundle}:/opt/developer:ro","-e","PYTHONPATH=/opt/developer/test",
                "-e","PYTHONDONTWRITEBYTECODE=1","-e","PYTEST_DISABLE_PLUGIN_AUTOLOAD=1",base,"sh","-ec",
