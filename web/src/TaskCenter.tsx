@@ -15,7 +15,7 @@ type Memo={id:string;text:string;updated:string;version:number;channel:Channel;p
 type Directory=ReturnType<typeof useFolders>
 type Section='runs'|'memory'|'workflows'
 const labels={chat:'业务聊天',agent1688:'1688 智能体'}
-const unfinished=['paused','image','blocked','incomplete']
+const unfinished=['paused','image','blocked','incomplete','advanced']
 
 function EditMemory({item,folders,close,refresh}:{item?:Memo;folders:Directory;close:()=>void;refresh:()=>void}){
  const {can,data:d}=useApp()
@@ -154,7 +154,7 @@ export function TaskCenter(){
       <div className="task-actions">
        {r.status==='paused'&&<Btn variant="soft" className="sm" busy={active} disabled={!!live} onClick={()=>void resume(r)}><Play size={14}/>继续执行</Btn>}
        {active&&<Btn className="sm" onClick={()=>controller.current?.abort()}><Pause size={14}/>暂停</Btn>}
-       {['done','incomplete','running'].includes(r.status)&&<Btn variant="link" className="sm" onClick={()=>open(r)}>查看对话<ArrowUpRight size={14}/></Btn>}
+       {['done','incomplete','running','advanced'].includes(r.status)&&<Btn variant="link" className="sm" onClick={()=>open(r)}>查看对话<ArrowUpRight size={14}/></Btn>}
        {unfinished.includes(r.status)&&!active&&<Btn variant="ghost" className="sm" onClick={()=>void archive(r)}>归档</Btn>}
       </div>
       {(active||full)&&<div className="task-details">

@@ -19,7 +19,7 @@ from langsmith import tracing_context
 
 from agent.extended_schemas import EXTRA
 from agent.merchant import PLAN_TOOLS
-from . import (developer,agent_team,agent_flow, agent_result, agent_tasks, agent_runtime, workspace_files, task_journal, ai_access, chat, chat_media, config, excel_skill,
+from . import (knowledge,developer,agent_team,agent_flow, agent_result, agent_tasks, agent_runtime, workspace_files, task_journal, ai_access, chat, chat_media, config, excel_skill,
                shop_ads, shop_agent, step_notes, tool_recovery, inquiry_overlap, shop_batch, table_details)
 from .agent_context import KINDS
 from .core import Rule, need
@@ -67,7 +67,7 @@ class TurnContext:
     @property
     def labels(self):
         return ai_access.TOOL_NAMES | agent_runtime.LABELS | {shop_batch.NAME:shop_batch.LABEL,table_details.TOOL:table_details.LABEL} | {
-            key:info["name"]+" · "+info["spec"]["name"] for key,info in self.turn.external.items()}
+            key:knowledge.label(self.turn,key,info) for key,info in self.turn.external.items()}
 
     def reset(self,emit):
         self.masked=self.answer=""
@@ -92,6 +92,8 @@ async def authorize(state: ChatState, runtime: Runtime[TurnContext]):
     detail=f"衔接最近 {len(turn.memory)//2} 轮对话" if turn.memory else "新问题"
     if turn.template and turn.template.mode=="reference":detail+=" · 已参考本会话的表格模板"
     elif turn.template and turn.template.previews:detail+=" · 已附上本会话的参考图"
+    if turn.knowledge and turn.knowledge.public and turn.profile.get("skills"):
+        detail+=" · 已加载"+"、".join("「"+v["name"]+"」" for v in turn.profile["skills"][:4])
     if turn.skill:detail+=" · 已加载「"+turn.skill["name"]+"」"
     if turn.include_excel_guide:detail+=" · 已加载「"+excel_skill.TITLE+"」"
     emit(log.finish(detail))
@@ -106,8 +108,9 @@ async def authorize(state: ChatState, runtime: Runtime[TurnContext]):
         # call can submit its program without waiting for any store reads.
         turn.batch.planned=ctx.overlap
         direct=False
-    return ChatState(cross_store=direct,stage="阅读问题",description=opening,allow_tools=True,retrying=False,
-                     repairing=False,retry_length=False,round_no=turn.requests+1)
+    ctx.pending=knowledge.initial(turn,ctx.records)
+    return ChatState(cross_store=direct,decision="tools" if ctx.pending else "retry",stage="阅读问题",description=opening,allow_tools=True,retrying=False,
+                     repairing=False,retry_length=False,round_no=0 if ctx.pending else turn.requests+1)
 
 
 def proposed_call(turn,value,allowed):
@@ -125,6 +128,15 @@ async def model(state: ChatState, runtime: Runtime[TurnContext]):
     """A node runs exactly one metered request, including on capability retries."""
     ctx=runtime.context
     turn,log,emit=ctx.turn,ctx.log,runtime.stream_writer
+    if turn.knowledge and turn.knowledge.mode=="answer" and not any(turn.knowledge.method(k) in knowledge.CONTENT for k in turn.external):
+        ctx.masked=knowledge.gap(turn,ctx.records)
+        turn.task.incomplete="知识库正文检索未开放"
+        ctx.delta(emit,turn.evidence.visible(ctx.masked,True))
+        return ChatState(decision="reply")
+    if turn.knowledge and turn.knowledge.mode=="skills":
+        ctx.masked=knowledge.skill_answer(turn)
+        ctx.delta(emit,turn.evidence.visible(ctx.masked,True))
+        return ChatState(decision="reply")
     missing=turn.task.outstanding(turn,ctx.records) or agent_tasks.outstanding(turn,ctx.records)
     # Do not stream a premature "done" while a requested result is still missing.
     hold=bool(missing)
@@ -176,6 +188,10 @@ async def model(state: ChatState, runtime: Runtime[TurnContext]):
                 ctx.masked+=value
                 if not hold:ctx.delta(emit,turn.evidence.visible(value))
     await anyio.to_thread.run_sync(turn.checkpoint)
+    directory_only=turn.knowledge and ctx.records and all(
+        turn.knowledge.method(c["name"])==knowledge.LIST for c in ctx.pending)
+    if (not ctx.pending or directory_only) and hold and state["allow_tools"] and turn.attempts<agent_flow.MAX_CALLS and turn.requests<agent_flow.MAX_REQUESTS:
+        ctx.pending=knowledge.retry_query(turn,ctx.records) or ctx.pending
     if not ctx.pending:
         if hold:
             ctx.masked=""
@@ -196,7 +212,7 @@ async def model(state: ChatState, runtime: Runtime[TurnContext]):
             log.steps[-1]["incomplete"]=True
             ctx.delta(emit,turn.evidence.visible(ctx.masked,True))
         ctx.delta(emit,turn.evidence.visible("",True))
-        need(ctx.answer.strip(),"模型没有返回答复，请重试。")
+        need(ctx.answer.strip(),"模型没有返回答复，请重试。",502,"EMPTY_COMPLETION")
         emit(log.finish("仍有未完成项目" if turn.task.incomplete else "已根据本轮查询作答" if ctx.executed else "已回复"))
         return ChatState(decision="reply")
     if hold:ctx.masked=""
@@ -217,6 +233,14 @@ async def fallback(state: ChatState, runtime: Runtime[TurnContext]):
     ctx=runtime.context
     turn,log,emit=ctx.turn,ctx.log,runtime.stream_writer
     scope=turn.scope_state
+    gap=knowledge.gap(turn,ctx.records)
+    if gap:
+        if ctx.masked:ctx.reset(emit)
+        ctx.masked=gap
+        turn.task.incomplete="核实知识库资料"
+        ctx.delta(emit,turn.evidence.visible(gap,True))
+        emit(log.finish("本轮未取得可核实的正文"))
+        return ChatState(decision="reply")
     need(not ctx.pending and not scope.blocked and not scope.choices,
          "未能完成查询，请补充对象或日期后重试。",502)
     count=sum(bool(src.get("file_id")) for src in turn.evidence.sources)
@@ -246,7 +270,7 @@ async def fallback(state: ChatState, runtime: Runtime[TurnContext]):
         if text:text="> "+reason+"\n\n"+text
     if (ctx.timed_out or turn.partial) and not count and turn.excel_method and text:
         text+="\n\n"+("No Excel file was created." if en else "Excel 未生成。")
-    need(text and len(text)<=agent_flow.MAX_ANSWER,"模型没有完成答复，请重试。",502)
+    need(text and len(text)<=agent_flow.MAX_ANSWER,"模型没有完成答复，请重试。",502,"MODEL_NO_ANSWER")
     await anyio.to_thread.run_sync(turn.checkpoint)
     if ctx.masked:ctx.reset(emit)
     turn.evidence.buffer=""
@@ -348,6 +372,8 @@ def fail_job(ctx,job,emit,can_retry):
     job.repair=tool_recovery.repairable(job,ctx.records)
     if code in ("BATCH_INPUT","TASK_INPUT") or job.name in (shop_batch.NAME,"run_python",agent_runtime.SCRIPT) and code in ("JOB_FAILED","INVALID_ARGUMENT"):
         job.repair=not any(r["tool"]==job.name and r.get("repairable") and r["args"]==job.raw for r in ctx.records)
+    if turn.knowledge and turn.knowledge.method(job.name) and code=="INVALID_ARGUMENT":
+        job.repair=not any(r["tool"]==job.name and r.get("repairable") for r in ctx.records)
     if code=="AMBIGUOUS":emit(log.finish("同名对象，等待用户说明",step=job.step))
     elif job.repair:emit(log.finish(reason+"已请智能体核对条件。",True,step=job.step))
     else:emit(log.finish(reason,True,step=job.step))
@@ -439,7 +465,8 @@ async def collect(state: ChatState, runtime: Runtime[TurnContext]):
     ctx=runtime.context
     turn=ctx.turn
     for job in ctx.jobs:
-        if job.name in turn.external and job.error:turn.unknown_effect=True
+        if job.name in turn.external and job.error and not (turn.knowledge and turn.knowledge.method(job.name)):
+            turn.unknown_effect=True
         result,subject=chat.record_query(turn,job,ctx.executed)
         if job.name in developer.LABELS and result.get("success"):
             # Lazy selection and edits can advance the bound version within a batch.
@@ -470,7 +497,12 @@ async def review(state: ChatState, runtime: Runtime[TurnContext]):
     ctx.verified=step_notes.verified(batch,en)
     if en:description="Checking the returned information against your request." if batch else "Using the results already received."
     if state["reused"] and len(ctx.records)==state["before"]:
-        if turn.excel_method and not turn.reuse_guides and all(t["name"] in shop_agent.GUIDES for t in ctx.pending):
+        if knowledge.gap(turn,ctx.records) and not turn.reuse_guides:
+            turn.reuse_guides=True
+            turn.work_pending="清单和技能已核对，按当前问题用正文检索工具获取答案依据。"
+            emit(log.begin("复用已读清单"))
+            emit(log.finish("继续检索问题相关正文"))
+        elif turn.excel_method and not turn.reuse_guides and all(t["name"] in shop_agent.GUIDES for t in ctx.pending):
             turn.reuse_guides=True
             emit(log.begin("沿用本轮制表说明"))
             emit(log.finish("已核对过这项技能，继续使用本轮已有资料。"))
@@ -544,7 +576,8 @@ def build_chat_graph():
     for node in (authorize,cross_store,model,plan_batches,resolve_batch,tools,retry_reads,collect,review,fallback,save):
         graph.add_node(node)
     graph.add_edge(START,"authorize")
-    graph.add_conditional_edges("authorize",lambda s:s["cross_store"],{True:"cross_store",False:"model"})
+    graph.add_conditional_edges("authorize",lambda s:"cross_store" if s["cross_store"] else s["decision"],
+                                {"cross_store":"cross_store","tools":"plan_batches","retry":"model"})
     graph.add_conditional_edges("cross_store",lambda s:s["decision"],{"reply":"save","tools":"plan_batches","retry":"model"})
     graph.add_conditional_edges("model",lambda s:s["decision"],
         {"tools":"plan_batches","inputs":"cross_store","retry":"model","reply":"save","fallback":"fallback"})

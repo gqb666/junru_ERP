@@ -303,6 +303,54 @@ async function checkTeam(p){
  await p.setViewportSize({width:1440,height:900})
  console.log('PASS  independent agent reads, per-task status, lead reply')
 }
+async function checkCustomer(p){
+ const id=await p.evaluate(async()=>{
+  const r=await fetch('/api/state?month=2027-09')
+  const state=await r.json()
+  return state.personal.find(o=>o.name==='客服问答助手').id
+ })
+ await visit(p,'chat/'+id)
+ await show(p.getByRole('heading',{name:'客服问答助手',exact:true,level:1}))
+ const ask=async(q,a)=>{
+  await p.locator('.chat-compose textarea').fill(q)
+  await btn(p,'发送').click()
+  const turn=p.locator('.chat-turn').last()
+  await show(turn.getByText(a).first())
+  await show(btn(p,'发送'))
+  return turn
+ }
+ await ask('你们有哪些销售',/可以安排售前顾问/)
+ await ask('你们包安装吗',/安装费是否包含/)
+ await ask('我是说skill',/当前助手已加载/)
+ const turn=await ask('读取技能，回复我包安装吗',/安装费是否包含/)
+ await turn.locator('.agent-toggle').click()
+ await show(turn.locator('[data-tool=load_skill]').first())
+ await show(turn.locator('[data-tool$="_search_knowledge"]').first())
+ assert.equal(await turn.locator('[data-tool$="_list_knowledge_bases"]').count(),0)
+ await settle(p)
+ await p.locator('.chat-feed').evaluate(el=>el.scrollTop=el.scrollHeight)
+ await settle(p)
+ await fit(p,'support desktop')
+ await save(p,'客服知识库与技能')
+ await p.setViewportSize({width:390,height:844})
+ await settle(p)
+ await p.locator('.chat-feed').evaluate(el=>el.scrollTop=el.scrollHeight)
+ await settle(p)
+ await fit(p,'support mobile')
+ await save(p,'手机客服追问')
+ await p.setViewportSize({width:1440,height:900})
+ await p.locator('.chat-compose textarea').fill('请核对安装时长')
+ await btn(p,'发送').click()
+ await show(btn(p,'重试').first())
+ await ask('你们有哪些销售',/可以安排售前顾问/)
+ await visit(p,'tasks')
+ const stale=p.locator('.task-row').filter({hasText:'请核对安装时长'})
+ await show(stale.getByText('会话已更新',{exact:true}))
+ assert.equal(await btn(stale,'继续执行').count(),0)
+ await show(btn(stale,'查看对话'))
+ await save(p,'任务中心会话已更新')
+ console.log('PASS  support profile: no private ledger, skill loaded, content checked, conversation advanced')
+}
 async function checkEmployee(browser){
  const p=await login(browser,'P01')
  try{
@@ -361,6 +409,7 @@ async function run(){
   await checkWorkflows(p)
   await checkCombined(p)
   await checkTeam(p)
+  await checkCustomer(p)
   await checkEmployee(browser)
   assert.deepEqual(errors,[])
  }catch(e){await save(p,'验收异常');throw e}finally{await browser.close()}

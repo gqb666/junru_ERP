@@ -161,14 +161,14 @@ def _complete_calls(acc, allowed):
         name = acc[index]["name"]
         if not allowed:
             raise UnexpectedCalls({value["name"] for value in acc.values()})
-        need(name in allowed, "模型请求了未开放的查询工具", 502)
+        need(name in allowed, "模型请求了未开放的查询工具", 502,"MODEL_UNKNOWN_TOOL")
         raw = "".join(acc[index]["args"])
         need(len(raw) <= MAX_ARGUMENTS, "本次工具参数没有完整接收，尚未执行。", 502,"MODEL_PACKET_LIMIT")
         try:
             args = json.loads(raw)
         except (ValueError, RecursionError):
-            raise Rule("模型未返回完整的查询参数，请重试", 502) from None
-        need(isinstance(args, dict), "模型返回的查询参数需为对象", 502)
+            raise Rule("模型未返回完整的查询参数，请重试",502,"MODEL_TOOL_ARGUMENTS") from None
+        need(isinstance(args, dict), "模型返回的查询参数需为对象",502,"MODEL_TOOL_ARGUMENTS")
         calls.append(("call", {"name": name, "arguments": args}))
     return calls
 

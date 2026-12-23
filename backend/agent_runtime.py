@@ -6,7 +6,7 @@ import json
 import re
 
 from jsonschema import Draft202012Validator
-from . import agent_tasks, ai_access, cloud, config, db, programs, agent_data, personal_memory,agent_intake,developer,agent_team
+from . import knowledge,agent_tasks, ai_access, cloud, config, db, programs, agent_data, personal_memory,agent_intake,developer,agent_team
 from .core import Rule,need
 
 PLAN="task_plan"
@@ -34,6 +34,7 @@ def needs_python(text):
 
 def receipts(turn,records):
     result=set()
+    if getattr(turn,"knowledge",None) and knowledge.evidence(turn,records):result.add("knowledge")
     for rec in records:
         if not rec["result"].get("success"):continue
         name=rec["tool"]
@@ -106,6 +107,7 @@ class Task:
     def mark_incomplete(self,turn,records):
         missing=[i["title"] for i in self.checklist(turn,records) if not i["done"]]
         self.incomplete="、".join(missing) or "部分操作"
+        if missing==[self.required.get("knowledge")]:return knowledge.gap(turn,records)
         text="尚未完成"+self.incomplete+"。没有取得相应的成功回执。"
         if self.team_failed or self.team_done:text+="\n\n"+agent_team.summary(turn)
         return text

@@ -16,7 +16,7 @@ import zlib
 
 import anyio
 from fastapi import APIRouter,Request
-from sqlalchemy import select
+from sqlalchemy import func,select
 from sqlalchemy.orm import defer
 
 from agent.extended_schemas import WRITES
@@ -344,6 +344,16 @@ def tasks(req:Request):
             if item["project"] and item["project"] not in available:continue
             items.append(item)
             if len(items)==200:break
+        # A later accepted turn has changed the conversation head. Keep the
+        # old checkpoint for inspection but do not offer an impossible resume.
+        paused={r["thread"] for r in items if r["status"]=="paused"}
+        if paused:
+            later=dict(s.execute(select(Draft.model_name,func.max(Draft.created_at)).where(
+                Draft.actor_id==u.id,Draft.kind.in_((chat.KIND,chat.shop_agent.KIND)),
+                Draft.model_name.in_(paused)).group_by(Draft.model_name)).all())
+            for item in items:
+                if item["status"]=="paused" and later.get(item["thread"],"")>item["created"]:
+                    item.update(status="advanced",label="会话已更新")
         return dict(items=items)
 
 

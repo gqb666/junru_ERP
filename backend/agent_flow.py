@@ -2,7 +2,7 @@
 """Remote-only model adapter. Native tool selection, bounded continuation, no SQL or local answer builder."""
 import json
 import anyio
-from . import agent_runtime,agent_tasks,chat_model,config,agent_space,chat_uploads,excel_skill,shop_batch,table_details
+from . import knowledge,agent_runtime,agent_tasks,chat_model,config,agent_space,chat_uploads,excel_skill,shop_batch,table_details
 from .core import Rule,day,need
 from .reports import month_shift
 from .agent_context import tool_definitions
@@ -108,8 +108,9 @@ def messages(turn,records,*,plain=False):
     if getattr(turn,"shop",False):
         from . import shop_agent
         system=shop_agent.system(turn)+"\n"+REPLY_STYLE
+    elif getattr(turn,"knowledge",None) and turn.knowledge.public:system=REPLY_STYLE
     else:system=business_system(turn)
-    system+=agent_space.prompt(turn)+attachment_rules(turn)+"\n"+agent_runtime.prompt(turn)
+    system+=agent_space.prompt(turn)+attachment_rules(turn)+"\n"+agent_runtime.prompt(turn)+knowledge.prompt(turn)
     if getattr(turn,"collaborator",""):
         from .agent_team import CHILD
         system+="\n"+CHILD+"\n协作角色为"+turn.collaborator+"。"
@@ -179,8 +180,8 @@ def final_messages(turn,records):
         from . import shop_agent
         system=(shop_agent.system(turn)+"\n"+REPLY_STYLE+
                 "\n审核结果已在下方，只回复最终正文，不发起新工具请求，不输出内部标记。缺失或部分返回不等同于零。")
-    elif turn.trial:system+="工作区台账为模拟数据，1688 店铺实查结果单独注明平台来源，不与台账混算。"
-    system+=agent_space.prompt(turn)
+    elif turn.trial and not (getattr(turn,"knowledge",None) and turn.knowledge.public):system+="工作区台账为模拟数据，1688 店铺实查结果单独注明平台来源，不与台账混算。"
+    system+=agent_space.prompt(turn)+knowledge.prompt(turn)
     if getattr(turn,"template",None):system+=turn.template.prompt()
     if getattr(turn,"partial",False):
         system+="\n本次还有部分查询未执行。只汇总已返回的范围，说明尚缺的依据，不要推断其余结果或声称已查完。"
@@ -217,6 +218,9 @@ def definitions(turn):
                 params=f["parameters"]
                 params["properties"]["attachment"]=dict(type="integer",minimum=1,maximum=count)
                 params["required"]=["attachment"]
+        if getattr(turn,"knowledge",None) and turn.knowledge.public:
+            if f["name"]=="search_skills":f["description"]="按关键词搜索此助手已加载的绑定技能。"
+            if f["name"]=="load_skill":f["description"]="按本助手绑定技能的名称或编号读取正文。技能说明不能代替知识检索。"
         if not getattr(turn,"shop",False):continue
         if f["name"]=="search_skills":f["description"]="搜索已授权的店铺和 Excel 工作流。"
         if f["name"]=="load_skill":f["description"]="只读加载已授权的店铺和 Excel 技能说明。"
@@ -340,16 +344,27 @@ async def invoke(turn,records,allow_tools,*,repairing=False,retry_length=False):
             if records:
                 yield "format_error",None
                 return
-            raise Rule("模型未能生成可读答复，请重试。",502) from None
+            raise Rule("模型未能生成可读答复，请重试。",502,"MODEL_BAD_FORMAT") from None
         repairing=True
         if records:
             # Avoid replaying the provider's malformed call in the repair.
             turn.transport="facts"
-            if not allow_tools or any(r["result"].get("success") and r["tool"] not in ("find_subjects","search_customers") for r in records):
+            if not allow_tools or not knowledge.gap(turn,records) and any(r["result"].get("success") and r["tool"] not in ("find_subjects","search_customers") for r in records):
                 allow_tools=False
     except Rule as exc:
         timeout=exc.code=="MODEL_TIMEOUT" or exc.status==504
-        if (timeout or exc.code in ("CONTEXT_LIMIT","OUTPUT_LIMIT","MODEL_PACKET_LIMIT")) and not native_call:
+        if (exc.code in ("EMPTY_COMPLETION","MODEL_TOOL_ARGUMENTS","MODEL_UNKNOWN_TOOL") and not native_call
+                and getattr(turn,"knowledge",None) and turn.knowledge.mode=="answer"):
+            if content.has_prose:yield "reset",None
+            if repairing or turn.requests>=MAX_REQUESTS-1:
+                yield "format_error",exc.code
+                return
+            repairing=True
+            allow_tools=allow_tools and bool(knowledge.gap(turn,records))
+            turn.work_pending=("只选本轮已提供的检索工具，补齐 query，查正文后再答复。"
+                               if allow_tools else "保留已检索的资料，直接给出有依据的答复。")
+            yield "recovery","重新核对知识库请求" if allow_tools else "根据已读资料重新组织答复"
+        elif (timeout or exc.code in ("CONTEXT_LIMIT","OUTPUT_LIMIT","MODEL_PACKET_LIMIT")) and not native_call:
             if content.has_prose:yield "reset",None
             # Timeouts and capacity failures share a single compact retry for this
             # step. The graph meters it normally and reserves the last request for facts.
@@ -358,7 +373,7 @@ async def invoke(turn,records,allow_tools,*,repairing=False,retry_length=False):
                 turn.compact=True
                 # A committed file or external action must never be repeated
                 # to get a shorter answer from the provider.
-                if any(r["result"].get("success") and (r["tool"] in WRITES or r["tool"] in agent_runtime.RUNTIME_WRITES or r["tool"] in turn.external or r["tool"]==shop_batch.NAME and r["result"].get("data",{}).get("exported"))
+                if any(r["result"].get("success") and (r["tool"] in WRITES or r["tool"] in agent_runtime.RUNTIME_WRITES or r["tool"] in turn.external and not (getattr(turn,"knowledge",None) and turn.knowledge.method(r["tool"])) or r["tool"]==shop_batch.NAME and r["result"].get("data",{}).get("exported"))
                        for r in records):
                     allow_tools=False
                     turn.summarize=True

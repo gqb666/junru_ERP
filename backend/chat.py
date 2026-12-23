@@ -18,7 +18,7 @@ from . import admin,ai_access as acl,auth,config,db,gateway,skills,agent_space,r
 from .core import Rule,get,need,only,period,trace,txt,in_team,day
 from .models import Draft,User,Sale,Customer,Inquiry,Payment,uid
 from . import tool_scope,finance,agent_flow,shop_agent,query_runtime,chat_inspection,shop_ads,tool_recovery,chat_templates
-from . import excel_skill,shop_batch,table_details,agent_runtime,task_journal,personal_memory,developer
+from . import excel_skill,shop_batch,table_details,agent_runtime,task_journal,personal_memory,developer,knowledge
 from .agent_context import ConversationScope,KINDS
 from .agent_evidence import Evidence,KEYS
 from .chat_protocol import contains_packet
@@ -291,6 +291,7 @@ class Turn:
     profile:dict=field(default_factory=dict)
     external:dict=field(default_factory=dict)
     profile_stamp:str=""
+    knowledge:"knowledge.Scope|None"=None
     batch:shop_batch.Workspace|None=None
     prior_book:tuple|None=None
     generated_table:dict|None=None
@@ -348,7 +349,9 @@ class Turn:
         if name==shop_batch.NAME:return shop_batch.validate(self,raw)
         if self.batch and (self.batch.planned or self.batch.audit) and self.batch.compute and name in (shop_batch.BOOK,shop_batch.DETAIL):
             raise Rule("本轮已批量取得底表。请使用 batch_shop_data 计算和导出，避免抄写预览或重复查店。",422,"BATCH_INPUT")
-        if name in self.external and name in self.allowed:return remote_mcp.validate(self.external[name],raw)
+        if name in self.external and name in self.allowed:
+            args=remote_mcp.validate(self.external[name],raw)
+            return knowledge.validate(self.knowledge,name,args) if self.knowledge else args
         need(name in self.allowed and name in acl.TOOL_RIGHTS,"当前账号或技能不能使用此工具。",403,"FORBIDDEN")
         if name=="load_skill":
             from . import playbooks
@@ -358,13 +361,18 @@ class Turn:
             need(len(keys)==1 and set(raw)-keys<={"offset"},"请按技能检索返回的 id 读取，可选填 offset。",
                  422,"GUIDE_LOOKUP")
             key=keys.pop()
-            with db.Session() as s:
-                u=self.verify(s)
-                code=playbooks.chat_guide_id(s,u,raw[key],self.shop)
+            code=knowledge.bound_id(self,raw[key]) if self.knowledge and self.knowledge.public else ''
+            if not code:
+                need(not (self.knowledge and self.knowledge.public),"请按本助手已绑定的技能名称或编号读取。",422,"GUIDE_LOOKUP")
+                with db.Session() as s:
+                    u=self.verify(s)
+                    code=playbooks.chat_guide_id(s,u,raw[key],self.shop)
             raw={**raw,"id":code}
             if key!="id":raw.pop(key)
             check(name,raw)
             return raw
+        if self.knowledge and self.knowledge.public and name in ("create_workbook","draw_chart"):
+            need("dataset" not in raw,"请使用当前资料中的列与行。访问台账需要用户明确要求。",403,"FORBIDDEN")
         if name=="create_workbook":
             if self.shop:shop_agent.check_output(name,raw)
             if self.template:raw=self.template.apply(raw,self.shop_names)
@@ -392,6 +400,9 @@ class Turn:
             guidance=dict(channel="agent1688",content="\n".join([self.profile.get("content",""),*(v["content"] for v in context)]))
             return shop_ads.bind(name,args,guidance,self.text,self.previous.get("calls",()),
                                  self.plans.labels if self.plans else None)
+        if self.knowledge and self.knowledge.public and name in knowledge.GUIDES:
+            check(name,raw)
+            return raw
         if self.directory is None:
             with db.Session() as s:
                 u=self.verify(s)
@@ -416,7 +427,9 @@ class Turn:
                 # All shop ACLs have been loaded. Return the SQL connection
                 # before the potentially long merchant network calls.
                 db.release_reader(u)
-            if self.shop and tool==shop_agent.DETAIL:
+            if tool in knowledge.GUIDES and self.knowledge and self.knowledge.public:
+                value=knowledge.guide(self,tool,args)
+            elif self.shop and tool==shop_agent.DETAIL:
                 value=shop_agent.inquiry(args)
             elif self.shop and tool in shop_ads.LOOKUPS and "solution_id" in args:
                 value=shop_ads.lookup(tool,args,self.plans)
@@ -453,6 +466,8 @@ class Turn:
                  skill=self.skill_name,steps=steps,
                  references=sorted(evidence.refs),prior=state_data,model=self.model,
                  binding=self.policy,masked=masked[:2800],aliases=aliases)
+        if self.knowledge and self.knowledge.public:
+            msg["knowledge"]=self.knowledge.save(self,self.task_records)
         if self.project_id:msg.update(project=self.project_id,folder=self.directory_id)
         if self.task.items or self.task.required:msg["plan"]=self.task.checklist(self,self.task_records)
         if self.task.incomplete:msg["incomplete"]=self.task.incomplete
@@ -524,7 +539,10 @@ def prepare(s,req,d,shop=False):
         need(folder is None or folder==target.folder,"所选项目和工作区不一致，请重新选择。",409,"STALE_VERSION")
         folder=target.folder
     profile,external,stamp=agent_space.activate(s,u,flags,items,profile_id,shop)
-    selection=txt(d.get("skill"),"技能",110,False) or skills.matches(items,u,flags,text,shop)
+    from .workflows import Identity
+    kb=knowledge.scope(profile,shop,text,external,any(d.get(k) for k in ("attachments","image","file_id","file_ids")))
+    selection=txt(d.get("skill"),"技能",110,False)
+    if not selection and not (kb and kb.public):selection=skills.matches(items,u,flags,text,shop)
     skill=chosen_skill(u,items,flags,selection,shop)
     need(model["mode"]=="remote","尚未分配聊天模型，请联系管理员配置。",409,"MODEL_REQUIRED")
     policy=model_key(model)
@@ -545,9 +563,10 @@ def prepare(s,req,d,shop=False):
         permitted=set(skill["tools"])
         if selection.startswith("guide:"):permitted.update({"read_file","write_file","create_workbook","draw_chart","load_skill"})
         allowed.intersection_update(permitted)
-    if skill and not skill.get("personal"):external={}
+    if skill and not skill.get("personal") and not (kb and kb.public and selection==excel_skill.KEY):external={}
     allowed.update(external)
     allowed.difference_update({"list_files","download_file"})
+    if kb:external=kb.restrict(allowed,external)
     if refs or d.get("image"):
         need("files" in flags and "query" in flags,"此账号未开启文件读取。",403,"FORBIDDEN")
     if image_ids or d.get("image"):need(model.get("vision"),"请先启用支持图片的模型。")
@@ -575,7 +594,7 @@ def prepare(s,req,d,shop=False):
         if "project" not in d and last.get("project") and (folder is None or folder==last.get("folder")):
             project=last["project"]
             folder=last.get("folder","")
-        if "query" in flags and last.get("binding") in (None,policy) and last.get("project","") in ("",project):
+        if not (kb and kb.public) and "query" in flags and last.get("binding") in (None,policy) and last.get("project","") in ("",project):
             previous=last.get("prior",{})
         # Preserve consecutive turns only. Never transmit historical 2.8 replies
         # or forward messages from a different provider, role or login.
@@ -584,6 +603,11 @@ def prepare(s,req,d,shop=False):
             msg=visible.get(doc.id)
             if not msg or msg.get("binding")!=policy or "masked" not in msg:break
             if msg.get("project") and msg["project"]!=project:break
+            if kb and kb.public:
+                # A ledger request is granted for its own turn only. Do not carry
+                # amounts, customer aliases or table references into public Q&A.
+                if msg.get("knowledge",{}).get("stamp")!=stamp:break
+                kb.restore(msg,stamp)
             history_for_template.append((doc,msg))
             question=msg["question"][:1400];reply=msg["masked"][:1600]
             if len(question)+len(reply)>budget:
@@ -634,19 +658,21 @@ def prepare(s,req,d,shop=False):
         allowed.add(shop_batch.NAME)
     turn=Turn(req,u.id,scope,text,base,previous,thread,last_id,key,policy,selection,skill,allowed,
         ConversationScope(text,base,previous,aliases=evidence.values),evidence,memory,ROLES[u.role],trial,model["model"],file_id=ids[0] if ids else "",documents=tuple(ids),attachments=tuple(attachments),images=tuple(images),shop=shop,
-        profile=profile,external=external,profile_stamp=stamp,
+        profile=profile,external=external,profile_stamp=stamp,knowledge=kb,
         archive=archive,template=template,excel_method=excel_skill.auto(text,template,flags,allowed,skill,profile),
         shop_names=shop_names,plans=plans,concurrency=acl.query_concurrency(u),batch=batch,prior_book=prior_book)
     from . import agent_team
     turn.directory_id=folder or ""
-    turn.preferences=personal_memory.read(s,u,turn)
+    knowledge.settle(turn)
+    public=bool(kb and kb.public)
+    if not public:turn.preferences=personal_memory.read(s,u,turn)
     agent_runtime.configure(turn)
     from . import agent_intake
-    from .workflows import Identity
     if not isinstance(req,Identity):
         developer.configure(s,u,turn,project,flags)
-        agent_intake.configure(u,turn)
+        if not kb:agent_intake.configure(u,turn)
     agent_team.configure(s,u,turn)
+    if public:knowledge.configure(turn)
     return turn
 
 

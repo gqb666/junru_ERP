@@ -151,6 +151,27 @@ def mock_provider(chat_only=False,roles=False):
                 return self.reply(400, {"error": "Incorrect model assignment"})
             question=next((msg["content"] for msg in reversed(body["messages"]) if msg["role"]=="user"),None)
             if roles:
+                if isinstance(question,str) and question in ("你们包安装吗","读取技能，回复我包安装吗","你们有哪些销售","请核对安装时长"):
+                    names=[t["function"]["name"] for t in body.get("tools",[])]
+                    results=[json.loads(r["content"]) for r in body["messages"] if r["role"]=="tool"]
+                    assert not (set(names)&{"sales_summary","sales_targets","find_subjects","list_orders","cash_summary"})
+                    search=next(t for t in names if t.endswith("_search_knowledge"))
+                    if question=="请核对安装时长":return self.reply(503,{"error":"synthetic interruption"})
+                    if not any(r["tool"]==search for r in results):
+                        if question=="你们包安装吗":
+                            message=dict(role="assistant",content="只列目录就回答是不可靠的。")
+                            return self.reply(200,{"choices":[{"message":message,"finish_reason":"stop"}]})
+                        query="销售团队" if question=="你们有哪些销售" else "现场安装与报价"
+                        call=dict(name=search,arguments=json.dumps(dict(query=query)))
+                        message=dict(role="assistant",content="",tool_calls=[dict(id="kb",type="function",function=call)])
+                        return self.reply(200,{"choices":[{"message":message,"finish_reason":"tool_calls"}]})
+                    if question=="你们有哪些销售":
+                        assert "售前顾问" in results[-1]["data"]["text"]
+                        reply="可以安排售前顾问和您对接。您想咨询水箱还是保温管？"
+                    else:
+                        assert "安装服务" in results[-1]["data"]["text"]
+                        reply="我们可以安排现场安装。**安装费是否包含在报价里，要看项目所在地和施工条件。** 您的项目在哪个城市？"
+                    return self.reply(200,{"choices":[{"message":dict(role="assistant",content=reply),"finish_reason":"stop"}]})
                 if question in ("请多智能体协作，分别核查本月已审订单和回款。","核查本月已审合同","复核本月到账回款"):
                     lead=question.startswith("请多智能体")
                     orders="合同" in question
@@ -763,7 +784,15 @@ def main():
         )
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
             listener.bind(("127.0.0.1", PORT))
-            thread = threading.Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
+            def serve_fixture():
+                # Chrome can reset a cancelled stream. Windows' proactor sometimes
+                # misses connection_lost on that reset and pins the temporary DB.
+                if sys.platform=="win32":
+                    with asyncio.Runner(loop_factory=asyncio.SelectorEventLoop) as runner:
+                        runner.run(server.serve(sockets=[listener]))
+                else:
+                    server.run(sockets=[listener])
+            thread = threading.Thread(target=serve_fixture, daemon=True)
             thread.start()
             try:
                 start = time.monotonic()
@@ -818,12 +847,22 @@ def main():
                     chat_media.load=demo_markdown_image
                     config.write_private(remote_mcp.LOCAL_ROUTES,json.dumps({"origins":["http://example.com:8090"]}).encode())
                     async def demo_transport(config,call=None,*,before_call=None):
+                        if args.agents and config["url"]=="https://example.org/faq":
+                            if call is None:return [
+                                dict(name="list_knowledge_bases",description="列出可访问资料库",readonly=True,schema=dict(type="object",properties={})),
+                                dict(name="search_knowledge",description="检索资料正文",readonly=True,schema=dict(type="object",properties=dict(query=dict(type="string")),required=["query"]))]
+                            spec,params=call
+                            await before_call()
+                            if spec["name"]=="list_knowledge_bases":result=[dict(id="support",name="客户服务问答")]
+                            elif "销售" in params["query"]:result=[dict(content="专职售前顾问负责客户咨询。")]
+                            else:result=[dict(content="可提供现场安装服务，费用按项目所在地和施工条件报价。")]
+                            return dict(source=config["name"],method=spec["name"],text=json.dumps(result,ensure_ascii=False),truncated=False)
                         assert config["url"] in ("https://example.com/mcp","http://example.org:8090/mcp/public",
                                                  "http://example.com:8090/mcp/12345678-1234-4000-8000-abcdabcdabcd")
                         assert config["token"]=="sample-credential"
                         if call:
-                            spec,args=call
-                            assert spec["name"]=="lookup" and args==dict(name_filter="保温水箱")
+                            spec,params=call
+                            assert spec["name"]=="lookup" and params==dict(name_filter="保温水箱")
                             assert config["transport"]=="local"
                             await before_call()
                             return dict(source=config["name"],method="lookup",text="模拟产品 · JR-100",truncated=False)
@@ -846,6 +885,15 @@ def main():
                     (config.HOME/"playbooks.json").write_text(json.dumps(demo_playbooks,ensure_ascii=False),encoding="utf8")
                     with db.write() as (s,ws):
                         manager=s.get(User,"U0")
+                        if args.agents:
+                            conn=dict(kind="mcp",name="公司知识库",url="https://example.org/faq",token="")
+                            proof=asyncio.run(remote_mcp.probe(manager.id,agent_space.connection(conn,None)))
+                            svc=agent_space.save(s,manager,dict(conn,probe=proof["probe"]))
+                            bound=agent_space.save(s,manager,dict(kind="skill",channel="chat",name="公司知识库查询攻略",auto=False,
+                                description="按公司客服资料答复。",content="先读客服问答，再补充产品资料。不要用资料清单当依据。"))
+                            agent_space.save(s,manager,dict(kind="agent",channel="chat",name="客服问答助手",description="客户咨询",
+                                content="基于公司知识库的客服问答智能体",skills=[bound["id"]],
+                                connections={svc["id"]:["list_knowledge_bases","search_knowledge"]}))
                         demo=dict(name="1688 投放方案核对",channel="agent1688",auto=True,tools=[],
                                             description="核对广告投放和同名方案，分店列出消耗、点击和询盘。",
                                             content="君如的「跨境9.2」是方案 ID 123001，2026-09-01 创建，2026-09-02 开始。\n"
@@ -926,6 +974,7 @@ def main():
                 thread.join(timeout=10)
                 if thread.is_alive():
                     raise RuntimeError("Temporary application did not stop.")
+                db.engine.dispose()
 
 
 if __name__ == "__main__":
