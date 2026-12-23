@@ -108,7 +108,7 @@ class Sample:
                     assert [x["op"] for x in filters]==[">=","<"] and all(x["field"]=="last_inquiry_time" for x in filters)
                     assert d["args"]["pageNum"]==1
                     date=filters[0]["value"][:10]
-                    return dict(success=True,data=[dict(buyerNick=x,first_chat_time=date+" 08:00:00",lastInquiryTime=date+" 10:15:20",sellerId=1234,
+                    return dict(success=True,data=[dict(buyerNick=x,first_chat_time=date+" 08:00:00",lastInquiryTime=date+" 10:15:20",sellerId=123400+int(shop[-1]),
                                                         phone="13800000000") for x in keys],total=qty,totalPage=1,pageNo=1)
                 ds=d["args"]["ds"]
                 stamp=ds[:4]+"-"+ds[4:6]+"-"+ds[6:]

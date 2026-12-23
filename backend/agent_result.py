@@ -99,6 +99,7 @@ def _data_table(data):
     return "\n\n".join(lines)
 
 def _content(name,d):
+    if name=="batch_shop_data":return d["summary"]
     if d.get("created"):return d.get("summary","")+"文件已生成，可在下方下载。"
     if "columns" in d and "rows" in d and "total" in d:return _data_table(d)
     if name=="run_python":return "云端计算完成。"

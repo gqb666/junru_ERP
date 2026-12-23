@@ -247,10 +247,10 @@ class PlanReports:
             assigned,missing=window.attribution
             return window.rows,assigned,missing
 
-    def run(self,action,args):
+    def run(self,action,args,*,full=False):
         raw_only=action=="ad_trend" or (action=="ad_waste" and args.get("dimension","plan")=="plan")
         if action not in PLAN_REPORTS and not raw_only:
-            return sa.run(action,args,exclude_joint=True)
+            return sa.run(action,args,exclude_joint=True,full=full)
         summaries={}
         unresolved=set()
         def read(store,link,start,end):
@@ -289,7 +289,7 @@ class PlanReports:
                 entries.append(dict(label=short+" · 待归属",value=period_text(incomplete)+" 的同名方案无法按编号区分，不分摊、不补零。",format="s"))
             if entries:summaries[short]=entries
             return pairs
-        result=sa.run(action,args,exclude_joint=True,plan_rows=read)
+        result=sa.run(action,args,exclude_joint=True,plan_rows=read,full=full)
         if summaries:
             # The first page may contain only a few budget bands. Publish
             # full-period numbers for each nickname on every returned page.

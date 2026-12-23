@@ -74,6 +74,9 @@ SHOP_PURPOSES={
 def purpose(name,args):
     if name=="list_orders" and args.get("date_basis")=="entered":
         return "按实际录入日期核对登记的订单和金额。"
+    if name=="batch_shop_data":
+        if args.get("source"):return "沿用本会话已核数据，只补缺少的字段。"
+        return "按店铺和日期范围批量取数，核对来源覆盖情况。"
     if name in PURPOSES:return PURPOSES[name]
     if name in REPORTS:return f"按当前筛选条件核对{REPORTS[name][3]}。"
     if not name.startswith("shop_1688_"):return ""
@@ -159,6 +162,9 @@ def stage_title(batch,default,en=False):
         return "Checking missing information" if en else default
     tools={r["tool"] for r in batch}
     pages=[r["result"]["data"] for r in batch]
+    if tools=={"batch_shop_data"}:
+        if en:return "Checking batch results"
+        return "核对导出文件" if pages[-1].get("exported") else "检查脚本计算结果" if pages[-1].get("script") else "核对批量取数范围"
     if en:
         if tools=={"search_skills"}:return "Checking available guides"
         if tools=={"load_skill"}:return "Reviewing the guide"

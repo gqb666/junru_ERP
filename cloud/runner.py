@@ -18,7 +18,7 @@ DOCKER="/usr/bin/docker"
 def fail(code):
     return {"ok":False,"error":code}
 
-def bounded(argv,data,seconds,env=None,cwd=None):
+def bounded(argv,data,seconds,env=None,cwd=None,output_limit=MAX_OUTPUT):
     # Bound the host-side reader even if a job prints forever.
     import tempfile
     with tempfile.TemporaryFile() as source:
@@ -33,7 +33,7 @@ def bounded(argv,data,seconds,env=None,cwd=None):
                     part=os.read(proc.stdout.fileno(),8192)
                     if not part:break
                     out.extend(part)
-                    if len(out)>MAX_OUTPUT:return fail("OUTPUT_LIMIT")
+                    if len(out)>output_limit:return fail("OUTPUT_LIMIT")
                 if proc.wait(timeout=max(.01,start+seconds-time.monotonic())):return fail("EXEC_FAILED")
                 return out.decode("utf8","replace")
             except subprocess.TimeoutExpired:
@@ -65,7 +65,8 @@ except Exception as error:
           "--memory=160m","--memory-swap=160m","--cpus=0.75","--pids-limit=24","--ulimit","nofile=64:64",
           "--ulimit","cpu=6:7","--ulimit","fsize=8388608","--log-driver=none",
           image,"python","-IBS","-c",program]
-    answer=bounded(args,json.dumps(job,ensure_ascii=False).encode(),12)
+    answer=bounded(args,json.dumps(job,ensure_ascii=False).encode(),12,
+                   output_limit=1048576 if job.get("entry")=="tables" else MAX_OUTPUT)
     if isinstance(answer,dict):
         subprocess.run([DOCKER,"rm","--force",name],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=4)
         return answer
@@ -85,7 +86,7 @@ def dispatch(raw):
     job=json.loads(raw)
     if not isinstance(job,dict):return fail("INVALID_JOB")
     action=job.get("action")
-    if len(raw)>MAX_INPUT and not (action=="approved" and job.get("entry")=="workbook"):return fail("SIZE_LIMIT")
+    if len(raw)>MAX_INPUT and (action,job.get("entry")) not in (("approved","workbook"),("python","tables")):return fail("SIZE_LIMIT")
     if action=="python":return compute(job)
     if action=="approved":return approved(raw)
     if action=="health":return dict(ok=True,version=2,compute=(ROOT/"image-id").exists())
@@ -107,7 +108,7 @@ def main():
         else:raw=sys.stdin.buffer.read(MAX_ARCHIVE+1)
         result=dispatch(raw)
         out=json.dumps(result,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode()
-        if len(out)>(1048576 if result.get("engine")=="accio-cli" else 65535):out=b'{"ok":false,"error":"OUTPUT_LIMIT"}'
+        if len(out)>(MAX_ARCHIVE if result.get("engine")=="cloud-python" else 1048576 if result.get("engine")=="accio-cli" else 65535):out=b'{"ok":false,"error":"OUTPUT_LIMIT"}'
     except Exception:
         out=b'{"ok":false,"error":"RUNNER_ERROR"}'
     if key:

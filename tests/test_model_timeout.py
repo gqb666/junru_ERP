@@ -168,4 +168,5 @@ def test_repeated_timeout_shows_execution_not_buyer_tables(web,platform,provider
     text="".join(e["text"] for e in result["events"] if e["type"]=="delta")
     assert "涉及 4 个日期" in text and "Excel 未生成" in text
     assert "云海采购" not in text and len(text)<400
-    assert len([x for x in result["steps"] if x.get("inspect")])==4
+    inspected=[x for x in result["steps"] if x.get("inspect")]
+    assert len(inspected)==1 and inspected[0]["tool"]=="batch_shop_data"

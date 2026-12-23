@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from sqlalchemy import select
 from sqlalchemy.orm import defer
 from agent.extended_schemas import COMMERCE, FILES, GUIDES, NATIVE, REPORTS, SHOP
-from . import ai_access as acl, config, shop_agent,agent_space,remote_mcp
+from . import ai_access as acl, config, shop_agent,agent_space,remote_mcp,shop_batch
 from .agent_evidence import Evidence, KEYS
 from .core import need, only
 from .models import Draft, uid
@@ -45,6 +45,8 @@ def discard(actor,shop):
 
 def parameters(job, shop):
     args=job.args
+    if job.name==shop_batch.NAME:
+        return {k:args[k] for k in ("source","queries","tables","columns","merchant_ids","export") if k in args}
     if job.name.startswith(remote_mcp.PREFIX):return {"fields":list(args)}
     values={k:v for k,v in args.items() if k in PARAMS}
     if job.name=="load_skill" and job.data and job.data.get("title"):values["skill_title"]=job.data["title"]
@@ -65,6 +67,11 @@ def parameters(job, shop):
 def public_result(job, shop, refs):
     name,data=job.name,job.data
     if name.startswith(remote_mcp.PREFIX):return dict(service=data["source"],tool=data["method"],characters=len(data["text"]))
+    if name==shop_batch.NAME:
+        result={k:data[k] for k in ("reads","reused","script","exported")}
+        if data["incomplete"]:result.update(incomplete=data["incomplete"],gaps=data["gaps"])
+        result["tables"]=[dict(title=t["title"],total=t["count"]) for t in data["tables"]]
+        return result
     if name in SHOP or name=="read_accio_tool":
         if name=="list_1688_stores":return dict(items=data["items"],total=data["total"])
         if "report_json" in data:
@@ -144,7 +151,7 @@ class Archive:
         if reason:body["error"]=reason
         snapshot=dict(key=self.key,step=step,actor=self.actor,scope=self.scope,shop=self.shop,
                       tool=job.name,profile=self.profile,refs=sorted(refs),body=body)
-        if job.name in SHOP or job.name=="read_accio_tool":snapshot["store_scope"]=self.store_scope
+        if job.name in SHOP or job.name in ("read_accio_tool",shop_batch.NAME):snapshot["store_scope"]=self.store_scope
         packed=zlib.compress(config.serialize(snapshot).encode("utf8"),level=3)
         block=config.encrypt(base64.b64encode(packed).decode("ascii"))
         with _LOCK:self.blocks["s"+step]=block
@@ -178,7 +185,9 @@ def read(s,req,d,*,shop=False):
     tool=record["tool"]
     if record.get("profile") or tool.startswith(remote_mcp.PREFIX):
         _,external,_=agent_space.activate(s,u,flags,items,record.get("profile"),shop)
-    if tool.startswith(remote_mcp.PREFIX):
+    if tool==shop_batch.NAME:
+        need(shop and "shop_chat" in flags,"店铺查询权限已变化。",403)
+    elif tool.startswith(remote_mcp.PREFIX):
         need(tool in external,"此 MCP 工具已经停用或取消共享。",403,"FORBIDDEN")
     else:
         need(tool in (shop_agent.allowed(u,attached=tool in ("read_file","accio_workbook_check")) if shop else acl.allowed_tools(u)) and acl.permitted(u,tool),

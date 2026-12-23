@@ -25,6 +25,8 @@ def restrict():
 
 def job(raw):
     body=json.loads(raw)
+    tables=body.get("entry")=="tables"
+    if len(raw)>196608 and not tables:return dict(ok=False,error="SIZE_LIMIT")
     if not isinstance(body.get("code"),str) or not 1<=len(body["code"])<=12000:return dict(ok=False,error="INVALID_CODE")
     limit=time.monotonic()+10
     proc=subprocess.Popen([sys.executable,"-IBS","-c",ENTRY],env={"LANG":"C.UTF-8"},cwd="/",
@@ -38,7 +40,7 @@ def job(raw):
             b=os.read(proc.stdout.fileno(),4096)
             if not b:break
             out.extend(b)
-            if len(out)>48000:return dict(ok=False,error="OUTPUT_LIMIT")
+            if len(out)>(1048576 if tables else 48000):return dict(ok=False,error="OUTPUT_LIMIT")
         if proc.wait(timeout=max(.01,limit-time.monotonic())):return dict(ok=False,error="EXEC_FAILED")
         return dict(ok=True,engine="cloud-python",network=False,stdout=out.decode("utf8","replace"))
     finally:
@@ -55,8 +57,8 @@ def main():
             with sock:
                 sock.settimeout(12)
                 try:
-                    raw=sock.makefile("rb").read(196609)
-                    result=job(raw) if len(raw)<=196608 else dict(ok=False,error="SIZE_LIMIT")
+                    raw=sock.makefile("rb").read(7*1024*1024+1)
+                    result=job(raw) if len(raw)<=7*1024*1024 else dict(ok=False,error="SIZE_LIMIT")
                 except Exception:result=dict(ok=False,error="EXEC_FAILED")
                 try:sock.sendall(json.dumps(result,ensure_ascii=False).encode("utf8"))
                 except OSError:pass

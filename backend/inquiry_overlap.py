@@ -110,6 +110,7 @@ class Sample:
     crm: set
     chat_ok: bool
     crm_ok: bool
+    sellers: tuple = ()
 
     @property
     def missing(self):
@@ -133,7 +134,7 @@ def read_day(turn, store, link, day):
     chats, chat_ok = read_source(mi.conversations, link, day)
     crm, crm_ok = read_source(mi.customers, link, day)
     commerce.verify_snapshot(link)
-    return Sample(store, day, {buyer for buyer,_ in chats}, set(crm), chat_ok, crm_ok)
+    return Sample(store, day, {buyer for buyer,_ in chats}, set(crm), chat_ok, crm_ok, tuple(getattr(crm,"sellers",())))
 
 
 def ratio(n, total):
@@ -293,6 +294,15 @@ async def execute(ctx, emit):
     report = Report(request,[sample for group in groups for sample in group])
     emit(log.finish(f"已核 {report.total} 个账号 · 跨店 {report.repeated} 个"))
     text = report.answer()
+    if turn.batch:
+        from .shop_batch import dataset
+        turn.batch.tables=[dataset(t) for t in report.sheets()]
+        turn.batch.tools.add(shop_agent.DETAIL)
+        turn.scope_state.dates.append(dict(start=str(request.start),end=str(request.end)))
+        turn.batch.warnings.update(x.store+" "+x.day for x in report.gaps)
+        for store in report.stores:
+            sellers={key for s in report.samples if s.store==store for key in s.sellers}
+            if len(sellers)==1:turn.batch.ids[store]=sellers.pop()
     if request.export:
         if "create_workbook" not in turn.allowed:
             return text+"\n\n当前账号或技能未开放 Excel 导出，未生成文件。"

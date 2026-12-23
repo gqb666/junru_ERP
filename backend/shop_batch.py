@@ -1,0 +1,527 @@
+"""Private shop chat operations. A script only receives projected table values.
+Authentication, connectors and file writes stay in the application process.
+"""
+import asyncio
+import base64
+from datetime import date, timedelta
+from io import BytesIO
+import json
+import re
+import zlib
+
+import anyio
+from openpyxl import load_workbook
+from sqlalchemy import select
+
+from agent import merchant
+from agent.extended_schemas import SHOP
+from agent.toolkit import TOOLS, check
+from . import (ai_access, artifacts, cloud, commerce, config, db, excel, merchant_inquiries as mi,
+               query_runtime, shop_agent, store_analytics as sa, tool_recovery)
+from .core import Rule, day, need
+from .grids import Table
+from .models import Draft
+
+NAME = "batch_shop_data"
+LABEL = "批量处理店铺数据"
+BOOK = "create_workbook"
+DETAIL = shop_agent.DETAIL
+# Single-store reports with explicit dates or ranges. No chat text, raw MCP, SQL or writes.
+READS = frozenset(k for k in SHOP if k.startswith("shop_1688_")
+                  and "store" in TOOLS[k]["inputSchema"]["properties"]
+                  and {"date","start"} & TOOLS[k]["inputSchema"]["properties"].keys())
+ID_FIELD = "商家ID"
+
+
+def definition(turn):
+    fields = {
+        "source": dict(type="string",enum=["previous","current","inputs"],
+                       description="复用本会话最近一次数据或本轮已有结果。追问补列优先 previous。需上次脚本处理前的底表用 inputs。"),
+        "tables": dict(type="array",items=dict(type="string"),description="按原表名选择，默认全部。"),
+        "columns": dict(type="array",items=dict(type="string"),uniqueItems=True,minItems=1,
+                        description="按原列名选列。对脚本输入也生效。"),
+        "queries": dict(type="array",minItems=1,items=dict(type="object",additionalProperties=False,
+            required=["tool","stores","start","end"],properties=dict(
+                tool=dict(type="string",enum=sorted(READS & turn.allowed)),
+                stores=dict(type="array",items=dict(type="string"),minItems=1,uniqueItems=True),
+                start=dict(type="string",format="date"),end=dict(type="string",format="date"),
+                params=dict(type="object",description="原查询工具的可选筛选参数，不含店铺、日期、分页。"))),
+            description="每种数据一次给出全部店铺和完整区间。服务端执行日接口循环或区间查询。可与已有表组合。"),
+        "progress":dict(type="string",maxLength=28),
+    }
+    if DETAIL in turn.allowed:
+        fields["merchant_ids"]=dict(type="boolean",description="按店铺补商家ID。买家使用旺旺账号。")
+    if BOOK in turn.allowed:
+        fields["export"]=dict(type="string",minLength=1,maxLength=70,description="需要 Excel 时给出文件标题。")
+    if turn.batch.compute:
+        fields["code"]=dict(type="string",minLength=1,maxLength=12000,
+            description="隔离 Python 3 标准库。data 为表列表，每表 title、columns、rows。用 print(json.dumps(...,ensure_ascii=False)) 输出 {title,columns,rows} 或这些对象的列表，禁止文件和网络操作。")
+    return dict(type="function",function=dict(name=NAME,description="跨天、跨店、追问补列和二次计算优先用此工具。传 source 或 queries，自动读取全量数据。禁止逐日逐店调用。",
+        parameters=dict(type="object",properties=fields,additionalProperties=False)))
+
+
+def validate(turn, args):
+    need(turn.shop and NAME in turn.allowed and turn.batch,"当前会话没有批处理权限。",403)
+    shape=definition(turn)["function"]["parameters"]
+    need(set(args)<=set(shape["properties"]),"批处理参数未开放。",403)
+    check(NAME,args,catalog={NAME:dict(inputSchema=shape)})
+    need(args.get("source") or args.get("queries"),"请指定数据来源或查询范围。")
+    if "code" in args:
+        need(turn.batch.compute,"未开放云端计算。",403)
+    if args.get("merchant_ids"):
+        need(DETAIL in turn.allowed,"未开放询盘明细。",403)
+    return args
+
+
+def dataset(t):
+    return dict(title=t.title,columns=t.columns,rows=t.rows,formats=t.formats)
+
+
+def sheet(d):
+    return Table("shop_batch",d["title"],d["columns"],d["rows"],d["formats"],[])
+
+
+def legacy_book(u, source):
+    # Pre-snapshot shop workbooks were created by this service. Read only their
+    # saved values. Never accept a model-supplied filename, path or file ID.
+    _, blob = artifacts.read(u,source["file_id"])
+    book=load_workbook(BytesIO(blob),read_only=True,data_only=True,keep_links=False)
+    tables=[]
+    try:
+        for ws in book:
+            rows=ws.iter_rows(min_row=3)
+            head=next(rows,None)
+            if not head:continue
+            columns=[c.value for c in head]
+            need(all(isinstance(k,str) for k in columns),"原表缺少可复用的表头。")
+            values=[]
+            formats=["s"]*len(columns)
+            for row in rows:
+                values.append([c.value for c in row])
+                for i,c in enumerate(row):
+                    if c.data_type=="n" and c.value is not None:
+                        formats[i]="%" if "%" in (c.number_format or "") else "#"
+            tables.append(dict(title=ws.title,columns=columns,rows=values,formats=formats))
+    finally:
+        book.close()
+    return tables
+
+
+class Workspace:
+    def __init__(self, u, allowed, history):
+        self.compute = ai_access.permitted(u,"run_python")
+        self.tables=[]
+        self.ids={}
+        self.tools=set()
+        self.inputs=[]
+        self.prior=None
+        self.old=None
+        self.fetched={}
+        self.pages={}
+        self.warnings=set()
+        for doc,msg in history:
+            meta=msg.get("batch")
+            if meta:
+                if set(meta["tools"])<=allowed and (not meta.get("script") or self.compute):
+                    self.prior=(doc.id,meta)
+                break
+            # Only the server-built, seven-tab report is migrated. Arbitrary
+            # uploaded files or agent-generated templates require an attachment.
+            if (DETAIL in allowed and BOOK in allowed and
+                any(s.get("title")=="按旺旺账号合并各店询盘" for s in msg.get("steps",[]))):
+                source=next((s for s in msg.get("sources",[]) if s.get("tool")==BOOK and s.get("file_id")),None)
+                if source:self.prior=(doc.id,dict(tools=[DETAIL,BOOK],legacy=source))
+                break
+        self.script=False
+
+    def hint(self):
+        if self.tables:return "本轮 current 可用表："+config.serialize(manifest(self.tables))+"，inputs 底表："+config.serialize(manifest(self.inputs))
+        if self.prior:
+            meta=self.prior[1]
+            if "legacy" in meta:return "上次跨店报表可直接读取 previous，含店铺、各店重复率、跨店买家、全部买家和取数核对。"
+            return "本会话 previous 可用表："+config.serialize(meta["tables"])+"，inputs 底表："+config.serialize(meta.get("inputs",[]))
+        return "没有可复用的上轮表格。"
+
+    def restore(self, turn):
+        need(self.prior,"本会话没有可复用的表格。")
+        key,meta=self.prior
+        with db.Session() as s:
+            u=turn.verify(s)
+            assert_rights(u,turn,set(meta["tools"]),meta.get("script"))
+            doc=s.scalar(select(Draft).where(Draft.id==key,Draft.actor_id==turn.actor,
+                Draft.kind==shop_agent.KIND,Draft.model_name==turn.thread,Draft.fingerprint==turn.scope))
+            need(doc and doc.origin==turn_origin(turn),"原会话已删除或不可用。",403)
+            if self.old is None:
+                if "legacy" in meta:
+                    self.old=legacy_book(u,meta["legacy"])
+                    for t in self.old:
+                        if "核对状态" in t["columns"]:
+                            i=t["columns"].index("核对状态")
+                            self.warnings.update(str(r[1])+" "+str(r[0]) for r in t["rows"] if r[i]!="已核对")
+                else:
+                    block=(doc.result or {}).get("batch")
+                    need(block and config.hash_body(block)==meta["hash"],"已保存的表格不可用。",409)
+                    state=json.loads(zlib.decompress(base64.b64decode(config.decrypt(block))))
+                    self.old=state["tables"]
+                    if not self.inputs:self.inputs=state.get("inputs",[])
+                    self.ids.update(state["ids"])
+                    self.warnings.update(state["warnings"])
+            self.tools.update(meta["tools"])
+            self.script |= bool(meta.get("script"))
+            return self.old
+
+    def persist(self, turn, msg):
+        if not self.tables:return
+        data=config.serialize(dict(tables=self.tables,inputs=self.inputs,ids=self.ids,warnings=sorted(self.warnings))).encode()
+        packed=base64.b64encode(zlib.compress(data,level=3)).decode("ascii")
+        block=config.encrypt(packed)
+        turn.archive.blocks["batch"]=block
+        msg["batch"]=dict(tables=manifest(self.tables),inputs=manifest(self.inputs),tools=sorted(self.tools),script=self.script,
+                          exported=any(x.get("tool")==BOOK for x in turn.evidence.sources),
+                          hash=config.hash_body(block))
+
+    def remember(self, name, args, data):
+        if name not in SHOP or data.get("action")=="inquiry_messages" or "rows" not in data:return
+        # Only promote a complete contiguous series of actual tool pages.
+        key=(name,config.serialize({k:v for k,v in args.items() if k not in ("offset","limit")}))
+        offset=data.get("offset",0)
+        if not offset:self.pages[key]=[]
+        rows=self.pages.get(key)
+        if rows is None or len(rows)!=offset:return
+        rows.extend(data["rows"])
+        if data.get("more") or len(rows)!=data.get("total"):return
+        del self.pages[key]
+        self.tools.add(name)
+        self.tables.append(project(data|dict(rows=rows)))
+        if any(flag in data.get("note","") for flag in ("不全","不完整","缺失")):
+            self.warnings.add(data["store"]+" "+data["window"])
+
+
+def turn_origin(turn):
+    from . import agent_space
+    return agent_space.thread_origin(turn.profile.get("id"),True)
+
+
+def manifest(tables):
+    return [dict(title=d["title"],columns=d["columns"],count=len(d["rows"])) for d in tables]
+
+
+def assert_rights(u,turn,tools,script):
+    need(turn.shop and tools<=turn.allowed and tools<=ai_access.allowed_tools(u)
+         and (not script or ai_access.permitted(u,"run_python")),"数据或脚本权限已变化。",403,"FORBIDDEN")
+
+
+def project(data):
+    cols=data["columns"]
+    extra=[(label,data[key]) for label,key in (("店铺","store"),("查询期间","window")) if label not in cols]
+    return dict(title=data["title"],columns=[k for k,_ in extra]+cols,
+                rows=[[v for _,v in extra]+list(row) for row in data["rows"]],
+                formats=["s"]*len(extra)+data["formats"])
+
+
+def query_plan(turn, queries):
+    planned={}
+    for q in queries:
+        name=q["tool"]
+        need(name in READS & turn.allowed,"没有该报表的权限。",403)
+        start,end=date.fromisoformat(q["start"]),date.fromisoformat(q["end"])
+        need(start<=end<=date.fromisoformat(day()),"请核对批量查询期间。")
+        period=dict(start=q["start"],end=q["end"])
+        turn.scope_state._check_calendar(period)
+        if period not in turn.scope_state.dates:turn.scope_state.dates.append(period)
+        params=q.get("params",{})
+        props=TOOLS[name]["inputSchema"]["properties"]
+        need(set(params)<=props.keys()-{"store","stores","date","start","end","offset","limit"},
+             "请只提供该报表支持的筛选条件。")
+        for label in q["stores"]:
+            store=sa.store_name(label,False)
+            need(store in turn.shop_names,"店铺不可用。",403)
+            cursor=start
+            while cursor<=end:
+                values=dict(params,store=store)
+                if "date" in props:
+                    values.update(date=str(cursor))
+                    cursor+=timedelta(days=1)
+                else:
+                    last=min(end,cursor+timedelta(days=30))
+                    values.update(start=str(cursor),end=str(last))
+                    cursor=last+timedelta(days=1)
+                check(name,values)
+                planned[name,config.serialize(dict(sorted(values.items())))]=values
+    return planned
+
+
+def fetch(turn,name,values):
+    with db.Session() as s:
+        assert_rights(turn.verify(s),turn,{name},False)
+    action=name.removeprefix("shop_1688_")
+    if name in merchant.AD_TOOLS:
+        data=turn.plans.run(action,values,full=True)
+    else:
+        data=sa.run(action,values,full=True,original=name==DETAIL,exclude_joint=True)
+    if action in merchant.DIRECT:
+        # Each daily report has already passed the connector's numeric projection.
+        projection=json.loads(data["report_json"])
+        metrics=[]
+        def flatten(row,path):
+            for k,v in row.items():
+                label=path+k
+                if isinstance(v,dict):flatten(v,label+" / ")
+                else:metrics.append([label,v])
+        flatten(projection,"")
+        data=dict(store=values["store"],window=values["date"],title=merchant.SPECS[action].title,
+                  rows=metrics,columns=["指标","数值"],formats=["s","s"],total=len(metrics))
+    need("rows" in data and len(data["rows"])==data["total"],"区间明细未取全。",422,"BATCH_INPUT")
+    return data
+
+
+async def collect(turn,plan,progress):
+    batch=turn.batch
+    entries=iter(plan.items())
+    done=0
+    async def worker():
+        nonlocal done
+        for key,values in entries:
+            if key not in batch.fetched:
+                for retry in range(2):
+                    try:
+                        async with query_runtime.slot(turn.actor,turn.concurrency,True):
+                            batch.fetched[key]=await anyio.to_thread.run_sync(fetch,turn,key[0],values)
+                        break
+                    except Rule as exc:
+                        if retry or exc.code not in tool_recovery.TRANSIENT:raise
+                        await asyncio.sleep(.5)
+            done+=1
+            progress(f"{done}/{len(plan)} · "+values["store"])
+    tasks=[asyncio.create_task(worker()) for _ in range(min(len(plan),turn.concurrency,query_runtime.STORE_SLOTS))]
+    try:
+        await asyncio.gather(*tasks)
+    finally:
+        for task in tasks:task.cancel()
+        await asyncio.gather(*tasks,return_exceptions=True)
+    groups={}
+    warnings=set()
+    for key in plan:
+        data=batch.fetched[key]
+        tab=project(data)
+        group=groups.setdefault((key[0],tuple(tab["columns"])),tab|dict(rows=[]))
+        group["rows"].extend(tab["rows"])
+        note=data.get("note","")
+        if "不全" in note or "不完整" in note or "缺失" in note:
+            warnings.add(data["store"]+" "+data["window"])
+    batch.tools.update(k[0] for k in plan)
+    return list(groups.values()),sorted(warnings)
+
+
+def merchant_id(turn,store):
+    """Use the explicit seller field, never the connection key, CRM buyer or a nickname."""
+    with db.Session() as s:
+        assert_rights(turn.verify(s),turn,{DETAIL},False)
+    link=sa.authorized(store,False)
+    end=date.fromisoformat(day())+timedelta(days=1)
+    filters=[dict(field="last_inquiry_time",op=op,value=str(dt)+" 00:00:00")
+             for op,dt in ((">=",end-timedelta(days=30)),("<",end))]
+    try:
+        result=commerce.rpc("call",generation=link["generation"],shop=link["key"],name="customer_list",
+                            args=dict(filters=filters,pageNum=1,pageSize=50))
+    except Rule as exc:
+        if exc.status in (401,403) or exc.code in mi.FAILED:raise
+        return None
+    commerce.verify_snapshot(link)
+    if not isinstance(result,dict) or result.get("success") is not True or not isinstance(result.get("data"),list):
+        return None
+    ids={sa.code(r.get("sellerId")) for r in result["data"] if isinstance(r,dict)}-{None,"0"}
+    return next(iter(ids)) if len(ids)==1 else None
+
+
+async def enrich(turn,tables):
+    batch=turn.batch
+    labels={k:name for name in turn.shop_names for k in (name,name.removeprefix("1688"))}
+    links=[]
+    required=set()
+    for table in tables:
+        cols=table["columns"]
+        positions=[]
+        for i,key in enumerate(cols):
+            if key in ("店铺","店铺甲","店铺乙","店铺名称"):
+                positions.append((i,ID_FIELD+key.removeprefix("店铺").replace("名称","")))
+                required.update(labels[r[i]] for r in table["rows"] if r[i] in labels)
+        links.append(positions)
+    need(required,"原表没有可匹配的授权店铺列。",422,"BATCH_INPUT")
+    batch.tools.add(DETAIL)
+
+    async def lookup(store):
+        if store not in batch.ids:
+            async with query_runtime.slot(turn.actor,turn.concurrency,True):
+                seller=await anyio.to_thread.run_sync(merchant_id,turn,store)
+                if seller:batch.ids[store]=seller
+    tasks=[asyncio.create_task(lookup(s)) for s in required]
+    try:
+        await asyncio.gather(*tasks)
+    finally:
+        for task in tasks:task.cancel()
+        await asyncio.gather(*tasks,return_exceptions=True)
+    result=[]
+    for table,positions in zip(tables,links):
+        columns=list(table["columns"])
+        formats=list(table["formats"])
+        rows=[list(r) for r in table["rows"]]
+        for i,name in positions:
+            if name not in columns:
+                columns.append(name)
+                formats.append("s")
+                for row in rows:row.append(None)
+            idx=columns.index(name)
+            for row in rows:row[idx]=batch.ids.get(labels.get(row[i]))
+        result.append(dict(title=table["title"],columns=columns,formats=formats,rows=rows))
+    return result,{s:batch.ids.get(s) for s in sorted(required)}
+
+
+def select_tables(tables,args):
+    wanted=args.get("tables")
+    if wanted:
+        need(set(wanted)<={t["title"] for t in tables},"请按可用表名选择数据。",422,"BATCH_INPUT")
+        tables=[t for t in tables if t["title"] in wanted]
+    need(tables,"本轮还没有可用表格。",422,"BATCH_INPUT")
+    columns=args.get("columns")
+    if not columns:return tables
+    out=[]
+    for t in tables:
+        need(set(columns)<=set(t["columns"]),"所选表中没有指定列，请核对表名和列名。",422,"BATCH_INPUT")
+        ix=[t["columns"].index(k) for k in columns]
+        out.append(dict(title=t["title"],columns=columns,formats=[t["formats"][i] for i in ix],
+                        rows=[[r[i] for i in ix] for r in t["rows"]]))
+    return out
+
+
+def calculate(turn,code,tables):
+    with db.Session() as s:
+        assert_rights(turn.verify(s),turn,turn.batch.tools,True)
+    # Code never executes in the web process. The isolated worker has no network or credentials.
+    job=dict(action="python",entry="tables",code=code,data=[{k:t[k] for k in ("title","columns","rows")} for t in tables])
+    try:
+        raw=cloud.request(job)["stdout"]
+        value=json.loads(raw)
+        if isinstance(value,dict):value=[value]
+        need(isinstance(value,list) and 1<=len(value)<=30,"脚本需返回表格。",422,"BATCH_INPUT")
+        result=[]
+        for item in value:
+            need(isinstance(item,dict) and isinstance(item.get("title"),str) and item["title"].strip()
+                 and len(item["title"])<=31,"脚本每张表需要标题。",422,"BATCH_INPUT")
+            table=excel.custom(item.get("columns"),item.get("rows"),item["title"])
+            result.append(dataset(table))
+        return result
+    except Rule as exc:
+        if exc.code=="JOB_FAILED" or exc.status==422:
+            raise Rule(exc.message+" 请调整代码或选择必要列后重新计算，使用 current 复用已取数据。",422,"BATCH_INPUT") from None
+        raise
+    except (ValueError,TypeError,RecursionError,OverflowError):
+        raise Rule("脚本须输出含 title、columns 和 rows 的 JSON 表。请使用 current 修正后重试。",422,"BATCH_INPUT") from None
+
+
+def export(turn,tables,title,partial):
+    stamp="已核样本，部分来源不全" if partial else "1688 店铺数据"
+    payload=excel.workbook([sheet(t) for t in tables],stamp,trial=False)
+    with db.Session() as s:
+        u=turn.verify(s)
+        assert_rights(u,turn,turn.batch.tools|{BOOK},turn.batch.script)
+        return artifacts.save(u,title.removesuffix(".xlsx")+".xlsx",payload)
+
+
+async def execute(turn,args,progress):
+    validate(turn,args)
+    batch=turn.batch
+    before=set(batch.fetched)
+    known_ids=set()
+    source=args.get("source")
+    tables=[]
+    if source=="previous":
+        tables.extend(await anyio.to_thread.run_sync(batch.restore,turn))
+    if source=="current":tables.extend(batch.tables)
+    if source=="inputs":
+        if not batch.inputs:await anyio.to_thread.run_sync(batch.restore,turn)
+        tables.extend(batch.inputs)
+    plan=query_plan(turn,args.get("queries",[]))
+    more,warnings=await collect(turn,plan,progress)
+    tables.extend(more)
+    merchants={}
+    if args.get("merchant_ids"):
+        progress("按店铺匹配商家ID")
+        known_ids=set(batch.ids)
+        tables,merchants=await enrich(turn,tables)
+    if args.get("code") and (not batch.inputs or args.get("queries")):batch.inputs=tables
+    tables=select_tables(tables,args)
+    batch.tables=tables
+    batch.warnings.update(warnings)
+    if args.get("code"):
+        progress("隔离运行数据处理脚本")
+        async with query_runtime.slot(turn.actor,turn.concurrency,False):
+            tables=await anyio.to_thread.run_sync(calculate,turn,args["code"],tables)
+        batch.script=True
+        batch.tables=tables
+    await anyio.to_thread.run_sync(turn.checkpoint)
+    total=sum(len(t["rows"]) for t in tables)
+    summary=("复用会话数据 · " if source else "")+f"{len(tables)} 张表 · {total} 行"
+    if args.get("export"):
+        progress("生成 Excel")
+        item=await anyio.to_thread.run_sync(export,turn,tables,args["export"],bool(batch.warnings))
+        turn.evidence.sources.append(dict(title=item["name"],file_id=item["id"],file_kind="xlsx",
+                                          tool=BOOK,month=turn.month))
+        summary+=" · 已生成 Excel"
+    dates={a["date"] for a in plan.values() if "date" in a}
+    if dates:summary+=f" · 涉及 {len(dates)} 个日期"
+    if batch.warnings:summary+=" · 部分来源不全"
+    return dict(summary=summary,reads=len(set(batch.fetched)-before)+len(set(merchants)-known_ids),reused=bool(source),
+                script=bool(args.get("code")),exported=bool(args.get("export")),merchants=merchants,
+                incomplete=len(batch.warnings),gaps=sorted(batch.warnings)[:10],
+                tables=[m|dict(rows=t["rows"][:5],more=len(t["rows"])>5)
+                        for m,t in zip(manifest(tables),tables)])
+
+
+def coalesce(turn,pending):
+    """Fold consecutive default daily calls into one batch without filling skipped dates."""
+    if not pending:return pending
+    groups={}
+    for item in pending:
+        args=item["arguments"]
+        if (item["name"] not in READS or set(args)!={"store","date"}
+            or not isinstance(args["store"],str) or not isinstance(args["date"],str)):return pending
+        try:stamp=date.fromisoformat(args["date"])
+        except ValueError:return pending
+        groups.setdefault((item["name"],args["store"]),set()).add(stamp)
+    if not any(len(dates)>1 for dates in groups.values()):
+        # Some models start a multi-day request with just its first day.
+        from .inquiry_overlap import window
+        if not re.search(r"上个?月|本月|近\s*\d+\s*天|上周|逐日|每天|整月",turn.text):return pending
+        if re.search("对比|比较|截至|当天|单日|抽样|环比|同比|其中|仅|只查|聊天记录",turn.text):return pending
+        try:span=window(turn.text.replace(" ",""),date.fromisoformat(day()))
+        except ValueError:return pending
+        if not span or span[0]>=span[1] or any(dates!={span[0]} for dates in groups.values()):return pending
+        if any(name in ("shop_1688_traffic_trend","shop_1688_search_channel") for name,_ in groups):return pending
+        queries=[dict(tool=name,stores=[store],start=str(span[0]),end=str(span[1])) for name,store in groups]
+        return [dict(name=NAME,arguments=dict(queries=queries),caption="按完整区间批量取数")]
+    queries=[]
+    for (name,store),dates in groups.items():
+        for stamp in sorted(dates):
+            if queries and queries[-1]["tool"]==name and queries[-1]["stores"]==[store] and (
+                    stamp-date.fromisoformat(queries[-1]["end"])).days==1:
+                queries[-1]["end"]=str(stamp)
+            else:queries.append(dict(tool=name,stores=[store],start=str(stamp),end=str(stamp)))
+    return [dict(name=NAME,arguments=dict(queries=queries),caption="合并日期并批量查询")]
+
+
+def followup(turn):
+    """Resolve an unambiguous add-column request against the last report before planning reads."""
+    batch=turn.batch
+    if not batch or not batch.prior or turn.attachments or DETAIL not in turn.allowed or len(turn.text)>120:return None
+    prior=batch.prior[1]
+    if "legacy" not in prior and not any(
+        {"店铺","店铺甲","店铺乙","店铺名称"} & set(t["columns"]) for t in prior["tables"]
+    ):return None
+    text=re.sub(r"[\s，。！!、,]", "",turn.text.lower())
+    if not re.fullmatch(r"(?:请|再|我|也|要|把|给|加|上|还|补|需要|增加|帮|将|一下|列|个|的|带|表里|excel|这一列|同时)*(?:商家|店铺|卖家)(?:id|编号)(?:也|我|要|还|加|上|给|补|需要|一下|列|的|一起|带|导出|到表里|进去|excel|吧|下)*",text):
+        return None
+    args=dict(source="previous",merchant_ids=True)
+    if BOOK in turn.allowed and ("导出" in text or "excel" in text or batch.prior[1].get("exported") or "legacy" in batch.prior[1]):
+        args["export"]="店铺数据（含商家ID）"
+    return args

@@ -171,7 +171,7 @@ const AgentSteps=memo(function AgentSteps({steps,question,live,answering,stopped
  const concurrent=steps.filter(s=>s.tool&&s.status==='running').length
  const partial=steps.some(s=>s.partial_result)
  const heading=live?(concurrent>1?concurrent+' 项并行查询':'思考中'):stopped?'已停止':failed?'查看执行记录':replying?'正在回复':partial?(english?'Results saved':'已保留结果'):'已完成'
- const summary=tools&&!(live&&concurrent>1&&concurrent===tools)?tools+' 次查询':''
+ const summary=tools&&!(live&&concurrent>1&&concurrent===tools)?tools+(steps.some(s=>s.tool==='batch_shop_data')?' 项操作':' 次查询'):''
  return <div className={'agent-steps'+(live?' is-live':'')+(failed?' has-error':'')} data-phase={live?'processing':stopped?'stopped':failed?'failed':replying?'replying':'complete'}>
   <button type="button" className="agent-toggle" aria-expanded={open} aria-controls={id} title={open?'收起执行过程':'查看执行过程'}
    onClick={()=>setManual({live,open:!open})}>

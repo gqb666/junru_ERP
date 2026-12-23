@@ -20,7 +20,7 @@ from langsmith import tracing_context
 from agent.extended_schemas import EXTRA
 from agent.merchant import PLAN_TOOLS
 from . import (agent_flow, agent_result, ai_access, chat, chat_media, config, excel_skill,
-               shop_ads, shop_agent, step_notes, tool_recovery, inquiry_overlap)
+               shop_ads, shop_agent, step_notes, tool_recovery, inquiry_overlap, shop_batch)
 from .agent_context import KINDS
 from .core import Rule, need
 
@@ -61,10 +61,11 @@ class TurnContext:
     verified: str = ""
     timed_out: bool = False
     overlap: inquiry_overlap.Request | str | None = None
+    supplement: bool = False
 
     @property
     def labels(self):
-        return ai_access.TOOL_NAMES | {
+        return ai_access.TOOL_NAMES | {shop_batch.NAME:shop_batch.LABEL} | {
             key:info["name"]+" · "+info["spec"]["name"] for key,info in self.turn.external.items()}
 
     def reset(self,emit):
@@ -111,6 +112,10 @@ async def model(state: ChatState, runtime: Runtime[TurnContext]):
     """A node runs exactly one metered request, including on capability retries."""
     ctx=runtime.context
     turn,log,emit=ctx.turn,ctx.log,runtime.stream_writer
+    if turn.batch and not ctx.records and (args:=shop_batch.followup(turn)):
+        ctx.supplement=True
+        ctx.pending=[dict(name=shop_batch.NAME,arguments=args,caption="复用上次报表补齐商家ID")]
+        return ChatState(decision="tools")
     clock=asyncio.get_running_loop().time
     if not state["retrying"]:
         emit(log.begin(state["stage"],turn.model,model=True,purpose=state["description"],finding=ctx.verified))
@@ -217,6 +222,7 @@ async def plan_batches(state: ChatState, runtime: Runtime[TurnContext]):
     turn,log,emit=ctx.turn,ctx.log,runtime.stream_writer
     scope=turn.scope_state
     history=scope.calls or scope.previous.get("calls",[])
+    if turn.batch:ctx.pending=shop_batch.coalesce(turn,ctx.pending)
     ctx.pending=tool_recovery.split_ranges(ctx.pending,agent_flow.MAX_CALLS,history)
     if any(p.get("segment") for p in ctx.pending):
         emit(log.begin("核对投放日期"))
@@ -242,7 +248,7 @@ async def resolve_batch(state: ChatState, runtime: Runtime[TurnContext]):
             reused=True
             continue
         title="查找业务对象" if name=="find_subjects" else "查询"+labels[name]
-        if name in EXTRA or name in turn.external:title=labels[name]
+        if name in EXTRA or name in turn.external or name==shop_batch.NAME:title=labels[name]
         job=chat.Query(name,item["arguments"],title,item["caption"],segment=item.get("segment",""),span=item.get("span",()))
         try:
             args=await anyio.to_thread.run_sync(turn.resolve_sync,name,job.raw)
@@ -297,6 +303,8 @@ def fail_job(ctx,job,emit,can_retry):
         emit(log.finish(reason+"正在核对授权并重试。",True,step=job.step))
         return
     job.repair=tool_recovery.repairable(job,ctx.records)
+    if job.name==shop_batch.NAME and code in ("BATCH_INPUT","INVALID_ARGUMENT"):
+        job.repair=not any(r["tool"]==job.name and r["repairable"] for r in ctx.records)
     if code=="AMBIGUOUS":emit(log.finish("同名对象，等待用户说明",step=job.step))
     elif job.repair:emit(log.finish(reason+"已请智能体核对条件。",True,step=job.step))
     else:emit(log.finish(reason,True,step=job.step))
@@ -331,6 +339,22 @@ def complete_job(ctx,job,emit):
 async def dispatch(ctx,jobs,emit,*,can_retry):
     # The scheduler owns cross-run user and store permits. Tool completion
     # updates the timeline immediately, regardless of the eventual record order.
+    # A batch is a barrier. Each internal read acquires its own user/store slot.
+    if len(jobs)==1 and jobs[0].name==shop_batch.NAME:
+        job=jobs[0]
+        begin_job(ctx,job,emit)
+        def progress(message):
+            job.step["summary"]=message
+            emit(chat.event("step",step=job.step))
+        if not job.error:
+            try:
+                job.data=await shop_batch.execute(ctx.turn,job.args,progress)
+            except (ValueError,Rule) as exc:
+                if isinstance(exc,Rule) and exc.status in (401,403,409):raise
+                job.error=exc
+        if job.error:fail_job(ctx,job,emit,False)
+        else:complete_job(ctx,job,emit)
+        return
     async with aclosing(chat.dispatch_queries(ctx.turn,jobs)) as stream:
         async for job,started in stream:
             if started:begin_job(ctx,job,emit)
@@ -376,6 +400,19 @@ async def review(state: ChatState, runtime: Runtime[TurnContext]):
     turn,log,emit=ctx.turn,ctx.log,runtime.stream_writer
     allow=state["allow_tools"]
     batch=ctx.records[state["before"]:]
+    if ctx.supplement:
+        result=batch[0]["result"]
+        if result.get("success"):
+            data=result["data"]
+            lines=["| 店铺 | 商家ID |","| --- | --- |"]
+            lines.extend(f"| {k} | "+(f"`{v}`" if v else "未返回")+" |" for k,v in data["merchants"].items())
+            lines.append("\n"+("沿用上次报表，按店补查编号。" if data["reads"] else "直接复用上次的数据，未重新查询店铺。"))
+            if data["incomplete"]:lines.append("原报表取数不全，仍按已核样本列示。")
+            if data["exported"]:lines.append("已另存含商家ID的新文件。")
+            ctx.masked="\n".join(lines)
+        else:ctx.masked=result["error"]
+        ctx.delta(emit,ctx.masked)
+        return ChatState(decision="reply")
     stage,description=step_notes.review(batch)
     en=step_notes.english(turn.text)
     stage=step_notes.stage_title(batch,stage,en)
@@ -443,7 +480,7 @@ def build_chat_graph():
     graph.add_conditional_edges("tools",lambda s:s["retry_reads"],{True:"retry_reads",False:"collect"})
     graph.add_edge("retry_reads","collect")
     graph.add_conditional_edges("collect",lambda s:s["more_batches"],{True:"resolve_batch",False:"review"})
-    graph.add_edge("review","model")
+    graph.add_conditional_edges("review",lambda s:s.get("decision")=="reply",{True:"save",False:"model"})
     graph.add_edge("fallback","save")
     graph.add_edge("save",END)
     return graph.compile(checkpointer=False,name="junru_chat")

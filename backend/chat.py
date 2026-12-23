@@ -18,7 +18,7 @@ from . import admin,ai_access as acl,auth,config,db,gateway,skills,agent_space,r
 from .core import Rule,get,need,only,period,trace,txt,in_team,day
 from .models import Draft,User,Sale,Customer,Inquiry,Payment,uid
 from . import tool_scope,finance,agent_flow,shop_agent,query_runtime,chat_inspection,shop_ads,tool_recovery,chat_templates
-from . import excel_skill
+from . import excel_skill,shop_batch
 from .agent_context import ConversationScope,KINDS
 from .agent_evidence import Evidence,KEYS
 from .chat_protocol import contains_packet
@@ -267,6 +267,7 @@ class Turn:
     profile:dict=field(default_factory=dict)
     external:dict=field(default_factory=dict)
     profile_stamp:str=""
+    batch:shop_batch.Workspace|None=None
 
     @property
     def run_key(self):return (self.actor,self.shop)
@@ -297,6 +298,7 @@ class Turn:
         return u
 
     def resolve_sync(self,name,raw):
+        if name==shop_batch.NAME:return shop_batch.validate(self,raw)
         if name in self.external and name in self.allowed:return remote_mcp.validate(self.external[name],raw)
         need(name in self.allowed and name in acl.TOOL_RIGHTS,"当前账号或技能不能使用此工具。",403,"FORBIDDEN")
         if name=="load_skill":
@@ -405,10 +407,12 @@ class Turn:
         if self.attachments:msg["attachments"]=list(self.attachments)
         if self.images and self.template and any(self.template.styles):
             msg["sheet_styles"]=self.template.styles
+        if self.batch:self.batch.persist(self,msg)
         if self.shop:shop_agent.buyer_links(msg)
         encrypted=encode_turn(msg,self.archive.blocks)
         with db.write() as (s,ws):
             u=self.verify(s)
+            if self.batch:shop_batch.assert_rights(u,self,self.batch.tools,self.batch.script)
             last=s.scalar(latest(u,self.thread,shop=self.shop))
             need((last.id if last else "")==self.last,"会话已更新或已删除，请刷新后重试。",409)
             doc=Draft(id=self.archive.key,kind=shop_agent.KIND if self.shop else KIND,status="已完成",origin=agent_space.thread_origin(self.profile.get("id"),self.shop),request_key=self.key,model_name=self.thread,
@@ -554,11 +558,15 @@ def prepare(s,req,d,shop=False):
         elif not refs:template=chat_templates.recall(s,text,history_for_template,model.get("vision"),d.get("prior_style"))
     shop_names=tuple(shop_agent.shops()) if shop else ()
     plans=shop_agent.plan_reports(u,flags,items,profile,skill,shop_names) if shop else None
+    batch=None
+    if shop and allowed & shop_batch.READS:
+        batch=shop_batch.Workspace(u,allowed,history_for_template)
+        allowed.add(shop_batch.NAME)
     return Turn(req,u.id,scope,text,base,previous,thread,last_id,key,policy,selection,skill,allowed,
         ConversationScope(text,base,previous,aliases=evidence.values),evidence,memory,ROLES[u.role],trial,model["model"],file_id=ids[0] if ids else "",documents=tuple(ids),attachments=tuple(attachments),images=tuple(images),shop=shop,
         profile=profile,external=external,profile_stamp=stamp,
         archive=archive,template=template,excel_method=excel_skill.auto(text,template,flags,allowed,skill,profile),
-        shop_names=shop_names,plans=plans,concurrency=acl.query_concurrency(u))
+        shop_names=shop_names,plans=plans,concurrency=acl.query_concurrency(u),batch=batch)
 
 
 class LocalTool:
@@ -657,6 +665,7 @@ class Timeline:
 
 
 def describe(plan,name,args):
+    if name==shop_batch.NAME:return "本次授权数据"
     if name in NATIVE:return "云端技能 · "+(args.get("date") or args.get("month") or "本轮附件")
     if name in SHOP and name!="list_1688_stores":
         return " · ".join(x for x in [args.get("store") or "已授权店铺对比",args.get("plan"),args.get("solution"),args.get("keyword")] if x)
@@ -678,6 +687,7 @@ def describe(plan,name,args):
 
 
 def outcome(name,d):
+    if name==shop_batch.NAME:return d["summary"]
     if name.startswith(remote_mcp.PREFIX):return "已收到外部工具结果"
     if name=="read_file":return "已读取 "+str(len(d.get("text","")))+" 字"
     if d.get("action")=="ad_solution_detail":
@@ -843,6 +853,12 @@ def record_query(turn,job,executed):
     if name in turn.external:
         executed.append(name)
         return dict(tool=name,success=True,data=data),""
+    if name==shop_batch.NAME:
+        executed.append(name)
+        if data.get("script"):executed.append("run_python")
+        if data.get("exported"):executed.append("create_workbook")
+        return dict(tool=name,success=True,data=data),""
+    if turn.batch:turn.batch.remember(name,args,data)
     delivered=turn.evidence.record(name,args,data,turn.month)
     if state.choices and (name=="find_subjects" or name=="search_customers" and args.get("query")):
         delivered["candidates"]=turn.evidence.candidates(state.choices)

@@ -9,6 +9,8 @@ type Report=Data&{columns:string[];rows:unknown[][];formats?:string[];offset?:nu
  summary?:{label:string;value:unknown;format:string}[];note?:string;window?:string;store?:string;action?:string}
 
 const names:Record<string,string>={
+ source:'数据来源',queries:'批量取数',params:'筛选条件',tables:'工作表',merchant_ids:'补商家ID',export:'导出文件',reads:'新增查询',
+ reused:'复用数据',script:'运行脚本',exported:'已导出',incomplete:'来源不全',gaps:'缺失范围',
  store:'店铺',stores:'店铺',date:'日期',month:'月份',start:'开始日期',end:'结束日期',view:'查询内容',buyer_id:'旺旺账号',
  days:'近几天',offset:'起始偏移',limit:'每页上限',page:'页码',device:'设备',keyword:'关键词',campaign_id:'计划 ID',solution_id:'方案 ID',
  item:'商品 ID',plan:'计划',solution:'方案',strategy:'策略',tag:'标签',channel:'渠道',category:'类别',audience:'人群',
@@ -32,6 +34,7 @@ const names:Record<string,string>={
  acquired_on:'获取日期',sales:'销售额',target:'目标',partial_payments:'部分回款',has_payment_access:'可查回款',needs_choice:'待确认',matched:'匹配'
 }
 const enums:Record<string,Record<string,string>>={
+ source:{previous:'上次报表',current:'本轮数据',inputs:'计算前底表'},
  mode:{mapped:'已接入工具',guide:'文字方法',published:'已发布',dependency:'需要外部环境'},
  device:{ALL:'全部设备',PC:'电脑端',WIRELESS:'移动端'},view:{messages:'聊天原文',buyers:'买家明细'},
  date_basis:{entered:'首次录入时间',signed:'合同签订日'},entry_scope:{owner:'归属销售',operator:'实际录入人'},
@@ -148,7 +151,7 @@ export function ToolInspection({step,stopped,time}:{step:ChatStep;stopped:boolea
     {Object.keys(snapshot.parameters).length?<Fields data={ordered(snapshot.parameters)}/>:<p className="trace-empty">没有可展示的参数。</p>}
     {!visible?<><div className="trace-result-title"><b>请求结果</b></div><p className="trace-wait">{running?'等待工具返回…':'正在读取结果…'}</p></>:
      snapshot.result?step.tool==='load_skill'?<GuideResult data={snapshot.result}/>:<Result data={snapshot.result}/>:<><div className="trace-result-title"><b>请求结果</b></div><p className="trace-failure">{snapshot.error||step.detail}</p></>}
-    {step.tool!=='load_skill'&&step.detail&&step.summary&&!running&&!snapshot.result?.window&&<p className="agent-tool-range">{step.detail}</p>}
+    {step.tool!=='batch_shop_data'&&step.tool!=='load_skill'&&step.detail&&step.summary&&!running&&!snapshot.result?.window&&<p className="agent-tool-range">{step.detail}</p>}
    </>}
   {step.tool!== 'load_skill'&&step.tool&&!step.tool.includes('accio')&&!json&&<code className="trace-method">{step.tool}</code>}
  </section>

@@ -169,8 +169,11 @@ def test_large_turn_keeps_details_out_of_the_history_body(web,platform,provider,
     assert web.post(SHOP,handle(calls[-1]))["parameters"]["offset"]==59
     with db.Session() as s:
         doc=s.get(Draft,calls[0]["inspect"])
-        assert len(doc.result)==60 and len(doc.payload_enc)<64000
-        assert "parameters" not in str(chat.decode_turn(doc.payload_enc)["steps"])
+        assert set(doc.result)=={"batch", *("s"+c["id"] for c in calls)} and len(doc.payload_enc)<64000
+        saved=chat.decode_turn(doc.payload_enc)
+        assert "parameters" not in str(saved["steps"])
+        assert saved["batch"]["tables"][0]["count"]==60 and "rows" not in saved["batch"]["tables"][0]
+        assert "计划 59" not in doc.result["batch"]
 
 
 def test_existing_summary_still_loads_without_any_snapshot(web,provider):

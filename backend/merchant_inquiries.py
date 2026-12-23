@@ -138,11 +138,18 @@ def date_time(text):
     try:return datetime.strptime(text,"%Y-%m-%d %H:%M:%S")
     except ValueError:return None
 
+class CustomerRows(dict):
+    """Keep merchant identity separate from customer keys and public reports."""
+    def __init__(self):
+        super().__init__()
+        self.sellers=set()
+
+
 def customers(link,stamp):
     # Last inquiry is a changing CRM field, not a historical event ledger.
     end=(date.fromisoformat(stamp)+timedelta(days=1)).isoformat()
     filters=[dict(field="last_inquiry_time",op=op,value=dt+" 00:00:00") for op,dt in ((">=",stamp),("<",end))]
-    out={};total=None;complete=True
+    out=CustomerRows();total=None;complete=True
     for n in range(1,MAX_BATCHES+1):
         page=c.rpc("call",generation=link["generation"],shop=link["key"],name="customer_list",
                    args=dict(filters=filters,pageNum=n,pageSize=50))
@@ -151,6 +158,8 @@ def customers(link,stamp):
         valid(count(page.get("total"))==total and page.get("pageNo")==n and len(page["data"])<=50)
         for row in page["data"]:
             if not isinstance(row,dict):complete=False;continue
+            seller=sa.code(row.get("sellerId"))
+            if seller and seller!="0":out.sellers.add(seller)
             t=date_time(row.get("lastInquiryTime"))
             buyer=account(row.get("buyerNick"))
             if not buyer or buyer in out or not t or t.date().isoformat()!=stamp:
