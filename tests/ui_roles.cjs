@@ -955,11 +955,11 @@ async function checkBackgroundChat(chat,input,save){
    assert(await ring.evaluate(el=>{
      const row=el.closest('.chat-history-item'),button=row.querySelector('.chat-thread[aria-busy=true]')
      const rect=el.getBoundingClientRect(),box=row.getBoundingClientRect()
-     const action=row.closest('.chat-history-list').querySelector('[aria-label="删除会话"]').getBoundingClientRect()
+     const action=row.closest('.chat-history-list').querySelector('.session-more:not(.generating)').getBoundingClientRect()
      const x=rect.left+rect.width/2,y=rect.top+rect.height/2
      return button&&button.querySelector('strong').getBoundingClientRect().right<x-8&&
        Math.abs(action.left+action.width/2-x)<1&&Math.abs(box.top+box.height/2-y)<1&&
-       !row.querySelector('[aria-label="删除会话"]')&&el.getAnimations().some(a=>a.playState==='running')
+       !row.querySelector('.session-more:not(.generating)')&&el.getAnimations().some(a=>a.playState==='running')
    }),'the rotating ring should occupy the right-hand action slot')
  }
  await click('新对话',chat)
@@ -972,6 +972,14 @@ async function checkBackgroundChat(chat,input,save){
  await click('1688 智能体',rail)
  await show(partial)
  await running(title)
+ await chat.context().grantPermissions(['clipboard-read','clipboard-write'],{origin:new URL(chat.url()).origin})
+ const copySession=async()=>{
+  await click('当前对话操作',chat)
+  await chat.getByRole('menuitem',{name:'复制此对话 SessionID'}).click()
+  return chat.evaluate(()=>navigator.clipboard.readText())
+ }
+ const sessionId=await copySession()
+ assert.match(sessionId,/^[a-f0-9]{32}$/)
  await save('1688切表后继续生成')
  await resume()
  await show(chat.getByText(/三店共 21 条广告询盘/))
@@ -1003,11 +1011,17 @@ async function checkBackgroundChat(chat,input,save){
    assert.equal(await chat.locator('.chat-turn').count(),2)
    assert.equal(await ring.count(),0)
    assert.equal(await current.locator('strong').textContent(),title)
-   assert.equal(await chat.locator('.chat-history-item.current [aria-label="删除会话"]').count(),1)
+   assert.equal(await chat.locator('.chat-history-item.current .session-more:not(.generating)').count(),1)
    assert.equal(await chat.locator('.chat-thread').filter({hasText:title}).count(),1)
  }
  await verify()
  await chat.reload()
+ await verify()
+ assert.equal(await copySession(),sessionId)
+ assert.equal(await chat.evaluate(async title=>(await (await fetch('/api/chat/1688/history')).json()).threads.find(t=>t.title===title).id,title),sessionId)
+ await click('会话操作',current.locator('..'))
+ await save('1688复制会话编号')
+ await chat.keyboard.press('Escape')
  await verify()
  await save('1688后台完成后历史')
  await click('业务聊天',rail)

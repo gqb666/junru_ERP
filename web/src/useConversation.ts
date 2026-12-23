@@ -4,8 +4,9 @@ import {discardPhotos,uploadPhotos,priorSheetStyle,type PhotoFile} from './Attac
 import {api,asMsg,fresh,useApp,type ChatSource,type ChatStep,type ChatThread} from './domain'
 
 export type Message=ChatThread['messages'][number]
-export type Attempt=Message&{transfer?:string;error:string;stopped:boolean;selection:string;files:MessageFile[];startedAt:number;replyMs?:number}
+export type Attempt=Message&{sessionId?:string;transfer?:string;error:string;stopped:boolean;selection:string;files:MessageFile[];startedAt:number;replyMs?:number}
 type Update=
+ | {type:'session';id:string}
  | {type:'step';step:ChatStep}
  | {type:'progress';id:string;text:string}
  | {type:'reply';duration_ms:number}
@@ -28,6 +29,8 @@ async function readReply(base:string,body:object,signal:AbortSignal,emit:(event:
   const result=await response.json().catch(()=>null)
   throw new Error(result?.error||'暂时无法发送，请稍后重试')
  }
+ const id=response.headers.get('X-Junru-Session-ID')
+ if(id&&/^[0-9a-f]{32}$/.test(id))emit({type:'session',id})
  if(!response.body)throw new Error('没有收到回复，请重试')
  const reader=response.body.getReader(),decoder=new TextDecoder()
  let buffered=''
@@ -181,7 +184,8 @@ function useChannel(shop:boolean){
      openThread(thread.id);remember(thread.id);setAttempt(undefined);setError('')
      return
     }
-    if(event.type==='step'){
+    if(event.type==='session')turn.sessionId=event.id
+    else if(event.type==='step'){
      const prior=turn.steps||[]
      turn.steps=prior.some(s=>s.id===event.step.id)?prior.map(s=>s.id===event.step.id?event.step:s):[...prior,event.step]
     }else if(event.type==='progress'){

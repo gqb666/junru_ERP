@@ -11,6 +11,7 @@ import {useConversation} from './useConversation'
 import {Answer} from './ChatTranscript'
 import './chat.css'
 
+import {SessionMenu} from './SessionMenu'
 import {ChatHistory} from './ChatHistory'
 import {ExportButton} from './WorkChart'
 import {useChatFiles} from './ChatFiles'
@@ -55,6 +56,7 @@ export function Chat(){
  const shop=route==='agent1688'
  const chat=useConversation()
  const {threads,current,selected,attempt,locked,busy}=chat
+ const sessionId=current||attempt?.sessionId||''
  const profile=d.personal.find(s=>s.kind==='agent'&&s.id===chat.profile&&usableAsset(s))
  const {model}=d
  const ready=model.mode==='remote'
@@ -237,11 +239,11 @@ export function Chat(){
  }
  return <section className={'chat-page'+(historyOpen?' history-open':'')}>
   {historyOpen&&small&&<button type="button" className="chat-shade" tabIndex={-1} aria-label="关闭历史会话" onClick={closeHistory}/>}
-  <ChatHistory items={threads} active={current} sendingTitle={busy?selected?.title||attempt?.question.slice(0,60):undefined} select={switchThread} remove={chat.deleteThread} loading={chat.fetching} error={chat.error}
+  <ChatHistory items={threads} active={current} sessionId={sessionId} sendingTitle={busy?selected?.title||attempt?.question.slice(0,60):undefined} select={switchThread} remove={chat.deleteThread} loading={chat.fetching} error={chat.error}
    request={()=>void chat.history()} close={closeHistory} locked={locked} open={historyOpen} small={small}/>
   <div className="chat-stage" inert={small&&historyOpen} {...uploads.events}>
   <div className="chat-title">
-   <div className="chat-heading"><h1>{profile?.name||(shop?'1688 智能体':'业务聊天')}</h1>{ready&&<AboutChat/>}</div>
+   <div className="chat-heading"><h1>{profile?.name||(shop?'1688 智能体':'业务聊天')}</h1>{ready&&<AboutChat/>}{sessionId&&<SessionMenu key={sessionId} id={sessionId}/>}</div>
    <div className="chat-actions">
     {!!current&&!!messages.length&&<ExportButton thread={current}/>}
     <button type="button" ref={historyButton} className="chat-toolbtn" aria-label={historyAction} title={historyAction} aria-expanded={historyOpen} aria-controls="chat-history-panel"

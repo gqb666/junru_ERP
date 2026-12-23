@@ -29,7 +29,10 @@ KIND="chat_turn"
 RUNNING=set()
 
 def context(s,req,shop=False):
-    u=auth.current(req,s)
+    return member_context(s,auth.current(req,s),shop)
+
+
+def member_context(s,u,shop=False):
     if shop:acl.require_flag(u,"shop_chat")
     model,_=admin.effective(s,u)
     flags=acl.flags(u,model)
@@ -861,6 +864,18 @@ def record_query(turn,job,executed):
     return result,subject
 
 
+def log_interruption(turn,code):
+    # Retain only correlation metadata for errors, never raw prompts or upstream responses.
+    try:
+        with db.Session.begin() as s:
+            u=auth.current(turn.req,s)
+            if u.id==turn.actor:
+                trace(s,u,"会话未完成",turn.thread,("1688" if turn.shop else "chat")+" · "+code,turn.archive.key)
+    except Exception:
+        import logging
+        logging.getLogger("junru").warning("chat interruption session=%s",turn.thread)
+
+
 async def generate(turn):
     """Stream one answer. Only the configured model can request business tools."""
     if turn.run_key in RUNNING:
@@ -875,6 +890,7 @@ async def generate(turn):
         async with aclosing(stream_turn(turn,log)) as frames:
             async for frame in frames:yield frame
     except Rule as exc:
+        await anyio.to_thread.run_sync(log_interruption,turn,exc.code)
         interrupted=exc.status not in (401,403,409)
         for step in log.steps:
             if step["status"]=="running":
@@ -885,7 +901,8 @@ async def generate(turn):
         yield event("error",message=exc.message)
     except Exception as exc:
         import logging
-        logging.getLogger("junru").warning("chat incomplete (%s)",type(exc).__name__)
+        await anyio.to_thread.run_sync(log_interruption,turn,"INTERNAL")
+        logging.getLogger("junru").warning("chat incomplete session=%s (%s)",turn.thread,type(exc).__name__)
         for step in log.steps:
             had_detail=step.pop("inspect",None)
             if step["status"]=="running":yield log.finish("此步骤未完成",True,step=step)
@@ -901,4 +918,4 @@ async def send(req,d,shop=False):
         with db.Session() as s:return prepare(s,req,d,shop)
     turn=await anyio.to_thread.run_sync(start)
     need(turn.run_key not in RUNNING,"上一条回复仍在生成，请稍后再试",409)
-    return StreamingResponse(generate(turn),media_type="text/event-stream",headers={"X-Accel-Buffering":"no"})
+    return StreamingResponse(generate(turn),media_type="text/event-stream",headers={"X-Accel-Buffering":"no","X-Junru-Session-ID":turn.thread})

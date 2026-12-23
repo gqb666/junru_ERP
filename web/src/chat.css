@@ -45,9 +45,23 @@
 .chat-thread[aria-current=true]{opacity:1}
 .chat-thread[aria-current=true] strong{font-weight:600}
 @media(hover:hover){
- .chat-history-item:not(:hover):not(:focus-within)>.icon-btn{opacity:0}
+ .chat-history-item:not(.current):not(:hover):not(:focus-within)>.icon-btn{opacity:0}
 }
-.chat-history-item .icon-btn:not(:disabled):hover{background:var(--error-bg);color:var(--error)}
+.chat-heading h1{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chat-heading .session-more{width:28px;height:30px}
+.chat-history-item .session-more{flex:none}
+.chat-history-item .session-more:is(.generating,[aria-expanded=true]){opacity:1!important}
+.session-more.generating .chat-thread-spinner{margin:0}
+.session-more.generating>svg,.session-more.generating:is(:hover,:focus-visible,[aria-expanded=true]) .chat-thread-spinner{display:none}
+.session-more.generating:is(:hover,:focus-visible,[aria-expanded=true])>svg{display:block}
+.session-menu{position:fixed;z-index:50;inset:auto;max-height:calc(100dvh - 16px);overflow:auto;margin:0;padding:5px;width:210px;max-width:calc(100vw - 16px);background:var(--raised);color:var(--ink);border:1px solid var(--line);box-shadow:var(--pop);border-radius:12px}
+.session-menu button{display:flex;align-items:center;gap:9px;min-height:37px;border-radius:8px;width:100%;font-size:13px;padding:7px 10px;text-align:left}
+.session-menu button:is(:hover,:focus-visible){background:var(--surface-hover);outline:none}
+.session-menu .session-remove{color:var(--error)}
+.session-menu .session-remove:is(:hover,:focus-visible){background:var(--error-bg)}
+.session-menu label{display:block;font-size:12px;padding:4px 8px;color:var(--muted)}
+.session-menu input{width:100%;border:none;padding:4px 0;background:transparent;color:var(--ink);font-family:monospace}
+@media(max-width:430px){.chat-title,.chat-heading{gap:2px}.chat-title .chat-actions{flex:none}.chat-heading h1{font-size:16px}}
 .chat-confirm{width:100%;justify-content:flex-end;padding-bottom:5px}
 .chat-confirm .btn.sm{font-size:12px;min-height:30px;padding:5px 9px}
 .chat-search{padding:8px 10px;border-radius:9px;margin:0 1px 14px;background:var(--panel);color:var(--muted);border:1px solid var(--line)}

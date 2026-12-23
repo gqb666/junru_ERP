@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
-import {History,MessageSquare,PanelLeftClose,RotateCcw,Search,Trash2,X} from 'lucide-react'
+import {History,MessageSquare,PanelLeftClose,RotateCcw,Search,X} from 'lucide-react'
+import {SessionMenu} from './SessionMenu'
 import {type ChatThread,when} from './domain'
 import {Btn,IconBtn,Notice,Spin} from './ui'
 
@@ -8,12 +9,12 @@ function groupName(updated:string,today:string){
  return days<=0?'今天':days===1?'昨天':days<7?'近 7 天':updated.slice(0,7).replace('-',' 年 ')+' 月'
 }
 
-export function ChatHistory({items,active,sendingTitle,select,remove,loading,error,request,close,locked,open,small}:{
- items:ChatThread[];active:string;sendingTitle?:string;select:(id:string)=>void;remove:(id:string)=>Promise<void>;
+export function ChatHistory({items,active,sessionId,sendingTitle,select,remove,loading,error,request,close,locked,open,small}:{
+ items:ChatThread[];active:string;sessionId:string;sendingTitle?:string;select:(id:string)=>void;remove:(id:string)=>Promise<void>;
  loading:boolean;error:string;request:()=>void;close:()=>void;locked:boolean;open:boolean;small:boolean
 }){
  const [pending,confirm]=useState(''), [filter,search]=useState('')
- // Pin the active thread once. A new thread receives its ID on completion.
+ // Keep the temporary first turn separate from the saved selection.
  const visible=sendingTitle?[{id:active,title:sendingTitle,updated_at:new Date().toISOString()},...items.filter(t=>t.id!==active)]:items
  const rows=visible.filter(t=>t.title.toLowerCase().includes(filter.trim().toLowerCase()))
  const panel=useRef<HTMLElement>(null)
@@ -64,8 +65,8 @@ export function ChatHistory({items,active,sendingTitle,select,remove,loading,err
          title={item.title+' · '+stamp} onClick={()=>{confirm('');select(item.id)}}>
          <MessageSquare size={15}/><strong>{item.title}</strong>
         </button>
-        {running?<span className="chat-thread-spinner" role="status" aria-label="正在生成"/>:
-         <IconBtn label="删除会话" disabled={locked} onClick={()=>confirm(item.id)}><Trash2 size={14}/></IconBtn>}
+        <SessionMenu key={running?sessionId:item.id} history id={running?sessionId:item.id} running={running}
+          onOpen={()=>confirm('')} remove={locked?undefined:()=>confirm(item.id)}/>
         {item.id&&pending===item.id&&<div className="chat-confirm"><Btn className="sm" variant="ghost" disabled={locked} onClick={()=>confirm('')}>取消</Btn>
          <Btn className="sm" variant="danger" disabled={locked} onClick={async()=>{await remove(item.id);confirm('')}}>确认删除</Btn></div>}
        </div>
