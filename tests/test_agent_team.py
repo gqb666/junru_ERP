@@ -1,6 +1,7 @@
 """Subtasks use the same actor and quota, never a fresh 60 calls per worker."""
 import asyncio
 import json
+import pytest
 from sqlalchemy import select
 from backend import chat_model,db,agent_flow,config
 from backend.core import Rule
@@ -173,7 +174,8 @@ def test_resume_completed_assignments_without_repeating_first_agent(web,provider
     assert opened==["first","second"] and "已看订单" in leads[1]
 
 
-def test_team_allows_read_only_review_of_selected_code_only(web,provider,monkeypatch):
+@pytest.mark.parametrize("select_project",[False,True])
+def test_team_reads_business_and_project_without_write_rights(web,provider,monkeypatch,select_project):
     from test_projects import seed
     row=seed(web)
     calls=[]
@@ -187,7 +189,11 @@ def test_team_allows_read_only_review_of_selected_code_only(web,provider,monkeyp
             calls.append({t["function"]["name"] for t in tools})
             yield fn("project_files",op="list")
     monkeypatch.setattr(chat_model,"stream",stream)
-    result=ask(web,QUESTION,project=row["id"])
+    result=ask(web,QUESTION,**({"project":row["id"]} if select_project else {"folder":row["folder"]}))
+    assert result["project"]==row["id"]
     assert result["body"]=="两项审阅已完成。"
-    assert calls==[{"project_files"},{"project_files"}]
+    assert len(calls)==2
+    for names in calls:
+        assert {"project_files","cash_summary"}<=names
+        assert not names & {"project_edit","project_command","project_export","write_file","prepare_business_draft"}
     assert len([s for s in result["steps"] if s.get("tool")=="project_files"])==1

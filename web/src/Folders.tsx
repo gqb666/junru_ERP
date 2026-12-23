@@ -1,4 +1,4 @@
-import {useEffect,useState} from 'react'
+import {useEffect,useState,useSyncExternalStore} from 'react'
 import {Check,ChevronRight,FileText,Folder,FolderOpen,FolderPlus,MoreHorizontal,Pencil,Trash2,FolderInput} from 'lucide-react'
 import {api,asMsg,useApp,type OutputFile,type WorkProduct} from './domain'
 import {Btn,Field,FormError,IconBtn,Spin} from './ui'
@@ -12,8 +12,15 @@ export const folderKey=(actor:string)=>'junru:working-folder:'+actor
 export function currentFolder(actor:string){
  try{return sessionStorage.getItem(folderKey(actor))||''}catch{return ''}
 }
-function remember(actor:string,id:string){
- try{sessionStorage.setItem(folderKey(actor),id)}catch{}
+export function rememberFolder(actor:string,id:string){
+ try{sessionStorage.setItem(folderKey(actor),id);window.dispatchEvent(new Event('junru-folder-change'))}catch{}
+}
+function subscribeFolder(callback:()=>void){
+ window.addEventListener('junru-folder-change',callback)
+ return ()=>window.removeEventListener('junru-folder-change',callback)
+}
+export function useCurrentFolder(actor:string){
+ return useSyncExternalStore(subscribeFolder,()=>currentFolder(actor))
 }
 function parents(tree:Tree,id:string){
  const list:FolderRow[]=[]
@@ -37,14 +44,14 @@ export function useFolders(persist=true){
  const [tree,setTree]=useState<Tree>({root:'',folders:[]})
  const [selected,set]=useState(()=>currentFolder(actor))
  const [revision,refresh]=useState(0),[err,fail]=useState('')
- function select(id:string){set(id);if(persist)remember(actor,id===tree.root?'':id)}
+ function select(id:string){set(id);if(persist)rememberFolder(actor,id===tree.root?'':id)}
  useEffect(()=>{
   const controller=new AbortController()
   api<Tree>('work/folders',undefined,controller.signal).then(reply=>{
    if(controller.signal.aborted)return
    setTree(reply);fail('')
    const active=currentFolder(actor)
-   if(active&&!reply.folders.some(f=>f.id===active)){remember(actor,'');set('')}
+   if(active&&!reply.folders.some(f=>f.id===active)){rememberFolder(actor,'');set('')}
   }).catch(e=>{if(!controller.signal.aborted)fail(asMsg(e))})
   return()=>controller.abort()
  },[actor,revision,d.revision])
@@ -149,7 +156,7 @@ export function DirectoryPicker({close,attach,existing,foldersOnly=false,moving=
  },[])
  const files=items.filter(f=>f.folder===browser.directory&&!['zip','png'].includes(f.kind))
  function confirm(){
-  remember(d.identity.id,browser.directory)
+  rememberFolder(d.identity.id,browser.directory)
   notice('已切换到「'+browser.current?.name+'」')
   attach(marked.map(id=>items.find(i=>i.id===id)!).map(f=>({file_id:f.id,name:f.name,kind:f.kind,size:f.size})))
   close()

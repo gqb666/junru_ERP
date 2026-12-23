@@ -58,7 +58,7 @@ def reap():
     raise RuntimeError("failed to drain developer workers")
 
 
-def launch(argv,root,deadline):
+def launch(argv,root,deadline,input_bytes=None):
     owned(root)
     env={"LANG":"C.UTF-8","PATH":"/usr/local/bin:/usr/bin:/bin","HOME":str(root),
          "TMPDIR":str(root),"PYTEST_DISABLE_PLUGIN_AUTOLOAD":"1","GIT_CONFIG_NOSYSTEM":"1",
@@ -74,8 +74,15 @@ def launch(argv,root,deadline):
         env.update(LD_LIBRARY_PATH=str(RUNTIME/"node"),NODE_DISABLE_COLORS="1")
         command=[str(RUNTIME/"node"/"node"),"--max-old-space-size=80",*argv[1:]]
     else:raise ValueError("unknown interpreter")
-    proc=subprocess.Popen(command,cwd=root,env=env,start_new_session=True,preexec_fn=restrict,
-         stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+    # An unlinked, per-command file on tmpfs avoids a blocked input pipe
+    # and keeps the selected rows outside the persistent project copy.
+    with tempfile.TemporaryFile(dir=WORK) as stream:
+        if input_bytes is not None:
+            stream.write(input_bytes)
+            stream.seek(0)
+        proc=subprocess.Popen(command,cwd=root,env=env,start_new_session=True,preexec_fn=restrict,
+            stdin=stream if input_bytes is not None else subprocess.DEVNULL,
+            stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
     out=bytearray()
     try:
         while True:
@@ -104,5 +111,6 @@ def job(request):
     data=json.loads(raw)
     deadline=time.monotonic()+12
     with tempfile.TemporaryDirectory(dir=WORK,prefix="repo-") as folder:
-        result=execute(data,Path(folder),lambda argv,root:launch(argv,root,deadline))
+        value=json.dumps(data["input"],ensure_ascii=False,allow_nan=False).encode("utf8") if "input" in data else None
+        result=execute(data,Path(folder),lambda argv,root:launch(argv,root,deadline,value))
     return dict(ok=True,engine="developer",network=False,**result)

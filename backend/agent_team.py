@@ -36,15 +36,11 @@ def configure(s,u,turn):
     if not turn.allowed or turn.skill and not turn.skill.get("personal"):return
     if not (explicit(turn.text) or agent_runtime.PLAN in turn.allowed or len(turn.text)>=24):return
     members={"analyst":dict(name="分析助手",profile=""),"reviewer":dict(name="复核助手",profile="")}
-    if turn.project_id:
-        members["analyst"]["name"]="代码审阅"
-        members["reviewer"]["name"]="测试审阅"
-    else:
-        channel="agent1688" if turn.shop else "chat"
-        for doc,_ in agent_space.visible(s,u,"agent",active=True):
-            item=agent_space.unpack(doc)
-            if doc.id==turn.profile.get("id") or item["channel"]!=channel or doc.origin=='global' and not agent_space.applies(item,u):continue
-            members["member_"+doc.id[:12]]=dict(name=item["name"],profile=doc.id,version=doc.version)
+    channel="agent1688" if turn.shop else "chat"
+    for doc,_ in agent_space.visible(s,u,"agent",active=True):
+        item=agent_space.unpack(doc)
+        if doc.id==turn.profile.get("id") or item["channel"]!=channel or doc.origin=='global' and not agent_space.applies(item,u):continue
+        members["member_"+doc.id[:12]]=dict(name=item["name"],profile=doc.id,version=doc.version)
     turn.task.members=members
     choices="，".join(f"{k}={v['name']}" for k,v in members.items())
     turn.task.capabilities[NAME]=agent_runtime.tool(NAME,"分配相互独立的只读任务，等待各自返回后再统一交付。协作者有 "+choices,dict(
@@ -74,12 +70,11 @@ def make_child(parent,item):
             doc=agent_space.available(s,u,member["profile"],"agent")
             need(doc.version==member["version"],"协作者已更新。",409)
             profile,_,stamp=agent_space.activate(s,u,flags,skills,doc.id,parent.shop)
-    if parent.project_id:
-        allowed={developer.BROWSE}
-        task=agent_runtime.Task(capabilities={developer.BROWSE:parent.task.capabilities[developer.BROWSE]})
-    else:
-        allowed=(parent.allowed & set(ai_access.TOOL_RIGHTS))-WRITES-{"read_accio_tool"}
-        task=agent_runtime.Task()
+    allowed=(parent.allowed & set(ai_access.TOOL_RIGHTS))-WRITES-{"read_accio_tool"}
+    task=agent_runtime.Task()
+    if developer.BROWSE in parent.task.capabilities:
+        allowed.add(developer.BROWSE)
+        task.capabilities[developer.BROWSE]=parent.task.capabilities[developer.BROWSE]
     evidence=Evidence()
     text=item["instruction"]
     child=replace(parent,text=text,previous={},profile=profile,profile_stamp=stamp,skill_id="",skill=None,
@@ -135,7 +130,7 @@ class Group:
         self.log=ctx.log
         self.emit=emit
         self.cache={}
-        self.completed={}
+        self.project_lock=asyncio.Lock()
 
     async def request(self,child,records,tools,options):
         from . import agent_graph,agent_flow
@@ -169,6 +164,19 @@ class Group:
         args=call["arguments"]
         checked=await anyio.to_thread.run_sync(child.resolve_sync,tool,args)
         sig=(tool,config.serialize(checked))
+        if tool==developer.BROWSE:
+            # Resolve once using the actual request, never the generated assignment text.
+            # Two reviewers reading the same path must review the same revision.
+            async with self.project_lock:
+                if not self.parent.project_id:
+                    def source():
+                        with db.Session() as s:
+                            return developer.workspace_project(s,self.parent.verify(s),self.parent)
+                    project=await anyio.to_thread.run_sync(source)
+                    if project:developer.bind(self.parent,project)
+                child.project_id=self.parent.project_id
+                child.project_version=self.parent.project_version
+                sig=(*sig,child.project_id,child.project_version)
         # All members use one actor, one scope, one project and one grant.
         if sig not in self.cache:
             async def fetch():
@@ -214,11 +222,11 @@ class Group:
         from . import agent_flow,chat
         key=assignment_key(self.parent,work)
         if key in self.parent.task.team_done:
-            result=self.completed[key]=self.parent.task.team_done[key]
+            result=self.parent.task.team_done[key]
             self.job.step.setdefault("assignments",[]).append(dict(agent=result["agent"],title=result["title"],
                 status="done",reads=result["reads"]))
             self.emit(chat.event("step",step=self.job.step))
-            return
+            return result
         agent=self.parent.task.members[work["agent"]]["name"]
         self.emit(self.log.begin(work["title"],agent,model=True,summary=agent))
         step=self.log.steps[-1]
@@ -270,7 +278,13 @@ class Group:
             logging.getLogger("junru").warning("delegate failed (%s)",type(exc).__name__)
             reason="协作任务中断。"
         await anyio.to_thread.run_sync(self.parent.checkpoint)
-        if child:await anyio.to_thread.run_sync(child.checkpoint)
+        if child:
+            await anyio.to_thread.run_sync(child.checkpoint)
+            if child.project_id:
+                need(not self.parent.project_id or (child.project_id,child.project_version)==
+                     (self.parent.project_id,self.parent.project_version),"协作项目已更新。",409)
+                self.parent.project_id=child.project_id
+                self.parent.project_version=child.project_version
         result=dict(agent=agent,title=work["title"],success=ok,reads=public["reads"])
         if child:
             facts=[]
@@ -283,6 +297,7 @@ class Group:
                 facts.append(dict(tool=r["tool"],data=r["data"]))
             result=merge(self.parent,child,result|dict(answer=answer[:5000] if ok else '',facts=facts))
             if len(answer)>5000:result["preview_only"]=True
+        key=assignment_key(self.parent,work)
         if ok:
             self.parent.task.team_done[key]=result
             self.parent.task.team_failed.pop(key,None)
@@ -291,22 +306,23 @@ class Group:
             self.parent.task.team_failed[key]=result
             self.parent.task.expect("team","分配并核对协作任务")
         public["status"]="done" if ok else "failed"
-        self.completed[key]=result
         self.emit(self.log.finish((agent+" · 已完成") if ok else result["error"],not ok,
                     step=step,summary=agent+" · "+(f"已核对 {public['reads']} 项" if ok and public["reads"] else "已完成" if ok else "未完成")))
         self.emit(chat.event("step",step=self.job.step))
+        return result
 
     async def run(self):
         from . import agent_flow
         todo=self.job.args["tasks"]
         count=max(1,min(self.parent.concurrency,len(todo)))
         tasks=[]
+        results=[]
         self.parent.task.team_pending=todo
         await anyio.to_thread.run_sync(task_journal.checkpoint,self.ctx)
         try:
             for start in range(0,len(todo),count):
                 tasks=[asyncio.create_task(self.work(item)) for item in todo[start:start+count]]
-                await asyncio.gather(*tasks)
+                results.extend(await asyncio.gather(*tasks))
                 # Save stable wave boundaries. Recovery can reuse completed assignments.
                 if start+count<len(todo):
                     self.parent.task.team_pending=todo[start+count:]
@@ -318,7 +334,6 @@ class Group:
             with anyio.CancelScope(shield=True):
                 await asyncio.gather(*pending,return_exceptions=True)
         self.parent.task.team_pending=[]
-        results=[self.completed[assignment_key(self.parent,item)] for item in todo]
         done=sum(1 for r in results if r["success"])
         if self.parent.attempts>=agent_flow.MAX_CALLS and done<len(todo):self.parent.partial=True
         return dict(summary=f"已完成 {done} / {len(results)} 项",completed=done,assignments=results)

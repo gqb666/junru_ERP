@@ -190,13 +190,19 @@ def archive(row):
     return stream.getvalue()
 
 
-def launch(row,text):
+def launch(row,text,stdin=None):
     files=task_journal.unseal(row.tree)
     try:argv=command(text,files)
     except ValueError:raise Rule("请检查命令或文件名。可用命令包括 "+"、".join(COMMANDS)+"。",422,"TASK_INPUT") from None
     job=dict(files=files,command=text)
     if argv[0]=="git":job["base"]=task_journal.unseal(row.original)
-    compressed=zlib.compress(config.serialize(job).encode("utf8"),3)
+    if stdin is not None:
+        need(argv[0] in ("python","node") and len(argv)>=2 and argv[1] in files,
+             "请把业务输入交给项目中的 Python 或 Node 脚本。",422,"TASK_INPUT")
+        job["input"]=stdin
+    raw=config.serialize(job).encode("utf8")
+    need(len(raw)<24*1024*1024,"请仅选择本次脚本需要的表和列。",422,"TASK_INPUT")
+    compressed=zlib.compress(raw,3)
     payload=base64.b64encode(compressed).decode("ascii")
     result=cloud.request(dict(action="project",payload=payload))
     code=result.get("exit_code")
@@ -210,7 +216,7 @@ def launch(row,text):
                 output=output[:60000],exit_code=code,command=text,passed=passed,test=testing,version=row.version)
 
 
-def terminal(user,key,version,text):
+def terminal(user,key,version,text,stdin=None):
     # Never hold SQL locks across command execution. Verify again before
     # publishing output, including when a project has advanced while testing.
     with db.Session() as s:
@@ -218,11 +224,14 @@ def terminal(user,key,version,text):
         row=project(s,u,key)
         current(row,version)
         s.expunge(row)
-    data=launch(row,text)
+    data=launch(row,text,stdin)
     with task_journal.transaction() as s:
         u=user(s)
         current(project(s,u,key,lock=True,light=True),version)
-        event(s,row,"command",data)
+        # A project can outlive a table or merchant grant. Keep business output
+        # in the authorized turn only, never in the project's shared command log.
+        public=data if stdin is None else dict(data,output="业务数据已处理，结果请在原对话中查看。")
+        event(s,row,"command",public)
         trace(s,u,"执行隔离开发命令",row.id,"退出码 "+str(data["exit_code"]))
     return data
 

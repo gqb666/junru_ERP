@@ -33,7 +33,7 @@ function evaluate(policy:Policy,role:Role,member?:Staff){
   if(limit(f.id))return limit(f.id)
   if(f.id==='skill_create'||f.id==='skill_delete'||f.id==='playbooks')return requested('library')&&!limit('library')?'':'技能库未开启'
   if(f.id==='developer'){
-   if(!requested('chat')||limit('chat'))return '需先开启业务聊天'
+   if((!requested('chat')||limit('chat'))&&(!requested('shop_chat')||limit('shop_chat')||!requested('shop')||limit('shop')))return '需先开启可用的智能体'
    if(!requested('query')||limit('query'))return '需先开启聊天内查数'
    if(!requested('files')||!requested('compute'))return '需开启个人文件和云端 Python'
   }

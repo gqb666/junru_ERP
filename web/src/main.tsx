@@ -6,8 +6,6 @@ import {api,ApiError,asMsg,AssistantIntent,Context,Filter,fresh,matchOrder,noFil
 import {Login,Shell,pages,firstPage} from './Shell'
 import {ConversationProvider} from './useConversation'
 import {IconBtn,Mark,Spin,Btn} from './ui'
-const DeveloperPage=lazy(()=>import('./Developer'))
-function Developer(){return <Suspense fallback={<div className="pad"><Spin/></div>}><DeveloperPage/></Suspense>}
 const ChatPage=lazy(()=>import('./Chat').then(m=>({default:m.Chat})))
 function Chat(){return <Suspense fallback={<div className="pad"><Spin/></div>}><ChatPage/></Suspense>}
 import {Studio} from './Studio'
@@ -40,7 +38,7 @@ function destination(){
  const hash=location.hash.slice(1)
  if(hash==='chat/excel'||hash==='agent1688/excel')return {page:hash.split('/')[0],tab:'guide:xlsx'}
  const project=/^developer\/([a-f0-9]{32})$/.exec(hash)
- if(project)return {page:'developer',tab:'project:'+project[1]}
+ if(project||hash==='developer')return {page:'chat',tab:project?'legacy-project:'+project[1]:'daily'}
  const agent=/^(chat|agent1688)\/([a-f0-9]{32})$/.exec(hash)
  if(agent)return {page:agent[1],tab:'profile:'+agent[2]}
  const link=/^stores\/inquiry\/(\d{4}-\d\d-\d\d)\/([^/]{1,160})((?:\/(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d){0,2})$/.exec(hash)
@@ -55,7 +53,7 @@ function destination(){
 }
 if(entry)history.replaceState(null,'',location.pathname+location.search+(setupProvider?'#models':initial.get('page')==='connections'?'#connections':initial.get('page')==='deals'?'#deals':initial.get('page')==='chat'?'#chat':''))
 const shows:Record<Route,React.ComponentType>={
- developer:Developer,tasks:TaskCenter,connections:Connections,ads:AdMonitor,online:OnlineAnalysis,files:FileDesk,stores:StoreDesk,
+ tasks:TaskCenter,connections:Connections,ads:AdMonitor,online:OnlineAnalysis,files:FileDesk,stores:StoreDesk,
  chat:Chat,agent1688:Chat,skills:Studio,studio:Studio,assistant_access:AssistantAccess,empty:()=> <section className="card" style={{padding:28}}>当前账号暂无可用页面，请联系管理员。</section>,
  permissions:Permissions,deals:Deals,sales:Sales,insights:Sales,plans:Plans,approval:Approval,clients:Clients,cash:Cash,inquiries:Inquiries,
  drafts:Drafts,models:Models,agents:Studio,staff:Members,audit:Audit,
@@ -152,8 +150,7 @@ function App(){
      startChatIn(['sales','inquiries','deals','cash','approval','insights','plans','ads','online'].includes(route)?d.month:'')
    }
    setToast(undefined);setStack([]);setAI(false);setRoute(r);setTab(tab||(r==='insights'?'manager':'daily'))
-   if(r==='developer'&&tab?.startsWith('project:'))history.replaceState(null,'','#developer/'+tab.slice(8))
-   else if(tab?.startsWith('profile:')&&(r==='chat'||r==='agent1688'))history.replaceState(null,'','#'+r+'/'+tab.slice(8))
+   if(tab?.startsWith('profile:')&&(r==='chat'||r==='agent1688'))history.replaceState(null,'','#'+r+'/'+tab.slice(8))
    else if(tab==='guide:xlsx'&&(r==='chat'||r==='agent1688'))history.replaceState(null,'','#'+r+'/excel')
    else if(!tab||r!=='stores'||destination().tab!==tab)history.replaceState(null,'','#'+r)
    if(!['sales','insights'].includes(r)&&(Object.values(filterRef.current).some(Boolean)||

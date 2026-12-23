@@ -99,7 +99,8 @@ def test_graph_repairs_failed_test_checks_new_revision_then_delivers_code(web,pr
     provider.reply("修复了加法，单元测试已通过。")
     answer=ask(web,"修复加法错误，运行单元测试并打包。",project=key)
     assert "已经修改，准备交付" not in answer["body"] and "已通过" in answer["body"]
-    assert provider.tools(0)=={"project_files","project_edit","project_command","project_export"}
+    assert {"project_files","project_edit","project_command","project_export",
+            "list_orders","cash_summary","execute_script"}<=provider.tools(0)
     assert "AssertionError" in str(provider.facts(3)) and "a + b" in str(provider.facts(-1))
     info=detail(web,project)
     assert info["version"]==2
@@ -109,10 +110,16 @@ def test_graph_repairs_failed_test_checks_new_revision_then_delivers_code(web,pr
     file=answer["sources"][0]["file_id"]
     with ZipFile(io.BytesIO(web.c.get("/api/work/files/"+file).content)) as z:
         assert z.read("totals.py").decode()==GOOD
-    assert web.c.get("/api/chat/history").json()["threads"]==[]
+    thread,=web.c.get("/api/chat/history").json()["threads"]
+    assert thread["id"]==answer["thread_id"] and thread["project"]==key
     threads=web.c.get("/api/chat/history?project="+key).json()["threads"]
     assert len(threads)==1 and threads[0]["id"]==answer["thread_id"]
-    post(web,"泄漏开发上下文",403,thread_id=answer["thread_id"])
+    provider.reply(fn("cash_summary",month="2027-09"))
+    provider.reply("已核对到账。")
+    follow=ask(web,"查一下 9 月到账",thread_id=answer["thread_id"])
+    assert follow["thread_id"]==answer["thread_id"] and follow["project"]==key
+    assert "修复了加法" in str(provider.requests[-2]["messages"])
+    assert len(web.c.get("/api/chat/history").json()["threads"][0]["messages"])==2
     if shutil.which("git"):
         diff=web.post("projects/"+key+"/command",dict(version=2,command="git diff"))
         assert "+    return a + b" in diff["output"]
@@ -137,12 +144,15 @@ def test_missing_receipt_and_empty_test_suite_do_not_mark_pass(web,provider,monk
     assert "尚未完成" in result["body"]
 
 
-def test_cross_project_denial_rollback_and_revocation(web,provider):
+def test_project_switch_within_thread_folder_guard_rollback_and_revocation(web,provider):
     row=seed(web)
     next_project=web.post("projects",dict(name="另一个副本"))
     provider.reply("从头开始。")
     r=ask(web,"查看项目",project=row["id"])
-    post(web,"继续处理",403,project=next_project["id"],thread_id=r["thread_id"])
+    post(web,"继续处理",409,project=next_project["id"],folder=row["folder"],thread_id=r["thread_id"])
+    provider.reply("切换好了。")
+    follow=ask(web,"继续处理",project=next_project["id"],thread_id=r["thread_id"])
+    assert follow["thread_id"]==r["thread_id"] and "从头开始。" not in str(provider.requests[-1]["messages"])
     provider.reply(fn("project_edit",files=[dict(path="ok.py",op="create",content="a=1"),
         dict(path="../outside.py",op="create",content="a=2")]))
     provider.reply("未修改。")
@@ -178,7 +188,7 @@ def test_developer_resume_after_saved_edit_does_not_repeat_write(web,provider,mo
     provider.reply(Rule("中断测试",503))
     assert post(web,"请修复代码并测试",project=row["id"])[-1]["type"]=="error"
     task,=tasks(web)
-    assert task["status"]=="paused" and task["channel"]=="developer" and task["profile"]==row["id"]
+    assert task["status"]=="paused" and task["channel"]=="chat" and task["profile"]=="" and task["project"]==row["id"]
     provider.reply(fn("project_command",command=METHOD))
     provider.reply("当前版本通过。")
     reply=resume(web,task)

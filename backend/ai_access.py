@@ -20,7 +20,7 @@ BASE = [
  ("playbooks","扩展技能目录","检索技能，按表和个人文件权限运行已审核的云端技能","工作工具"),
  ("files","个人文件和图表","读取本人文件、制作工作簿与图表","工作工具"),
  ("compute","云端 Python","隔离执行，禁用网络，仅使用本次传入数据","工作工具"),
- ("developer","开发智能体","在本人项目副本中读写代码、执行开发命令和测试，需开启业务聊天、个人文件和云端 Python","工作工具"),
+ ("developer","项目文件与命令","允许现有智能体读写本人项目、运行命令和测试，需开启聊天内查数、个人文件和云端 Python","工作工具"),
  ("accio","平台工具目录","检索平台工具。读店铺还需店铺权限，业务操作逐次由超级管理员确认","工作工具"),
  ("shop","1688 店铺分析","读取授权店铺的经营数据，不自动投放","工作工具"),
  ("external","MCP 接入","外部令牌与工具调用","外部工具"),
@@ -117,8 +117,8 @@ def flags(u,model=None):
     if model and model["mode"] in ("off","blocked"):out.difference_update({"entry","chat","shop_chat"})
     if "library" not in out:out.difference_update({"skill_create","skill_delete","playbooks"})
     if not {"query","shop"}<=out:out.discard("shop_chat")
-    if not {"chat","files","compute","query"}<=out:out.discard("developer")
     if not {"chat","shop_chat"}&out or not allowed_tools(u):out.discard("query")
+    if not {"files","compute","query"}<=out:out.discard("developer")
     return out
 
 def require_flag(u,key,model=None):

@@ -44,10 +44,30 @@ def unseal(state):
     return json.loads(zlib.decompress(base64.b64decode(config.decrypt(state["data"]),validate=True)))
 
 
-def stamp(turn):
+def stamp(turn,allowed=None):
     return config.hash_body([turn.actor,turn.scope,turn.policy,turn.profile_stamp,turn.skill_id,
-        (turn.skill or {}).get("version"),turn.directory_id,sorted(turn.allowed),
+        (turn.skill or {}).get("version"),turn.directory_id,sorted(turn.allowed if allowed is None else allowed),
         sorted(turn.shop_names),turn.batch.compute if turn.batch else None]+([turn.project_id,turn.project_version] if turn.project_id else []))
+
+
+def matches(row,turn,data):
+    """Recognize a 4.0.0 checkpoint only if the complete previous grant still matches."""
+    if row.control==stamp(turn):return True
+    if "project" in data:return False
+    from . import developer,agent_team
+    if row.channel!="developer":
+        return row.control==stamp(turn,turn.allowed-set(developer.LABELS))
+    if not turn.project_id or not set(developer.LABELS)<=turn.allowed:return False
+    old=set(developer.LABELS)
+    if agent_team.explicit(turn.text) or len(turn.text)>=24:old.add(agent_team.NAME)
+    return row.control==config.hash_body([turn.actor,turn.scope,turn.policy,"","",None,turn.directory_id,
+        sorted(old),[],None,turn.project_id,turn.project_version])
+
+
+def project_of(row,progress=None):
+    if row.channel=="developer":return row.profile
+    if progress is None:progress=json.loads(config.decrypt(row.progress_enc) or "{}")
+    return progress.get("project","")
 
 
 def stage(state):
@@ -61,8 +81,9 @@ def start(turn):
         if turn.resume_state is not None:
             row=s.get(TaskRun,turn.archive.key,with_for_update=True)
             need(row and row.actor_id==u.id and row.version==turn.resume_version and row.state=="paused"
-                 and not row.risk and row.control==stamp(turn),"任务状态已变化，请刷新。",409)
+                 and not row.risk and matches(row,turn,turn.resume_state),"任务状态已变化，请刷新。",409)
             row.state="running"
+            row.control=stamp(turn)
             row.lease=INSTANCE
             row.updated=now()
             row.version+=1
@@ -72,9 +93,10 @@ def start(turn):
             need(not s.scalar(select(TaskRun.id).filter_by(actor_id=u.id,request_key=turn.key)),
                  "这条请求已有任务记录，请打开任务中心。",409)
             state=dict(text=turn.text,month=turn.month,last=turn.last,policy=turn.policy,skill=turn.skill_id,
-                       documents=list(turn.documents),thread=turn.thread)
-            row=TaskRun(id=turn.archive.key,actor_id=u.id,thread=turn.thread,channel="developer" if turn.project_id else "agent1688" if turn.shop else "chat",
-                folder=turn.directory_id,profile=turn.project_id or turn.profile.get("id",""),fingerprint=turn.scope,
+                       project=turn.project_id,documents=list(turn.documents),thread=turn.thread)
+            row=TaskRun(id=turn.archive.key,actor_id=u.id,thread=turn.thread,channel="agent1688" if turn.shop else "chat",
+                folder=turn.directory_id,profile=turn.profile.get("id",""),fingerprint=turn.scope,
+                progress_enc=summary(turn,[],[]),
                 control=stamp(turn),state="running",request_key=turn.key,label_enc=config.encrypt(turn.text[:100]),
                 checkpoint=seal(state),lease=INSTANCE,has_images=bool(turn.images))
             s.add(row)
@@ -115,6 +137,7 @@ def summary(turn,records,steps):
     done=sum(1 for s in steps if s.get("tool") and s["status"]=="done")
     values=dict(requests=turn.requests,calls=done,plan=turn.task.checklist(turn,records),
                 stage=steps[-1]["title"] if steps else "准备任务")
+    if turn.project_id:values["project"]=turn.project_id
     return config.encrypt(config.serialize(values))
 
 
@@ -123,7 +146,7 @@ def checkpoint_data(ctx):
     ev=turn.evidence
     sc=turn.scope_state
     checkpoint=dict(text=turn.text,month=turn.month,last=turn.last,policy=turn.policy,skill=turn.skill_id,
-        documents=list(turn.documents),thread=turn.thread,requests=turn.requests,attempts=turn.attempts,
+        project=turn.project_id,documents=list(turn.documents),thread=turn.thread,requests=turn.requests,attempts=turn.attempts,
         steps=[s for s in ctx.log.steps if s["status"]!="running"],
         blocks={k:v for k,v in turn.archive.blocks.items() if k.startswith("s")},
         executed=ctx.executed,records=ctx.records,items=turn.task.items,required=turn.task.required,
@@ -219,11 +242,12 @@ def restore(ctx):
     ctx.executed.extend(data["executed"])
     ctx.records.extend(data["records"])
     by_id={s["id"]:s for s in ctx.log.steps}
-    for r in ctx.records:
+    from . import developer
+    for index,r in enumerate(ctx.records):
         if r["result"].get("success"):
-            key=(r["tool"],config.serialize(r.get("resolved",r["args"])))
-            if turn.project_id:key=(*key,r["result"]["data"].get("version"))
-            ctx.seen.add(key)
+            ctx.seen.add(developer.signature(r["tool"],r.get("resolved",r["args"]),
+                                             r["result"]["data"].get("version") if r["tool"] in developer.LABELS else 0,
+                                             ctx.records[:index]))
         if r.get("step"):r["step"]=by_id.get(r["step"]["id"],r["step"])
     if turn.batch and "batch" in data:
         for k,value in data["batch"].items():
@@ -246,10 +270,11 @@ def visible(s,req,key):
     need(row and row.actor_id==u.id and row.state!="removed",MISSING,404)
     _,_,_,_,scope=chat.member_context(s,u,row.channel=="agent1688")
     need(row.fingerprint==scope,MISSING,404)
-    if row.channel=="developer":
+    project=project_of(row)
+    if project:
         from . import projects
-        projects.project(s,u,row.profile,light=True)
-    elif row.profile:agent_space.available(s,u,row.profile,"agent")
+        projects.project(s,u,project,light=True)
+    if row.channel!="developer" and row.profile:agent_space.available(s,u,row.profile,"agent")
     return u,row
 
 
@@ -266,10 +291,11 @@ def prepare(s,req,key,version):
     question=dict(text=data["text"],key=row.request_key.split(":",1)[1],month=data["month"],policy=data["policy"],
                   folder=row.folder,skill=data["skill"],profile=row.profile,thread_id=row.thread if data["last"] else "",
                   file_ids=data["documents"])
-    if row.channel=="developer":question.update(project=row.profile,profile="")
+    question["project"]=data.get("project",project_of(row))
+    if row.channel=="developer":question["profile"]=""
     if not data["documents"]:question.pop("file_ids")
     turn=chat.prepare(s,req,question,row.channel=="agent1688")
-    need(turn.last==data["last"] and row.control==stamp(turn),"模型、权限或会话已更新，请重新发起任务。",409)
+    need(turn.last==data["last"] and matches(row,turn,data),"模型、权限或会话已更新，请重新发起任务。",409)
     need(data.get("requests",0)<60 and data.get("attempts",0)<60,"本轮执行额度已用完，请在会话中继续。",409)
     turn.thread=row.thread
     turn.archive.key=row.id
@@ -287,9 +313,13 @@ def erase(s,u,thread):
 
 
 def public(row):
-    return dict(id=row.id,version=row.version,title=config.decrypt(row.label_enc),channel=row.channel,
-                profile=row.profile,folder=row.folder,thread=row.thread,status=row.state,label=stage(row.state),
-                created=row.created_at,updated=row.updated,progress=json.loads(config.decrypt(row.progress_enc) or "{}"))
+    progress=json.loads(config.decrypt(row.progress_enc) or "{}")
+    project=project_of(row,progress)
+    progress.pop("project",None)
+    legacy=row.channel=="developer"
+    return dict(id=row.id,version=row.version,title=config.decrypt(row.label_enc),channel="chat" if legacy else row.channel,
+                profile="" if legacy else row.profile,project=project,folder=row.folder,thread=row.thread,status=row.state,
+                label=stage(row.state),created=row.created_at,updated=row.updated,progress=progress)
 
 
 @router.get("")
@@ -302,13 +332,19 @@ def tasks(req:Request):
             try:scopes["agent1688" if shop else "chat"]=chat.member_context(s,u,shop)[4]
             except Rule:continue
         from . import ai_access
-        if "chat" in scopes and "developer" in ai_access.flags(u):scopes["developer"]=scopes["chat"]
-        available=set(s.scalars(select(CodeProject.id).filter_by(actor_id=u.id,removed=False))) if "developer" in scopes else set()
+        available=set(s.scalars(select(CodeProject.id).filter_by(actor_id=u.id,removed=False))) if "developer" in ai_access.flags(u) else set()
         rows=s.scalars(select(TaskRun).options(defer(TaskRun.checkpoint)).where(
             TaskRun.actor_id==u.id,TaskRun.state!="removed").order_by(TaskRun.updated.desc()))
         profiles={d.id for d,_ in agent_space.visible(s,u,"agent",active=True)}
-        return dict(items=[public(row) for row in rows if row.fingerprint==scopes.get(row.channel)
-                           and (row.profile in available if row.channel=='developer' else not row.profile or row.profile in profiles)][:200])
+        items=[]
+        for row in rows:
+            if row.fingerprint!=scopes.get("chat" if row.channel=="developer" else row.channel):continue
+            item=public(row)
+            if item["profile"] and item["profile"] not in profiles:continue
+            if item["project"] and item["project"] not in available:continue
+            items.append(item)
+            if len(items)==200:break
+        return dict(items=items)
 
 
 @router.get("/{key}/detail")

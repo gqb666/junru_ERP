@@ -135,13 +135,17 @@ def execute(turn,args,data):
                 except Exception:
                     for item in records:artifacts.remove(u,item["id"])
                     raise
-    if tables:
-        turn.task.tables=tables
-        turn.task.focus=focus
-        if turn.batch:
-            turn.batch.script=turn.batch.calculated=True
-            if not turn.batch.exported or any(r["kind"]=="xlsx" for r in records):
-                turn.batch.tables=tables
-                turn.batch.focus=focus
-            if any(r["kind"]=="xlsx" for r in records):turn.batch.exported=True
+    if tables:stage_tables(turn,tables,focus,any(r["kind"]=="xlsx" for r in records))
     return response["text"],records
+
+
+def stage_tables(turn,tables,focus,exported=False):
+    """Use one verified set of tables across project commands and one-off scripts."""
+    turn.task.tables=tables
+    turn.task.focus=focus
+    if turn.batch:
+        turn.batch.script=turn.batch.calculated=True
+        if not turn.batch.exported or exported:
+            turn.batch.tables=tables
+            turn.batch.focus=focus
+        if exported:turn.batch.exported=True

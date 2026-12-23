@@ -1,9 +1,9 @@
-import {useEffect,useLayoutEffect,useRef,useState} from 'react'
+import {lazy,Suspense,useEffect,useLayoutEffect,useRef,useState} from 'react'
 import Sender,{type SenderRef} from '@ant-design/x/es/sender'
 import Welcome from '@ant-design/x/es/welcome'
 import {
  ArrowDown,ArrowUp,Blocks,History,Info,PanelLeftClose,ShieldAlert,
- FolderOpen,Square,SquarePen,X,
+ FileCode2,FolderOpen,Square,SquarePen,X,
 } from 'lucide-react'
 import {api,type Skill,useApp,personalSkills,usableAsset} from './domain'
 import {Btn,IconBtn,Mark,Notice,Spin} from './ui'
@@ -17,6 +17,7 @@ import {ExportButton} from './WorkChart'
 import {useChatFiles} from './ChatFiles'
 import {ChatWelcome} from './ChatWelcome'
 
+const ProjectFiles=lazy(()=>import('./ProjectFiles'))
 const overlayWidth='(max-width: 1080px)'
 
 function AboutChat(){
@@ -67,7 +68,10 @@ export function Chat(){
  })
  const [drawerOpen,setDrawerOpen]=useState(false)
  const [small,resize]=useState(()=>window.matchMedia(overlayWidth).matches)
- const historyOpen=small?drawerOpen:desktopHistory==='open'
+ const [inspecting,inspect]=useState(tab.startsWith('legacy-project:'))
+ useEffect(()=>{if(tab.startsWith('legacy-project:'))inspect(true)},[tab])
+ const projectOpen=can('developer')&&inspecting
+ const historyOpen=!projectOpen&&(small?drawerOpen:desktopHistory==='open')
  const historyAction=historyOpen&&!small?'隐藏侧边栏':'历史会话'
  const started=!!current||!!attempt
  const [welcome,restartWelcome]=useState(0)
@@ -77,6 +81,7 @@ export function Chat(){
   if(started&&!small)setDesktopHistory(state=>state==='auto'?'open':state)
  },[started,small])
  function setHistoryOpen(open:boolean){
+  if(open)inspect(false)
   if(small){setDrawerOpen(open);return}
   setDesktopHistory(open?'open':'hidden')
   try{
@@ -237,7 +242,7 @@ export function Chat(){
   setHistoryOpen(false)
   window.requestAnimationFrame(()=>historyButton.current?.focus({preventScroll:true}))
  }
- return <section className={'chat-page'+(historyOpen?' history-open':'')}>
+ return <section className={'chat-page'+(historyOpen?' history-open':'')+(projectOpen?' project-open':'')}>
   {historyOpen&&small&&<button type="button" className="chat-shade" tabIndex={-1} aria-label="关闭历史会话" onClick={closeHistory}/>}
   <ChatHistory items={threads} active={current} sessionId={sessionId} sendingTitle={busy?selected?.title||attempt?.question.slice(0,60):undefined} select={switchThread} remove={chat.deleteThread} loading={chat.fetching} error={chat.error}
    request={()=>void chat.history()} close={closeHistory} locked={locked} open={historyOpen} small={small}/>
@@ -246,6 +251,8 @@ export function Chat(){
    <div className="chat-heading"><h1>{profile?.name||(shop?'1688 智能体':'业务聊天')}</h1>{ready&&<AboutChat/>}{sessionId&&<SessionMenu key={sessionId} id={sessionId}/>}</div>
    <div className="chat-actions">
     <button type="button" className="chat-toolbtn switch-workspace" aria-label="切换工作区" title="切换工作区" disabled={locked||uploading} onClick={uploads.switchFolder}><FolderOpen size={17}/><span>切换工作区</span></button>
+    {can('developer')&&<button type="button" className="chat-toolbtn project-switch" aria-label="项目文件" title="项目文件、差异与终端" aria-expanded={projectOpen} aria-controls="chat-project"
+     onClick={()=>{setDrawerOpen(false);inspect(!inspecting)}}><FileCode2 size={17}/></button>}
     {!!current&&!!messages.length&&<ExportButton thread={current}/>}
     <button type="button" ref={historyButton} className="chat-toolbtn" aria-label={historyAction} title={historyAction} aria-expanded={historyOpen} aria-controls="chat-history-panel"
      onClick={()=>setHistoryOpen(!historyOpen)}>
@@ -316,5 +323,6 @@ export function Chat(){
     </div>:!empty&&<div className="chat-wrap chat-bottom"><Notice>当前账号尚未分配聊天模型。</Notice></div>}
    </div>
   </div>
+  {projectOpen&&<Suspense fallback={null}><ProjectFiles small={small} close={()=>inspect(false)}/></Suspense>}
  </section>
 }

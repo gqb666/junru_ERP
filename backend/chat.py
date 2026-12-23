@@ -101,6 +101,7 @@ def visible_messages(s,u,docs,scope,shop=False):
     # Batch reference checks so replaying a long thread has a bounded query count.
     # Never trust client-supplied links or assume that a historical row remains visible.
     messages=[]
+    folders={}
     keys={}
     for doc in docs:
         if not doc or doc.kind!=(shop_agent.KIND if shop else KIND) or doc.actor_id!=u.id:continue
@@ -109,8 +110,12 @@ def visible_messages(s,u,docs,scope,shop=False):
             return s.scalar(select(Draft.result["turn_v2"].as_string()).where(
                 Draft.id==doc.id,Draft.actor_id==u.id,Draft.fingerprint==doc.fingerprint,Draft.kind==doc.kind))
         msg=decode_turn(doc.payload_enc,load_block)
-        if doc.origin.startswith("dv:"):
-            try:developer.projects.project(s,u,msg.get("project"),light=True)
+        if msg.get("project") or doc.origin.startswith("dv:"):
+            try:
+                ident=msg.get("project")
+                if doc.origin.startswith("dv:") and (not ident or doc.origin!=developer.origin(ident)):continue
+                if ident not in folders:folders[ident]=developer.projects.project(s,u,ident,light=True).folder
+                msg["folder"]=folders[ident]
             except Rule:continue
         # Older builds could save a provider command as the answer. Keep the
         # original record, but never render or forward the broken response.
@@ -196,15 +201,14 @@ def history(s,req,shop=False):
     q=select(Draft).filter_by(actor_id=u.id,kind=shop_agent.KIND if shop else KIND).where(Draft.fingerprint.in_(scopes)).order_by(Draft.created_at.desc(),Draft.id.desc()).limit(150)
     profile=history_profile(s,u,req,shop)
     project=txt(getattr(req,"query_params",{}).get("project"),"项目",48,False)
-    if project:
-        need(not shop and not profile,"请选择独立项目。")
-        developer.projects.project(s,u,project,light=True)
-        q=q.where(Draft.origin==developer.origin(project))
-    elif profile:q=q.where(Draft.origin==agent_space.thread_origin(profile,shop))
-    else:q=q.where(~Draft.origin.startswith("ap:"),~Draft.origin.startswith("dv:"))
+    if project:developer.projects.project(s,u,project,light=True)
+    if profile:q=q.where(Draft.origin==agent_space.thread_origin(profile,shop))
+    else:q=q.where(~Draft.origin.startswith("ap:"))
     for item,msg in visible_messages(s,u,s.scalars(q.options(defer(Draft.result))),scope,shop):
         record=out.setdefault(item.model_name,dict(id=item.model_name,title="",updated_at=item.created_at,messages=[]))
-        message={k:msg[k] for k in ("question","answer","sources","skill","steps","model","month","retryable","attachments","plan","incomplete") if k in msg}
+        # The newest visible turn determines the current working context.
+        if not record["messages"] and msg.get("project"):record.update(project=msg["project"],folder=msg["folder"])
+        message={k:msg[k] for k in ("question","answer","project","folder","sources","skill","steps","model","month","retryable","attachments","plan","incomplete") if k in msg}
         meta=msg.get("batch") if shop else None
         if not meta or table_details.permitted(u,meta):
             info=meta or {}
@@ -212,7 +216,7 @@ def history(s,req,shop=False):
                                                 info.get("focus",0),info.get("snapshot_export",info.get("exported",False))))
         record["messages"].insert(0,message|chat_media.public(msg["answer"],item.id,shop,profile))
         record["title"]=msg["question"][:60]
-    return dict(threads=list(out.values()))
+    return dict(threads=[t for t in out.values() if not project or t.get('project')==project])
 
 
 def delete(s,req,data,shop=False):
@@ -221,11 +225,11 @@ def delete(s,req,data,shop=False):
     key=txt(data.get("id"),"会话",48)
     q=select(Draft).filter_by(actor_id=u.id,kind=shop_agent.KIND if shop else KIND,model_name=key)
     if shop:q=q.where(Draft.fingerprint==scope)
-    if data.get("project"):
-        developer.projects.project(s,u,data["project"],light=True)
-        q=q.where(Draft.origin==developer.origin(data["project"]))
-    else:q=q.where(~Draft.origin.startswith("dv:"))
+    if data.get("project"):developer.projects.project(s,u,data["project"],light=True)
     docs=list(s.scalars(q.options(defer(Draft.result))))
+    if data.get("project"):
+        need(any(m.get("project")==data["project"] for _,m in visible_messages(s,u,docs,scope,shop)),
+             "会话不存在",404,"NOT_FOUND")
     need(docs,"会话不存在",404,"NOT_FOUND")
     # The trial DB account has UPDATE but no DELETE on jr2_drafts. Erase the
     # encrypted question/answer itself, then detach the tombstone from the chat.
@@ -305,7 +309,7 @@ class Turn:
     collaborator:str=''
 
     @property
-    def run_key(self):return (self.actor,'developer' if self.project_id else self.shop)
+    def run_key(self):return (self.actor,self.shop)
 
     @property
     def skill_name(self):
@@ -449,7 +453,7 @@ class Turn:
                  skill=self.skill_name,steps=steps,
                  references=sorted(evidence.refs),prior=state_data,model=self.model,
                  binding=self.policy,masked=masked[:2800],aliases=aliases)
-        if self.project_id:msg['project']=self.project_id
+        if self.project_id:msg.update(project=self.project_id,folder=self.directory_id)
         if self.task.items or self.task.required:msg["plan"]=self.task.checklist(self,self.task_records)
         if self.task.incomplete:msg["incomplete"]=self.task.incomplete
         if self.attachments:msg["attachments"]=list(self.attachments)
@@ -464,7 +468,7 @@ class Turn:
             if self.batch:shop_batch.assert_rights(u,self,self.batch.tools,self.batch.script)
             last=s.scalar(latest(u,self.thread,shop=self.shop))
             need((last.id if last else "")==self.last,"会话已更新或已删除，请刷新后重试。",409)
-            doc=Draft(id=self.archive.key,kind=shop_agent.KIND if self.shop else KIND,status="未完成" if self.task.incomplete else "已完成",origin=developer.origin(self.project_id) if self.project_id else agent_space.thread_origin(self.profile.get("id"),self.shop),request_key=self.key,model_name=self.thread,
+            doc=Draft(id=self.archive.key,kind=shop_agent.KIND if self.shop else KIND,status="未完成" if self.task.incomplete else "已完成",origin=agent_space.thread_origin(self.profile.get("id"),self.shop),request_key=self.key,model_name=self.thread,
                       actor_id=u.id,fingerprint=self.scope,payload_enc=encrypted,result=self.archive.blocks or None)
             s.add(doc)
             task_journal.finish(s,self,steps)
@@ -510,14 +514,17 @@ def prepare(s,req,d,shop=False):
     need(not s.scalar(select(Draft.id).filter_by(actor_id=u.id,request_key=key)),"这条消息已保存，请查看历史会话。",409)
     profile_id=txt(d.get("profile"),"智能体",48,False)
     project=txt(d.get("project"),"项目",48,False)
+    folder=None
+    if "folder" in d:
+        from .workspace_files import resolve
+        node=resolve(s,u,d.get("folder") or "")
+        folder=node.id if node.parent_id else ""
     if project:
-        need(not shop and not profile_id and not any(d.get(k) for k in ("skill","attachments","image","file_ids","file_id","prior_style")),
-             "开发项目只能使用对应项目的文件。",403,"FORBIDDEN")
-        developer.projects.project(s,u,project,light=True)
-        profile,external,stamp,selection={},{},'',''
-    else:
-        profile,external,stamp=agent_space.activate(s,u,flags,items,profile_id,shop)
-        selection=txt(d.get("skill"),"技能",110,False) or skills.matches(items,u,flags,text,shop)
+        target=developer.projects.project(s,u,project,light=True)
+        need(folder is None or folder==target.folder,"所选项目和工作区不一致，请重新选择。",409,"STALE_VERSION")
+        folder=target.folder
+    profile,external,stamp=agent_space.activate(s,u,flags,items,profile_id,shop)
+    selection=txt(d.get("skill"),"技能",110,False) or skills.matches(items,u,flags,text,shop)
     skill=chosen_skill(u,items,flags,selection,shop)
     need(model["mode"]=="remote","尚未分配聊天模型，请联系管理员配置。",409,"MODEL_REQUIRED")
     policy=model_key(model)
@@ -560,12 +567,15 @@ def prepare(s,req,d,shop=False):
         docs=list(s.scalars(latest(u,thread,agent_flow.MEMORY_TURNS,shop)))
         visible={doc.id:msg for doc,msg in visible_messages(s,u,docs,scope,shop)}
         need(docs and docs[0].id in visible,"该会话不可用，请新建对话。",404)
-        origin=developer.origin(project) if project else agent_space.thread_origin(profile_id,shop)
-        need(all(doc.origin==origin if profile_id or project else not doc.origin.startswith(("ap:","dv:")) for doc in docs),
+        origin=agent_space.thread_origin(profile_id,shop)
+        need(all(doc.origin==origin if profile_id else not doc.origin.startswith("ap:") for doc in docs),
              "请在原智能体继续此会话。",403,"FORBIDDEN")
         last_id=docs[0].id
         last=visible[last_id]
-        if "query" in flags and last.get("binding") in (None,policy):
+        if "project" not in d and last.get("project") and (folder is None or folder==last.get("folder")):
+            project=last["project"]
+            folder=last.get("folder","")
+        if "query" in flags and last.get("binding") in (None,policy) and last.get("project","") in ("",project):
             previous=last.get("prior",{})
         # Preserve consecutive turns only. Never transmit historical 2.8 replies
         # or forward messages from a different provider, role or login.
@@ -573,6 +583,7 @@ def prepare(s,req,d,shop=False):
         for doc in docs:
             msg=visible.get(doc.id)
             if not msg or msg.get("binding")!=policy or "masked" not in msg:break
+            if msg.get("project") and msg["project"]!=project:break
             history_for_template.append((doc,msg))
             question=msg["question"][:1400];reply=msg["masked"][:1600]
             if len(question)+len(reply)>budget:
@@ -627,19 +638,14 @@ def prepare(s,req,d,shop=False):
         archive=archive,template=template,excel_method=excel_skill.auto(text,template,flags,allowed,skill,profile),
         shop_names=shop_names,plans=plans,concurrency=acl.query_concurrency(u),batch=batch,prior_book=prior_book)
     from . import agent_team
-    if project:
-        developer.configure(s,u,turn,project)
-        agent_team.configure(s,u,turn)
-        return turn
-    if d.get("folder"):
-        from .workspace_files import resolve
-        node=resolve(s,u,d["folder"])
-        turn.directory_id=node.id if node.parent_id else ""
+    turn.directory_id=folder or ""
     turn.preferences=personal_memory.read(s,u,turn)
     agent_runtime.configure(turn)
     from . import agent_intake
     from .workflows import Identity
-    if not isinstance(req,Identity):agent_intake.configure(u,turn)
+    if not isinstance(req,Identity):
+        developer.configure(s,u,turn,project,flags)
+        agent_intake.configure(u,turn)
     agent_team.configure(s,u,turn)
     return turn
 

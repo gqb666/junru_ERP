@@ -10,17 +10,20 @@ GUIDANCE = """遇到批量、跨对象或多步骤任务，先按本轮原话判
 运行后对照原问题逐项检查范围、行数、空值、单位、合计、明细和文件。报错先看错误与输入字段，修改脚本重算，复用已取数据。只补缺少的部分，勿重复提交文件或外部操作。用户同时要明细和汇总时，正文要有实际明细，数量多时给前几行及完整入口，文件须包含全量所需明细。没有匹配、来源不全、缺权限或未成功的项目分别说清，不能只答已完成。"""
 
 
-def results(records):
+def results(records,*,queries_only=False):
     """Exactly the successful read projections the model saw. No raw job data."""
     facts=[]
     for entry in records:
         name=entry["tool"]
         result=entry["result"]
         if not result.get("success") or "data" not in result:continue
-        if name in WRITES|{"task_plan","execute_script","inspect_tables","prepare_business_draft","remember_preference"}:continue
+        if name in WRITES|{"task_plan","execute_script","inspect_tables","prepare_business_draft","remember_preference",
+                            "project_edit","project_export","project_files"}:continue
+        if name=="project_command" and (queries_only or not result["data"].get("passed")):continue
         if name=="delegate_tasks":
             for work in result["data"].get("assignments",()):
                 for row in work.get("facts",()):
+                    if row.get("tool")=="project_files":continue
                     if row["data"].get("action")!="inquiry_messages" and row not in facts:facts.append(row)
         elif result["data"].get("action")!="inquiry_messages":facts.append(dict(tool=name,data=result["data"]))
     need(facts,"本轮还没有成功的读取结果，请先获取所需数据。",422,"BATCH_INPUT")
@@ -62,6 +65,7 @@ def wants_file(question):
     formats=export_formats(question)
     if formats:return "xlsx" in formats
     text=re.sub(r"\s+","",question)
+    text=re.sub(r"导出(?:为)?(?:当前|这个|该)?(?:项目|源码|代码|压缩包|zip)","",text,flags=re.I)
     return bool(re.search(r"excel|xlsx|工作簿|导出",text,re.I)
                 and not re.search(r"不(?:用|要|需要|必)?(?:做|生成|制作)?(?:excel|导出|表格|文件)|无需导出|只要文字",text,re.I))
 
@@ -90,8 +94,9 @@ def outstanding(turn,records):
         return "上次计算未通过。根据错误修正脚本，复用已取数据。"
     if ("create_workbook" in turn.allowed and not any(s.get("file_kind")=="xlsx" for s in turn.evidence.sources)
             and (batch and batch.audit and batch.audit.request.export or
-                 wants_file(turn.text) and not ("file/png" in turn.task.required and not re.search("excel|xlsx|工作簿",turn.text,re.I)) and any(r["tool"] in ("run_python","batch_shop_data","execute_script") and
-                    r["result"].get("success") and (r["result"]["data"].get("script") or r["tool"] in ("run_python","execute_script")) for r in records))):
+                 wants_file(turn.text) and not ("file/png" in turn.task.required and not re.search("excel|xlsx|工作簿",turn.text,re.I)) and any(r["tool"] in ("run_python","batch_shop_data","execute_script","project_command") and
+                    r["result"].get("success") and (r["result"]["data"].get("script") or r["tool"] in ("run_python","execute_script")
+                    or r["tool"]=="project_command" and r["result"]["data"].get("tables")) for r in records))):
         return "用户要求的 Excel 尚未生成。沿用本轮结果生成文件，不重复查询或重算。"
     return ""
 

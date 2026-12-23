@@ -170,6 +170,26 @@ def mock_provider(chat_only=False,roles=False):
                     call=dict(name="write_file",arguments=json.dumps(dict(name="本周工作安排.md",content="# 本周工作安排\\n核对渠道来源，逐店检查待跟进项。")))
                     msg=dict(role="assistant",content="",tool_calls=[dict(id="employee",type="function",function=call)])
                     return self.reply(200,{"choices":[{"message":msg,"finish_reason":"tool_calls"}]})
+                if question in ("核对九月的净到账金额","查三店投放，写 ads.py 算整体询盘成本并运行"):
+                    from developer_fixture import ANALYZE
+                    ledger=question.startswith("核对九月")
+                    actions=[("cash_summary",dict(month="2027-09"))] if ledger else [
+                        ("shop_1688_ad_compare",dict(start="2026-12-14",end="2026-12-20")),
+                        ("project_edit",dict(files=[dict(path="ads.py",op="create",content=ANALYZE)])),
+                        ("project_command",dict(command="python ads.py",source="results",as_tables=True))]
+                    results=[json.loads(m["content"]) for m in body["messages"] if m["role"]=="tool"]
+                    n=len(results)
+                    if n<len(actions):
+                        name,arguments=actions[n]
+                        call=dict(name=name,arguments=json.dumps(arguments))
+                        msg=dict(role="assistant",content="",tool_calls=[dict(id="both_"+str(n),type="function",function=call)])
+                        return self.reply(200,{"choices":[{"message":msg,"finish_reason":"tool_calls"}]})
+                    if ledger:answer="本月净到账 "+results[0]["data"]["net_received"]+" 元。"
+                    elif results[-1].get("data",{}).get("tables"):
+                        spend,count,cpl=results[-1]["data"]["tables"][0]["rows"][0]
+                        answer=f"三店合计消耗 {spend:,.2f} 元，广告询盘 {count} 次，整体询盘成本 **{cpl:.2f} 元**。按各店相加，未跨店去重。"
+                    else:answer="脚本没有获得店铺数据。"
+                    return self.reply(200,{"choices":[{"message":dict(role="assistant",content=answer),"finish_reason":"stop"}]})
                 if question=="修复加法并运行测试，打包项目":
                     from developer_fixture import METHOD,BAD
                     from backend.projects import digest

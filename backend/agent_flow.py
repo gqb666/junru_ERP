@@ -105,10 +105,7 @@ def compact_records(turn,records):
 
 
 def messages(turn,records,*,plain=False):
-    if getattr(turn,"project_id",""):
-        from .developer import INTRO
-        system=INTRO
-    elif getattr(turn,"shop",False):
+    if getattr(turn,"shop",False):
         from . import shop_agent
         system=shop_agent.system(turn)+"\n"+REPLY_STYLE
     else:system=business_system(turn)
@@ -270,7 +267,7 @@ async def invoke(turn,records,allow_tools,*,repairing=False,retry_length=False):
     prompt=final_messages(turn,facts) if final else messages(turn,facts,plain=compact or turn.transport!="native")
     if retry_length:
         prompt[0]["content"]+="\n上次模型输出未完成。保留本轮已核对的数据，勿重复已成功的操作。简洁完整地回答，不要复述输入。制表用连续区域填写样式和公式。"
-    if can_choose and not getattr(turn,"project_id",""):
+    if can_choose:
         prompt[0]["content"]+="\n把相互独立的只读查询放在同一轮，每项分别写明店铺、对象和日期，系统会按成员设置并行处理。需要上一项结果才能确定参数的查询，以及绘图、制表，等拿到结果后再请求。"
     if can_choose and records:
         repair={r["tool"] for r in records if r["round"]==records[-1]["round"] and r.get("repairable")}

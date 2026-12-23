@@ -399,3 +399,12 @@
 .agent-plan {margin:0 0 6px 28px;display:grid;gap:3px;font-size:13px;line-height:1.6;color:var(--muted);overflow-wrap:anywhere}
 .agent-plan>div{display:flex;gap:8px;align-items:baseline}
 .agent-plan [data-done=true] span{color:var(--teal)}
+
+@media(max-width:430px){
+ .chat-title:has(.project-switch) .chat-toolbtn{padding-inline:6px}
+ .chat-title:has(.project-switch) .chat-actions{gap:0}
+}
+@media(max-width:360px){
+ .chat-title:has(.project-switch){padding-inline:8px}
+ .chat-title:has(.project-switch) .chat-toolbtn{padding-inline:4px}
+}

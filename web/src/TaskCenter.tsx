@@ -2,19 +2,19 @@ import {useEffect,useRef,useState} from 'react'
 import {ArrowUpRight,BookOpen,CalendarClock,Check,ChevronRight,Clock3,FolderClosed,ListChecks,Pause,Play,Plus,RefreshCw,Trash2} from 'lucide-react'
 import {api,asMsg,useApp,when} from './domain'
 import {Btn,Empty,Field,Find,FormError,IconBtn,PageTitle,Spin} from './ui'
-import {folderKey,folderPath,useFolders} from './Folders'
+import {rememberFolder,folderPath,useFolders} from './Folders'
 import {WorkDialog} from './Operations'
 import {readReply} from './useConversation'
 import './task-center.css'
 import {Workflows} from './Workflows'
 
-type Channel='chat'|'agent1688'|'developer'
+type Channel='chat'|'agent1688'
 type Run={id:string;title:string;updated:string;created:string;channel:Channel;status:string;label:string;
  folder:string;thread:string;profile:string;version:number;progress:{stage?:string;calls?:number;requests?:number;plan?:{title:string;done:boolean}[]}}
 type Memo={id:string;text:string;updated:string;version:number;channel:Channel;profile:string;folder:string;enabled:boolean;stale?:boolean}
 type Directory=ReturnType<typeof useFolders>
 type Section='runs'|'memory'|'workflows'
-const labels={developer:'开发智能体',chat:'业务聊天',agent1688:'1688 智能体'}
+const labels={chat:'业务聊天',agent1688:'1688 智能体'}
 const unfinished=['paused','image','blocked','incomplete']
 
 function EditMemory({item,folders,close,refresh}:{item?:Memo;folders:Directory;close:()=>void;refresh:()=>void}){
@@ -85,10 +85,10 @@ export function TaskCenter(){
  },[section,revision,d.identity.id])
  function open(item:Pick<Run,'channel'|'thread'|'folder'|'profile'>){
   const shop=item.channel==='agent1688'
-  const key=(item.channel==='developer'?'junru:developer:':shop?'junru:1688:':'junru:chat:')+d.identity.id+':'+(shop?d.shop_chat_scope:d.chat_scope)+(item.profile?':'+item.profile:'')
+  const key=(shop?'junru:1688:':'junru:chat:')+d.identity.id+':'+(shop?d.shop_chat_scope:d.chat_scope)+(item.profile?':'+item.profile:'')
   sessionStorage.setItem(key+':open-task',item.thread)
-  sessionStorage.setItem(folderKey(d.identity.id),item.folder)
-  go(item.channel,item.profile?(item.channel==='developer'?'project:':'profile:')+item.profile:undefined)
+  rememberFolder(d.identity.id,item.folder)
+  go(item.channel,item.profile?'profile:'+item.profile:undefined)
  }
  async function resume(item:Run){
   if(controller.current)return

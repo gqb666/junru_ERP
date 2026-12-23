@@ -1,6 +1,6 @@
 import {createContext,createElement,useCallback,useContext,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
 import type {MessageFile} from './ChatFiles'
-import {currentFolder} from './Folders'
+import {rememberFolder,useCurrentFolder} from './Folders'
 import {discardPhotos,uploadPhotos,priorSheetStyle,type PhotoFile} from './Attachments'
 import {api,asMsg,fresh,useApp,type ChatSource,type ChatStep,type ChatThread} from './domain'
 
@@ -15,7 +15,7 @@ type Update=
  | {type:'delta';text:string}
  | {type:'reset'}
  | {type:'error';message:string}
- | {type:'done';thread_id:string;details?:Message['details'];sources:ChatSource[];skill:string;model:string;month:string;steps:ChatStep[];media?:Message['media'];attachments?:Message['attachments']}
+ | {type:'done';thread_id:string;project?:string;folder?:string;details?:Message['details'];sources:ChatSource[];skill:string;model:string;month:string;steps:ChatStep[];media?:Message['media'];attachments?:Message['attachments']}
 
 function authError(status:number){
  if(status===401||status===428)window.dispatchEvent(new CustomEvent('auth-reset',{detail:status}))
@@ -58,13 +58,13 @@ export async function readReply(base:string,body:object,signal:AbortSignal,emit:
 }
 
 
-function useChannel(shop:boolean,dev=false){
+function useChannel(shop:boolean){
  const {data:d,notice,can,chatMonth,route,tab}=useApp()
- const enabled=can(dev?'developer':shop?'shop_chat':'chat')
- const visible=enabled&&route===(dev?'developer':shop?'agent1688':'chat')
- const target=tab.startsWith(dev?'project:':'profile:')?tab.slice(8):''
+ const enabled=can(shop?'shop_chat':'chat')
+ const visible=enabled&&route===(shop?'agent1688':'chat')
+ const target=tab.startsWith('profile:')?tab.slice(8):''
  const [profile,bind]=useState(visible?target:'')
- const active=visible&&profile===target&&(!dev||!!profile)
+ const active=visible&&profile===target
  const base=shop?'chat/1688/':'chat/'
  const {model}=d
  const [threads,setThreads]=useState<ChatThread[]>([]),[current,openThread]=useState('')
@@ -73,9 +73,19 @@ function useChannel(shop:boolean,dev=false){
  const controller=useRef<AbortController|null>(null),seq=useRef(0)
  useLayoutEffect(()=>{if(visible&&!busy)bind(target)},[visible,target,busy])
  const selected=threads.find(t=>t.id===current)
+ const folder=useCurrentFolder(d.identity.id)
+ const [choice,pin]=useState<{project:string;folder:string}>()
+ const legacy=!shop&&tab.startsWith('legacy-project:')&&can('developer')?tab.slice(15):''
+ const openedLegacy=useRef('')
+ const project=can('developer')&&(choice||selected)?.folder===folder?(choice||selected)?.project||'':''
+ function chooseProject(id:string,directory:string){
+  if(busy)return
+  rememberFolder(d.identity.id,directory)
+  pin({project:id,folder:directory})
+ }
  const fetching=!!loading,locked=busy||deleting||fetching
- const storageKey=(dev?'junru:developer:':shop?'junru:1688:':'junru:chat:')+d.identity.id+':'+(shop?d.shop_chat_scope:d.chat_scope)+(profile?':'+profile:'')
- const binding=JSON.stringify([storageKey,enabled,model.mode,model.id,model.version,model.provider_version,model.model])
+ const storageKey=(shop?'junru:1688:':'junru:chat:')+d.identity.id+':'+(shop?d.shop_chat_scope:d.chat_scope)+(profile?':'+profile:'')
+ const binding=JSON.stringify([storageKey,enabled,can('developer'),model.mode,model.id,model.version,model.provider_version,model.model])
  const lastId=useRef('')
  function remember(id:string){
   lastId.current=id
@@ -86,31 +96,51 @@ function useChannel(shop:boolean,dev=false){
   const request=++seq.current
   setError('')
   try{
-   const {threads:records}=await api<{threads:ChatThread[]}>(base+'history'+(profile?(dev?'?project=':'?profile=')+profile:''),undefined,signal)
+   const {threads:records}=await api<{threads:ChatThread[]}>(base+'history'+(profile?'?profile='+profile:''),undefined,signal)
    if(request!==seq.current)return
    let last=lastId.current
    try{last=sessionStorage.getItem(storageKey)||''}catch{}
    if(blank){last='';remember('');setAttempt(undefined)}
+   if(legacy&&legacy!==openedLegacy.current){
+    const old=records.find(t=>t.project===legacy)
+    let directory=old?.folder
+    if(!old){
+     const catalog=await api<{items:{id:string;folder:string}[]}>('projects',undefined,signal)
+     if(request!==seq.current||signal?.aborted)return
+     directory=catalog.items.find(item=>item.id===legacy)?.folder
+    }
+    last=old?.id||''
+    remember(last)
+    pin(directory===undefined?undefined:{project:legacy,folder:directory})
+    if(directory!==undefined)rememberFolder(d.identity.id,directory)
+    else notice('该项目已移除或不在你的工作区。',true)
+    openedLegacy.current=legacy
+    if(location.hash.startsWith('#developer'))window.history.replaceState(null,'','#chat')
+   }
    setThreads(records)
    openThread(records.some(t=>t.id===last)?last:'')
   }catch(e){if(request===seq.current)setError(asMsg(e))}
   finally{if(request===seq.current)load('')}
- },[base,storageKey,profile])
+ },[base,storageKey,profile,legacy])
  // The stream belongs to the signed-in user and channel, not the visible page.
  // A change of scope or model invalidates both requests and displayed data.
  useLayoutEffect(()=>{
-  lastId.current=''
+  lastId.current='';openedLegacy.current='';pin(undefined)
   setThreads([]);openThread('');setAttempt(undefined);setError('')
   run(false);remove(false);load('entry')
   return()=>{seq.current++;controller.current?.abort();controller.current=null}
  },[binding])
+ useLayoutEffect(()=>{
+  if(!legacy){openedLegacy.current='';return}
+  if(active&&!busy&&!deleting&&openedLegacy.current!==legacy)load('entry')
+ },[active,busy,deleting,legacy])
  // An explicit task selection supersedes a stale failed attempt, never a live stream.
  useLayoutEffect(()=>{
   if(!active||busy||deleting||controller.current)return
   const requested=sessionStorage.getItem(storageKey+':open-task')
   if(!requested)return
   sessionStorage.removeItem(storageKey+':open-task')
-  remember(requested);setAttempt(undefined);load('refresh')
+  remember(requested);pin(undefined);setAttempt(undefined);load('refresh')
  },[active,busy,deleting,storageKey])
  // Recheck saved history on entry. Never overwrite a live or interrupted turn
  // with the server's list, which only includes completed replies.
@@ -128,14 +158,16 @@ function useChannel(shop:boolean,dev=false){
  },[active,retain])
  function select(id:string){
   if(locked)return
-  openThread(id);remember(id);setAttempt(undefined)
+  const picked=threads.find(t=>t.id===id)
+  if(picked?.project)rememberFolder(d.identity.id,picked.folder||'')
+  pin(undefined);openThread(id);remember(id);setAttempt(undefined)
  }
  async function deleteThread(id:string){
   if(locked)return
   const request=++seq.current
   remove(true)
   try{
-   await api(base+'delete',{id,project:dev?profile:undefined})
+   await api(base+'delete',{id})
    if(request!==seq.current)return
    setThreads(rows=>rows.filter(t=>t.id!==id))
    if(id===current)select('')
@@ -179,7 +211,7 @@ function useChannel(shop:boolean,dev=false){
    const refs=files.map(f=>'file_id' in f?{file_id:f.file_id}:{image_id:ids[photo++]})
    const prior=!refs.length&&/模板|图片格式|照片|导出|样表|版式|excel|xlsx/i.test(value)
     ?priorSheetStyle(selected?.messages.slice(-6).reverse().find(m=>m.attachments?.length)?.attachments):undefined
-   const request={text:value,folder:dev?undefined:currentFolder(d.identity.id)||undefined,project:dev?profile:undefined,profile:dev?undefined:profile||undefined,attachments:refs.length?refs:undefined,prior_style:prior,
+   const request={text:value,folder,project,profile:profile||undefined,attachments:refs.length?refs:undefined,prior_style:prior,
      month:chatMonth,skill:selection,policy:[model.id,model.version,model.provider_version],thread_id:current,key}
    resetTimeout()
    await readReply(base,request,ac.signal,event=>{
@@ -190,10 +222,10 @@ function useChannel(shop:boolean,dev=false){
      finished=true
      const message:Message={renderKey:turn.renderKey,details:event.details,media:event.media,attachments:event.attachments||attachments,question:value,answer:turn.answer,sources:event.sources||[],skill:event.skill||'',
        model:event.model,month:event.month,steps:event.steps||turn.steps}
-     const thread:ChatThread={id:event.thread_id,title:selected?.title||value.slice(0,60),updated_at:new Date().toISOString(),
+     const thread:ChatThread={id:event.thread_id,project:event.project,folder:event.folder,title:selected?.title||value.slice(0,60),updated_at:new Date().toISOString(),
        messages:[...(selected?.messages||[]),message]}
      setThreads(rows=>[thread,...rows.filter(row=>row.id!==thread.id)])
-     openThread(thread.id);remember(thread.id);setAttempt(undefined);setError('')
+     pin(undefined);openThread(thread.id);remember(thread.id);setAttempt(undefined);setError('')
      return
     }
     if(event.type==='session')turn.sessionId=event.id
@@ -219,14 +251,14 @@ function useChannel(shop:boolean,dev=false){
    }
   }
  }
- return {profile,active,threads,current,error,fetching,locked,selected,attempt,busy,select,history:()=>load('refresh'),deleteThread,send,stop:()=>controller.current?.abort()}
+ return {profile,folder,project,chooseProject,active,threads,current,error,fetching,locked,selected,attempt,busy,select,history:()=>load('refresh'),deleteThread,send,stop:()=>controller.current?.abort()}
 }
 
 const Conversation=createContext<ReturnType<typeof useChannel>|null>(null)
 export function ConversationProvider({children}:{children:ReactNode}){
  const {route}=useApp()
- const business=useChannel(false),shop=useChannel(true),developer=useChannel(false,true)
- const value=route==='developer'?developer:route==='agent1688'?shop:route==='chat'?business:null
+ const business=useChannel(false),shop=useChannel(true)
+ const value=route==='agent1688'?shop:route==='chat'?business:null
  return createElement(Conversation.Provider,{value},children)
 }
 export function useConversation(){

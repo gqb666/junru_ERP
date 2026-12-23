@@ -19,7 +19,7 @@ from langsmith import tracing_context
 
 from agent.extended_schemas import EXTRA
 from agent.merchant import PLAN_TOOLS
-from . import (agent_team,agent_flow, agent_result, agent_tasks, agent_runtime, workspace_files, task_journal, ai_access, chat, chat_media, config, excel_skill,
+from . import (developer,agent_team,agent_flow, agent_result, agent_tasks, agent_runtime, workspace_files, task_journal, ai_access, chat, chat_media, config, excel_skill,
                shop_ads, shop_agent, step_notes, tool_recovery, inquiry_overlap, shop_batch, table_details)
 from .agent_context import KINDS
 from .core import Rule, need
@@ -205,7 +205,7 @@ async def model(state: ChatState, runtime: Runtime[TurnContext]):
     labels=ctx.labels
     selected=dict.fromkeys(labels[item["name"]] for item in ctx.pending)
     emit(log.finish("模型选择 · "+"、".join(selected)))
-    if turn.batch and turn.batch.planned and any(item["name"] in (shop_batch.NAME,agent_runtime.SCRIPT,agent_runtime.agent_data.INSPECT) and
+    if turn.batch and turn.batch.planned and any(item["name"] in (shop_batch.NAME,agent_runtime.SCRIPT,agent_runtime.agent_data.INSPECT,developer.CLI) and
             item["arguments"].get("source") in ("inputs","current") for item in ctx.pending):
         need(turn.attempts+len(ctx.overlap.stores)<agent_flow.MAX_CALLS,"本轮剩余查询次数不足以读取指定店铺。")
         return ChatState(decision="inputs")
@@ -293,8 +293,7 @@ async def resolve_batch(state: ChatState, runtime: Runtime[TurnContext]):
         try:
             raw=agent_tasks.with_results(job.raw,ctx.records) if name=="run_python" else job.raw
             args=await anyio.to_thread.run_sync(turn.resolve_sync,name,raw)
-            signature=(name,config.serialize(args))
-            if turn.project_id:signature=(*signature,turn.project_version)
+            signature=developer.signature(name,args,turn.project_version,ctx.records)
             if signature in ctx.seen or agent_result.covered_plan(name,args,ctx.records):
                 reused=True
                 continue
@@ -442,6 +441,9 @@ async def collect(state: ChatState, runtime: Runtime[TurnContext]):
     for job in ctx.jobs:
         if job.name in turn.external and job.error:turn.unknown_effect=True
         result,subject=chat.record_query(turn,job,ctx.executed)
+        if job.name in developer.LABELS and result.get("success"):
+            # Lazy selection and edits can advance the bound version within a batch.
+            ctx.seen.add(developer.signature(job.name,job.args,turn.project_version,ctx.records))
         ctx.records.append(dict(tool=job.name,args=job.raw,id=f"jr_{state['round_no']}_{len(ctx.records)}",
             round=state["round_no"],result=result,resolved=job.args,subject=subject,title=job.title,
             repairable=job.repair,step=job.step,filter_label=job.args.get("status","")))
@@ -578,6 +580,7 @@ async def stream_turn(turn,log):
     need(completed,"回复尚未保存，请核对会话记录。",502)
     yield chat.event("done",thread_id=turn.thread,sources=turn.evidence.sources,skill=turn.skill_name,
                      model=turn.model,steps=log.steps,month=turn.month,attachments=list(turn.attachments),
+                     **(dict(project=turn.project_id,folder=turn.directory_id) if turn.project_id else {}),
                      **(dict(plan=turn.task.checklist(turn,ctx.records)) if turn.task.items or turn.task.required else {}),
                      **(dict(incomplete=turn.task.incomplete) if turn.task.incomplete else {}),
                      **table_details.public(turn.archive.key,turn.profile.get("id"),turn.batch.tables if turn.batch else [],
