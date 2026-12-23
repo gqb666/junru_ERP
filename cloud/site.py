@@ -21,7 +21,7 @@ REL=Path(__file__).resolve().parents[1]
 REV=REL.name
 OFFLINE="junru-trial-skills"
 CONNECT="junru-trial-connector"
-EGRESS="junru-trial-https"
+EGRESS="junru-trial-project-egress"
 BRIDGE=SITE/"connector"
 DB="junru-trial-db";CALC="junru-trial-python";WEB="junru-trial-web"
 PORT=17321
@@ -209,16 +209,31 @@ def main():
     provision()
     build_ui()
     (BRIDGE/"ipc").mkdir(parents=True,mode=0o700,exist_ok=True)
+    switch(runtime,offline_source)
+
+
+def preflight():
+    # Never include the independent public edge or DB in a web release.
+    names=(WEB,CALC,OFFLINE,CONNECT,EGRESS)
+    if len(set(names))!=len(names) or set(names)&{DB,"junru-trial-https"}:
+        raise RuntimeError("reserved trial service name")
+    prior={name:info(name) for name in names}
+    if not prior[WEB]:
+        with socket.socket() as check:check.bind(("127.0.0.1",PORT))
+    return prior
+
+
+def switch(runtime,offline_source):
+    # Check every label before stopping anything. Preflight cannot initiate rollback.
+    prior=preflight()
     old={}
     try:
-        web=info(WEB)
-        if not web:
-            with socket.socket() as check:check.bind(("127.0.0.1",PORT))
-        for name in (WEB,CALC,OFFLINE,CONNECT,EGRESS):
-            previous=info(name)
+        for name,previous in prior.items():
             if previous:
                 backup=name+"-previous-"+secrets.token_hex(4)
-                docker("stop",name);docker("rename",name,backup)
+                docker("stop",name)
+                old[name]=name
+                docker("rename",name,backup)
                 old[name]=backup
         start_egress()
         start_sandbox(runtime)
@@ -230,12 +245,19 @@ def main():
         (SITE/"active-revision").write_text(REV)
         print("LIVE",REV[:10],"127.0.0.1",PORT)
     except Exception:
-        for name in (WEB,CALC,OFFLINE,CONNECT,EGRESS):
-            existing=info(name)
-            if existing and existing["Config"]["Labels"].get("junru.revision")==REV:
-                print(docker("logs","--tail","8",name,quiet=True))
-                docker("rm","--force",name)
-        for name in (EGRESS,CONNECT,OFFLINE,CALC,WEB):
-            if name in old:docker("rename",old[name],name);docker("start",name)
+        for name in prior:
+            if prior[name] and (name not in old or old[name]==name):continue
+            try:
+                existing=info(name)
+                if existing and existing["Config"]["Labels"].get("junru.revision")==REV:
+                    docker("rm","--force",name)
+            except Exception:
+                print("Check new service",name,file=sys.stderr)
+        for name in reversed(old):
+            try:
+                if old[name]!=name:docker("rename",old[name],name)
+                docker("start",name)
+            except Exception:
+                print("Check previous service",old[name],file=sys.stderr)
         raise
 if __name__=="__main__":main()
