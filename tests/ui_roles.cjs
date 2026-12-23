@@ -1039,6 +1039,20 @@ async function checkBackgroundChat(chat,input,save){
  await click('1688 智能体',rail)
  await verify()
  await click('新对话',chat)
+ await input.fill('上个月三家店的询盘重复率是多少？同一个客户在其他店也询盘了。制作一个 Excel')
+ await input.press('Enter')
+ await show(chat.getByText(/跨店重复率 100.00%/).first())
+ await show(chat.getByText(/跨店询盘重复率 .*xlsx/).first())
+ await ring.waitFor({state:'detached'})
+ assert.equal(await chat.locator('.chat-markdown table tbody tr').count(),3)
+ await save('三店跨店询盘重复率')
+ await chat.setViewportSize(mobile)
+ await chat.locator('.agent-toggle').click()
+ await show(chat.getByText(/按天核对君如询盘账号/))
+ await chat.waitForTimeout(350)
+ await save('手机跨店询盘执行过程')
+ await chat.setViewportSize(desktop)
+ await click('新对话',chat)
  await chat.evaluate(()=>{
    const original=window.fetch
    window.fetch=(url,options)=>{

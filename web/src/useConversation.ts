@@ -7,6 +7,7 @@ export type Message=ChatThread['messages'][number]
 export type Attempt=Message&{sessionId?:string;transfer?:string;error:string;stopped:boolean;selection:string;files:MessageFile[];startedAt:number;replyMs?:number}
 type Update=
  | {type:'session';id:string}
+ | {type:'keepalive'}
  | {type:'step';step:ChatStep}
  | {type:'progress';id:string;text:string}
  | {type:'reply';duration_ms:number}
@@ -41,6 +42,7 @@ async function readReply(base:string,body:object,signal:AbortSignal,emit:(event:
    const chunks=buffered.split(/\r?\n\r?\n/)
    buffered=done?'':chunks.pop()||''
    for(const chunk of chunks){
+    if(chunk.startsWith(': keep-alive')){emit({type:'keepalive'});continue}
     const line=chunk.split(/\r?\n/).filter(v=>v.startsWith('data:')).map(v=>v.slice(5).trimStart()).join('\n')
     if(!line)continue
     let event:Update
@@ -174,6 +176,7 @@ function useChannel(shop:boolean){
    await readReply(base,request,ac.signal,event=>{
     if(controller.current!==ac||ac.signal.aborted)return
     resetTimeout()
+    if(event.type==='keepalive')return
     if(event.type==='done'){
      finished=true
      const message:Message={renderKey:turn.renderKey,media:event.media,attachments:event.attachments||attachments,question:value,answer:turn.answer,sources:event.sources||[],skill:event.skill||'',

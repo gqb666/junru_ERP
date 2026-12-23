@@ -184,3 +184,28 @@ def covered_status(name,args,records):
         count={"待审核":"pending_count","已审核":"approved_count","已退回":"rejected_count"}.get(args["status"])
         if count and (data[count]==0 or data["total"]==len(data.get("items",[]))):return True
     return False
+
+
+def execution(records, english=False):
+    """Expose real ranges and execution counts instead of concatenating every preview."""
+    grouped={}
+    for rec in records:
+        result=rec["result"]
+        data=result.get("data",{})
+        key=(rec.get("title") or rec["tool"], data.get("store") or rec.get("resolved",{}).get("store") or "")
+        row=grouped.setdefault(key,dict(ok=0,fail=0,days=set()))
+        row["ok" if result.get("success") else "fail"]+=1
+        if result.get("success"):
+            if stamp:=rec.get("resolved",{}).get("date"):row["days"].add(stamp)
+    lines=[]
+    for (title,store),item in grouped.items():
+        details=[f'{item["ok"]} completed' if english else f'返回 {item["ok"]} 次']
+        if item["days"]:
+            days=len(item["days"])
+            details.append(f"{days} dates" if english else f"涉及 {days} 个日期")
+        if item["fail"]:
+            details.append(f'{item["fail"]} failed' if english else f'{item["fail"]} 次失败')
+        lines.append("- "+" · ".join(filter(None,(title,store,*details))))
+    lines.append("\nOpen each step to check the actual results. No final calculation was confirmed." if english
+                 else "\n点开执行记录中的各项可核对参数和结果。尚未核实最终计算结果。")
+    return "\n".join(lines)

@@ -7,6 +7,7 @@ objects, tool payloads, member credentials, attachments or model input.
 from __future__ import annotations
 
 import asyncio
+from datetime import date
 from contextlib import aclosing
 from dataclasses import dataclass, field, replace
 from typing import Literal, TypedDict
@@ -19,7 +20,7 @@ from langsmith import tracing_context
 from agent.extended_schemas import EXTRA
 from agent.merchant import PLAN_TOOLS
 from . import (agent_flow, agent_result, ai_access, chat, chat_media, config, excel_skill,
-               shop_ads, shop_agent, step_notes, tool_recovery)
+               shop_ads, shop_agent, step_notes, tool_recovery, inquiry_overlap)
 from .agent_context import KINDS
 from .core import Rule, need
 
@@ -42,6 +43,7 @@ class ChatState(TypedDict, total=False):
     reused: bool
     covered: bool
     completed: bool
+    cross_store: bool
 
 
 @dataclass(repr=False)
@@ -58,6 +60,7 @@ class TurnContext:
     answer: str = ""
     verified: str = ""
     timed_out: bool = False
+    overlap: inquiry_overlap.Request | str | None = None
 
     @property
     def labels(self):
@@ -88,7 +91,8 @@ async def authorize(state: ChatState, runtime: Runtime[TurnContext]):
     if turn.include_excel_guide:detail+=" · 已加载「"+excel_skill.TITLE+"」"
     emit(log.finish(detail))
     opening=step_notes.received(turn.attachments,step_notes.english(turn.text))
-    return ChatState(stage="阅读问题",description=opening,allow_tools=True,retrying=False,
+    ctx.overlap=inquiry_overlap.plan(turn,date.fromisoformat(chat.day())) if turn.shop else None
+    return ChatState(cross_store=ctx.overlap is not None,stage="阅读问题",description=opening,allow_tools=True,retrying=False,
                      repairing=False,retry_length=False,round_no=turn.requests+1)
 
 
@@ -184,13 +188,19 @@ async def fallback(state: ChatState, runtime: Runtime[TurnContext]):
         text=(f"Files generated: {count}. You can download them below." if en else
               f"已生成 {count} 个文件，可在下方下载。模型未完成文字说明，请核对文件和执行记录。")
     else:
-        text=agent_result.render(visible,agent_flow.MAX_ANSWER-(128 if ctx.timed_out else 0),partial=ctx.timed_out,english=en)
+        # Long traces already have per-call results in the expandable execution log.
+        if (ctx.timed_out or turn.partial) and len(visible)>3:
+            text=agent_result.execution(visible,en)
+        else:
+            text=agent_result.render(visible,agent_flow.MAX_ANSWER-(128 if ctx.timed_out else 0),partial=ctx.timed_out,english=en)
     if ctx.timed_out:
         reason=("The model timed out while preparing the response. Completed steps are saved." if en else
-                "模型整理答复时超时，已保留本轮查到的结果。")
+                "模型整理答复时超时，已保留实际执行记录。")
         if not text and any(r["result"]["success"] for r in ctx.records):
             text="Review the completed steps in the activity log." if en else "可展开执行记录查看已完成的步骤。"
         if text:text="> "+reason+"\n\n"+text
+    if (ctx.timed_out or turn.partial) and not count and turn.excel_method and text:
+        text+="\n\n"+("No Excel file was created." if en else "Excel 未生成。")
     need(text and len(text)<=agent_flow.MAX_ANSWER,"模型没有完成答复，请重试。",502)
     await anyio.to_thread.run_sync(turn.checkpoint)
     if ctx.masked:ctx.reset(emit)
@@ -412,12 +422,20 @@ async def save(state: ChatState, runtime: Runtime[TurnContext]):
     return ChatState(completed=True)
 
 
+async def cross_store(state: ChatState, runtime: Runtime[TurnContext]):
+    ctx=runtime.context
+    ctx.masked=await inquiry_overlap.execute(ctx,runtime.stream_writer)
+    ctx.delta(runtime.stream_writer,ctx.masked)
+    return ChatState(decision="reply")
+
+
 def build_chat_graph():
     graph=StateGraph(ChatState,context_schema=TurnContext)
-    for node in (authorize,model,plan_batches,resolve_batch,tools,retry_reads,collect,review,fallback,save):
+    for node in (authorize,cross_store,model,plan_batches,resolve_batch,tools,retry_reads,collect,review,fallback,save):
         graph.add_node(node)
     graph.add_edge(START,"authorize")
-    graph.add_edge("authorize","model")
+    graph.add_conditional_edges("authorize",lambda s:s["cross_store"],{True:"cross_store",False:"model"})
+    graph.add_edge("cross_store","save")
     graph.add_conditional_edges("model",lambda s:s["decision"],
         {"tools":"plan_batches","retry":"model","reply":"save","fallback":"fallback"})
     graph.add_edge("plan_batches","resolve_batch")

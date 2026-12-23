@@ -877,7 +877,7 @@ def log_interruption(turn,code):
 
 
 async def generate(turn):
-    """Stream one answer. Only the configured model can request business tools."""
+    """Stream one answer. Keep the graph and its authorized tools scoped to one turn."""
     if turn.run_key in RUNNING:
         yield event("error",message="上一条回复仍在生成，请稍后再试。")
         return
@@ -913,9 +913,35 @@ async def generate(turn):
         RUNNING.discard(turn.run_key)
 
 
+class ChatStream(StreamingResponse):
+    """Keep intermediaries alive during long reads without inventing timeline steps."""
+    interval=15
+
+    async def stream_response(self, send):
+        lock=asyncio.Lock()
+        clock=asyncio.get_running_loop().time
+        last=clock()
+        async def write(message):
+            nonlocal last
+            async with lock:
+                await send(message)
+                last=clock()
+        async def ping():
+            while True:
+                await asyncio.sleep(self.interval)
+                if clock()-last>=self.interval:
+                    await write({"type":"http.response.body","body":b": keep-alive\n\n","more_body":True})
+        task=asyncio.create_task(ping())
+        try:
+            await super().stream_response(write)
+        finally:
+            task.cancel()
+            await asyncio.gather(task,return_exceptions=True)
+
+
 async def send(req,d,shop=False):
     def start():
         with db.Session() as s:return prepare(s,req,d,shop)
     turn=await anyio.to_thread.run_sync(start)
     need(turn.run_key not in RUNNING,"上一条回复仍在生成，请稍后再试",409)
-    return StreamingResponse(generate(turn),media_type="text/event-stream",headers={"X-Accel-Buffering":"no","X-Junru-Session-ID":turn.thread})
+    return ChatStream(generate(turn),media_type="text/event-stream",headers={"X-Accel-Buffering":"no","X-Junru-Session-ID":turn.thread})

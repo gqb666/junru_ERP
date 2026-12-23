@@ -14,7 +14,8 @@ from .chat_protocol import MAX_PACKET_CHARS
 
 MAX_BYTES = 8 * 1024 * 1024
 MAX_ARGUMENTS = MAX_PACKET_CHARS
-TOTAL_SECONDS = 100
+TOTAL_SECONDS = 300
+READ_SECONDS = 120
 _END = object()
 
 
@@ -275,7 +276,7 @@ async def stream(provider, model, messages, tools=None, *, streaming=True):
         deadline = asyncio.get_running_loop().time() + TOTAL_SECONDS
         async with AsyncExitStack() as stack:
             client = await stack.enter_async_context(httpx.AsyncClient(
-                timeout=httpx.Timeout(50, connect=10), trust_env=False, follow_redirects=False))
+                timeout=httpx.Timeout(READ_SECONDS, connect=10), trust_env=False, follow_redirects=False))
             async with asyncio.timeout_at(deadline):
                 response = await stack.enter_async_context(client.stream(
                     "POST", base + "/chat/completions", headers=headers, json=body))

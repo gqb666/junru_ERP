@@ -135,3 +135,37 @@ def test_final_timeout_keeps_verified_facts_within_budget(web,provider,monkeypat
     assert "按到账日" in reply["body"] and len(reply["sources"])==1
     stored=web.c.get("/api/chat/history").json()["threads"][0]["messages"][0]
     assert stored["answer"]==reply["body"]
+
+
+def test_keepalive_during_long_model_wait_does_not_invent_progress():
+    from backend.chat import ChatStream
+    async def run():
+        events=[]
+        live=asyncio.Event()
+        async def body():
+            yield "data: first\n\n"
+            await live.wait()
+            yield "data: last\n\n"
+        async def send(event):
+            if event.get("body"):
+                events.append(event["body"])
+                if event["body"].startswith(b": keep-alive"):live.set()
+        response=ChatStream(body())
+        response.interval=.01
+        await asyncio.wait_for(response.stream_response(send),1)
+        assert events[0]==b"data: first\n\n" and events[-1]==b"data: last\n\n"
+        assert all(s==b": keep-alive\n\n" for s in events[1:-1])
+    asyncio.run(run())
+
+
+def test_repeated_timeout_shows_execution_not_buyer_tables(web,platform,provider):
+    allow3(web)
+    provider.reply(*(fn("shop_1688_inquiry_details",store="君如",date=f"2026-11-0{i}") for i in range(1,5)))
+    provider.reply(chat_model.model_timeout())
+    provider.reply(chat_model.model_timeout())
+    result=shop(web,"查君如询盘明细并制作 Excel")
+    assert result["type"]=="done",result["events"][-2:]
+    text="".join(e["text"] for e in result["events"] if e["type"]=="delta")
+    assert "涉及 4 个日期" in text and "Excel 未生成" in text
+    assert "云海采购" not in text and len(text)<400
+    assert len([x for x in result["steps"] if x.get("inspect")])==4
