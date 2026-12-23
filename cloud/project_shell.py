@@ -1,0 +1,208 @@
+"""Isolated, per-project shell. Run only inside the networkless compute container."""
+import base64
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import re
+import select
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import zlib
+
+from developer_job import validate_tree,valid_path,write
+from developer_worker import owned,restrict,reap,UID,WORK,RUNTIME
+from https_relay import DOCS,PACKAGES,HOST
+
+ROOT=Path("/environments")
+PACKAGE=re.compile(r"[A-Za-z0-9][a-zA-Z0-9._-]{0,99}(?:==[a-zA-Z0-9.+_-]{1,80})?")
+# Never install an arbitrary import name reported by a running script.
+IMPORTS={"PIL":"pillow","yaml":"pyyaml","bs4":"beautifulsoup4","sklearn":"scikit-learn",
+         "dateutil":"python-dateutil","cv2":"opencv-python-headless","docx":"python-docx",
+         "pptx":"python-pptx","fitz":"pymupdf","dotenv":"python-dotenv","Crypto":"pycryptodome"}
+IMPORTS.update({k:k for k in ("openpyxl pandas numpy requests httpx scipy xlrd xlwt xlsxwriter lxml matplotlib "
+                              "tabulate reportlab pdfplumber pymupdf polars duckdb sqlalchemy pypdf seaborn "
+                              "jinja2 pythonjsonlogger chardet pytest rich tenacity pytz tqdm charset_normalizer").split()})
+
+
+@contextmanager
+def proxy(hosts):
+    if not hosts:
+        yield {}
+        return
+    process=subprocess.Popen([sys.executable,"-IBS","/srv/https_relay.py",*hosts],stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,env={"LANG":"C.UTF-8"})
+    try:
+        if not select.select([process.stdout],[],[],4)[0]:raise ValueError("relay not ready")
+        port=int(process.stdout.readline())
+        url=f"http://127.0.0.1:{port}"
+        yield {"HTTPS_PROXY":url,"https_proxy":url}
+    finally:
+        process.kill()
+        process.wait()
+        process.stdout.close()
+
+
+def launch(argv,cwd,until,sites=(),input_bytes=None,packages=None,installer=False):
+    env=dict(PATH="/usr/local/bin:/usr/bin:/bin",HOME=str(cwd),LANG="C.UTF-8",TMPDIR=str(cwd),
+             PYTHONDONTWRITEBYTECODE="1",PYTHONNOUSERSITE="1",GIT_CONFIG_NOSYSTEM="1",
+             GIT_CONFIG_GLOBAL="/dev/null",PYTEST_DISABLE_PLUGIN_AUTOLOAD="1",NODE_DISABLE_COLORS="1")
+    if not installer:
+        env.update(PYTHONPATH=":".join([str(packages),str(RUNTIME/"test")]),
+                   PATH="/opt/developer/node:"+env["PATH"],LD_LIBRARY_PATH="/opt/developer/node")
+    with proxy(sites) as routing,tempfile.TemporaryFile(dir=WORK) as stdin:
+        if input_bytes is not None:
+            stdin.write(input_bytes)
+            stdin.seek(0)
+        proc=subprocess.Popen(argv,cwd=cwd,env={**env,**routing},stdin=stdin,start_new_session=True,preexec_fn=lambda:restrict(installer),
+                              stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+        out=bytearray()
+        try:
+            while True:
+                left=until-time.monotonic()
+                if left<=0 or not select.select([proc.stdout],[],[],left)[0]:return 124,"执行超时"
+                block=os.read(proc.stdout.fileno(),8192)
+                if not block:break
+                out.extend(block)
+                if len(out)>60000:return 125,"命令输出过长，请过滤后再运行。"
+            try:rc=proc.wait(timeout=max(.01,until-time.monotonic()))
+            except subprocess.TimeoutExpired:return 124,"执行超时"
+            return rc,out.decode("utf8","replace").replace(str(cwd),".").replace(str(packages) if packages else "/environments","[环境]")
+        finally:
+            if proc.poll() is None:proc.kill()
+            proc.wait()
+            proc.stdout.close()
+            reap()
+
+
+def norm(p):
+    return re.sub("[-_.]+","-",p.split("==")[0]).lower()
+
+
+def requirements(files):
+    return {norm(v):v for line in files.get("requirements.txt","").splitlines()
+            if PACKAGE.fullmatch(v:=line.split("#",1)[0].strip())}
+
+
+def install(base,requests,until,probe=""):
+    active=base/"active"
+    pinned=json.loads((active/"pins.json").read_text()) if (active/"pins.json").is_file() else {}
+    for req in requests:
+        if not PACKAGE.fullmatch(req):raise ValueError("invalid package")
+        pinned[norm(req)]=req
+    with tempfile.TemporaryDirectory(dir=base) as folder:
+        cwd=Path(folder)
+        owned(cwd)
+        argv=[sys.executable,"-I","-m","pip","--disable-pip-version-check","--no-input","--no-cache-dir",
+              "install","-q","--index-url","https://pypi.org/simple","--no-compile","--only-binary=:all:",
+              "--target=libs","--ignore-installed","--timeout=10","--retries=1",*pinned.values()]
+        rc,output=launch(argv,cwd,until,PACKAGES,installer=True)
+        if rc:return rc,output[-2000:]
+        libs=cwd/"libs"
+        if not libs.is_dir() or libs.is_symlink():return 1,"缺少安装结果"
+        # Seal the completed tree before any imports. User jobs never own an
+        # installed environment or the parent where another project is stored.
+        for file in [libs,*libs.rglob("*")]:
+            if file.is_symlink() or not (file.is_dir() or file.is_file()):return 1,"依赖中存在不支持的文件"
+            os.chown(file,0,0)
+            file.chmod(0o555 if file.is_dir() else 0o444)
+        if sum(x.stat().st_size for x in libs.rglob("*") if x.is_file())>512*1024**2:return 1,"项目依赖超过容量"
+        os.chown(cwd,0,0)
+        cwd.chmod(0o711)
+        with tempfile.TemporaryDirectory(dir=WORK) as check:
+            owned(Path(check))
+            rc,output=launch(["python","-m","pip","check"],Path(check),until,packages=libs)
+            if rc:return rc,output[-2000:]
+            if probe:
+                rc,output=launch(["python","-c","import importlib,sys; importlib.import_module(sys.argv[1])",probe],
+                                 Path(check),until,packages=libs)
+                if rc:return rc,output[-2000:]
+        from importlib import metadata
+        pins={norm(d.name):f"{d.name}=={d.version}" for d in metadata.distributions(path=[str(libs)])}
+        if not set(pinned)<=pins.keys() or not all(PACKAGE.fullmatch(v) for v in pins.values()):return 1,"依赖版本未核对"
+        # Keep only immutable wheels and the resolved version manifest.
+        stage=base/"next"
+        stage.mkdir(mode=0o700)
+        libs.rename(stage/"libs")
+        (stage/"pins.json").write_text(json.dumps(pins))
+        stage.chmod(0o711)
+        if active.exists():active.rename(base/"previous")
+        stage.rename(active)
+        return 0,"已验证安装 "+"、".join(pins[norm(req)] for req in requests)
+
+
+def run(data):
+    reap()
+    if not re.fullmatch("[a-f0-9]{64}",data["environment"]):raise ValueError("invalid project")
+    files=data["files"]
+    validate_tree(files)
+    ROOT.chmod(0o711)
+    base=ROOT/data["environment"]
+    base.mkdir(mode=0o711,exist_ok=True)
+    base.chmod(0o711)
+    active=base/"active"
+    previous=base/"previous"
+    if previous.exists() and not active.exists():previous.rename(active)
+    for folder in (base/"next",previous):
+        if folder.is_dir():shutil.rmtree(folder)
+    hosts=data.get("hosts",[])
+    if not all(HOST.fullmatch(h) for h in hosts):raise ValueError("bad host")
+    if "input" in data and hosts:raise ValueError("networked input")
+    command=data["command"]
+    if not 0<len(command)<=8192 or "\x00" in command:raise ValueError("bad command")
+    until=time.monotonic()+105
+    changes=[]
+    output_files=[]
+    deps=data.get("packages",[])
+    if deps:
+        rc,output=install(base,deps,until)
+        if not rc:changes=deps
+    else:
+        input_bytes=json.dumps(data["input"],ensure_ascii=False).encode() if "input" in data else None
+        argv=["/bin/sh","-c",command]
+        with tempfile.TemporaryDirectory(dir=WORK) as folder:
+            cwd=Path(folder)
+            write(cwd,files)
+            owned(cwd)
+            rc,output=launch(argv,cwd,until,hosts,input_bytes,active/"libs")
+            # Retry only a simple local script/test, never an arbitrary shell
+            # pipeline, connected operation or a command with unknown effects.
+            if rc and data.get("repair") and not hosts and re.fullmatch(r"python3? (?:[\w./-]+\.py|-m (?:pytest|unittest)(?: [\w./-]+)*)",command):
+                match=re.search(r"ModuleNotFoundError: No module named '([a-zA-Z_]\w*)'",output)
+                if match:
+                    name=match[1]
+                    reqs=requirements(files)
+                    dist=IMPORTS.get(name)
+                    req=reqs.get(norm(dist or name),dist)
+                    if req and not any(f in files for f in (name+".py",name+"/__init__.py")):
+                        fail,msg=install(base,[req],until,name)
+                        if fail:output+="\n安装未成功，原环境已保留。\n"+msg
+                        else:
+                            changes=[req]
+                            with tempfile.TemporaryDirectory(dir=WORK) as fresh:
+                                cwd=Path(fresh)
+                                write(cwd,files)
+                                owned(cwd)
+                                rc,output=launch(argv,cwd,until,(),input_bytes,active/"libs")
+                                if not rc:output_files=exports(cwd,data)
+            elif not rc:output_files=exports(cwd,data)
+    versions=json.loads((active/"pins.json").read_text()) if active.exists() else {}
+    return dict(ok=True,engine="developer",exit_code=rc,output=output,network=bool(hosts),installed=changes,
+                versions=versions,files=output_files)
+
+
+def exports(cwd,data):
+    output=[]
+    total=0
+    for name in data.get("outputs",[]):
+        if not valid_path(name):raise ValueError("invalid output")
+        file=cwd/name
+        if not file.resolve().is_relative_to(cwd) or file.is_symlink() or not file.is_file():continue
+        info=file.stat()
+        total+=info.st_size
+        if total>4*1024**2 or info.st_nlink!=1 or info.st_uid!=UID:raise ValueError("invalid result")
+        output.append(dict(name=file.name,body=base64.b64encode(file.read_bytes()).decode()))
+    return output

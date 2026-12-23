@@ -22,6 +22,7 @@ from . import excel_skill,shop_batch,table_details,agent_runtime,task_journal,pe
 from .agent_context import ConversationScope,KINDS
 from .agent_evidence import Evidence,KEYS
 from .chat_protocol import contains_packet
+from . import shop_discovery as discovery
 from .core import visible_inquiry,rights,ROLES
 from .models import Workspace
 
@@ -308,6 +309,7 @@ class Turn:
     project_id:str=''
     project_version:int=0
     collaborator:str=''
+    platform:discovery.Context|None=None
 
     @property
     def run_key(self):return (self.actor,self.shop)
@@ -326,6 +328,7 @@ class Turn:
         need(model["mode"]=="remote" and self.policy==model_key(model),
              "模型配置已更新，请刷新后重新提问。",409,"STALE_VERSION")
         if self.project_id:developer.verify(s,u,self)
+        if developer.SHELL in self.allowed:need("shell" in flags,"联网命令授权已变化。",403,"FORBIDDEN")
         if self.task.team_grants:
             from .agent_team import verify
             verify(s,u,self,flags,items)
@@ -456,6 +459,9 @@ class Turn:
         for row in list(state.targets.values())+state.choices:
             evidence.refs.add((KEYS[row["kind"]],row["id"]))
         state_data=state.state()
+        if self.platform:
+            candidates=discovery.choices(self,self.task_records)
+            if candidates:state_data["company_choices"]=candidates
         rows=evidence.rows or (self.previous.get("rows",[]) if not results else [])
         state_data["rows"]=rows
         aliases={k:v for k,v in evidence.values.items() if (k in masked and k in evidence.used) or k in rows}
@@ -554,6 +560,7 @@ def prepare(s,req,d,shop=False):
     allowed=acl.allowed_tools(u) if "query" in flags else set()
     if shop:
         allowed=shop_agent.allowed(u,attached=bool(ids))
+        shop_grants=allowed.copy()
         if skill and selection!=excel_skill.KEY and (skill["tools"] or selection.startswith("guide:")):
             allowed.intersection_update(set(skill["tools"])|shop_agent.SHEETS|{"read_file","load_skill","list_1688_stores"})
     elif selection==excel_skill.KEY:
@@ -666,6 +673,8 @@ def prepare(s,req,d,shop=False):
     knowledge.settle(turn)
     public=bool(kb and kb.public)
     if not public:turn.preferences=personal_memory.read(s,u,turn)
+    if shop and (not skill or skill.get("personal") or selection.startswith("guide:")):
+        discovery.configure(turn,shop_grants)
     agent_runtime.configure(turn)
     from . import agent_intake
     if not isinstance(req,Identity):
@@ -878,6 +887,7 @@ def independent(item):
     """Only adjacent reads with a known scope may overlap. A lookup, page,
     buyer reference, calculation, file or write always forms a barrier."""
     name=item["name"];raw=item["arguments"]
+    if item.get("parallel"):return "scripted_read"
     if raw.get("offset") or raw.get("scope","continue")!="continue":return ""
     if name in SHOP:
         if "buyer_index" in raw or raw.get("view")=="messages" or "buyer_id" in raw:return ""
@@ -923,7 +933,7 @@ async def dispatch_queries(turn,jobs):
         for job in pending:
             if stop:return
             try:
-                async with query_runtime.slot(turn.actor,turn.concurrency,job.name in SHOP):
+                async with query_runtime.slot(turn.actor,turn.concurrency,job.name in SHOP or job.name in discovery.LABELS):
                     if stop:return
                     events.put_nowait((job,True))
                     if not job.error:

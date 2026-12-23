@@ -31,7 +31,7 @@ def restrict():
 
 def job(raw):
     body=json.loads(raw)
-    if body.get("action")=="project":
+    if body.get("action") in ("project","shell"):
         if "/srv" not in sys.path:sys.path.insert(0,"/srv")
         import developer_worker
         return developer_worker.job(body)

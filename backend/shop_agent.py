@@ -6,6 +6,7 @@ from agent.toolkit import TOOLS
 from . import ai_access as acl,commerce,config,playbooks,permissions,shop_ads,excel_skill
 from .core import need,day
 from .wangwang import account
+from . import shop_registry
 
 KIND="shop_chat_turn"
 SHEETS={"create_workbook","draw_chart"}
@@ -140,8 +141,14 @@ def book(row,tools):
     name=row["id"]
     scope=SHEETS if name==excel_skill.ID else SHOP
     links=[t for t in dict.fromkeys([*row["tools"],*playbooks.shop_tools(name)]) if t in tools and t in scope]
-    return {k:row[k] for k in ("id","title","category","summary")}|dict(
+    if shop_registry.authorize_scope(tools,"guide:"+name):links.extend(shop_registry.LABELS)
+    info={k:row[k] for k in ("id","title","category","summary")}|dict(
         tools=links,mode="mapped" if links else "guide" if row["mode"]=="guide" else "dependency")
+    if name==shop_registry.GUIDE:info.update(title="企业信息与背调",category="1688")
+    return info
+
+def shop_guide(row):
+    return row["id"]==shop_registry.GUIDE or row["category"]=="1688" and row["id"].startswith("1688-")
 
 def guides(u,query="",offset=0,limit=500):
     tools=allowed(u)
@@ -151,9 +158,10 @@ def guides(u,query="",offset=0,limit=500):
     for row in playbooks.index().values():
         if row["id"]==excel_skill.ID:
             if not excel_skill.SCOPE<=acl.flags(u):continue
-        elif row["category"]!="1688" or not row["id"].startswith("1688-"):continue
-        if not all(t in " ".join([row["title"],row["id"].replace("-"," "),row["summary"]]).lower() for t in terms):continue
-        rows.append(book(row,tools))
+        elif not shop_guide(row):continue
+        item=book(row,tools)
+        if not all(t in " ".join([item["title"],row["id"].replace("-"," "),row["summary"]]).lower() for t in terms):continue
+        rows.append(item)
     rows.sort(key=lambda x:(x["id"]!=query,not x["tools"],x["title"]))
     return dict(items=rows[offset:offset+limit],total=len(rows))
 
@@ -161,7 +169,7 @@ def get_guide(u,name):
     need("load_skill" in allowed(u),"当前账号未开放店铺技能。",403,"FORBIDDEN")
     row=playbooks.index().get(name)
     if row and name==excel_skill.ID and excel_skill.SCOPE<=acl.flags(u):return row
-    need(row and row["category"]=="1688" and name.startswith("1688-"),"只能加载 1688 店铺工作流。",403,"FORBIDDEN")
+    need(row and shop_guide(row),"只能加载 1688 店铺工作流。",403,"FORBIDDEN")
     return row
 
 def selected(u,key):
@@ -182,7 +190,9 @@ def guide_call(u,name,args):
     at=args.get("offset",0)
     need(0<=at<=len(text),"请从有效段落继续读取。",422,"GUIDE_LOOKUP")
     part=text[at:at+6400]
-    return book(row,allowed(u))|dict(guide=part,offset=at,total=len(text),more=at+len(part)<len(text),provider_tools=[])
+    tools=allowed(u)
+    refs=shop_registry.authorize_scope(tools,"guide:"+row["id"])
+    return book(row,tools)|dict(guide=part,offset=at,total=len(text),more=at+len(part)<len(text),provider_tools=list(refs))
 
 def check_output(name,args):
     if name in SHEETS:

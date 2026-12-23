@@ -85,18 +85,18 @@ except Exception as error:
 def approved(raw,project=False):
     import socket
     with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as client:
-        client.settimeout(35)
+        client.settimeout(125 if project else 35)
         client.connect(str(ROOT/"site"/"socket"/"python.sock" if project else ROOT/"site"/"skill-socket"/"skills.sock"))
         client.sendall(raw)
         client.shutdown(socket.SHUT_WR)
-        return json.loads(client.makefile("rb").read(1048577))
+        return json.loads(client.makefile("rb").read(MAX_ARCHIVE+1 if project else 1048577))
 
 def dispatch(raw):
     if not raw or len(raw)>MAX_ARCHIVE:return fail("SIZE_LIMIT")
     job=json.loads(raw)
     if not isinstance(job,dict):return fail("INVALID_JOB")
     action=job.get("action")
-    if action=="project":return approved(raw,True)
+    if action in ("project","shell"):return approved(raw,True)
     if len(raw)>MAX_INPUT and (action,job.get("entry")) not in (("approved","workbook"),("python","tables"),("python","program")):return fail("SIZE_LIMIT")
     if action=="python":return compute(job)
     if action=="approved":return approved(raw)

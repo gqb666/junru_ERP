@@ -6,11 +6,12 @@ import {rememberFolder,folderPath,useFolders} from './Folders'
 import {WorkDialog} from './Operations'
 import {readReply} from './useConversation'
 import './task-center.css'
+import {StudioDialog} from './Studio'
 import {Workflows} from './Workflows'
 
 type Channel='chat'|'agent1688'
 type Run={id:string;title:string;updated:string;created:string;channel:Channel;status:string;label:string;
- folder:string;thread:string;profile:string;version:number;progress:{stage?:string;calls?:number;requests?:number;plan?:{title:string;done:boolean}[]}}
+ folder:string;thread:string;profile:string;version:number;progress:{recipe?:{actions:string[];versions:string[];outputs:string[]};stage?:string;calls?:number;requests?:number;plan?:{title:string;done:boolean}[]}}
 type Memo={id:string;text:string;updated:string;version:number;channel:Channel;profile:string;folder:string;enabled:boolean;stale?:boolean}
 type Directory=ReturnType<typeof useFolders>
 type Section='runs'|'memory'|'workflows'
@@ -50,7 +51,24 @@ function EditMemory({item,folders,close,refresh}:{item?:Memo;folders:Directory;c
  </WorkDialog>
 }
 
+function skillDraft(run:Run){
+ const {actions,versions,outputs}=run.progress.recipe!
+ const name=actions[0].slice(0,35)+'流程'
+ const content=[
+  '开始前确认本次对象、日期和交付要求。仅使用当前成员已获授权的资料和工具。',
+  '', '执行步骤',
+  ...actions.map((action,i)=>(i+1)+'. '+action),
+  ...(versions.length?['','上次验证的项目依赖',versions.join('，')]:[]),
+  '', '验收用例',
+  '更换成员、对象或日期后重新查询，逐项核对范围和来源。缺少授权或结果时单独列出，不能沿用上次的数据。',
+  ...(outputs.length?['生成 '+outputs.map(k=>k.toUpperCase()).join('、')+' 文件，逐份打开并核对内容、行数与合计。']:[]),
+  '模拟某一步骤失败，只补未完成的项目。已有业务写入回执时不得重复提交。'
+ ].join('\n')
+ return {name,description:'按本次范围完成'+actions.slice(0,3).join('、')+'并逐项验收。',content,channel:run.channel}
+}
+
 export function TaskCenter(){
+ const [source,makeSkill]=useState<Run>()
  const {data:d,go,notice,can}=useApp()
  const [section,pick]=useState<Section>('runs'),[runs,setRuns]=useState<Run[]>([])
  const [memories,setMemory]=useState<Memo[]>([]),[editor,edit]=useState<{item?:Memo}>()
@@ -160,6 +178,8 @@ export function TaskCenter(){
       {(active||full)&&<div className="task-details">
        <p>{active?step:r.status==='blocked'?'上次写入缺少回执，请先核对业务记录，系统不会自动重试。':r.status==='image'?'原图只供当轮读取。继续时请在原智能体重新附图。':r.progress.stage||'等待开始'}</p>
        {(r.progress.plan||[]).map((i,k)=><p key={k}>{i.done?<Check size={14}/>:'○'} {i.title}</p>)}
+       {r.status==='done'&&!!r.progress.recipe?.actions.length&&can('library')&&
+        <Btn className="sm" variant="soft" onClick={()=>makeSkill(r)}><BookOpen size={14}/>存为个人技能</Btn>}
        <small>已完成 {r.progress.calls||0} 项操作 · 会话 {r.thread}</small>
       </div>}
      </article>
@@ -179,6 +199,8 @@ export function TaskCenter(){
      {!matches.length&&<Empty title={terms?'没有匹配的记忆':'暂无个人记忆'} help="告诉智能体需要记住的偏好，或在这里按工作区和智能体添加。"/>}
    </>}
   </div>
+  {source&&<StudioDialog kind="skill" picked={{mode:'new',seed:skillDraft(source)}}
+   done={changed=>{makeSkill(undefined);if(changed)notice('已保存，可在技能库中编辑和共享')}}/>}
   {editor&&<EditMemory item={editor.item} folders={folders} close={()=>edit(undefined)} refresh={refresh}/>}
   {confirm&&<WorkDialog title="删除记忆" close={()=>ask(undefined)}><p>删除后，智能体将不再从个人记忆中读取这条内容。原会话记录会保留。</p>
    <div className="jr-form-buttons"><Btn onClick={()=>ask(undefined)}>取消</Btn><Btn variant="danger" onClick={()=>void adjust(confirm,'remove')}>确认删除</Btn></div></WorkDialog>}

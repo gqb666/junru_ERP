@@ -524,9 +524,17 @@ async def execute(turn,args,progress):
         batch.focus=focus
     if args.get("export"):batch.exported=True
     dates={a["date"] for a in plan.values() if "date" in a}
+    periods=[]
+    for v in sorted(plan.values(),key=lambda q:(q["store"],q.get("date") or q["start"])):
+        start,end=v.get("date") or v["start"],v.get("date") or v["end"]
+        if periods and periods[-1]["store"]==v["store"] and (date.fromisoformat(start)-date.fromisoformat(periods[-1]["end"])).days<=1:
+            periods[-1]["end"]=max(periods[-1]["end"],end)
+        else:periods.append(dict(store=v["store"],start=start,end=end))
     if dates:summary+=f" · 涉及 {len(dates)} 个日期"
     if batch.warnings:summary+=" · 部分来源不全"
     return dict(summary=summary,reads=len(set(batch.fetched)-before)+len(set(merchants)-known_ids),reused=bool(source),
+                verified_periods=periods,
+                verified_stores=sorted({v["store"] for k,v in plan.items() if k in batch.fetched}),
                 script=bool(args.get("code")),exported=bool(args.get("export")),merchants=merchants,
                 primary_table=tables[focus]["title"],incomplete=len(batch.warnings),gaps=sorted(batch.warnings),
                 tables=preview(tables,args.get("offset",0),args.get("limit",100)))

@@ -21,6 +21,7 @@ REL=Path(__file__).resolve().parents[1]
 REV=REL.name
 OFFLINE="junru-trial-skills"
 CONNECT="junru-trial-connector"
+EGRESS="junru-trial-https"
 BRIDGE=SITE/"connector"
 DB="junru-trial-db";CALC="junru-trial-python";WEB="junru-trial-web"
 PORT=17321
@@ -110,11 +111,27 @@ def build_ui():
            "node:22-slim","npm","run","build")
     if not (web/"dist"/"index.html").is_file():raise RuntimeError("UI build missing")
 
+def start_egress():
+    folder=SITE/"egress"
+    folder.mkdir(mode=0o700,exist_ok=True)
+    folder.chmod(0o700)
+    (folder/"tls.sock").unlink(missing_ok=True)
+    docker("run","-d",*common(EGRESS),"--network=bridge","--user",USER,"--read-only","--cap-drop=ALL",
+           "--pids-limit=32","--memory=96m","--cpus=.5","-v",f"{folder}:/srv/egress",
+           "-v",f"{REL}/cloud/https_relay.py:/srv/https_relay.py:ro",BASE,"python","-IBS","/srv/https_relay.py","gateway",quiet=True)
+    for _ in range(50):
+        if (folder/"tls.sock").is_socket():return
+        time.sleep(.1)
+    raise RuntimeError("HTTPS relay did not start")
+
 def start_sandbox(runtime):
     docker("run","-d",*common(CALC),"--network=none","--read-only","--cap-drop=ALL","--cap-add=SETUID",
         "--cap-add=SETGID","--cap-add=CHOWN","--cap-add=DAC_OVERRIDE","--cap-add=KILL","--pids-limit=32","--cpus=.75",
-        "--memory=320m","--memory-swap=320m","-v",f"{SITE}/socket:/srv/channel",
-        "--init","--ipc=none","--tmpfs=/jobs:rw,noexec,nosuid,nodev,size=48m,mode=711",
+        "--memory=512m","--memory-swap=512m","-v",f"{SITE}/socket:/srv/channel",
+        "--init","--ipc=none","--tmpfs=/jobs:rw,noexec,nosuid,nodev,size=192m,mode=711",
+        "-v",f"{SITE}/egress:/srv/egress:ro","-v","junru-project-deps:/environments",
+        "-v",f"{REL}/cloud/project_shell.py:/srv/project_shell.py:ro",
+        "-v",f"{REL}/cloud/https_relay.py:/srv/https_relay.py:ro",
         "-v",f"{runtime}:/opt/developer:ro",
         "-v",f"{REL}/cloud/developer_job.py:/srv/developer_job.py:ro",
         "-v",f"{REL}/cloud/developer_worker.py:/srv/developer_worker.py:ro",
@@ -197,12 +214,13 @@ def main():
         web=info(WEB)
         if not web:
             with socket.socket() as check:check.bind(("127.0.0.1",PORT))
-        for name in (WEB,CALC,OFFLINE,CONNECT):
+        for name in (WEB,CALC,OFFLINE,CONNECT,EGRESS):
             previous=info(name)
             if previous:
                 backup=name+"-previous-"+secrets.token_hex(4)
                 docker("stop",name);docker("rename",name,backup)
                 old[name]=backup
+        start_egress()
         start_sandbox(runtime)
         start_offline(offline_source)
         start_connector()
@@ -212,12 +230,12 @@ def main():
         (SITE/"active-revision").write_text(REV)
         print("LIVE",REV[:10],"127.0.0.1",PORT)
     except Exception:
-        for name in (WEB,CALC,OFFLINE,CONNECT):
+        for name in (WEB,CALC,OFFLINE,CONNECT,EGRESS):
             existing=info(name)
             if existing and existing["Config"]["Labels"].get("junru.revision")==REV:
                 print(docker("logs","--tail","8",name,quiet=True))
                 docker("rm","--force",name)
-        for name in (CONNECT,OFFLINE,CALC,WEB):
+        for name in (EGRESS,CONNECT,OFFLINE,CALC,WEB):
             if name in old:docker("rename",old[name],name);docker("start",name)
         raise
 if __name__=="__main__":main()

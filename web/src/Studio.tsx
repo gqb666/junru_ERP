@@ -12,7 +12,7 @@ const titles={agent:'我的智能体',skill:'技能库',mcp:'MCP 接入'}
 const channels={agent1688:'1688 智能体',chat:'业务聊天'}
 const actions={share:'发布共享',unshare:'取消共享',disable:'停用',enable:'启用',delete:'删除',restore:'恢复'}
 type Mode='edit'|'new'|'copy'|'view'|'import'|keyof typeof actions
-type Picked={mode:Mode;item?:Asset;seed?:{name:string;description:string;content:string}}
+type Picked={mode:Mode;item?:Asset;seed?:{name:string;description:string;content:string;channel?:AgentChannel}}
 const scope=(s:Asset)=>s.status==='回收站'?'回收站':s.global_item?'全局':s.status==='已共享'?'共享':'个人'
 const toggle=<T,>(a:T[],n:T)=>a.includes(n)?a.filter(x=>x!==n):[...a,n]
 function saveMarkdown(item:Asset){
@@ -140,7 +140,7 @@ export function Studio(){
  </div>
 }
 
-function StudioDialog({kind,picked:{item,mode,seed},done}:{kind:AssetKind;picked:Picked;done:(changed?:boolean)=>void}){
+export function StudioDialog({kind,picked:{item,mode,seed},done}:{kind:AssetKind;picked:Picked;done:(changed?:boolean)=>void}){
  const {data:d,can,submit}=useApp()
  const dialog=useRef<HTMLDialogElement>(null),heading=useId()
  const creating=mode==='new'||mode==='copy',form=creating||mode==='edit'
@@ -149,7 +149,7 @@ function StudioDialog({kind,picked:{item,mode,seed},done}:{kind:AssetKind;picked
  const action=mode in actions?actions[mode as keyof typeof actions]:''
  const [name,setName]=useState((item?.name||seed?.name||'')+(mode==='copy'&&item?.mine?' 副本':''))
  const [description,setDescription]=useState(item?.description||seed?.description||''),[body,write]=useState(item?.content||seed?.content||'')
- const [channel,setChannel]=useState<AgentChannel>(item?.channel||(!can('chat')&&can('shop_chat')?'agent1688':'chat'))
+ const [channel,setChannel]=useState<AgentChannel>(item?.channel||seed?.channel||(!can('chat')&&can('shop_chat')?'agent1688':'chat'))
  const [auto,match]=useState(!!item?.auto)
  const [chosen,choose]=useState(item?.skills||[])
  const [bindings,bind]=useState<Record<string,string[]>>(item?.connections||{})

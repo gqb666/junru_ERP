@@ -151,6 +151,11 @@ def mock_provider(chat_only=False,roles=False):
                 return self.reply(400, {"error": "Incorrect model assignment"})
             question=next((msg["content"] for msg in reversed(body["messages"]) if msg["role"]=="user"),None)
             if roles:
+                if question=="背调合成工业设备有限公司":
+                    facts=[json.loads(r["content"]) for r in body["messages"] if r["role"]=="tool"]
+                    assert len(facts)==2 and facts[-1]["data"]["status"]=="partial"
+                    reply="**合成工业设备有限公司**\n\n已核对企业全称和统一社会信用代码。登记资料显示成立于 2018 年 1 月 1 日。\n\n尚未返回执行信息，无法据此判断有无执行风险。"
+                    return self.reply(200,{"choices":[{"message":dict(role="assistant",content=reply),"finish_reason":"stop"}]})
                 if isinstance(question,str) and question in ("你们包安装吗","读取技能，回复我包安装吗","你们有哪些销售","请核对安装时长"):
                     names=[t["function"]["name"] for t in body.get("tools",[])]
                     results=[json.loads(r["content"]) for r in body["messages"] if r["role"]=="tool"]
@@ -875,6 +880,17 @@ def main():
                     sample.message_examples=True
                     sample.ska_examples=True
                     sample.install()
+                    if args.agents:
+                        from backend import shop_registry as reg
+                        sample.tools.extend(dict(name=k,schema=reg.READS[k].schema(),description="模拟企业资料",
+                                            readonly=False,store_scoped=True) for k in (reg.SEARCH,reg.CHECK))
+                        def fixture_rpc(op,**d):
+                            if op=="call" and d.get("name")==reg.SEARCH:
+                                return dict(data=dict(items=[dict(ent_name="合成工业设备有限公司",social_credit_code="91340100MA12345678",ent_status="在业")]))
+                            if op=="call" and d.get("name")==reg.CHECK:
+                                return dict(data=dict(status="partial",dimensions=dict(basic=dict(status="success",data=dict(established="2018-01-01")),enforcement=dict(status="empty"))))
+                            return sample.dispatch(op,**d)
+                        commerce.rpc=fixture_rpc
                     sample.active=True
                     commerce.sync(auto=True)
                     for shop in ("1688君如","1688君梦","1688智洁"):

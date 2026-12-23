@@ -18,8 +18,8 @@ def results(records,*,queries_only=False):
         result=entry["result"]
         if not result.get("success") or "data" not in result:continue
         if name in WRITES|{"task_plan","execute_script","inspect_tables","prepare_business_draft","remember_preference",
-                            "project_edit","project_export","project_files"}:continue
-        if name=="project_command" and (queries_only or not result["data"].get("passed")):continue
+                            "search_capabilities","batch_read_tools","project_edit","project_export","project_files"}:continue
+        if name in ("project_command","project_shell") and (queries_only or not result["data"].get("passed")):continue
         if name=="delegate_tasks":
             for work in result["data"].get("assignments",()):
                 for row in work.get("facts",()):

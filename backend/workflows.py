@@ -214,11 +214,26 @@ class Identity:
         with db.Session() as s:self.resolve(s)
 
 
+def receipt_for(s,job,spec,actor):
+    prefix="chat1688:" if spec["channel"]=="agent1688" else "chat:"
+    return s.scalar(select(TaskRun).filter_by(actor_id=actor,request_key=prefix+job.id+"_"+str(job.progress)))
+
+
 def recover(s):
     for run in s.scalars(select(WorkflowRun).where(WorkflowRun.state=="running",WorkflowRun.lease!=INSTANCE)):
         run.state="review"
         run.updated=now()
         run.result={**run.result,"summary":"上次执行中断，请核对已保存的结果。"}
+        flow=s.get(Workflow,run.flow_id)
+        if not flow or not flow.enabled or flow.removed or flow.version!=run.revision:continue
+        try:u,spec=authorized(s,flow)
+        except Rule:continue
+        if spec["kind"]!="agent" or run.progress>=len(spec["steps"]):continue
+        receipt=receipt_for(s,run,spec,u.id)
+        if receipt and (receipt.risk or receipt.state not in ("done","paused")):continue
+        if not receipt and not run.progress:continue
+        run.state="queued"
+        run.result={**run.result,"summary":"从最后一次确认的步骤继续"}
 
 
 def tick(local):
@@ -290,16 +305,36 @@ def prepare_turn(identity,step):
         text=spec["steps"][step].replace("{业务日期}",job.business_day).replace("{今天}",clock().date().isoformat())
         d=dict(text=text,key=job.id+"_"+str(step),month=job.business_day[:7],policy=chat.model_key(model),
                folder=spec["folder"],profile=spec["profile"],thread_id=job.result.get("thread",""))
+        existing=receipt_for(s,job,spec,u.id)
+        if existing:
+            need(existing.state=="paused" and existing.checkpoint and not existing.risk,
+                 "已有执行记录，请先核对。",409)
+            state=task_journal.unseal(existing.checkpoint)
+            need(state["text"]==text and state["policy"]==d["policy"] and state.get("requests",0)<60
+                 and state.get("attempts",0)<60,"任务输入已变更或额度已用完。",409)
         turn=chat.prepare(s,identity,d,spec["channel"]=="agent1688")
         # Unattended work may read authorized data, compute and produce personal
         # files. No memory updates, changes to external systems or developer tools.
-        allowed_private={"task_plan","execute_script","inspect_tables","delegate_tasks"}
-        turn.allowed.difference_update(set(turn.external)|(WRITES-FILE_TOOLS))
-        turn.external={}
+        from . import read_plan,shop_discovery
+        allowed_private={"search_capabilities","task_plan","execute_script","inspect_tables","delegate_tasks",read_plan.NAME,*shop_discovery.LABELS}
+        permitted={k:v for k,v in turn.external.items() if read_plan.readonly(turn,k)}
+        turn.allowed.difference_update((set(turn.external)-set(permitted))|(WRITES-FILE_TOOLS))
+        turn.external=permitted
         for name in tuple(turn.task.capabilities):
             if name not in allowed_private:
                 turn.task.capabilities.pop(name)
                 turn.allowed.discard(name)
+        if existing:
+            need(turn.last==state["last"] and task_journal.matches(existing,turn,state),"原始授权或会话不再一致。",409)
+            refs=state.get("evidence",{}).get("refs",[])
+            required={}
+            for name,key in refs:required.setdefault(name,set()).add(key)
+            visible=chat.visible_refs(s,u,required)
+            need(all((k,v) in visible for k,v in refs),"原始数据范围已变更。",403)
+            turn.thread=existing.thread
+            turn.archive.key=existing.id
+            turn.resume_state=state
+            turn.resume_version=existing.version
         return turn
 
 
@@ -322,14 +357,30 @@ def advance(identity,turn,total):
 async def agent(identity,spec):
     from . import chat
     total=len(spec["steps"])
-    for index in range(total):
+    with db.Session() as s:
+        start=identity.resolve(s)[2].progress
+    for index in range(start,total):
         # Let a foreground chat finish first. Do not consume an attempt while busy.
         while (identity.actor,spec["channel"]=="agent1688") in chat.RUNNING:
             await anyio.to_thread.run_sync(identity.checkpoint)
             await asyncio.sleep(1)
-        turn=await anyio.to_thread.run_sync(prepare_turn,identity,index)
-        async with aclosing(chat.generate(turn)) as frames:
-            async for _ in frames:pass
+        # A process can stop after the chat commit but before advancing the workflow.
+        # Adopt its exact receipt instead of submitting the instruction again.
+        from types import SimpleNamespace
+        for attempt in range(2):
+            with db.Session() as s:
+                u,_,job=identity.resolve(s)
+                previous=receipt_for(s,job,spec,u.id)
+                if previous and previous.state=="done" and not previous.risk:
+                    turn=SimpleNamespace(thread=previous.thread,archive=SimpleNamespace(key=previous.id))
+                    break
+            turn=await anyio.to_thread.run_sync(prepare_turn,identity,index)
+            async with aclosing(chat.generate(turn)) as frames:
+                async for _ in frames:pass
+            with db.Session() as s:
+                receipt=s.get(TaskRun,turn.archive.key)
+                if not receipt or receipt.state!="paused" or receipt.risk:break
+            if not attempt:await asyncio.sleep(.5)
         if not await anyio.to_thread.run_sync(advance,identity,turn,total):break
 
 

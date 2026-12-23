@@ -19,7 +19,7 @@ WRITABLE=("txt","md","json","csv","tsv")
 GENERATED=("png","py","js","ts","html","css","xml","sql","log","diff","zip")
 
 def scope(u):
-    return config.sign("file-scope",config.serialize([u.id,u.role,u.team,u.department_id,access(u),sorted(ai_access.flags(u)-{'developer'})]))
+    return config.sign("file-scope",config.serialize([u.id,u.role,u.team,u.department_id,access(u),sorted(ai_access.flags(u)-{'developer','shell'})]))
 
 def home(u):
     ai_access.require_flag(u,"files")

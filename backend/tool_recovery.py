@@ -42,6 +42,8 @@ def safe_failure(name,err):
 
 
 def readonly(name):
+    from .shop_registry import LABELS
+    if name in LABELS:return True
     return name not in WRITES and (name in SHOP or name in REPORTS or name in {
         "find_subjects","search_customers","list_orders","sales_summary","list_deals","list_inquiries",
         "list_payments","cash_summary","get_payment","get_order","receivables","customer_followups",

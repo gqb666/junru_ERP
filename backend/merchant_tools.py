@@ -59,8 +59,16 @@ def catalog(refresh=False):
             result[name]=dict(name=name,description=safe_text(t["description"],400) or name,mode=permission(name),
                               hint=t["readonly"] is True,schema=t["schema"],scoped=bool(t.get("store_scoped")) or "1688" in name or name in READS)
         need(result,"当前账户还没有可用工具。",409)
-        CACHE.update(generation=gen,until=time.monotonic()+600,tools=result)
+        shop_names=frozenset(t["name"] for t in raw if t.get("store_scoped") is True)
+        CACHE.update(generation=gen,until=time.monotonic()+600,tools=result,shop_names=shop_names)
         return result
+
+def shop_directory():
+    """A name containing 1688 is not evidence of toolkit membership."""
+    directory=catalog()
+    with CATALOG_LOCK:
+        need(directory is CACHE.get("tools"),"平台目录已刷新，请重试。",409,"CONFLICT")
+        return {k:directory[k] for k in CACHE["shop_names"] if k in directory},CACHE["generation"]
 
 def public(t):
     return {k:t[k] for k in ("name","description","hint","mode")}

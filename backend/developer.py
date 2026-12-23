@@ -12,6 +12,7 @@ from .models import CodeProject
 BROWSE="project_files"
 EDIT="project_edit"
 CLI="project_command"
+SHELL="project_shell"
 EXPORT="project_export"
 LABELS={BROWSE:"查看项目代码",EDIT:"修改项目文件",CLI:"运行开发命令",EXPORT:"打包项目"}
 INTRO="""在当前工作区内可以组合业务查询、附件、技能、MCP、脚本、项目文件和测试完成同一任务。按需选择，不必先建项目或切换角色。
@@ -31,9 +32,13 @@ def origin(key):
 def signature(name,args,version,records):
     """Reuse reads and commands only while both code and inputs still match."""
     key=(name,config.serialize(args))
-    if name not in LABELS:return key
+    if name not in LABELS and name!=SHELL:return key
     key=(*key,version)
-    if name==CLI and args.get("source") in ("ledger","results","inputs","current"):
+    if name==SHELL:
+        versions=next((r["result"]["data"].get("versions",{}) for r in reversed(records)
+                       if r["tool"]==SHELL and r["result"].get("success")),{})
+        key=(*key,tuple(sorted(versions.items())))
+    if name in (CLI,SHELL) and args.get("source") in ("ledger","results","inputs","current"):
         # Record IDs are stable across a pause. Loading new business data can
         # change the input even when a script and command string are unchanged.
         from . import agent_data
@@ -41,7 +46,7 @@ def signature(name,args,version,records):
         def changes(r):
             if not r["result"].get("success"):return False
             if source=="ledger":return r["tool"] in agent_data.PROJECTIONS
-            if source=="results":return r["tool"] not in LABELS
+            if source=="results":return r["tool"] not in LABELS and r["tool"]!=SHELL
             if source=="inputs":return r["tool"]=="batch_shop_data"
             return r["tool"] in ("execute_script","batch_shop_data",CLI) and bool(r["result"]["data"].get("tables"))
         key=(*key,tuple(r["id"] for r in records if changes(r)))
@@ -103,8 +108,14 @@ def configure(s,u,turn,key,flags):
                  columns=dict(type="array",minItems=1,items=dict(type="string"),uniqueItems=True)),["command"]),
         EXPORT:tool(EXPORT,"将当前版本的项目源码打包为 ZIP，交付到所在工作区。",{})})
     turn.allowed.update(LABELS)
+    if "shell" in flags:
+        from .project_shell import capability
+        turn.task.capabilities[SHELL]=capability(tool)
+        turn.allowed.add(SHELL)
     if re.search(r"只(?:需|要|看).{0,6}分析|不要修改|不要执行|如何|怎么做|仅解释|不用运行|不要运行|仅示例|示例代码|只要示例",turn.text):return
     short=re.sub(r"\s+","",turn.text)
+    if SHELL in turn.allowed and re.search(r"运行.{0,5}shell|执行.{0,5}shell|pip3?\s+install|安装.{0,8}依赖",turn.text,re.I):
+        turn.task.expect("tool/"+SHELL,"运行并核对 Shell 命令")
     writing=re.search(r"修复|修好|修正|修改|重构|新增|新建|创建|实现|编写|写一|fix\b|implement\b|refactor\b",turn.text,re.I)
     testing=re.search(r"跑.{0,5}测试|执行.{0,5}测试|运行.{0,5}测试|并测试|run.{0,15}tests?|pytest|unittest|node --test",turn.text,re.I)
     # A customer or product code and a packaging instruction are ordinary business terms.

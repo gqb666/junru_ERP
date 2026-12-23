@@ -1,0 +1,49 @@
+"""One search over the same catalogs the current turn can actually invoke."""
+from . import db,playbooks,shop_registry
+from .core import Rule,need
+
+NAME="search_capabilities"
+LABEL="查找可用技能和工具"
+
+
+def definition(tool):
+    return tool(NAME,"跨技能、MCP、内置工具和已开放的平台查询按业务关键词检索。只查目录，"
+                "返回本轮准确的工具名、必填参数和技能编号。检索结果不能替代业务数据。",dict(
+                query=dict(type="string",minLength=1,maxLength=80)),["query"])
+
+
+def run(turn,args):
+    from . import agent_flow,shop_agent,ai_access,agent_runtime
+    query=args["query"].strip()
+    need(query,"请输入要查找的业务关键词。",422,"TASK_INPUT")
+    terms=query.casefold().split()
+    results=[]
+    with db.Session() as s:
+        u=turn.verify(s)
+        if {"search_skills","load_skill"}<=turn.allowed and "library" in ai_access.flags(u):
+            if turn.shop:guides=shop_agent.guides(u,query,limit=8)
+            else:guides=playbooks.list_for(s,u,query,limit=8)
+            for g in guides["items"]:
+                results.append(dict(kind="skill",name="load_skill",id=g["id"],title=g["title"],mode=g["mode"]))
+    for entry in agent_flow.definitions(turn):
+        fn=entry["function"]
+        key=fn["name"]
+        if key==NAME or key not in turn.allowed:continue
+        service=turn.external.get(key)
+        title=(service["name"]+" · "+service["spec"]["name"] if service else
+               agent_runtime.LABELS.get(key) or ai_access.TOOL_NAMES.get(key,key))
+        match=" ".join((title,key,fn.get("description",""))).casefold()
+        if not all(t in match for t in terms):continue
+        schema=fn["parameters"]
+        results.append(dict(kind="mcp" if service else "tool",name=key,title=title,
+                            required=schema.get("required",[])[:32],fields=list(schema.get("properties",{}))[:40]))
+    if shop_registry.FIND in turn.allowed:
+        try:platform=shop_registry.discover(turn.platform.keys,query)
+        except Rule as exc:
+            if exc.status in (401,403):raise
+            results.append(dict(kind="platform",available=False,title="暂时无法核对平台目录"))
+        else:
+            for record in platform["items"]:
+                results.append(dict(kind="platform",name=shop_registry.READ,**record))
+    turn.checkpoint()
+    return dict(summary=f"匹配 {len(results)} 项",items=results[:24],truncated=len(results)>24)

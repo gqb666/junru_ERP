@@ -23,12 +23,12 @@ RUNTIME=Path("/opt/developer")
 WORK=Path("/jobs")
 
 
-def restrict():
+def restrict(install=False):
     os.setgroups([])
     os.setgid(UID)
     os.setuid(UID)
-    for key,value in ((resource.RLIMIT_CPU,8),(resource.RLIMIT_NOFILE,96),(resource.RLIMIT_NPROC,24),
-                      (resource.RLIMIT_CORE,0),(resource.RLIMIT_FSIZE,8388608)):
+    for key,value in ((resource.RLIMIT_CPU,40 if install else 8),(resource.RLIMIT_NOFILE,96),(resource.RLIMIT_NPROC,24),
+                      (resource.RLIMIT_CORE,0),(resource.RLIMIT_FSIZE,180*1024**2 if install else 8388608)):
         resource.setrlimit(key,(value,value))
 
 
@@ -109,6 +109,9 @@ def job(request):
     raw=dec.decompress(base64.b64decode(request["payload"],validate=True),24*1024*1024)
     if not dec.eof or dec.unused_data:raise ValueError("invalid project")
     data=json.loads(raw)
+    if request.get("action")=="shell":
+        from project_shell import run
+        return run(data)
     deadline=time.monotonic()+12
     with tempfile.TemporaryDirectory(dir=WORK,prefix="repo-") as folder:
         value=json.dumps(data["input"],ensure_ascii=False,allow_nan=False).encode("utf8") if "input" in data else None

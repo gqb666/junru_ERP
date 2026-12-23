@@ -51,10 +51,18 @@ def stamp(turn,allowed=None):
 
 
 def matches(row,turn,data):
-    """Recognize a 4.0.0 checkpoint only if the complete previous grant still matches."""
+    """Only restore a legacy task with the exact set of tools granted at its start."""
     if row.control==stamp(turn):return True
-    if "project" in data:return False
-    from . import developer,agent_team
+    if data.get("runtime_version") and "project" in data:return False
+    from . import developer,agent_team,shop_registry,capabilities,read_plan
+    additions={developer.SHELL,capabilities.NAME,read_plan.NAME,*shop_registry.LABELS}
+    previous=turn.allowed-additions
+    if "project" in data and row.control!=stamp(turn,previous):return False
+    turn.allowed.intersection_update(previous)
+    for name in additions:turn.task.capabilities.pop(name,None)
+    turn.platform=None
+    turn.task.required.pop("tool/"+developer.SHELL,None)
+    if "project" in data:return True
     if row.channel!="developer":
         return row.control==stamp(turn,turn.allowed-set(developer.LABELS))
     if not turn.project_id or not set(developer.LABELS)<=turn.allowed:return False
@@ -92,7 +100,7 @@ def start(turn):
         else:
             need(not s.scalar(select(TaskRun.id).filter_by(actor_id=u.id,request_key=turn.key)),
                  "这条请求已有任务记录，请打开任务中心。",409)
-            state=dict(text=turn.text,month=turn.month,last=turn.last,policy=turn.policy,skill=turn.skill_id,
+            state=dict(runtime_version=1,text=turn.text,month=turn.month,last=turn.last,policy=turn.policy,skill=turn.skill_id,
                        project=turn.project_id,documents=list(turn.documents),thread=turn.thread)
             row=TaskRun(id=turn.archive.key,actor_id=u.id,thread=turn.thread,channel="agent1688" if turn.shop else "chat",
                 folder=turn.directory_id,profile=turn.profile.get("id",""),fingerprint=turn.scope,
@@ -133,10 +141,37 @@ def recover(s):
         row.version+=1
 
 
+def recipe(turn,records):
+    """Share portable instructions only. Never copy prompts, outputs, links or identifiers."""
+    from . import agent_runtime,ai_access,shop_registry,developer
+    import re
+    actions=[]
+    versions=set()
+    for rec in records:
+        name=rec["tool"]
+        if not rec["result"].get("success") or name==agent_runtime.PLAN:continue
+        data=rec["result"].get("data",{})
+        if data.get("passed") is False or data.get("status") in ("unavailable","error","failed"):continue
+        if name==developer.SHELL:
+            for version in data.get("versions",{}).values():
+                if re.fullmatch(r"[\w.-]{1,60}==[\w.+-]{1,40}",version):versions.add(version)
+        if name==shop_registry.READ and data.get("operation") in shop_registry.READS:
+            label=shop_registry.READS[data["operation"]].title+"（"+data["operation"]+"）"
+        elif name in turn.external:
+            method=turn.external[name]["spec"]["name"]
+            label="从本人授权的 MCP 查询"+("（"+method+"）" if re.fullmatch(r"[a-zA-Z][\w.-]{0,60}",method) else "")
+            if not agent_runtime.read_plan.readonly(turn,name):continue
+        else:label=agent_runtime.LABELS.get(name) or ai_access.TOOL_NAMES.get(name)
+        if label and label not in actions:actions.append(label)
+    return dict(actions=actions[:60],versions=sorted(versions)[:30],
+                outputs=sorted({o["kind"] for o in turn.task.verified.values()}))
+
+
 def summary(turn,records,steps):
     done=sum(1 for s in steps if s.get("tool") and s["status"]=="done")
     values=dict(requests=turn.requests,calls=done,plan=turn.task.checklist(turn,records),
                 stage=steps[-1]["title"] if steps else "准备任务")
+    if records:values["recipe"]=recipe(turn,records)
     if turn.project_id:values["project"]=turn.project_id
     return config.encrypt(config.serialize(values))
 
@@ -145,12 +180,12 @@ def checkpoint_data(ctx):
     turn=ctx.turn
     ev=turn.evidence
     sc=turn.scope_state
-    checkpoint=dict(text=turn.text,month=turn.month,last=turn.last,policy=turn.policy,skill=turn.skill_id,
+    checkpoint=dict(runtime_version=1,text=turn.text,month=turn.month,last=turn.last,policy=turn.policy,skill=turn.skill_id,
         project=turn.project_id,documents=list(turn.documents),thread=turn.thread,requests=turn.requests,attempts=turn.attempts,
         steps=[s for s in ctx.log.steps if s["status"]!="running"],
         blocks={k:v for k,v in turn.archive.blocks.items() if k.startswith("s")},
         executed=ctx.executed,records=ctx.records,items=turn.task.items,required=turn.task.required,
-        tables=turn.task.tables,focus=turn.task.focus,generated=turn.generated_table,
+        queued=turn.task.queued,tables=turn.task.tables,focus=turn.task.focus,generated=turn.generated_table,
         team_done=turn.task.team_done,team_failed=turn.task.team_failed,team_pending=turn.task.team_pending,team_grants=turn.task.team_grants,
         evidence=dict(values=ev.values,sources=ev.sources,refs=sorted(ev.refs),used=sorted(ev.used),
                       rows=ev.rows,windows=sorted(ev.store_windows),formats=ev.store_formats),
@@ -159,7 +194,7 @@ def checkpoint_data(ctx):
         batch=turn.batch
         checkpoint["batch"]=dict(tables=batch.tables,inputs=batch.inputs,ids=batch.ids,tools=sorted(batch.tools),
             warnings=sorted(batch.warnings),focus=batch.focus,script=batch.script,calculated=batch.calculated,
-            exported=batch.exported)
+            exported=batch.exported,fetched=[[list(k),v] for k,v in batch.fetched.items()])
         if batch.audit or ctx.samples:
             checkpoint["overlap"]=dict(stores=ctx.overlap.stores,start=str(ctx.overlap.start),end=str(ctx.overlap.end),
                 export=ctx.overlap.export,complete=bool(batch.audit),
@@ -194,7 +229,7 @@ def before_effect(turn):
 def side_effect(turn,job):
     from . import agent_runtime,shop_batch
     if job.error:return False
-    if job.name in turn.external:return True
+    if job.name in turn.external:return not agent_runtime.read_plan.readonly(turn,job.name)
     if job.name==shop_batch.NAME:return bool(job.args.get("export"))
     return job.name in WRITES-{"run_python"} or job.name in agent_runtime.RUNTIME_WRITES
 
@@ -233,8 +268,9 @@ def restore(ctx):
     turn.task.team_pending=data.get('team_pending',[])
     turn.task.team_grants=data.get('team_grants',{})
     turn.task.items=data["items"]
-    turn.task.required=data["required"]
+    turn.task.required.update(data["required"])
     turn.task.tables=data["tables"]
+    turn.task.queued=data.get("queued",[])
     turn.task.focus=data["focus"]
     turn.generated_table=data["generated"]
     turn.archive.blocks.update(data["blocks"])
@@ -246,11 +282,14 @@ def restore(ctx):
     for index,r in enumerate(ctx.records):
         if r["result"].get("success"):
             ctx.seen.add(developer.signature(r["tool"],r.get("resolved",r["args"]),
-                                             r["result"]["data"].get("version") if r["tool"] in developer.LABELS else 0,
+                                             r["result"]["data"].get("version") if r["tool"] in developer.LABELS or r["tool"]==developer.SHELL else 0,
                                              ctx.records[:index]))
+        if r["tool"]==developer.SHELL and r["result"].get("data",{}).get("passed"):
+            ctx.seen.add(developer.signature(developer.SHELL,r["resolved"],r["result"]["data"]["version"],ctx.records[:index+1]))
         if r.get("step"):r["step"]=by_id.get(r["step"]["id"],r["step"])
     if turn.batch and "batch" in data:
         for k,value in data["batch"].items():
+            if k=="fetched":value={tuple(key):row for key,row in value}
             setattr(turn.batch,k,set(value) if k in ("tools","warnings") else value)
     if "overlap" in data and turn.batch:
         d=data["overlap"]
@@ -316,6 +355,7 @@ def public(row):
     progress=json.loads(config.decrypt(row.progress_enc) or "{}")
     project=project_of(row,progress)
     progress.pop("project",None)
+    if row.state!="done":progress.pop("recipe",None)
     legacy=row.channel=="developer"
     return dict(id=row.id,version=row.version,title=config.decrypt(row.label_enc),channel="chat" if legacy else row.channel,
                 profile="" if legacy else row.profile,project=project,folder=row.folder,thread=row.thread,status=row.state,

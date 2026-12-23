@@ -249,7 +249,8 @@ def test_legacy_preview_and_layout_fallback_never_choose_a_different_history_tur
         assert key not in str(messages)
         assert ("#FCE4D6" in messages[0]["content"])==should_apply
     provider.reply("另查。")
-    ask(web,"请把这个月销售台账导出Excel",**same)
+    provider.reply("尚未取得文件。")
+    assert ask(web,"请把这个月销售台账导出Excel",**same).get("incomplete")
     assert "历史模板缩略图" not in str(provider.requests[-1])
     assert "沿用同一会话之前的表格模板" not in str(provider.requests[-1])
 

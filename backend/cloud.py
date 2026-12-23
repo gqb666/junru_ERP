@@ -1,7 +1,7 @@
 """Company-hosted computation for the workspace.
 
 The desktop client delegates only to the preconfigured server through Netcatty.
-No model field can select a host, an executable, a path, or a shell argument.
+Only the isolated project worker receives a shell command. Host transport is fixed.
 """
 import asyncio
 import json
@@ -31,7 +31,7 @@ def mode():
 def unavailable():
     return Rule("云端执行器暂不可用，请检查公司主机或 Netcatty 连接",503,"CLOUD_UNAVAILABLE")
 
-async def exchange(payload,profile):
+async def exchange(payload,profile,*,long_job=False):
     import httpx
     from mcp import ClientSession
     from mcp.client.streamable_http import streamable_http_client
@@ -39,7 +39,7 @@ async def exchange(payload,profile):
     host=profile["host_id"]
     remote=profile["directory"]
     if not re.fullmatch(r"/home/[a-z0-9_-]+/junru-worker",remote):raise unavailable()
-    async with httpx.AsyncClient(headers={"Authorization":"Bearer "+profile["bearer"]},trust_env=False,timeout=48) as http:
+    async with httpx.AsyncClient(headers={"Authorization":"Bearer "+profile["bearer"]},trust_env=False,timeout=130 if long_job else 48) as http:
         async with streamable_http_client(connector,http_client=http) as (r,w,_):
             async with ClientSession(r,w) as session:
                 await session.initialize()
@@ -79,18 +79,18 @@ async def exchange(payload,profile):
                     await call("session_close",sessionId=sid)
 
 def server(payload,action):
-    if action in ("python","approved","project"):
+    if action in ("python","approved","project","shell"):
         with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as client:
-            client.settimeout(35);client.connect("/srv/tasks/skills.sock" if action=="approved" else "/srv/channel/python.sock")
+            client.settimeout(125 if action=="shell" else 35);client.connect("/srv/tasks/skills.sock" if action=="approved" else "/srv/channel/python.sock")
             client.sendall(payload);client.shutdown(socket.SHUT_WR)
             return json.loads(client.makefile("rb").read(1048577 if action=="approved" else 7*1024*1024+1))
     if action=="health":return dict(ok=True,version=2,compute=True)
     raise Rule("不支持的云端任务。",422)
 
 def request(job):
-    need(job.get("action") in ("python","approved","project","health"),"不支持的云端任务。")
+    need(job.get("action") in ("python","approved","project","shell","health"),"不支持的云端任务。")
     payload=json.dumps(job,ensure_ascii=False,allow_nan=False).encode()
-    large=job["action"]=="project" or (job["action"],job.get("entry")) in (("approved","workbook"),("python","tables"),("python","program"))
+    large=job["action"] in ("project","shell") or (job["action"],job.get("entry")) in (("approved","workbook"),("python","tables"),("python","program"))
     limit=7*1024*1024 if large else 196608
     need(len(payload)<=limit,"输入数据过多，请先筛选")
     need(LOCK.acquire(timeout=4),"云端正在执行其他任务，请稍后再试",503,"CLOUD_UNAVAILABLE")
@@ -98,7 +98,7 @@ def request(job):
         if mode()=="server":res=server(payload,job["action"])
         elif mode()=="netcatty":
             profile=config.read_secret(config.HOME/PROFILE)
-            res=asyncio.run(asyncio.wait_for(exchange(payload,profile),timeout=65))
+            res=asyncio.run(asyncio.wait_for(exchange(payload,profile,long_job=job["action"]=="shell"),timeout=150 if job["action"]=="shell" else 65))
         else:raise unavailable()
         if not isinstance(res,dict):raise unavailable()
     except Rule:raise
@@ -106,7 +106,7 @@ def request(job):
     finally:LOCK.release()
     if res.get("ok"):return res
     code=res.get("error")
-    if job["action"]=="project":raise Rule("开发环境未能运行这条命令。",422,"JOB_FAILED")
+    if job["action"] in ("project","shell"):raise Rule("开发环境未能运行这条命令。",422,"JOB_FAILED")
     if job["action"]=="python":
         reason={"TIMEOUT":"计算超过时限","OUTPUT_LIMIT":"计算输出超过限制","EXEC_FAILED":"代码执行失败，请核对脚本"}.get(code,"计算没有完成")
         line,kind=res.get("line"),res.get("exception")
