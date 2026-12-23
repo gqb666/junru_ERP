@@ -18,7 +18,7 @@ from . import admin,ai_access as acl,auth,config,db,gateway,skills,agent_space,r
 from .core import Rule,get,need,only,period,trace,txt,in_team,day
 from .models import Draft,User,Sale,Customer,Inquiry,Payment,uid
 from . import tool_scope,finance,agent_flow,shop_agent,query_runtime,chat_inspection,shop_ads,tool_recovery,chat_templates
-from . import excel_skill,shop_batch
+from . import excel_skill,shop_batch,table_details
 from .agent_context import ConversationScope,KINDS
 from .agent_evidence import Evidence,KEYS
 from .chat_protocol import contains_packet
@@ -195,6 +195,11 @@ def history(s,req,shop=False):
     for item,msg in visible_messages(s,u,s.scalars(q.options(defer(Draft.result))),scope,shop):
         record=out.setdefault(item.model_name,dict(id=item.model_name,title="",updated_at=item.created_at,messages=[]))
         message={k:msg[k] for k in ("question","answer","sources","skill","steps","model","month","retryable","attachments") if k in msg}
+        meta=msg.get("batch") if shop else None
+        if not meta or table_details.permitted(u,meta):
+            info=meta or {}
+            message.update(table_details.public(item.id,profile,info.get("tables",[]),msg.get("sources",[]),
+                                                info.get("focus",0),info.get("snapshot_export",info.get("exported",False))))
         record["messages"].insert(0,message|chat_media.public(msg["answer"],item.id,shop,profile))
         record["title"]=msg["question"][:60]
     return dict(threads=list(out.values()))
@@ -268,6 +273,8 @@ class Turn:
     external:dict=field(default_factory=dict)
     profile_stamp:str=""
     batch:shop_batch.Workspace|None=None
+    prior_book:tuple|None=None
+    generated_table:dict|None=None
 
     @property
     def run_key(self):return (self.actor,self.shop)
@@ -298,6 +305,9 @@ class Turn:
         return u
 
     def resolve_sync(self,name,raw):
+        if name==table_details.TOOL and self.prior_book and name in self.allowed:
+            check(name,raw,catalog={name:dict(inputSchema=table_details.definition()["function"]["parameters"])})
+            return raw
         if name==shop_batch.NAME:return shop_batch.validate(self,raw)
         if name in self.external and name in self.allowed:return remote_mcp.validate(self.external[name],raw)
         need(name in self.allowed and name in acl.TOOL_RIGHTS,"当前账号或技能不能使用此工具。",403,"FORBIDDEN")
@@ -408,6 +418,7 @@ class Turn:
         if self.images and self.template and any(self.template.styles):
             msg["sheet_styles"]=self.template.styles
         if self.batch:self.batch.persist(self,msg)
+        if self.generated_table:msg["generated_table"]=self.generated_table
         if self.shop:shop_agent.buyer_links(msg)
         encrypted=encode_turn(msg,self.archive.blocks)
         with db.write() as (s,ws):
@@ -558,6 +569,8 @@ def prepare(s,req,d,shop=False):
         elif not refs:template=chat_templates.recall(s,text,history_for_template,model.get("vision"),d.get("prior_style"))
     shop_names=tuple(shop_agent.shops()) if shop else ()
     plans=shop_agent.plan_reports(u,flags,items,profile,skill,shop_names) if shop else None
+    prior_book=table_details.prior_book(history_for_template,allowed) if {"query","files"}<=flags else None
+    if prior_book:allowed.add(table_details.TOOL)
     batch=None
     if shop and allowed & shop_batch.READS:
         batch=shop_batch.Workspace(u,allowed,history_for_template)
@@ -566,7 +579,7 @@ def prepare(s,req,d,shop=False):
         ConversationScope(text,base,previous,aliases=evidence.values),evidence,memory,ROLES[u.role],trial,model["model"],file_id=ids[0] if ids else "",documents=tuple(ids),attachments=tuple(attachments),images=tuple(images),shop=shop,
         profile=profile,external=external,profile_stamp=stamp,
         archive=archive,template=template,excel_method=excel_skill.auto(text,template,flags,allowed,skill,profile),
-        shop_names=shop_names,plans=plans,concurrency=acl.query_concurrency(u),batch=batch)
+        shop_names=shop_names,plans=plans,concurrency=acl.query_concurrency(u),batch=batch,prior_book=prior_book)
 
 
 class LocalTool:
@@ -583,6 +596,8 @@ class LocalTool:
 
 
 async def query_one(turn,name,args):
+    if name==table_details.TOOL and turn.prior_book and name in turn.allowed:
+        return await anyio.to_thread.run_sync(table_details.previous_page,turn,args)
     if name in turn.external:
         spec=turn.external[name]
         def load_connection():
@@ -665,6 +680,7 @@ class Timeline:
 
 
 def describe(plan,name,args):
+    if name==table_details.TOOL:return "上次工作簿"
     if name==shop_batch.NAME:return "本次授权数据"
     if name in NATIVE:return "云端技能 · "+(args.get("date") or args.get("month") or "本轮附件")
     if name in SHOP and name!="list_1688_stores":
@@ -687,7 +703,7 @@ def describe(plan,name,args):
 
 
 def outcome(name,d):
-    if name==shop_batch.NAME:return d["summary"]
+    if name in (shop_batch.NAME,table_details.TOOL):return d["summary"]
     if name.startswith(remote_mcp.PREFIX):return "已收到外部工具结果"
     if name=="read_file":return "已读取 "+str(len(d.get("text","")))+" 字"
     if d.get("action")=="ad_solution_detail":
@@ -851,6 +867,11 @@ def record_query(turn,job,executed):
             result["candidates"]=turn.evidence.candidates(state.choices)
         return result,""
     if name in turn.external:
+        executed.append(name)
+        return dict(tool=name,success=True,data=data),""
+    if name in shop_agent.SHEETS and "dataset" not in args and ("columns" in args or "worksheets" in args):
+        turn.generated_table=dict(file_id=data["file_id"],tool=name)
+    if name==table_details.TOOL:
         executed.append(name)
         return dict(tool=name,success=True,data=data),""
     if name==shop_batch.NAME:

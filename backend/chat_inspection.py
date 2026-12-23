@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from sqlalchemy import select
 from sqlalchemy.orm import defer
 from agent.extended_schemas import COMMERCE, FILES, GUIDES, NATIVE, REPORTS, SHOP
-from . import ai_access as acl, config, shop_agent,agent_space,remote_mcp,shop_batch
+from . import ai_access as acl, config, shop_agent,agent_space,remote_mcp,shop_batch,table_details
 from .agent_evidence import Evidence, KEYS
 from .core import need, only
 from .models import Draft, uid
@@ -45,8 +45,9 @@ def discard(actor,shop):
 
 def parameters(job, shop):
     args=job.args
+    if job.name==table_details.TOOL:return {k:args[k] for k in ("sheet","search","offset") if k in args}
     if job.name==shop_batch.NAME:
-        return {k:args[k] for k in ("source","queries","tables","columns","merchant_ids","export") if k in args}
+        return {k:args[k] for k in ("source","queries","tables","columns","merchant_ids","export","offset","limit") if k in args}
     if job.name.startswith(remote_mcp.PREFIX):return {"fields":list(args)}
     values={k:v for k,v in args.items() if k in PARAMS}
     if job.name=="load_skill" and job.data and job.data.get("title"):values["skill_title"]=job.data["title"]
@@ -67,6 +68,7 @@ def parameters(job, shop):
 def public_result(job, shop, refs):
     name,data=job.name,job.data
     if name.startswith(remote_mcp.PREFIX):return dict(service=data["source"],tool=data["method"],characters=len(data["text"]))
+    if name==table_details.TOOL:return {k:data[k] for k in ("title","count","offset","more","summary")}
     if name==shop_batch.NAME:
         result={k:data[k] for k in ("reads","reused","script","exported")}
         if data["incomplete"]:result.update(incomplete=data["incomplete"],gaps=data["gaps"])
@@ -185,7 +187,9 @@ def read(s,req,d,*,shop=False):
     tool=record["tool"]
     if record.get("profile") or tool.startswith(remote_mcp.PREFIX):
         _,external,_=agent_space.activate(s,u,flags,items,record.get("profile"),shop)
-    if tool==shop_batch.NAME:
+    if tool==table_details.TOOL:
+        need("files" in flags,MISSING,403)
+    elif tool==shop_batch.NAME:
         need(shop and "shop_chat" in flags,"店铺查询权限已变化。",403)
     elif tool.startswith(remote_mcp.PREFIX):
         need(tool in external,"此 MCP 工具已经停用或取消共享。",403,"FORBIDDEN")

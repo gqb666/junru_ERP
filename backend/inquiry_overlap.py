@@ -134,7 +134,7 @@ def read_day(turn, store, link, day):
     chats, chat_ok = read_source(mi.conversations, link, day)
     crm, crm_ok = read_source(mi.customers, link, day)
     commerce.verify_snapshot(link)
-    return Sample(store, day, {buyer for buyer,_ in chats}, set(crm), chat_ok, crm_ok, tuple(getattr(crm,"sellers",())))
+    return Sample(store, day, mi.observed(chats), set(crm), chat_ok, crm_ok, tuple(getattr(crm,"sellers",())))
 
 
 def ratio(n, total):
@@ -156,14 +156,27 @@ class Report:
         self.gaps = [s for s in self.samples if s.missing]
         self.stores = {name:set() for name in request.stores}
         self.visits = {}
+        self.origins = {}
         for s in self.samples:
             for account in s.chats | s.crm:
                 self.stores[s.store].add(account)
                 self.visits.setdefault(account, {}).setdefault(s.store, []).append(s.day)
+                sources=self.origins.setdefault((account,s.store),set())
+                if account in s.chats:sources.add("对话")
+                if account in s.crm:sources.add("CRM")
         self.shared = {k for k,v in self.visits.items() if len(v)>=2}
         self.total = len(self.visits)
         self.repeated = len(self.shared)
         self.all_stores = sum(len(v)==len(self.stores) for v in self.visits.values())
+
+    def sources(self,account):
+        items=[]
+        for store in self.stores:
+            origins=self.origins.get((account,store))
+            if origins:
+                name="对话和 CRM" if len(origins)==2 else "仅对话" if "对话" in origins else "仅 CRM"
+                items.append(store+" · "+name)
+        return "\n".join(items)
 
     def breakdown(self):
         for name, keys in self.stores.items():
@@ -188,7 +201,7 @@ class Report:
                 else:
                     lines.append(f"| {name} | {count} | {common} | {pct(common,count)} |")
             rows.append("\n".join(lines))
-            rows.append("按旺旺账号合并对话与 CRM 记录。同店多天只算一次，跨店按账号取并集，不能把各店重复人数相加。")
+            rows.append("对话或 CRM 任一来源出现就计入。同一旺旺账号在同店多天只算一次，在两家及以上店铺出现算一位跨店买家。")
         return "\n\n".join(rows)
 
     def sheets(self):
@@ -211,18 +224,33 @@ class Report:
         daily = [[s.day,s.store,len(s.chats) if s.chat_ok or s.chats else None,
                   len(s.crm) if s.crm_ok or s.crm else None,len(s.chats|s.crm) if not s.missing or s.chats or s.crm else None,
                   s.missing+"不全" if s.missing else "已核对"] for s in self.samples]
-        notes = [["整体重复率","至少两家店有询盘的不同账号数 ÷ 全部店铺询盘账号并集。同一账号跨三店也只算一次。"],
+        notes = [["询盘天数","同一旺旺账号在同一天向多家店铺询盘，跨店去重天数只记一天。首次和末次均指统计期内已核日期。"],
+                 ["整体重复率","至少两家店有询盘的不同账号数 ÷ 全部店铺询盘账号并集。同一账号跨三店也只算一次。"],
                  ["分店占比","本店也在其他店询盘的账号数 ÷ 本店去重账号数。各店人数不能相加。"],
                  ["两店重合率","两店共有账号数 ÷ 两店账号并集。多店共有账号会出现在多个组合，不能相加。"],
-                 ["数据来源","对话与 CRM 最后询盘日按旺旺账号合并，保留大小写。CRM 日期会随复询变化。不同账号不按同名或电话合并。"],
+                 ["数据来源","对话和 CRM 任一来源出现即计入。仅对话也包括已核实询盘账号但聊天文本不完整的记录。仅某一方返回不代表另一方没有记录。账号保留大小写，不按姓名或电话合并。"],
                  ["数据覆盖","缺失来源见取数核对。来源不全时，所有统计仅指已核样本，不代表完整期间。分母为零不填比例。"]]
-        head = ["旺旺账号","询盘店数",*[s+" · 询盘日期" for s in self.stores]]
-        formats = ["s","#"]+["s"]*len(self.stores)
+        head = ["旺旺账号","询盘店数",*[s+" · 询盘日期" for s in self.stores],"各店来源"]
+        for row in details:row.append(self.sources(row[0]))
+        formats = ["s","#"]+["s"]*(len(self.stores)+1)
+        repeated=[]
+        for account, count, *_ in details:
+            if count<2:continue
+            visits=self.visits[account]
+            days=sorted({d for group in visits.values() for d in group})
+            cells=[]
+            for name in self.stores:
+                dates=sorted(set(visits.get(name,())))
+                cells.extend(["\n".join(dates) or None,len(dates)])
+            repeated.append([account,count,*cells,days[0],days[-1],"是" if count==len(self.stores) else "否",len(days),self.sources(account)])
+        buyer_columns=["旺旺账号","询盘店数",*[s+" · "+label for s in self.stores for label in ("询盘日期","询盘天数")],
+                       "首次询盘日","末次询盘日","是否全店共有","询盘天数（跨店去重）","各店来源"]
+        buyer_formats=list("s#"+"s#"*len(self.stores)+"sss#s")
         return [
             table("跨店询盘重复率","日期范围 去重账号 跨店账号 重复率 全店共有 来源不全店日 覆盖情况","s##%##s",totals),
             table("各店重复率","店铺 店内去重 跨店账号 占本店 仅本店","s##%#",by_shop),
             table("两店交集","店铺甲 店铺乙 共有账号 去重账号 两店重合率 占甲店 占乙店","ss##%%%",pairs),
-            Table("inquiry_overlap","跨店买家",head,[r for r in details if r[1]>=2],formats,[]),
+            Table("inquiry_overlap","跨店买家",buyer_columns,repeated,buyer_formats,[]),
             Table("inquiry_overlap","全部买家",head,details,formats,[]),
             table("取数核对","日期 店铺 对话账号 CRM账号 当日去重 核对状态","ss###s",daily),
             table("计算口径","指标 说明","ss",notes)]
@@ -297,6 +325,7 @@ async def execute(ctx, emit):
     if turn.batch:
         from .shop_batch import dataset
         turn.batch.tables=[dataset(t) for t in report.sheets()]
+        turn.batch.focus=3
         turn.batch.tools.add(shop_agent.DETAIL)
         turn.scope_state.dates.append(dict(start=str(request.start),end=str(request.end)))
         turn.batch.warnings.update(x.store+" "+x.day for x in report.gaps)
@@ -315,6 +344,7 @@ async def execute(ctx, emit):
             emit(log.finish(exc.message,True,step=job.step))
             return text+"\n\nExcel 未生成。"+exc.message
         finish(job,item,item["name"])
+        if turn.batch:turn.batch.exported=True
         turn.evidence.sources.append(dict(title=item["name"],file_id=item["id"],file_kind="xlsx",
                                           tool=job.name,month=str(request.start)[:7]))
     return text

@@ -1,0 +1,55 @@
+.result-tables{margin-top:14px;min-width:0}
+.result-open,.result-filters,.result-filters label,.result-pages,.result-pages>div,.result-empty{display:flex;align-items:center;gap:9px}
+.result-open{color:var(--teal-dark);font-size:14px;border-radius:9px;padding:8px 11px;background:var(--teal-lit);font-weight:550}
+.result-open:hover{box-shadow:inset 0 0 0 1px var(--accent-line)}
+.result-open span{font-size:12px;font-weight:400}
+.result-tables>.jr-dialog[open]{width:min(1240px,96vw);max-width:96vw;height:min(86dvh,840px);max-height:94dvh;display:flex;flex-direction:column;overflow:hidden;background:var(--panel);padding:20px}
+.result-tables .jr-dialog-header{margin-bottom:14px}
+.result-filters{margin-bottom:12px;justify-content:space-between}
+.result-filters select,.result-filters label{height:36px;min-width:0;max-width:50%;color:var(--ink);border:1px solid var(--line);background:var(--panel);border-radius:9px;padding:0 11px;font-size:14px}
+.result-filters select{min-width:180px}
+.result-filters label{color:var(--muted);width:300px}
+.result-filters input{min-width:0;flex:1;border:0;background:none;color:var(--ink);padding:0;outline:none;box-shadow:none}
+.result-filters label:focus-within{border-color:var(--teal)}
+.result-viewport{flex:1;min-height:0;border:1px solid var(--line);border-radius:10px;overflow:auto;overscroll-behavior:contain}
+.result-empty{color:var(--muted);font-size:14px;justify-content:center;padding:64px 16px}
+.result-empty button{color:var(--teal-dark)}
+.result-viewport table{border-spacing:0;border-collapse:separate;font-size:13px;line-height:1.55;text-align:left;min-width:100%;width:max-content}
+.result-viewport :is(td,th){padding:10px 14px;border-bottom:1px solid var(--soft-line);background:var(--panel);color:var(--ink);max-width:320px;overflow-wrap:anywhere;white-space:pre-line;vertical-align:middle}
+.result-viewport td:first-child{font-weight:550;position:sticky;left:0;box-shadow:1px 0 var(--soft-line);max-width:230px}
+.result-viewport th{position:sticky;top:0;z-index:1;background:var(--surface-soft);color:var(--quiet);font-weight:550;white-space:nowrap}
+.result-viewport th:first-child{left:0;z-index:2}
+.result-viewport tr:hover td{background:var(--surface-hover)}
+.result-id .icon-btn{margin-left:4px;width:24px;height:24px;vertical-align:middle;color:var(--muted)}
+.result-pages{padding-top:12px;min-height:32px;font-size:13px;color:var(--quiet);flex-wrap:wrap}
+.result-pages>div{margin-left:auto}
+.result-gap{color:var(--orange)}
+@media(max-width:680px){
+ .result-tables>.jr-dialog[open]{padding:14px;height:94dvh}
+ .result-filters{flex-direction:column;align-items:stretch}
+ .result-filters label,.result-filters select{width:100%;max-width:none}
+ .result-viewport{border:0;border-radius:0}
+ .result-viewport :is(table,tbody,tr){display:block;width:100%}
+ .result-viewport thead{display:none}
+ .result-viewport tr{border:1px solid var(--line);border-radius:12px;overflow:hidden;margin:0 0 12px}
+ .result-viewport td,.result-viewport td:first-child{display:flex;align-items:center;max-width:none;position:static;border:0;box-shadow:none;padding:5px 10px;gap:4px;justify-content:space-between;text-align:right}
+ .result-viewport td:first-child{background:var(--surface-soft);padding-block:9px}
+ .result-viewport td::before{content:attr(data-name);text-align:left;color:var(--muted);flex:0 0 44%;font-weight:400;font-size:12px}
+ .result-viewport td>span{flex:1}
+ .result-viewport td.result-id::before{flex:0 0 auto}
+ .result-viewport .result-id .icon-btn{flex-shrink:0}
+ .result-pages{font-size:12px;gap:5px}
+}
+.result-text{max-width:180px;min-width:0}
+.result-text summary{cursor:pointer;color:var(--teal-dark);line-height:1.6}
+.result-text div{padding:6px 0;white-space:pre-line}
+.result-viewport td{vertical-align:top}
+.result-viewport tr:not(:hover) td{background:var(--panel)}
+.result-viewport tbody tr:last-child td{border-bottom:0}
+@media(max-width:680px){
+ .result-viewport tr:not(:hover) td:first-child{background:var(--surface-soft)}
+ .result-viewport td:first-child{border-bottom:1px solid var(--soft-line)}
+ .result-viewport td:last-child{padding-bottom:10px}
+ .result-viewport tr:hover td{background:var(--panel)}
+ .result-viewport tr:hover td:first-child{background:var(--surface-soft)}
+}

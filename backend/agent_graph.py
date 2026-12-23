@@ -20,7 +20,7 @@ from langsmith import tracing_context
 from agent.extended_schemas import EXTRA
 from agent.merchant import PLAN_TOOLS
 from . import (agent_flow, agent_result, ai_access, chat, chat_media, config, excel_skill,
-               shop_ads, shop_agent, step_notes, tool_recovery, inquiry_overlap, shop_batch)
+               shop_ads, shop_agent, step_notes, tool_recovery, inquiry_overlap, shop_batch, table_details)
 from .agent_context import KINDS
 from .core import Rule, need
 
@@ -65,7 +65,7 @@ class TurnContext:
 
     @property
     def labels(self):
-        return ai_access.TOOL_NAMES | {shop_batch.NAME:shop_batch.LABEL} | {
+        return ai_access.TOOL_NAMES | {shop_batch.NAME:shop_batch.LABEL,table_details.TOOL:table_details.LABEL} | {
             key:info["name"]+" · "+info["spec"]["name"] for key,info in self.turn.external.items()}
 
     def reset(self,emit):
@@ -248,7 +248,7 @@ async def resolve_batch(state: ChatState, runtime: Runtime[TurnContext]):
             reused=True
             continue
         title="查找业务对象" if name=="find_subjects" else "查询"+labels[name]
-        if name in EXTRA or name in turn.external or name==shop_batch.NAME:title=labels[name]
+        if name in EXTRA or name in turn.external or name in (shop_batch.NAME,table_details.TOOL):title=labels[name]
         job=chat.Query(name,item["arguments"],title,item["caption"],segment=item.get("segment",""),span=item.get("span",()))
         try:
             args=await anyio.to_thread.run_sync(turn.resolve_sync,name,job.raw)
@@ -506,4 +506,7 @@ async def stream_turn(turn,log):
     need(completed,"回复尚未保存，请核对会话记录。",502)
     yield chat.event("done",thread_id=turn.thread,sources=turn.evidence.sources,skill=turn.skill_name,
                      model=turn.model,steps=log.steps,month=turn.month,attachments=list(turn.attachments),
+                     **table_details.public(turn.archive.key,turn.profile.get("id"),turn.batch.tables if turn.batch else [],
+                                            turn.evidence.sources,turn.batch.focus if turn.batch else 0,
+                                            bool(turn.batch and turn.batch.exported)),
                      **chat_media.public(ctx.answer,turn.archive.key,turn.shop,turn.profile.get("id")))

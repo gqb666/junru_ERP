@@ -136,7 +136,7 @@ def test_mixed_reports_merge_all_days_and_whole_ranges(web,platform,provider):
     assert len(report.sheetnames)==3 and report.worksheets[0].max_row>=9
     facts=provider.facts()[0]["data"]
     assert facts["reads"]==8
-    assert facts["tables"][0]["more"]
+    assert not facts["tables"][0]["more"] and len(facts["tables"][0]["rows"])==facts["tables"][0]["count"]
     assert not query_runtime._stores
 
 

@@ -9,7 +9,7 @@ type Report=Data&{columns:string[];rows:unknown[][];formats?:string[];offset?:nu
  summary?:{label:string;value:unknown;format:string}[];note?:string;window?:string;store?:string;action?:string}
 
 const names:Record<string,string>={
- source:'数据来源',queries:'批量取数',params:'筛选条件',tables:'工作表',merchant_ids:'补商家ID',export:'导出文件',reads:'新增查询',
+ sheet:'工作表序号',search:'搜索',count:'行数',source:'数据来源',queries:'批量取数',params:'筛选条件',tables:'工作表',merchant_ids:'补商家ID',export:'导出文件',reads:'新增查询',
  reused:'复用数据',script:'运行脚本',exported:'已导出',incomplete:'来源不全',gaps:'缺失范围',
  store:'店铺',stores:'店铺',date:'日期',month:'月份',start:'开始日期',end:'结束日期',view:'查询内容',buyer_id:'旺旺账号',
  days:'近几天',offset:'起始偏移',limit:'每页上限',page:'页码',device:'设备',keyword:'关键词',campaign_id:'计划 ID',solution_id:'方案 ID',

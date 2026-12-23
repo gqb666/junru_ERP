@@ -17,7 +17,7 @@ from .core import *
 from .models import *
 
 log=logging.getLogger("junru")
-BUILD="3.7.3"
+BUILD="3.7.4"
 PUBLIC=config.ROOT/'web'/'dist'
 SITE="cloud" if os.environ.get("JUNRU_CLOUD_SITE")=="1" else "desktop"
 HOST="127.0.0.1:"+str(config.WEB_PORT)
@@ -322,6 +322,16 @@ def shop_skills(req:Request):
 @app.get("/api/chat/1688/history")
 def shop_history(req:Request):
     with db.Session() as s:return chat.history(s,req,shop=True)
+
+@app.post("/api/chat/table")
+def chat_result_table(req:Request,d:dict):
+    from . import table_details
+    with db.Session() as s:return table_details.read(s,req,d)
+
+@app.post("/api/chat/1688/table")
+def shop_result_table(req:Request,d:dict):
+    from . import table_details
+    with db.Session() as s:return table_details.read(s,req,d,shop=True)
 
 @app.post("/api/chat/1688/step")
 def shop_step(req:Request,d:dict):

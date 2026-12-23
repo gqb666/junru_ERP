@@ -162,6 +162,7 @@ def stage_title(batch,default,en=False):
         return "Checking missing information" if en else default
     tools={r["tool"] for r in batch}
     pages=[r["result"]["data"] for r in batch]
+    if tools=={"read_saved_table"}:return "Checking saved rows" if en else "核对已保存的表格明细"
     if tools=={"batch_shop_data"}:
         if en:return "Checking batch results"
         return "核对导出文件" if pages[-1].get("exported") else "检查脚本计算结果" if pages[-1].get("script") else "核对批量取数范围"

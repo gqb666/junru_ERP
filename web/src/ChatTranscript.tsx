@@ -1,4 +1,4 @@
-import {useRef,useState} from 'react'
+import {lazy,Suspense,useRef,useState} from 'react'
 import {MessageBody} from './ReplyMarkdown'
 import Bubble from '@ant-design/x/es/bubble/Bubble'
 import {ArrowUpRight,ChevronDown,Copy,FilePenLine,RotateCcw,Table2} from 'lucide-react'
@@ -10,6 +10,8 @@ import AgentSteps from './AgentSteps'
 import {FileStrip} from './Attachments'
 import {InquiryHistory} from './InquiryHistory'
 import type {Attempt,Message} from './useConversation'
+
+const ResultTables=lazy(()=>import('./ResultTables'))
 
 function SourceLink({source:s}:{source:ChatSource}){
  const {data:d,refresh,show,go,can}=useApp()
@@ -63,6 +65,7 @@ export function Answer({message:m,attempt,locked,retry}:{message:Message;attempt
      (streaming||!!steps.length)&&<AgentSteps steps={steps} question={m.question} live={streaming&&!answering} answering={answering}
       startedAt={attempt?.startedAt} replyMs={attempt?.replyMs} stopped={!!attempt?.stopped} error={!!attempt?.error}/>}
     {m.answer&&<MessageBody text={m.answer} media={m.media} streaming={streaming} buyers={buyers} onBuyer={buyers?.length?openBuyer:undefined}/>}
+    {m.details&&can('query')&&(m.details.books?can('files'):route==='agent1688'&&can('shop'))&&<Suspense fallback={null}><ResultTables key={m.details.turn} details={m.details}/></Suspense>}
     {products.map(s=><FileCard key={s.file_id} item={{file_id:s.file_id!,name:s.title,kind:s.file_kind||'txt',size:0}}/>)}
     {attempt?.error&&<Notice kind="error">{attempt.error}</Notice>}
     {attempt?.stopped&&<small>已停止生成</small>}

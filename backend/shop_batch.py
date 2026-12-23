@@ -4,20 +4,18 @@ Authentication, connectors and file writes stay in the application process.
 import asyncio
 import base64
 from datetime import date, timedelta
-from io import BytesIO
 import json
 import re
 import zlib
 
 import anyio
-from openpyxl import load_workbook
 from sqlalchemy import select
 
 from agent import merchant
 from agent.extended_schemas import SHOP
 from agent.toolkit import TOOLS, check
 from . import (ai_access, artifacts, cloud, commerce, config, db, excel, merchant_inquiries as mi,
-               query_runtime, shop_agent, store_analytics as sa, tool_recovery)
+               query_runtime, shop_agent, store_analytics as sa, tool_recovery, table_details)
 from .core import Rule, day, need
 from .grids import Table
 from .models import Draft
@@ -40,6 +38,8 @@ def definition(turn):
         "tables": dict(type="array",items=dict(type="string"),description="按原表名选择，默认全部。"),
         "columns": dict(type="array",items=dict(type="string"),uniqueItems=True,minItems=1,
                         description="按原列名选列。对脚本输入也生效。"),
+        "offset": dict(type="integer",minimum=0,description="翻阅单张已保存表格的起始行，传 next_offset。不会修改原表或导出范围。"),
+        "limit": dict(type="integer",minimum=1,maximum=100,description="每次读取的行数，默认 100。"),
         "queries": dict(type="array",minItems=1,items=dict(type="object",additionalProperties=False,
             required=["tool","stores","start","end"],properties=dict(
                 tool=dict(type="string",enum=sorted(READS & turn.allowed)),
@@ -66,6 +66,9 @@ def validate(turn, args):
     need(set(args)<=set(shape["properties"]),"批处理参数未开放。",403)
     check(NAME,args,catalog={NAME:dict(inputSchema=shape)})
     need(args.get("source") or args.get("queries"),"请指定数据来源或查询范围。")
+    if "offset" in args or "limit" in args:
+        need(args.get("source") and len(args.get("tables",[]))==1 and not ({"queries","merchant_ids","export","code"}&args.keys()),
+             "翻页时只传数据来源、单张表名和分页参数。")
     if "code" in args:
         need(turn.batch.compute,"未开放云端计算。",403)
     if args.get("merchant_ids"):
@@ -79,32 +82,6 @@ def dataset(t):
 
 def sheet(d):
     return Table("shop_batch",d["title"],d["columns"],d["rows"],d["formats"],[])
-
-
-def legacy_book(u, source):
-    # Pre-snapshot shop workbooks were created by this service. Read only their
-    # saved values. Never accept a model-supplied filename, path or file ID.
-    _, blob = artifacts.read(u,source["file_id"])
-    book=load_workbook(BytesIO(blob),read_only=True,data_only=True,keep_links=False)
-    tables=[]
-    try:
-        for ws in book:
-            rows=ws.iter_rows(min_row=3)
-            head=next(rows,None)
-            if not head:continue
-            columns=[c.value for c in head]
-            need(all(isinstance(k,str) for k in columns),"原表缺少可复用的表头。")
-            values=[]
-            formats=["s"]*len(columns)
-            for row in rows:
-                values.append([c.value for c in row])
-                for i,c in enumerate(row):
-                    if c.data_type=="n" and c.value is not None:
-                        formats[i]="%" if "%" in (c.number_format or "") else "#"
-            tables.append(dict(title=ws.title,columns=columns,rows=values,formats=formats))
-    finally:
-        book.close()
-    return tables
 
 
 class Workspace:
@@ -125,20 +102,27 @@ class Workspace:
                 if set(meta["tools"])<=allowed and (not meta.get("script") or self.compute):
                     self.prior=(doc.id,meta)
                 break
-            # Only the server-built, seven-tab report is migrated. Arbitrary
-            # uploaded files or agent-generated templates require an attachment.
+            # Only a workbook bound to this visible turn can supply rows.
+            # User uploads, external tools and raw ledger exports are excluded.
+            generated=msg.get("generated_table")
+            if generated and generated["tool"] in allowed:
+                self.prior=(doc.id,dict(tools=[generated["tool"]],legacy=generated))
+                break
+            # Compatibility with built-in reports saved before table snapshots.
             if (DETAIL in allowed and BOOK in allowed and
                 any(s.get("title")=="按旺旺账号合并各店询盘" for s in msg.get("steps",[]))):
                 source=next((s for s in msg.get("sources",[]) if s.get("tool")==BOOK and s.get("file_id")),None)
                 if source:self.prior=(doc.id,dict(tools=[DETAIL,BOOK],legacy=source))
                 break
         self.script=False
+        self.exported=False
+        self.focus=0
 
     def hint(self):
         if self.tables:return "本轮 current 可用表："+config.serialize(manifest(self.tables))+"，inputs 底表："+config.serialize(manifest(self.inputs))
         if self.prior:
             meta=self.prior[1]
-            if "legacy" in meta:return "上次跨店报表可直接读取 previous，含店铺、各店重复率、跨店买家、全部买家和取数核对。"
+            if "legacy" in meta:return "可用 previous 读取本会话上次生成的工作簿。先核对工作表和列名再处理。"
             return "本会话 previous 可用表："+config.serialize(meta["tables"])+"，inputs 底表："+config.serialize(meta.get("inputs",[]))
         return "没有可复用的上轮表格。"
 
@@ -153,19 +137,18 @@ class Workspace:
             need(doc and doc.origin==turn_origin(turn),"原会话已删除或不可用。",403)
             if self.old is None:
                 if "legacy" in meta:
-                    self.old=legacy_book(u,meta["legacy"])
+                    self.old=table_details.file_tables(u,meta["legacy"],0,all_sheets=True)
                     for t in self.old:
                         if "核对状态" in t["columns"]:
                             i=t["columns"].index("核对状态")
                             self.warnings.update(str(r[1])+" "+str(r[0]) for r in t["rows"] if r[i]!="已核对")
                 else:
-                    block=(doc.result or {}).get("batch")
-                    need(block and config.hash_body(block)==meta["hash"],"已保存的表格不可用。",409)
-                    state=json.loads(zlib.decompress(base64.b64decode(config.decrypt(block))))
+                    state=table_details.unpack(doc,meta)
                     self.old=state["tables"]
                     if not self.inputs:self.inputs=state.get("inputs",[])
                     self.ids.update(state["ids"])
                     self.warnings.update(state["warnings"])
+            self.focus=meta.get("focus",0)
             self.tools.update(meta["tools"])
             self.script |= bool(meta.get("script"))
             return self.old
@@ -176,7 +159,7 @@ class Workspace:
         packed=base64.b64encode(zlib.compress(data,level=3)).decode("ascii")
         block=config.encrypt(packed)
         turn.archive.blocks["batch"]=block
-        msg["batch"]=dict(tables=manifest(self.tables),inputs=manifest(self.inputs),tools=sorted(self.tools),script=self.script,
+        msg["batch"]=dict(focus=self.focus,snapshot_export=self.exported,tables=manifest(self.tables),inputs=manifest(self.inputs),tools=sorted(self.tools),script=self.script,
                           exported=any(x.get("tool")==BOOK for x in turn.evidence.sources),
                           hash=config.hash_body(block))
 
@@ -401,14 +384,24 @@ def calculate(turn,code,tables):
     job=dict(action="python",entry="tables",code=code,data=[{k:t[k] for k in ("title","columns","rows")} for t in tables])
     try:
         raw=cloud.request(job)["stdout"]
+        raw=raw.strip()
+        if raw.startswith("```") and raw.endswith("```"):
+            raw=re.sub(r"^```(?:json)?\s*","",raw[:-3],flags=re.I)
         value=json.loads(raw)
+        if isinstance(value,dict) and len(value)==1 and ("sheets" in value or "tables" in value):
+            value=next(iter(value.values()))
         if isinstance(value,dict):value=[value]
         need(isinstance(value,list) and 1<=len(value)<=30,"脚本需返回表格。",422,"BATCH_INPUT")
         result=[]
         for item in value:
             need(isinstance(item,dict) and isinstance(item.get("title"),str) and item["title"].strip()
                  and len(item["title"])<=31,"脚本每张表需要标题。",422,"BATCH_INPUT")
-            table=excel.custom(item.get("columns"),item.get("rows"),item["title"])
+            cols,rows=item.get("columns"),item.get("rows")
+            need(isinstance(cols,list) and isinstance(rows,list),"列名和数据行均须为数组。",422,"BATCH_INPUT")
+            for number,row in enumerate(rows,1):
+                if not isinstance(row,list) or len(row)!=len(cols):
+                    raise Rule(f"第 {number} 行与表头不一致，表头有 {len(cols)} 列，每行请按相同顺序输出，空值用 null。",422,"BATCH_INPUT")
+            table=excel.custom(cols,rows,item["title"])
             result.append(dataset(table))
         return result
     except Rule as exc:
@@ -451,14 +444,15 @@ async def execute(turn,args,progress):
         tables,merchants=await enrich(turn,tables)
     if args.get("code") and (not batch.inputs or args.get("queries")):batch.inputs=tables
     tables=select_tables(tables,args)
-    batch.tables=tables
+    # A failed computation or a preview of a single tab must not destroy a
+    # previously completed workbook. Keep the first input for a repair.
+    if not batch.tables:batch.tables=tables
     batch.warnings.update(warnings)
     if args.get("code"):
         progress("隔离运行数据处理脚本")
         async with query_runtime.slot(turn.actor,turn.concurrency,False):
             tables=await anyio.to_thread.run_sync(calculate,turn,args["code"],tables)
         batch.script=True
-        batch.tables=tables
     await anyio.to_thread.run_sync(turn.checkpoint)
     total=sum(len(t["rows"]) for t in tables)
     summary=("复用会话数据 · " if source else "")+f"{len(tables)} 张表 · {total} 行"
@@ -468,14 +462,37 @@ async def execute(turn,args,progress):
         turn.evidence.sources.append(dict(title=item["name"],file_id=item["id"],file_kind="xlsx",
                                           tool=BOOK,month=turn.month))
         summary+=" · 已生成 Excel"
+    if not ("offset" in args or "limit" in args) and (not batch.exported or args.get("export")):
+        batch.tables=tables
+        if args.get("code") or args.get("tables") or args.get("queries"):batch.focus=0
+    if args.get("export"):batch.exported=True
     dates={a["date"] for a in plan.values() if "date" in a}
     if dates:summary+=f" · 涉及 {len(dates)} 个日期"
     if batch.warnings:summary+=" · 部分来源不全"
     return dict(summary=summary,reads=len(set(batch.fetched)-before)+len(set(merchants)-known_ids),reused=bool(source),
                 script=bool(args.get("code")),exported=bool(args.get("export")),merchants=merchants,
-                incomplete=len(batch.warnings),gaps=sorted(batch.warnings)[:10],
-                tables=[m|dict(rows=t["rows"][:5],more=len(t["rows"])>5)
-                        for m,t in zip(manifest(tables),tables)])
+                incomplete=len(batch.warnings),gaps=sorted(batch.warnings),
+                tables=preview(tables,args.get("offset",0),args.get("limit",100)))
+
+
+def preview(tables,offset,limit):
+    """Keep model context bounded, independent of workbook and on-screen rows."""
+    result=[]
+    # Even a single very wide row must advance the cursor.
+    budget=max(6000,48000//max(1,len(tables)))
+    for t,m in zip(tables,manifest(tables)):
+        rows=[]
+        used=0
+        for row in t["rows"][offset:offset+limit]:
+            size=len(config.serialize(row))
+            if rows and used+size>budget:break
+            used+=size
+            rows.append(row)
+        end=offset+len(rows)
+        item=m|dict(offset=offset,rows=rows,more=end<m["count"])
+        if item["more"]:item["next_offset"]=end
+        result.append(item)
+    return result
 
 
 def coalesce(turn,pending):

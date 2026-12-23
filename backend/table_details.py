@@ -1,0 +1,172 @@
+"""Authenticated views of sealed chat results. A page request never calls a merchant or model."""
+import base64
+import json
+import zlib
+from io import BytesIO
+from datetime import date, time
+
+from openpyxl import load_workbook
+from openpyxl.utils import get_column_letter
+
+from sqlalchemy import select
+
+from . import ai_access, artifacts, config
+from .core import need, only
+from .models import Draft
+
+MISSING="这份明细已删除或当前不可见。"
+PAGE=60
+
+
+def unpack(doc, meta):
+    block=(doc.result or {}).get("batch")
+    need(block and config.hash_body(block)==meta["hash"], MISSING, 404)
+    data=json.loads(zlib.decompress(base64.b64decode(config.decrypt(block))))
+    need(len(data["tables"])==len(meta["tables"]), MISSING, 404)
+    return data
+
+
+def books(sources):
+    return [src for src in sources if src.get("file_kind")=="xlsx" and src.get("file_id")
+            and src.get("tool") in ("create_workbook","draw_chart")]
+
+
+def public(turn, profile, tables, sources, focus=0, snapshot_export=False):
+    # The producer can suggest a tab. UI and paging never depend on a report's
+    # name, a natural language question, or a particular column schema.
+    files=books(sources)
+    if files and (not tables or not snapshot_export):
+        return dict(details=dict(turn=turn,profile=profile or "",index=0,title="工作簿明细",
+                                 books=[f["title"] for f in files]))
+    if not tables:return {}
+    index=focus if 0<=focus<len(tables) else 0
+    t=tables[index]
+    count=t.get("count",len(t.get("rows",())))
+    return dict(details=dict(turn=turn,profile=profile or "",index=index,count=count,
+                             title=t["title"] if len(t["title"])<=24 else "完整数据"))
+
+
+def file_tables(u, source, index, all_sheets=False):
+    """Only an application's own saved workbook. Never open an arbitrary upload."""
+    meta,blob=artifacts.read(u,source["file_id"])
+    need(meta.get("kind")=="xlsx" and meta.get("source") in ("created","workbook","chart"),MISSING,404)
+    wb=load_workbook(BytesIO(blob),read_only=True,data_only=True,keep_links=False)
+    try:
+        sheets=[ws for ws in wb if ws.sheet_state=="visible"]
+        need(0<=index<len(sheets),MISSING,404)
+        tables=[]
+        for i,ws in enumerate(sheets):
+            # Plain exports have a two-line report heading. Preserve the entire
+            # cell grid for free-form worksheets, including multi-row headers.
+            top=list(ws.iter_rows(max_row=3,values_only=True))
+            standard=(len(top)==3 and top[0][0]==ws.title and isinstance(top[1][0],str)
+                      and " 行" in top[1][0] and all(isinstance(x,str) and x for x in top[2]))
+            first=4 if standard else 1
+            columns=list(top[2]) if standard else [get_column_letter(j) for j in range(1,ws.max_column+1)]
+            tab=dict(title=ws.title,count=max(0,ws.max_row-first+1),columns=columns,rows=[],formats=["s"]*len(columns))
+            tables.append(tab)
+            if i!=index and not all_sheets:continue
+            for row in ws.iter_rows(min_row=first):
+                cells=[]
+                for j,cell in enumerate(row):
+                    value=cell.value
+                    if isinstance(value,(date,time)):value=value.isoformat()
+                    if isinstance(value,(int,float)) and "%" in (cell.number_format or ""):
+                        if standard:tab["formats"][j]="%"
+                        else:value=f"{value:.2%}"
+                    cells.append(value)
+                tab["rows"].append(cells)
+        return tables
+    finally:
+        wb.close()
+
+
+def permitted(u,meta):
+    return (set(meta["tools"])<=ai_access.allowed_tools(u)
+            and (not meta.get("script") or ai_access.permitted(u,"run_python")))
+
+
+def read(s,req,d,shop=False):
+    from . import chat
+    only(d,("turn","index","page","search","book"))
+    turn=d.get("turn")
+    index=d.get("index")
+    page=d.get("page",0)
+    search=d.get("search","")
+    need(isinstance(turn,str) and type(index) is int and index>=0 and type(page) is int and page>=0
+         and isinstance(search,str) and len(search)<=200,"请核对表格、页码和搜索内容。")
+    msg=chat.visible_reply(s,req,turn,shop)
+    u,_,flags,_,scope=chat.context(s,req,shop)
+    need("query" in flags,MISSING,403)
+    meta=msg.get("batch")
+    if "book" in d:
+        files=books(msg.get("sources",[]))
+        n=d["book"]
+        need("files" in flags and type(n) is int and 0<=n<len(files),MISSING,404)
+        need(ai_access.permitted(u,files[n]["tool"]),MISSING,403)
+        tables=file_tables(u,files[n],index)
+        gaps=0
+    else:
+        need(shop and meta and index<len(meta["tables"]),MISSING,404)
+        need(permitted(u,meta),MISSING,403)
+        doc=s.scalar(select(Draft).filter_by(id=turn,actor_id=u.id,fingerprint=scope,kind=chat.shop_agent.KIND))
+        need(doc,MISSING,404)
+        data=unpack(doc,meta)
+        tables=data["tables"]
+        gaps=len(data.get("warnings",[]))
+    tab=tables[index]
+    term=search.strip().casefold()
+    rows=tab["rows"]
+    if term:
+        rows=[row for row in rows if any(term in str(v).casefold() for v in row if v is not None)]
+    start=page*PAGE
+    need(not page or start<len(rows),"页码已超出表格范围。")
+    return dict(tables=[dict(title=t["title"],count=t.get("count",len(t["rows"]))) for t in tables],
+                columns=tab["columns"],formats=tab["formats"],rows=rows[start:start+PAGE],offset=start,
+                page_size=PAGE,total=len(rows),incomplete=gaps)
+
+
+# Only workbooks previously assembled from model-visible rows or worksheet cells.
+# Internal dataset exports, manually uploaded files and unrelated threads are excluded.
+TOOL="read_saved_table"
+LABEL="读取会话表格"
+
+
+def prior_book(history,allowed):
+    for doc,msg in history:
+        saved=msg.get("generated_table")
+        if saved and saved["tool"] in allowed:
+            return (doc.id,saved)
+        if msg.get("batch") or books(msg.get("sources",[])):break
+    return None
+
+
+def definition():
+    return dict(type="function",function=dict(name=TOOL,
+        description="按需读取这段会话最近生成的工作簿，适合追问表内明细。只传工作表序号、搜索文字和偏移量。不会重查来源。",
+        parameters=dict(type="object",additionalProperties=False,properties=dict(
+            sheet=dict(type="integer",minimum=1,description="从 1 开始，默认第一张"),
+            search=dict(type="string",maxLength=200,description="在整张表中查找"),
+            offset=dict(type="integer",minimum=0,description="从 0 开始，更多结果使用 next_offset")))))
+
+
+def previous_page(turn,args):
+    from . import agent_space, chat, db, shop_agent, shop_batch
+    with db.Session() as s:
+        u=turn.verify(s)
+        key,source=turn.prior_book
+        profile=turn.profile.get("id")
+        doc=s.scalar(select(Draft).filter_by(id=key,model_name=turn.thread,actor_id=u.id,
+            kind=shop_agent.KIND if turn.shop else chat.KIND,origin=agent_space.thread_origin(profile,turn.shop),
+            fingerprint=turn.scope))
+        msg=next((m for _,m in chat.visible_messages(s,u,[doc],turn.scope,turn.shop)),None)
+        need(msg and msg.get("binding")==turn.policy and msg.get("generated_table")==source and
+             source["tool"] in turn.allowed and ai_access.permitted(u,source["tool"]),MISSING,403)
+        index=args.get("sheet",1)-1
+        tables=file_tables(u,source,index)
+    tab=tables[index]
+    term=args.get("search","").strip().casefold()
+    if term:tab["rows"]=[r for r in tab["rows"] if any(term in str(v).casefold() for v in r if v is not None)]
+    data=shop_batch.preview([tab],args.get("offset",0),100)[0]
+    data.update(sheets=[dict(title=t["title"],count=t["count"]) for t in tables],summary=f'{tab["title"]} · {data["count"]} 行')
+    return data

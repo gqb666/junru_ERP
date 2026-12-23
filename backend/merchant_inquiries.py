@@ -82,9 +82,22 @@ def batch_data(link,args):
     valid(isinstance(raw,dict) and raw.get("ds")==args["ds"] and isinstance(raw.get("inquiries"),list))
     return raw
 
+class ConversationRows(list):
+    """Only complete transcripts can be displayed. An inquiry header can still identify a buyer."""
+    def __init__(self):
+        super().__init__()
+        self.accounts=set()
+
+
+def observed(chats):
+    return {buyer for buyer,_ in chats} | getattr(chats,"accounts",set())
+
+
 def conversations(link,stamp):
     ds=stamp.replace("-","")
     received=0;expected=None;seen=set();parts=defaultdict(list)
+    headers=defaultdict(set)
+    out=ConversationRows()
     args=dict(ds=ds,pageSize="20")
     complete=True
     for _ in range(MAX_BATCHES):
@@ -104,21 +117,32 @@ def conversations(link,stamp):
                 raw=item.get("inquiry_data")
                 valid(isinstance(raw,str))
                 received+=len(raw.encode("utf8"))
-                if received>MAX_BYTES:return [],False
+                if received>MAX_BYTES:
+                    complete=False
+                    break
                 row=decode(raw)
                 buyer=account(row.get("买家名"))
-                valid(buyer and sa.iso(row.get("日期"))==stamp and type(row.get("对话")) is str)
+                valid(buyer and sa.iso(row.get("日期"))==stamp)
+                headers[idx].add(buyer)
+                valid(type(row.get("对话")) is str)
                 parts[idx].append((offset,item["dialogueComplete"],buyer,row["对话"]))
             except (Rule,TypeError,UnicodeError):complete=False
-        if not page["hasMore"]:break
+        if received>MAX_BYTES or not page["hasMore"]:break
         cursor=page.get("nextCursor")
         if not isinstance(cursor,str) or not 0<len(cursor)<=4096 or cursor in seen:
             complete=False;break
         seen.add(cursor)
         args=dict(ds=ds,cursor=cursor)
     else:complete=False
-    out=[]
-    for items in parts.values():
+    for idx,accounts in headers.items():
+        if len(accounts)!=1:
+            complete=False
+            continue
+        out.accounts.update(accounts)
+        items=parts[idx]
+        if not items:
+            complete=False
+            continue
         items.sort(key=lambda x:x[0])
         pos=0;utf16=0;prior=False;buyer=items[0][2]
         for offset,done,who,value in items:
@@ -266,6 +290,7 @@ def collect(link,store,stamp,preview=False,*,original=False):
     chats,chat_ok=safe_call(conversations,link,stamp,([],False))
     crm,crm_ok=safe_call(customers,link,stamp,({},False))
     buyers=defaultdict(Buyer)
+    for key in observed(chats):buyers[key].chat=True
     for key,message in chats:buyers[key].add(message,stamp,preview,original)
     for key,record in crm.items():buyers[key].crm=record
     c.verify_snapshot(link)
@@ -276,7 +301,7 @@ def scope_date(value):
     need(stamp<=day(),"询盘统计日不能晚于今天。")
     return stamp
 
-BASE_NOTE=("按店铺和日期，将买家对话与 CRM 当天最后询盘客户按账号合并去重。"
+BASE_NOTE=("按店铺和日期，把询盘记录和 CRM 当天最后询盘客户按账号合并去重。仅在一方出现也计入，文本不全时保留已核实的账号。"
            "平台询盘数单独列示，不等于去重人数或内部有效首询。CRM 最后询盘日可能随复询变化。")
 
 def compare(args,private):
