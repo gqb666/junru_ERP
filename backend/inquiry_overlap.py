@@ -1,4 +1,4 @@
-"""Cross-store inquiry cohorts. Only account keys and source coverage survive each read."""
+"""Authorized daily inquiry inputs and an independent reconciliation for cross-store reports."""
 import asyncio
 import re
 from dataclasses import dataclass
@@ -19,6 +19,12 @@ class Request:
     start: date
     end: date
     export: bool
+
+    def describe(self):
+        schema="；".join(t.title+"（"+"、".join(t.columns)+"）" for t in Report(self,[]).inputs())
+        return (f"本轮可直接按需读取 {'、'.join(self.stores)} {self.period} 两张底表，尚未取数。"
+                f"用 batch_shop_data 的 source=inputs 自动完成上述范围的批量读取，可同时提交自行编写的 code。无需 queries。表顺序和列如下。{schema}。"
+                +INPUT_RULES)
 
     @property
     def period(self):
@@ -111,6 +117,7 @@ class Sample:
     chat_ok: bool
     crm_ok: bool
     sellers: tuple = ()
+    details: tuple = ()
 
     @property
     def missing(self):
@@ -134,7 +141,13 @@ def read_day(turn, store, link, day):
     chats, chat_ok = read_source(mi.conversations, link, day)
     crm, crm_ok = read_source(mi.customers, link, day)
     commerce.verify_snapshot(link)
-    return Sample(store, day, mi.observed(chats), set(crm), chat_ok, crm_ok, tuple(getattr(crm,"sellers",())))
+    seen=mi.observed(chats)
+    buyers={key:mi.Buyer() for key in seen | set(crm)}
+    for key in seen:buyers[key].chat=True
+    for key,body in chats:buyers[key].add(body,day,False)
+    for key,record in crm.items():buyers[key].crm=record
+    return Sample(store, day, seen, set(crm), chat_ok, crm_ok, tuple(getattr(crm,"sellers",())),
+                  tuple(buyers[key].row(key) for key in sorted(buyers)))
 
 
 def ratio(n, total):
@@ -147,6 +160,12 @@ def pct(n, total):
 
 def table(title, cols, formats, rows):
     return Table("inquiry_overlap", title, cols.split(), rows, list(formats), [])
+
+
+INPUT_RULES=("询盘底表每行是一个店铺当天的一个旺旺账号，对话和 CRM 任一来源出现都计入。"
+             "按用户要求自行确定分析方法和输出表。跨店重复率按至少两店出现的账号数除以全部不同账号数，账号区分大小写。"
+             "汇总中重复率用小数或百分数，分母为零留空。买家明细用独立的旺旺账号列，列出对应店铺与询盘日期。"
+             "覆盖不完整就注明仅为已核样本，不宣称全期结果。")
 
 
 class Report:
@@ -168,6 +187,49 @@ class Report:
         self.total = len(self.visits)
         self.repeated = len(self.shared)
         self.all_stores = sum(len(v)==len(self.stores) for v in self.visits.values())
+
+    def inputs(self):
+        rows=[]
+        coverage=[]
+        for s in self.samples:
+            coverage.append([s.store,s.day,len(s.chats|s.crm) if not s.missing or s.chats or s.crm else None,
+                             s.missing+"不全" if s.missing else "已核对"])
+            for values in s.details:
+                rows.append([s.store,s.day,*values])
+        return [table("询盘底表","店铺 日期 旺旺账号 首条消息 末条消息 买家消息 店铺回复 商品卡片ID CRM首次沟通日 来源 CRM最后询盘",
+                      "sssss##ssss",rows),
+                table("取数核对","店铺 日期 已核账号 核对状态","ss#s",coverage)]
+
+    def instruction(self):
+        return f"{self.request.period} 的授权询盘已批量读取，{len(self.gaps)} 个店铺日来源不全。"+INPUT_RULES
+
+    def check(self,tables,question):
+        """Reconcile the full result, independent of script, order or sheet titles."""
+        from .agent_tasks import wants_detail
+        from math import isclose
+        def matches(value):
+            if not self.total:return value in (None,"","—")
+            try:
+                raw=str(value).strip()
+                rate=float(raw.rstrip("%％"))/(100 if raw.endswith(("%","％")) else 1)
+                return isclose(rate,self.repeated/self.total,abs_tol=0.000051)
+            except (TypeError,ValueError):return False
+        if "率" in question:
+            need(any(matches(row[i]) for t in tables for i,col in enumerate(t["columns"])
+                     if "率" in col or "占比" in col for row in t["rows"]),
+                 "没有找到与底表一致的整体重复率。请核对去重分母，输出单独的比例列。",422,"BATCH_INPUT")
+        if not wants_detail(question):return None
+        all_buyers=bool(re.search("全部买家|所有买家|全量买家",question))
+        keys=set(self.visits) if all_buyers else self.shared
+        candidates=[]
+        for i,t in enumerate(tables):
+            for j,label in enumerate(t["columns"]):
+                if not re.search("旺旺|买家账号|买家ID|客户账号",label,re.I):continue
+                if {row[j] for row in t["rows"]}!=keys:continue
+                if keys and not any(re.search("店|日期|时间|来源",c) for c in t["columns"] if c!=label):continue
+                candidates.append(i)
+        need(candidates,"买家详情与底表不一致。请单独输出所需买家的旺旺账号及相关明细，核对每个账号，保留仅对话或仅 CRM 的买家。",422,"BATCH_INPUT")
+        return candidates[0]
 
     def sources(self,account):
         items=[]
@@ -258,7 +320,7 @@ class Report:
 def save_report(turn, report):
     incomplete = " · 已核样本" if report.gaps else ""
     period = report.request.period
-    payload = excel.workbook(report.sheets(), period+incomplete, trial=False)
+    payload = excel.workbook(report.sheets(), period+incomplete, trial=False, focus=turn.batch.focus)
     with db.Session() as session:
         u = turn.verify(session)
         need({shop_agent.DETAIL,"create_workbook"} <= turn.allowed & ai_access.allowed_tools(u),
@@ -269,8 +331,6 @@ def save_report(turn, report):
 async def execute(ctx, emit):
     from . import chat
     turn, log, request = ctx.turn, ctx.log, ctx.overlap
-    if isinstance(request, str):
-        return request
 
     def begin(name, title, args):
         turn.attempts += 1
@@ -318,24 +378,38 @@ async def execute(ctx, emit):
             if not task.done():task.cancel()
         await asyncio.gather(*tasks,return_exceptions=True)
     await anyio.to_thread.run_sync(turn.checkpoint)
-    emit(log.begin("按旺旺账号合并各店询盘",purpose="先按店跨天去重，再统计出现在至少两家店的账号。"))
+    emit(log.begin("合并对话和 CRM 询盘记录",purpose="逐店核对日期与账号，保留单一来源的买家。"))
     report = Report(request,[sample for group in groups for sample in group])
-    emit(log.finish(f"已核 {report.total} 个账号 · 跨店 {report.repeated} 个"))
-    text = report.answer()
-    if turn.batch:
-        from .shop_batch import dataset
-        turn.batch.tables=[dataset(t) for t in report.sheets()]
-        turn.batch.focus=3
-        turn.batch.tools.add(shop_agent.DETAIL)
-        turn.scope_state.dates.append(dict(start=str(request.start),end=str(request.end)))
-        turn.batch.warnings.update(x.store+" "+x.day for x in report.gaps)
-        for store in report.stores:
-            sellers={key for s in report.samples if s.store==store for key in s.sellers}
-            if len(sellers)==1:turn.batch.ids[store]=sellers.pop()
+    emit(log.finish(f"{len(report.samples)} 个店铺日 · {len(report.gaps)} 个来源不全"))
+    from .shop_batch import dataset
+    turn.batch.audit=report
+    turn.batch.inputs=[dataset(t) for t in report.inputs()]
+    turn.batch.tables=turn.batch.inputs
+    turn.batch.tools.add(shop_agent.DETAIL)
+    turn.scope_state.dates.append(dict(start=str(request.start),end=str(request.end)))
+    turn.batch.warnings.update(x.store+" "+x.day for x in report.gaps)
+    for store in report.stores:
+        sellers={key for s in report.samples if s.store==store for key in s.sellers}
+        if len(sellers)==1:turn.batch.ids[store]=sellers.pop()
+    return report
+
+
+async def standard(ctx, emit, report):
+    """Preserve the verified read-only report for members without script permission."""
+    from . import chat
+    from .shop_batch import dataset
+    turn,log,request=ctx.turn,ctx.log,report.request
+    turn.batch.tables=[dataset(t) for t in report.sheets()]
+    turn.batch.focus=3 if report.repeated else 0
+    text=report.answer()
     if request.export:
         if "create_workbook" not in turn.allowed:
             return text+"\n\n当前账号或技能未开放 Excel 导出，未生成文件。"
-        job = begin("create_workbook","生成重复率和买家对照表",dict(title="跨店询盘重复率"))
+        turn.attempts+=1
+        job=chat.Query("create_workbook",{},"生成询盘报表","",args=dict(title="跨店询盘重复率"))
+        emit(log.begin(job.title,request.period,job.name,inspect=turn.archive.key))
+        job.step=log.steps[-1]
+        turn.archive.capture(job,"running")
         try:
             item = await anyio.to_thread.run_sync(save_report,turn,report)
         except Rule as exc:
@@ -343,8 +417,11 @@ async def execute(ctx, emit):
             turn.archive.capture(job,"error",exc.message)
             emit(log.finish(exc.message,True,step=job.step))
             return text+"\n\nExcel 未生成。"+exc.message
-        finish(job,item,item["name"])
-        if turn.batch:turn.batch.exported=True
+        job.data=item
+        turn.archive.capture(job,"done")
+        ctx.executed.append(job.name)
+        emit(log.finish(item["name"],step=job.step))
+        turn.batch.exported=True
         turn.evidence.sources.append(dict(title=item["name"],file_id=item["id"],file_kind="xlsx",
                                           tool=job.name,month=str(request.start)[:7]))
     return text

@@ -18,6 +18,7 @@ TRANSIENT={
 # Preserve the internal error class in chat. Do not forward raw exceptions,
 # merchant payloads, provider messages or the generic draft-amount hint.
 def safe_failure(name,err):
+    if name=="run_python" and err.code=="JOB_FAILED":return err
     if name=="create_workbook" and err.code=="WORKBOOK_LAYOUT":return err
     if name=="load_skill" and err.code=="GUIDE_LOOKUP" and err.status==422:return err
     if err.status in (401,403):

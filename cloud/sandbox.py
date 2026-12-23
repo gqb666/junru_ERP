@@ -3,14 +3,20 @@
 Only the socket directory is shared with the web service. No application code,
 tokens, web state, database connection, CLI, or Docker socket are mounted.
 """
-import json, os, resource, select, signal, socket, subprocess, sys, time
+import json, os, re, resource, select, signal, socket, subprocess, sys, time
 from pathlib import Path
 
 SOCKET=Path("/srv/channel/python.sock")
 ENTRY="""import sys,json
 r=json.load(sys.stdin)
 v={"__name__":"__main__","data":r.get("data")}
-exec(compile(r["code"],"analysis.py","exec"),v)
+try:
+    exec(compile(r["code"],"analysis.py","exec"),v)
+except Exception as error:
+    import traceback
+    line=next((f.lineno for f in reversed(traceback.extract_tb(error.__traceback__)) if f.filename=="analysis.py"),None)
+    print("ERROR",type(error).__name__,"line",getattr(error,"lineno",None) or line)
+    sys.exit(1)
 """
 
 def restrict():
@@ -41,7 +47,14 @@ def job(raw):
             if not b:break
             out.extend(b)
             if len(out)>(1048576 if tables else 48000):return dict(ok=False,error="OUTPUT_LIMIT")
-        if proc.wait(timeout=max(.01,limit-time.monotonic())):return dict(ok=False,error="EXEC_FAILED")
+        if proc.wait(timeout=max(.01,limit-time.monotonic())):
+            # Only report the error category and script position. Never emit stderr,
+            # exception text, user data or a partial stdout stream on failure.
+            failed=dict(ok=False,error="EXEC_FAILED")
+            tail=bytes(out[-100:]).rstrip().split(b"\n")[-1]
+            match=re.fullmatch(rb"ERROR (SyntaxError|IndentationError|TypeError|NameError|KeyError|IndexError|ValueError|AttributeError|ZeroDivisionError|ImportError|ModuleNotFoundError|AssertionError|OverflowError|UnboundLocalError) line ([1-9][0-9]{0,4})",tail)
+            if match:failed.update(exception=match[1].decode("ascii"),line=int(match[2]))
+            return failed
         return dict(ok=True,engine="cloud-python",network=False,stdout=out.decode("utf8","replace"))
     finally:
         if proc.poll() is None:proc.kill()

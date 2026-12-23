@@ -11,7 +11,7 @@ from backend.core import Rule
 from test_agent import provider, fn, ask
 from test_chat_inspection import tools, handle, SHOP
 from test_commerce import platform
-from test_inquiry_overlap import QUESTION
+from test_inquiry_overlap import QUESTION, readonly_report
 from test_shop_agent import shop, DETAIL
 from test_store_analytics import allow3, STORES
 
@@ -33,12 +33,14 @@ def test_followup_after_report_without_day_queries(web,provider,platform,monkeyp
     allow3(web)
     monkeypatch.setattr(chat,"day",lambda:"2026-12-23")
     if legacy:monkeypatch.setattr(batch.Workspace,"persist",lambda *a:None)
-    first=shop(web,QUESTION)
+    first=readonly_report(web,provider,monkeypatch,QUESTION)
     body(first)
     before=len(platform.calls)
+    provider.reply(fn(batch.NAME,source="previous",merchant_ids=True,export="补充商家编号"))
+    provider.reply("123401、123402、123403。")
     answer=shop(web,"商家id我也要",thread_id=first["thread_id"])
     assert "1234" in body(answer)
-    assert not provider.requests
+    assert len(provider.requests)==3 and batch.NAME in provider.tools()
     calls=platform.calls[before:]
     assert "inquiry_data_batch_query" not in str(calls)
     assert str(calls).count("customer_list")== (3 if legacy else 0)

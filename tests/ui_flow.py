@@ -23,6 +23,30 @@ ROOT = Path(__file__).resolve().parents[1]
 PORT = 17366
 
 
+# Only the loopback test model can select this fixed synthetic-data program.
+DEMO_GROUP="""import json
+rows=data[0]["rows"]
+dates={}
+stores=list(dict.fromkeys(r[0] for r in data[1]["rows"]))
+for store,day,buyer,*rest in rows:
+    dates.setdefault(buyer,{}).setdefault(store,[]).append(day)
+cohort={k:v for k,v in dates.items() if len(v)>1}
+details=[]
+for k,v in sorted(cohort.items()):
+    ds=sorted({d for group in v.values() for d in group})
+    cells=[k,len(v)]
+    for store in stores:
+        days=sorted(set(v.get(store,[])))
+        cells.extend(["、".join(days),len(days)])
+    details.append(cells+[ds[0],ds[-1],len(ds),"是" if len(v)==len(stores) else "否","、".join(v)])
+headers=["旺旺账号","询盘店数"]+[s+t for s in stores for t in ("日期","天数")]+["首次","末次","天数","全店共有","店铺"]
+print(json.dumps([
+ dict(title="重复率",columns=["总人数","重复率"],rows=[[len(dates),len(cohort)/len(dates)]],formats=["#","%"]),
+ dict(title="各店",columns=["店铺","买家数","跨店人数"],rows=[[s,sum(s in v for v in dates.values()),sum(s in v for v in cohort.values())] for s in stores]),
+ dict(title="跨店买家",columns=headers,rows=details),
+ data[1]]))"""
+
+
 def fixture_for(messages):
     """Only the final user message selects a test fixture. System prompts are ignored."""
     content = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "")
@@ -117,6 +141,25 @@ def mock_provider(chat_only=False,roles=False):
                 return self.reply(400, {"error": "Incorrect model assignment"})
             question=next((msg["content"] for msg in reversed(body["messages"]) if msg["role"]=="user"),None)
             if roles:
+                if isinstance(question,str) and (question.startswith("上个月三家店的询盘重复率") or question=="商家id我也要"):
+                    extra=question=="商家id我也要"
+                    facts=[json.loads(m["content"]) for m in body["messages"] if m["role"]=="tool"]
+                    msg=dict(role="assistant",content="")
+                    if not facts:
+                        args=(dict(source="previous",merchant_ids=True,export="店铺数据（含商家ID）") if extra else
+                              dict(source="inputs",code=DEMO_GROUP,primary_table="跨店买家",export="跨店询盘重复率 模拟样本"))
+                        msg["tool_calls"]=[dict(id="calc",type="function",function=dict(name="batch_shop_data",arguments=json.dumps(args)))]
+                    else:
+                        assert facts[-1]["success"],facts[-1].get("error")
+                        result=facts[-1]["data"]
+                        if extra:
+                            assert result["reads"]==0
+                            msg["content"]="直接复用上次的数据，未重新查询店铺。"+"、".join(result["merchants"].values())
+                        else:
+                            assert result["script"] and result["tables"][0]["rows"][0][1]==1
+                            msg["content"]="**跨店重复率 100.00%**\n\n|店铺|店内去重|跨店人数|\n|---|---:|---:|\n"+"\n".join(
+                                "|"+s+"|"+str(c)+"|"+str(n)+"|" for s,c,n in result["tables"][1]["rows"])
+                    return self.reply(200,{"choices":[{"message":msg,"finish_reason":"stop" if facts else "tool_calls"}]})
                 from sheet_examples import QUOTE,REVISED_QUOTE,quotation,revised_quotation
                 if question in (QUOTE,REVISED_QUOTE):
                     system=body["messages"][0]["content"]
@@ -598,10 +641,21 @@ def main():
             return await query(turn,name,params)
         chat.query_one=paced_query
         env = os.environ.copy()
+        if args.roles:
+            from backend import cloud
+            def test_compute(task):
+                if task.get("code")!=DEMO_GROUP or task.get("entry")!="tables":
+                    raise ValueError("Only the fixed local test program is supported")
+                program="import sys,json\ndata=json.load(sys.stdin)\n"+DEMO_GROUP
+                result=subprocess.run([sys.executable,"-IBS","-c",program],input=json.dumps(task["data"]).encode(),
+                                      capture_output=True,timeout=5,check=True)
+                return dict(stdout=result.stdout.decode(),engine="cloud-python")
+            cloud.request=test_compute
         if args.live_skills:
             from backend import cloud
             profile=config.read_secret(Path(os.environ["LOCALAPPDATA"])/"Junru"/"Workspace"/cloud.PROFILE)
             def approved_only(task):
+                if args.roles and task.get("code")==DEMO_GROUP:return test_compute(task)
                 if task.get("action")!="approved":raise ValueError("Only pinned skill tests are permitted")
                 return asyncio.run(asyncio.wait_for(cloud.exchange(json.dumps(task,ensure_ascii=False).encode(),profile),65))
             cloud.request=approved_only

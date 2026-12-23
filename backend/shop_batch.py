@@ -14,7 +14,7 @@ from sqlalchemy import select
 from agent import merchant
 from agent.extended_schemas import SHOP
 from agent.toolkit import TOOLS, check
-from . import (ai_access, artifacts, cloud, commerce, config, db, excel, merchant_inquiries as mi,
+from . import (agent_tasks, ai_access, artifacts, cloud, commerce, config, db, excel, merchant_inquiries as mi,
                query_runtime, shop_agent, store_analytics as sa, tool_recovery, table_details)
 from .core import Rule, day, need
 from .grids import Table
@@ -35,6 +35,7 @@ def definition(turn):
     fields = {
         "source": dict(type="string",enum=["previous","current","inputs"],
                        description="复用本会话最近一次数据或本轮已有结果。追问补列优先 previous。需上次脚本处理前的底表用 inputs。"),
+        "primary_table":dict(type="string",minLength=1,description="结果中用户最关心的工作表全名，用于聊天预览和 Excel 打开位置。"),
         "tables": dict(type="array",items=dict(type="string"),description="按原表名选择，默认全部。"),
         "columns": dict(type="array",items=dict(type="string"),uniqueItems=True,minItems=1,
                         description="按原列名选列。对脚本输入也生效。"),
@@ -54,8 +55,10 @@ def definition(turn):
     if BOOK in turn.allowed:
         fields["export"]=dict(type="string",minLength=1,maxLength=70,description="需要 Excel 时给出文件标题。")
     if turn.batch.compute:
+        fields["source"]["enum"].extend(["results","provided"])
+        fields["source"]["description"]+=" 处理本轮已返回的普通查询或附件用 results。只用用户提供的数据写脚本时用 provided，数据写入脚本。"
         fields["code"]=dict(type="string",minLength=1,maxLength=12000,
-            description="隔离 Python 3 标准库。data 为表列表，每表 title、columns、rows。用 print(json.dumps(...,ensure_ascii=False)) 输出 {title,columns,rows} 或这些对象的列表，禁止文件和网络操作。")
+            description="隔离 Python 3 标准库。data 为表列表，每表 title、columns、rows。用 print(json.dumps(...,ensure_ascii=False)) 输出 {title,columns,rows} 或这些对象的列表，可附与列等长的 formats，取值 s、#、¥、%（0 到 1 的小数）。禁止文件和网络操作。")
     return dict(type="function",function=dict(name=NAME,description="跨天、跨店、追问补列和二次计算优先用此工具。传 source 或 queries，自动读取全量数据。禁止逐日逐店调用。",
         parameters=dict(type="object",properties=fields,additionalProperties=False)))
 
@@ -66,6 +69,14 @@ def validate(turn, args):
     need(set(args)<=set(shape["properties"]),"批处理参数未开放。",403)
     check(NAME,args,catalog={NAME:dict(inputSchema=shape)})
     need(args.get("source") or args.get("queries"),"请指定数据来源或查询范围。")
+    if args.get("source") in ("provided","results"):
+        need(args.get("code") and not args.get("queries"),"通用计算请提供代码，单独执行取数。",422,"BATCH_INPUT")
+    if turn.batch.planned:
+        need(args.get("source") in ("inputs","current"),"本轮询盘范围可直接用 source=inputs 批量读取。",422,"BATCH_INPUT")
+    if turn.batch.audit:
+        need(not any(q["tool"]==DETAIL for q in args.get("queries",[])),"本轮区间询盘已读全，请使用 inputs 中的询盘底表。",422,"BATCH_INPUT")
+        if turn.batch.compute and not turn.batch.calculated:
+            need(not args.get("export") or args.get("code"),"请先根据需求写脚本计算，再导出核对后的结果。",422,"BATCH_INPUT")
     if "offset" in args or "limit" in args:
         need(args.get("source") and len(args.get("tables",[]))==1 and not ({"queries","merchant_ids","export","code"}&args.keys()),
              "翻页时只传数据来源、单张表名和分页参数。")
@@ -87,6 +98,10 @@ def sheet(d):
 class Workspace:
     def __init__(self, u, allowed, history):
         self.compute = ai_access.permitted(u,"run_python")
+        self.calculated=False
+        self.planned=None
+        self.audit=None
+        self.results=[]
         self.tables=[]
         self.ids={}
         self.tools=set()
@@ -110,7 +125,7 @@ class Workspace:
                 break
             # Compatibility with built-in reports saved before table snapshots.
             if (DETAIL in allowed and BOOK in allowed and
-                any(s.get("title")=="按旺旺账号合并各店询盘" for s in msg.get("steps",[]))):
+                any(s.get("title") in ("按旺旺账号合并各店询盘","合并对话和 CRM 询盘记录") for s in msg.get("steps",[]))):
                 source=next((s for s in msg.get("sources",[]) if s.get("tool")==BOOK and s.get("file_id")),None)
                 if source:self.prior=(doc.id,dict(tools=[DETAIL,BOOK],legacy=source))
                 break
@@ -119,6 +134,14 @@ class Workspace:
         self.focus=0
 
     def hint(self):
+        if self.planned:return self.planned.describe()
+        if self.audit:
+            text=self.audit.instruction()
+            if self.compute:
+                text+=" 直接用 batch_shop_data，source=inputs 对底表写 code，禁止重查。"
+                if self.calculated:text+=" 脚本已通过核对，导出或翻阅用 current，不要重复计算。"
+                if self.exported:text+=" 已生成工作簿。"
+            return text+" inputs 列定义："+config.serialize(manifest(self.inputs))+" current："+config.serialize(manifest(self.tables))
         if self.tables:return "本轮 current 可用表："+config.serialize(manifest(self.tables))+"，inputs 底表："+config.serialize(manifest(self.inputs))
         if self.prior:
             meta=self.prior[1]
@@ -402,6 +425,12 @@ def calculate(turn,code,tables):
                 if not isinstance(row,list) or len(row)!=len(cols):
                     raise Rule(f"第 {number} 行与表头不一致，表头有 {len(cols)} 列，每行请按相同顺序输出，空值用 null。",422,"BATCH_INPUT")
             table=excel.custom(cols,rows,item["title"])
+            if "formats" in item:
+                fmts=item["formats"]
+                need(isinstance(fmts,list) and len(fmts)==len(cols) and all(f in ("s","#","¥","%") for f in fmts)
+                     and all(f=="s" or x is None or type(x) in (int,float) for row in rows for f,x in zip(fmts,row)),
+                     "formats 每列填写 s、#、¥ 或 %，数值列只允许数字或 null。",422,"BATCH_INPUT")
+                table.formats[:]=fmts
             result.append(dataset(table))
         return result
     except Rule as exc:
@@ -412,9 +441,19 @@ def calculate(turn,code,tables):
         raise Rule("脚本须输出含 title、columns 和 rows 的 JSON 表。请使用 current 修正后重试。",422,"BATCH_INPUT") from None
 
 
-def export(turn,tables,title,partial):
+def primary(tables,args,default):
+    name=args.get("primary_table")
+    if name:
+        matches=[i for i,t in enumerate(tables) if t["title"]==name]
+        need(len(matches)==1,"primary_table 应填写唯一的结果表名。",422,"BATCH_INPUT")
+        return matches[0]
+    if args.get("code") or args.get("tables") or args.get("queries") or args.get("source")=="inputs":return 0
+    return default if 0<=default<len(tables) else 0
+
+
+def export(turn,tables,title,partial,focus):
     stamp="已核样本，部分来源不全" if partial else "1688 店铺数据"
-    payload=excel.workbook([sheet(t) for t in tables],stamp,trial=False)
+    payload=excel.workbook([sheet(t) for t in tables],stamp,trial=False,focus=focus)
     with db.Session() as s:
         u=turn.verify(s)
         assert_rights(u,turn,turn.batch.tools|{BOOK},turn.batch.script)
@@ -428,6 +467,11 @@ async def execute(turn,args,progress):
     known_ids=set()
     source=args.get("source")
     tables=[]
+    if source=="results":
+        facts=agent_tasks.results(batch.results)
+        batch.tools.update(f["tool"] for f in facts if f["tool"] in READS)
+        tables=[dict(title="本轮结果",columns=["工具","结果JSON"],formats=["s","s"],
+                     rows=[[f["tool"],config.serialize(f["data"])] for f in facts])]
     if source=="previous":
         tables.extend(await anyio.to_thread.run_sync(batch.restore,turn))
     if source=="current":tables.extend(batch.tables)
@@ -442,36 +486,45 @@ async def execute(turn,args,progress):
         progress("按店铺匹配商家ID")
         known_ids=set(batch.ids)
         tables,merchants=await enrich(turn,tables)
-    if args.get("code") and (not batch.inputs or args.get("queries")):batch.inputs=tables
-    tables=select_tables(tables,args)
+    transient=source in ("provided","results")
+    if not transient and args.get("code") and not batch.audit and (not batch.inputs or args.get("queries")):batch.inputs=tables
+    if source!="provided":tables=select_tables(tables,args)
     # A failed computation or a preview of a single tab must not destroy a
     # previously completed workbook. Keep the first input for a repair.
-    if not batch.tables:batch.tables=tables
+    if not batch.tables and not transient:batch.tables=tables
     batch.warnings.update(warnings)
     if args.get("code"):
         progress("隔离运行数据处理脚本")
         async with query_runtime.slot(turn.actor,turn.concurrency,False):
             tables=await anyio.to_thread.run_sync(calculate,turn,args["code"],tables)
+    focus=primary(tables,args,batch.focus)
+    if args.get("code") and not batch.audit:
+        focus=agent_tasks.detail_sheet(tables,focus,turn.text,"primary_table" in args)
+    if batch.audit and (args.get("export") or args.get("code")):
+        checked=batch.audit.check(tables,turn.text)
+        if checked is not None:focus=checked
+    if args.get("code"):
         batch.script=True
+        batch.calculated=True
     await anyio.to_thread.run_sync(turn.checkpoint)
     total=sum(len(t["rows"]) for t in tables)
     summary=("复用会话数据 · " if source else "")+f"{len(tables)} 张表 · {total} 行"
     if args.get("export"):
-        progress("生成 Excel")
-        item=await anyio.to_thread.run_sync(export,turn,tables,args["export"],bool(batch.warnings))
+        progress("核对工作表并生成 Excel")
+        item=await anyio.to_thread.run_sync(export,turn,tables,args["export"],bool(batch.warnings),focus)
         turn.evidence.sources.append(dict(title=item["name"],file_id=item["id"],file_kind="xlsx",
                                           tool=BOOK,month=turn.month))
         summary+=" · 已生成 Excel"
     if not ("offset" in args or "limit" in args) and (not batch.exported or args.get("export")):
         batch.tables=tables
-        if args.get("code") or args.get("tables") or args.get("queries"):batch.focus=0
+        batch.focus=focus
     if args.get("export"):batch.exported=True
     dates={a["date"] for a in plan.values() if "date" in a}
     if dates:summary+=f" · 涉及 {len(dates)} 个日期"
     if batch.warnings:summary+=" · 部分来源不全"
     return dict(summary=summary,reads=len(set(batch.fetched)-before)+len(set(merchants)-known_ids),reused=bool(source),
                 script=bool(args.get("code")),exported=bool(args.get("export")),merchants=merchants,
-                incomplete=len(batch.warnings),gaps=sorted(batch.warnings),
+                primary_table=tables[focus]["title"],incomplete=len(batch.warnings),gaps=sorted(batch.warnings),
                 tables=preview(tables,args.get("offset",0),args.get("limit",100)))
 
 
@@ -525,20 +578,3 @@ def coalesce(turn,pending):
                 queries[-1]["end"]=str(stamp)
             else:queries.append(dict(tool=name,stores=[store],start=str(stamp),end=str(stamp)))
     return [dict(name=NAME,arguments=dict(queries=queries),caption="合并日期并批量查询")]
-
-
-def followup(turn):
-    """Resolve an unambiguous add-column request against the last report before planning reads."""
-    batch=turn.batch
-    if not batch or not batch.prior or turn.attachments or DETAIL not in turn.allowed or len(turn.text)>120:return None
-    prior=batch.prior[1]
-    if "legacy" not in prior and not any(
-        {"店铺","店铺甲","店铺乙","店铺名称"} & set(t["columns"]) for t in prior["tables"]
-    ):return None
-    text=re.sub(r"[\s，。！!、,]", "",turn.text.lower())
-    if not re.fullmatch(r"(?:请|再|我|也|要|把|给|加|上|还|补|需要|增加|帮|将|一下|列|个|的|带|表里|excel|这一列|同时)*(?:商家|店铺|卖家)(?:id|编号)(?:也|我|要|还|加|上|给|补|需要|一下|列|的|一起|带|导出|到表里|进去|excel|吧|下)*",text):
-        return None
-    args=dict(source="previous",merchant_ids=True)
-    if BOOK in turn.allowed and ("导出" in text or "excel" in text or batch.prior[1].get("exported") or "legacy" in batch.prior[1]):
-        args["export"]="店铺数据（含商家ID）"
-    return args

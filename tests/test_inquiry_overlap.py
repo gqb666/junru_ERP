@@ -16,12 +16,21 @@ from test_store_analytics import allow3, STORES
 QUESTION="帮我查一下上个月，三个店询盘重复率，就是同一个客户在其他店也询盘了。制作一个excel"
 
 
+def readonly_report(web,provider,monkeypatch,question):
+    """Exercise the legacy seven-tab report as a member with no script permission."""
+    original=overlap.ai_access.permitted
+    with monkeypatch.context() as scope:
+        scope.setattr(overlap.ai_access,"permitted",lambda u,t:t!="run_python" and original(u,t))
+        provider.reply("2026-11-01 至 2026-11-30，重复率 100.00%。")
+        return shop(web,question)
+
+
 def test_real_graph_full_month_to_private_file(web,platform,provider,monkeypatch):
     allow3(web)
     monkeypatch.setattr(chat,"day",lambda:"2026-12-23")
-    result=shop(web,QUESTION)
+    result=readonly_report(web,provider,monkeypatch,QUESTION)
     assert result["type"]=="done",result["events"][-2:]
-    assert not provider.requests
+    assert len(provider.requests)==1 and not provider.tools()
     body="".join(x["text"] for x in result["events"] if x["type"]=="delta")
     assert "2026-11-01 至 2026-11-30" in body and "100.00%" in body and len(body)<750
     assert len([x for x in result["steps"] if x.get("tool")])==4
@@ -35,7 +44,7 @@ def test_real_graph_full_month_to_private_file(web,platform,provider,monkeypatch
     assert [c.value for c in book.worksheets[0][4]][1:6]==[5,5,1,3,0]
     assert book.worksheets[0]["D4"].number_format=="0.00%"
     assert len(book["全部买家"]["C4"].value.splitlines())==30
-    assert book["跨店买家"].max_row==8
+    assert book["跨店买家"].max_row==8 and book.active.title=="跨店买家"
     assert all("13800000000" not in str(row) and "请问有现货" not in str(row)
                for sheet in book for row in sheet.values)
     msg=web.c.get("/api/chat/1688/history").json()["threads"][0]["messages"][0]
@@ -58,12 +67,12 @@ def test_intersections_and_repeated_days():
 def test_denial_and_partial_sources(web,platform,provider,monkeypatch):
     allow3(web)
     monkeypatch.setattr(overlap.mi,"customers",lambda *a:({},False))
-    out=shop(web,"2026年11月 三店询盘重合率，导出Excel")
+    out=readonly_report(web,provider,monkeypatch,"2026年11月 三店询盘重合率，导出Excel")
     assert out["type"]=="done"
-    assert "不能据此确定全期" in str(out) and "已核样本" in out["sources"][0]["title"]
+    assert "不能据此确定全期" in str(provider.facts()) and "已核样本" in str(out) and "已核样本" in out["sources"][0]["title"]
     def deny(*a):raise Rule("权限已变更",403,"FORBIDDEN")
     monkeypatch.setattr(overlap.mi,"customers",deny)
-    blocked=shop(web,QUESTION)
+    blocked=readonly_report(web,provider,monkeypatch,QUESTION)
     assert blocked["type"]=="error" and "权限已变更" in blocked["message"]
     assert len(web.c.get("/api/work/files").json()["items"])==1 and query_runtime._stores==0
 

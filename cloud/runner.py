@@ -18,6 +18,15 @@ DOCKER="/usr/bin/docker"
 def fail(code):
     return {"ok":False,"error":code}
 
+def script_error(output):
+    # Do not pass exception messages, tracebacks or prior stdout to the client.
+    failed=fail("EXEC_FAILED")
+    tail=bytes(output[-100:]).rstrip().split(b"\n")[-1]
+    match=re.fullmatch(rb"ERROR (SyntaxError|IndentationError|TypeError|NameError|KeyError|IndexError|ValueError|AttributeError|ZeroDivisionError|ImportError|ModuleNotFoundError|AssertionError|OverflowError|UnboundLocalError) line ([1-9][0-9]{0,4})",tail)
+    if match:failed.update(exception=match[1].decode("ascii"),line=int(match[2]))
+    return failed
+
+
 def bounded(argv,data,seconds,env=None,cwd=None,output_limit=MAX_OUTPUT):
     # Bound the host-side reader even if a job prints forever.
     import tempfile
@@ -34,7 +43,7 @@ def bounded(argv,data,seconds,env=None,cwd=None,output_limit=MAX_OUTPUT):
                     if not part:break
                     out.extend(part)
                     if len(out)>output_limit:return fail("OUTPUT_LIMIT")
-                if proc.wait(timeout=max(.01,start+seconds-time.monotonic())):return fail("EXEC_FAILED")
+                if proc.wait(timeout=max(.01,start+seconds-time.monotonic())):return script_error(out)
                 return out.decode("utf8","replace")
             except subprocess.TimeoutExpired:
                 return fail("TIMEOUT")
@@ -54,7 +63,8 @@ try:
 except Exception as error:
     import traceback
     lines=traceback.extract_tb(error.__traceback__)
-    print("ERROR",type(error).__name__,"line",getattr(error,"lineno",None) or lines[-1].lineno)
+    line=next((f.lineno for f in reversed(lines) if f.filename=="analysis.py"),None)
+    print("ERROR",type(error).__name__,"line",getattr(error,"lineno",None) or line)
     sys.exit(1)
 """
     image=(ROOT/"image-id").read_text().strip()

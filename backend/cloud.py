@@ -108,6 +108,9 @@ def request(job):
     code=res.get("error")
     if job["action"]=="python":
         reason={"TIMEOUT":"计算超过时限","OUTPUT_LIMIT":"计算输出超过限制","EXEC_FAILED":"代码执行失败，请核对脚本"}.get(code,"计算没有完成")
+        line,kind=res.get("line"),res.get("exception")
+        if code=="EXEC_FAILED" and type(line) is int and 0<line<=12000 and isinstance(kind,str) and re.fullmatch("[A-Za-z]{1,30}Error",kind):
+            reason=f"计算脚本第 {line} 行出现 {kind}，请检查此处的语法、字段与类型。"
         raise Rule(reason,422,"JOB_FAILED")
     if job["action"]=="approved":
         reason={"TIMEOUT":"技能运行超时，请缩小数据范围","SIZE_LIMIT":"请减少单次处理的数据量","SKILL_FAILED":"请核对技能输入和已安装的脚本版本"}.get(code,"云端技能未就绪，请联系管理员检查安装")

@@ -47,7 +47,7 @@ def parameters(job, shop):
     args=job.args
     if job.name==table_details.TOOL:return {k:args[k] for k in ("sheet","search","offset") if k in args}
     if job.name==shop_batch.NAME:
-        return {k:args[k] for k in ("source","queries","tables","columns","merchant_ids","export","offset","limit") if k in args}
+        return {k:args[k] for k in ("source","queries","tables","columns","merchant_ids","primary_table","export","offset","limit") if k in args}
     if job.name.startswith(remote_mcp.PREFIX):return {"fields":list(args)}
     values={k:v for k,v in args.items() if k in PARAMS}
     if job.name=="load_skill" and job.data and job.data.get("title"):values["skill_title"]=job.data["title"]

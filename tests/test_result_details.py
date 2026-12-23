@@ -7,6 +7,7 @@ from openpyxl import load_workbook
 
 from backend import chat, cloud, inquiry_overlap, shop_batch, table_details
 from test_agent import provider, fn
+from test_inquiry_overlap import readonly_report
 from test_commerce import platform
 from test_shop_agent import shop
 from test_store_analytics import allow3, STORES
@@ -14,20 +15,20 @@ from test_store_analytics import allow3, STORES
 URL="chat/1688/table"
 
 
-def buyers(web,monkeypatch):
+def buyers(web,monkeypatch,provider):
     allow3(web)
     def sample(turn,store,link,stamp):
         keys={f"Demo_{i:03}" for i in range(51 if store!=STORES[2] else 5)}
         keys.add("only"+store)
         return inquiry_overlap.Sample(store,stamp,keys,set(),True,stamp!="2026-11-05")
     monkeypatch.setattr(inquiry_overlap,"read_day",sample)
-    result=shop(web,"2026年11月三个店询盘重复率，要重复详情，制作一个excel")
+    result=readonly_report(web,provider,monkeypatch,"2026年11月三个店询盘重复率，要重复详情，制作一个excel")
     assert result["type"]=="done",result["events"][-1]
     return result
 
 
 def test_all_repeated_buyers_saved_in_history_search_and_export(web,platform,provider,monkeypatch):
-    reply=buyers(web,monkeypatch)
+    reply=buyers(web,monkeypatch,provider)
     before=len(platform.calls)
     details=reply["details"]
     assert details["count"]==51 and details["title"]=="跨店买家"
@@ -48,7 +49,7 @@ def test_all_repeated_buyers_saved_in_history_search_and_export(web,platform,pro
     src=reply["sources"][0]
     book=load_workbook(BytesIO(web.c.get("/api/work/files/"+src["file_id"]).content),data_only=True)
     assert list(book["跨店买家"].iter_rows(min_row=4,values_only=True))==list(map(tuple,full["rows"]))
-    assert len(platform.calls)==before and not provider.requests
+    assert len(platform.calls)==before and len(provider.requests)==1
     for extra in ({"index":-1},{"page":True},{"search":{}},{"page":3},{"session":reply["thread_id"]}):
         web.post(URL,args|extra,422)
     web.use("P01")
@@ -59,7 +60,7 @@ def test_all_repeated_buyers_saved_in_history_search_and_export(web,platform,pro
 
 
 def test_model_can_page_independently_of_saved_table_and_workbook(web,platform,provider,monkeypatch):
-    first=buyers(web,monkeypatch)
+    first=buyers(web,monkeypatch,provider)
     count=len(platform.calls)
     provider.reply(fn(shop_batch.NAME,source="previous",tables=["跨店买家"],limit=30))
     provider.reply(fn(shop_batch.NAME,source="current",tables=["跨店买家"],offset=30,limit=30))
@@ -74,7 +75,7 @@ def test_model_can_page_independently_of_saved_table_and_workbook(web,platform,p
 
 
 def test_script_error_does_not_replace_exported_sheets(web,platform,provider,monkeypatch):
-    first=buyers(web,monkeypatch)
+    first=buyers(web,monkeypatch,provider)
     provider.reply(fn(shop_batch.NAME,source="previous",export="重复详情"))
     provider.reply(fn(shop_batch.NAME,source="current",tables=["跨店买家"],code="invalid table"))
     provider.reply("已生成报表。")
@@ -113,7 +114,7 @@ def test_chat_only_incomplete_text_and_crm_are_unioned(web,platform,provider,mon
         return {n:("10:11:12",stamp) for n in values},True
     monkeypatch.setattr(mi,"batch_data",page)
     monkeypatch.setattr(mi,"customers",crm)
-    reply=shop(web,"2026-11-03 三店询盘重复率，导出 Excel")
+    reply=readonly_report(web,provider,monkeypatch,"2026-11-03 三店询盘重复率，导出 Excel")
     info=reply["details"]
     tab=web.post(URL,dict(turn=info["turn"],index=info["index"]))
     assert {r[0] for r in tab["rows"]}=={"chatOnly","headerOnly","crmOnly"}

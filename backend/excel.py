@@ -105,7 +105,7 @@ def checked_template(book,caches):
     finally:verify.close()
     return raw
 
-def workbook(tables,month,trial=True,chart=None):
+def workbook(tables,month,trial=True,chart=None,*,focus=0):
     need(tables and len(tables)<=30 and sum(len(t.rows)*len(t.columns) for t in tables)<=650000,
          "导出内容过多，请缩小统计范围")
     book=Workbook();book.remove(book.active)
@@ -163,4 +163,7 @@ def workbook(tables,month,trial=True,chart=None):
                     graph.series[0].graphicalProperties.solidFill="087E74"
                     graph.series[0].graphicalProperties.line.solidFill="087E74"
                 ws.add_chart(graph,"A"+str(len(t.rows)+6))
+    if type(focus) is int and 0<focus<len(tables):
+        book.active=focus
+        book.active.sheet_view.tabSelected=True
     buf=BytesIO();book.save(buf);return buf.getvalue()

@@ -275,6 +275,7 @@ class Turn:
     batch:shop_batch.Workspace|None=None
     prior_book:tuple|None=None
     generated_table:dict|None=None
+    work_pending:str=""
 
     @property
     def run_key(self):return (self.actor,self.shop)
@@ -309,6 +310,8 @@ class Turn:
             check(name,raw,catalog={name:dict(inputSchema=table_details.definition()["function"]["parameters"])})
             return raw
         if name==shop_batch.NAME:return shop_batch.validate(self,raw)
+        if self.batch and (self.batch.planned or self.batch.audit) and self.batch.compute and name in (shop_batch.BOOK,shop_batch.DETAIL):
+            raise Rule("本轮已批量取得底表。请使用 batch_shop_data 计算和导出，避免抄写预览或重复查店。",422,"BATCH_INPUT")
         if name in self.external and name in self.allowed:return remote_mcp.validate(self.external[name],raw)
         need(name in self.allowed and name in acl.TOOL_RIGHTS,"当前账号或技能不能使用此工具。",403,"FORBIDDEN")
         if name=="load_skill":
