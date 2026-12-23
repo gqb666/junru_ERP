@@ -47,6 +47,16 @@ print(json.dumps([
  data[1]]))"""
 
 
+DEMO_PNG="""pix=bytearray()
+for y in range(160):
+    for x in range(300):
+        on=any(0<=x-25-53*i<=34 and 139-[52,88,62,104,122][i]<=y<=139 for i in range(5))
+        pix.extend((10,132,124) if on else (240,247,246))
+emit_png('趋势.png',300,160,pix)
+emit_file('会议纪要.md','复核本周询盘数据与跟进情况')
+emit_file('渠道对比.csv','渠道,询盘\\n搜索,13')"""
+
+
 def fixture_for(messages):
     """Only the final user message selects a test fixture. System prompts are ignored."""
     content = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "")
@@ -141,6 +151,58 @@ def mock_provider(chat_only=False,roles=False):
                 return self.reply(400, {"error": "Incorrect model assignment"})
             question=next((msg["content"] for msg in reversed(body["messages"]) if msg["role"]=="user"),None)
             if roles:
+                if question in ("请多智能体协作，分别核查本月已审订单和回款。","核查本月已审合同","复核本月到账回款"):
+                    lead=question.startswith("请多智能体")
+                    orders="合同" in question
+                    if any(m["role"]=="tool" for m in body["messages"]):
+                        content="已分别核对合同和回款。签约额按签订日期统计，回款按实际到账日期统计。" if lead else "已核实本月数据。"
+                        return self.reply(200,{"choices":[{"message":dict(role="assistant",content=content),"finish_reason":"stop"}]})
+                    tasks=[dict(agent=agent,title=t,instruction=t) for agent,t in
+                           (("analyst","核查本月已审合同"),("reviewer","复核本月到账回款"))]
+                    args=dict(tasks=tasks) if lead else dict(month="2027-09")
+                    name="delegate_tasks" if lead else "sales_summary" if orders else "cash_summary"
+                    call=dict(name=name,arguments=json.dumps(args))
+                    msg=dict(role="assistant",content="",tool_calls=[dict(id="group",type="function",function=call)])
+                    return self.reply(200,{"choices":[{"message":msg,"finish_reason":"tool_calls"}]})
+                if question=="把本周的工作安排整理成一份文档":
+                    if any(m["role"]=="tool" for m in body["messages"]):
+                        return self.reply(200,{"choices":[{"message":dict(role="assistant",content="已整理本周工作安排。"),"finish_reason":"stop"}]})
+                    call=dict(name="write_file",arguments=json.dumps(dict(name="本周工作安排.md",content="# 本周工作安排\\n核对渠道来源，逐店检查待跟进项。")))
+                    msg=dict(role="assistant",content="",tool_calls=[dict(id="employee",type="function",function=call)])
+                    return self.reply(200,{"choices":[{"message":msg,"finish_reason":"tool_calls"}]})
+                if question=="修复加法并运行测试，打包项目":
+                    from developer_fixture import METHOD,BAD
+                    from backend.projects import digest
+                    actions=[("project_files",dict(op="read",path="totals.py")),("project_command",dict(command=METHOD)),
+                        ("project_edit",dict(files=[dict(op="replace",path="totals.py",digest=digest(BAD),before="a - b",content="a + b")])),
+                        ("project_command",dict(command=METHOD)),("project_export",{})]
+                    n=sum(m["role"]=="tool" for m in body["messages"])
+                    if n<len(actions):
+                        name,arguments=actions[n]
+                        call=dict(name=name,arguments=json.dumps(arguments))
+                        msg=dict(role="assistant",content="",tool_calls=[dict(id="dev_"+str(n),type="function",function=call)])
+                        return self.reply(200,{"choices":[{"message":msg,"finish_reason":"tool_calls"}]})
+                    return self.reply(200,{"choices":[{"message":dict(role="assistant",content="已修复加法，1 项单元测试通过。"),"finish_reason":"stop"}]})
+                if question in ("核对上周工作摘要","按部门整理待办"):
+                    answer="上周已核对。" if question=="核对上周工作摘要" else "待办清单已整理。"
+                    return self.reply(200,{"choices":[{"message":dict(role="assistant",content=answer),"finish_reason":"stop"}]})
+                if question=="请核对九月的财务回款":
+                    facts=[json.loads(m["content"]) for m in body["messages"] if m["role"]=="tool"]
+                    if not facts:
+                        call=dict(name="cash_summary",arguments=json.dumps(dict(month="2027-09")))
+                        msg=dict(role="assistant",content="",tool_calls=[dict(id="test_recover",type="function",function=call)])
+                        return self.reply(200,{"choices":[{"message":msg,"finish_reason":"tool_calls"}]})
+                    if "从上次已核实的执行结果继续" not in body["messages"][0]["content"]:
+                        return self.reply(503,{"error":"Interrupted synthetic service"})
+                    return self.reply(200,{"choices":[{"message":dict(role="assistant",content="已使用暂存的财务结果完成核对。"),"finish_reason":"stop"}]})
+                if question=="用 Python 计算并生成 PNG 图片":
+                    results=[json.loads(m["content"]) for m in body["messages"] if m["role"]=="tool"]
+                    if results:
+                        assert results[-1]["success"] and results[-1]["data"]["files"][0]["kind"]=="png"
+                        return self.reply(200,{"choices":[{"message":dict(role="assistant",content="已生成测试图。"),"finish_reason":"stop"}]})
+                    task=dict(name="execute_script",arguments=json.dumps(dict(code=DEMO_PNG)))
+                    return self.reply(200,{"choices":[{"message":dict(role="assistant",content="",tool_calls=[
+                        dict(id="draw",type="function",function=task)]),"finish_reason":"tool_calls"}]})
                 if isinstance(question,str) and (question.startswith("上个月三家店的询盘重复率") or question=="商家id我也要"):
                     extra=question=="商家id我也要"
                     facts=[json.loads(m["content"]) for m in body["messages"] if m["role"]=="tool"]
@@ -596,9 +658,10 @@ def main():
     cli.add_argument("--roles",action="store_true",help="Exercise seven role profiles across a single order")
     cli.add_argument("--chat-only",action="store_true",help="Only run the isolated model chat flow")
     cli.add_argument("--screenshots", type=Path, help="Save JPEG previews to an empty directory")
+    cli.add_argument("--agents",action="store_true",help="Isolated chat execution and workspaces")
     cli.add_argument("--workspace",action="store_true",help="Check the responsive workspace and guarded writes")
     args = cli.parse_args()
-    if args.workspace:args.roles=True
+    if args.workspace or args.agents:args.roles=True
     if args.live_skills and not args.workbench:cli.error("--live-skills requires --workbench")
     if not (ROOT / "web/dist/index.html").is_file():
         cli.error("Build the frontend before running browser checks.")
@@ -644,6 +707,17 @@ def main():
         if args.roles:
             from backend import cloud
             def test_compute(task):
+                if args.agents and task.get("action")=="project":
+                    from developer_fixture import fixed_job
+                    return fixed_job(task)
+                if args.agents and task.get("entry")=="program":
+                    from backend import programs
+                    if task["code"]!=programs.RUNTIME or task["data"]["source"]!=DEMO_PNG:
+                        raise ValueError("Unexpected fixture")
+                    result=subprocess.run([sys.executable,"-IBS","-X","utf8","-c",
+                        "import json,sys\ndata=json.load(sys.stdin)\n"+programs.RUNTIME],input=json.dumps(task["data"]).encode(),
+                        capture_output=True,timeout=5,check=True)
+                    return dict(stdout=result.stdout.decode(),engine="cloud-python")
                 if task.get("code")!=DEMO_GROUP or task.get("entry")!="tables":
                     raise ValueError("Only the fixed local test program is supported")
                 program="import sys,json\ndata=json.load(sys.stdin)\n"+DEMO_GROUP
@@ -689,6 +763,10 @@ def main():
                             platform=shop,team="一组",owner_id="S01",phone=""),"manual")
                         s.flush()
                 members={}
+                if args.agents:
+                    from scripts.register_repository import register
+                    from developer_fixture import FILES
+                    register("计算服务示例",["U0"],"e219613b"+"d"*32,FILES)
                 if args.chat_only:
                     from datetime import date,timedelta
                     from backend.core import day
@@ -818,7 +896,7 @@ def main():
                     stdin = json.dumps({"ticket": auth.issue_ticket(), "testOperator":temporary,
                                         "secondId":rec["id"],"members":members,**settings}).encode("utf-8")
                     check = subprocess.run(
-                        ["node", str(ROOT / ("tests/ui_workspace.cjs" if args.workspace else "tests/ui_workbench.cjs" if args.workbench else "tests/ui_roles.cjs" if args.roles else "tests/ui_flow.cjs")), *output],
+                        ["node", str(ROOT / ("tests/ui_agents.cjs" if args.agents else "tests/ui_workspace.cjs" if args.workspace else "tests/ui_workbench.cjs" if args.workbench else "tests/ui_roles.cjs" if args.roles else "tests/ui_flow.cjs")), *output],
                         cwd=ROOT, env=env, input=stdin, timeout=480,
                     )
                     if check.returncode:

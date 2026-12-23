@@ -86,6 +86,21 @@ def extract_fields(state: EntryState, runtime: Runtime[EntryContext]):
     return EntryState(kind=kind)
 
 
+def normalize_records(s,u,kind,month,parsed):
+    staff=[v for v in s.scalars(select(User)) if can_sell(v) and (u.role=='ops' or in_team(u,v.id,v.team))]
+    records=[];warnings=[]
+    for raw,notes in parsed:
+        row,alerts=assistant.to_draft(s,u,raw,kind,month,staff,notes)
+        if kind=="slip":shops.populate(s,u,row)
+        if kind=="order" and "edit_contracts" not in rights(u) and row.pop("deal",None):
+            alerts.append("无成交资料编辑权限，仅提取订单字段")
+        records.append(row);warnings.append(alerts)
+    fields=("name","amount","number","signed_on","account","phone","platform","date")
+    need(any(r.get(k) for r in records for k in fields),"没有识别到业务字段，请补充合同号、客户或平台账号")
+    need(len(config.serialize(records).encode())<=36000,"单批结果过长，请分批发送")
+    return records,warnings
+
+
 def save_draft(state: EntryState, runtime: Runtime[EntryContext]):
     ctx=runtime.context
     kind,hint=state["kind"],state["hint"]
@@ -100,17 +115,7 @@ def save_draft(state: EntryState, runtime: Runtime[EntryContext]):
             require(u,prev.kind)
             ctx.result=assistant.open_draft(prev,session=s,user=u)
             return EntryState(existing=True,completed=True)
-        staff=[v for v in s.scalars(select(User)) if can_sell(v) and (u.role=='ops' or in_team(u,v.id,v.team))]
-        records=[];warnings=[]
-        for raw,notes in ctx.parsed:
-            row,alerts=assistant.to_draft(s,u,raw,kind,ctx.month,staff,notes)
-            if kind=="slip":shops.populate(s,u,row)
-            if kind=="order" and "edit_contracts" not in rights(u) and row.pop("deal",None):
-                alerts.append("无成交资料编辑权限，仅提取订单字段")
-            records.append(row);warnings.append(alerts)
-        fields=("name","amount","number","signed_on","account","phone","platform","date")
-        need(any(r.get(k) for r in records for k in fields),"没有识别到业务字段，请补充合同号、客户或平台账号")
-        need(len(config.serialize(records).encode())<=36000,"单批结果过长，请分批发送")
+        records,warnings=normalize_records(s,u,kind,ctx.month,ctx.parsed)
         if hint not in ("auto",kind):
             warnings[0].insert(0,"模型判断为"+dict(slip="成交报单",order="合同订单",inquiry="线上询盘")[kind]+"，请核对录入位置")
         saved=assistant.put_draft(s,u,kind,"assistant",ctx.model,dict(records=records,warnings=warnings),ctx.key,ctx.fingerprint)

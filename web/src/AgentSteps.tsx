@@ -135,6 +135,12 @@ const Activity=memo(function Activity({step:s,live,stopped}:State&{step:ChatStep
       {s.finding&&<span className="agent-finding">{s.finding}</span>}
      </Branch>
     </summary>
+    {s.assignments&&<div className="agent-plan" aria-label="任务分工">{s.assignments.map((a,i)=>
+     <div key={i} data-done={a.status==='done'}>
+      <span>{a.status==='done'?'✓':a.status==='failed'?'!':'○'}</span>{a.agent} · {a.title} · {a.status==='done'?'已完成':a.status==='failed'?'未完成':'执行中'}
+     </div>)}</div>}
+    {s.plan&&<div className="agent-plan" aria-label="交付检查">{s.plan.map((p,i)=><div key={i} data-done={p.done}>
+      <span aria-label={p.done?'已完成':'待完成'}>{p.done?'✓':'○'}</span>{p.title}</div>)}</div>}
     {expanded&&<motion.div className="agent-tool-info" initial={reduce?false:{height:0,opacity:0}}
       animate={{height:'auto',opacity:1}} transition={{duration:reduce?0:.2,ease:[.25,.72,.22,1]}}>
      <ToolInspection step={s} stopped={interrupted} time={timing(s.duration_ms)}/>
@@ -170,8 +176,10 @@ const AgentSteps=memo(function AgentSteps({steps,question,live,answering,stopped
  const replying=answering&&startedAt!==undefined&&!stopped&&!error
  const concurrent=steps.filter(s=>s.tool&&s.status==='running').length
  const partial=steps.some(s=>s.partial_result)
- const heading=live?(concurrent>1?concurrent+' 项并行查询':'思考中'):stopped?'已停止':failed?'查看执行记录':replying?'正在回复':partial?(english?'Results saved':'已保留结果'):'已完成'
- const summary=tools&&!(live&&concurrent>1&&concurrent===tools)?tools+(steps.some(s=>s.tool==='batch_shop_data')?' 项操作':' 次查询'):''
+ const incomplete=steps.some(s=>s.incomplete)
+ const collaborating=steps.some(s=>s.tool==='delegate_tasks'&&s.status==='running')
+ const heading=live?(collaborating?'协作中':concurrent>1?concurrent+' 项并行查询':'思考中'):stopped?'已停止':incomplete?(english?'Incomplete':'未完成'):failed?'查看执行记录':replying?'正在回复':partial?(english?'Results saved':'已保留结果'):'已完成'
+ const summary=tools&&!(live&&concurrent>1&&concurrent===tools)?tools+(steps.some(s=>s.tool&&(s.tool.startsWith('project_')||['batch_shop_data','run_python','task_plan','execute_script','prepare_business_draft','delegate_tasks'].includes(s.tool)))?' 项操作':' 次查询'):''
  return <div className={'agent-steps'+(live?' is-live':'')+(failed?' has-error':'')} data-phase={live?'processing':stopped?'stopped':failed?'failed':replying?'replying':'complete'}>
   <button type="button" className="agent-toggle" aria-expanded={open} aria-controls={id} title={open?'收起执行过程':'查看执行过程'}
    onClick={()=>setManual({live,open:!open})}>

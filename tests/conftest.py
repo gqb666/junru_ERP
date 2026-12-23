@@ -48,7 +48,8 @@ class Browser:
 
 @pytest.fixture
 def web(monkeypatch,tmp_path):
-    from backend import artifacts
+    from backend import artifacts,projects
+    monkeypatch.setattr(projects,'catalog_root',lambda:tmp_path/'developer-catalog')
     old_home=artifacts.home
     # Each database is dropped between tests. Give its file shelf the same lifetime.
     monkeypatch.setattr(artifacts,"home",lambda user:tmp_path/"files"/old_home(user).name)

@@ -1,0 +1,27 @@
+.wf-form{gap:15px}
+.wf-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px}
+.wf-options .field,.wf-stores>label,.wf-date .field,.wf-steps .field{min-width:0}
+.wf-form .control{width:100%;max-width:100%}
+.wf-stores,.wf-stores label,.wf-add-step,.wf-history,.wf-date{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.wf-stores label{gap:6px;font-size:14px}
+.wf-stores strong,.wf-summary strong{font-size:13px}
+.wf-steps,.wf-summary{display:grid;gap:10px}
+.wf-steps>div{position:relative}
+.wf-steps .icon-btn{position:absolute;right:0;top:-5px;width:28px;height:26px}
+.wf-steps textarea{resize:vertical;line-height:1.6}
+.wf-add-step,.wf-date{justify-content:space-between}
+.wf-form small,.wf-history small{color:var(--muted);line-height:1.6}
+.wf-summary ol{padding-left:19px;margin:0}
+.wf-summary li{white-space:pre-wrap;line-height:1.7;overflow-wrap:anywhere}
+.wf-history{padding-top:10px;border-top:1px solid var(--line);gap:6px 14px}
+.wf-history>span{font-size:13px;flex:1 1 200px}
+.task-status:is([data-tone=failed],[data-tone=partial],[data-tone=review]){color:var(--orange);background:color-mix(in srgb,var(--orange) 10%,transparent)}
+@media(max-width:680px){
+ .wf-options{grid-template-columns:minmax(0,1fr)}
+ .wf-summary{padding:12px}
+ .tasks-tabs{gap:4px 12px}
+ .tasks-tabs button{font-size:13px}
+ .tasks-tabs button svg{display:none}
+ .wf-form{gap:12px}
+}
+.wf-form select.control,.tasks-filters select.control{appearance:auto;padding-right:8px}

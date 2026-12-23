@@ -395,3 +395,7 @@
  .chat-title{padding-block:7px}
  .chat-bottom{padding-bottom:8px}
 }
+
+.agent-plan {margin:0 0 6px 28px;display:grid;gap:3px;font-size:13px;line-height:1.6;color:var(--muted);overflow-wrap:anywhere}
+.agent-plan>div{display:flex;gap:8px;align-items:baseline}
+.agent-plan [data-done=true] span{color:var(--teal)}

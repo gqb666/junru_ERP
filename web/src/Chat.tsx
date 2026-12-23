@@ -3,7 +3,7 @@ import Sender,{type SenderRef} from '@ant-design/x/es/sender'
 import Welcome from '@ant-design/x/es/welcome'
 import {
  ArrowDown,ArrowUp,Blocks,History,Info,PanelLeftClose,ShieldAlert,
- Square,SquarePen,X,
+ FolderOpen,Square,SquarePen,X,
 } from 'lucide-react'
 import {api,type Skill,useApp,personalSkills,usableAsset} from './domain'
 import {Btn,IconBtn,Mark,Notice,Spin} from './ui'
@@ -245,6 +245,7 @@ export function Chat(){
   <div className="chat-title">
    <div className="chat-heading"><h1>{profile?.name||(shop?'1688 智能体':'业务聊天')}</h1>{ready&&<AboutChat/>}{sessionId&&<SessionMenu key={sessionId} id={sessionId}/>}</div>
    <div className="chat-actions">
+    <button type="button" className="chat-toolbtn switch-workspace" aria-label="切换工作区" title="切换工作区" disabled={locked||uploading} onClick={uploads.switchFolder}><FolderOpen size={17}/><span>切换工作区</span></button>
     {!!current&&!!messages.length&&<ExportButton thread={current}/>}
     <button type="button" ref={historyButton} className="chat-toolbtn" aria-label={historyAction} title={historyAction} aria-expanded={historyOpen} aria-controls="chat-history-panel"
      onClick={()=>setHistoryOpen(!historyOpen)}>

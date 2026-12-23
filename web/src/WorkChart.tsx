@@ -107,6 +107,7 @@ export function FileCard({item}:{item:WorkProduct}){
  },[item.file_id,item.kind])
  return <div className="jr-product">
   {chart&&<Chart chart={chart}/>}
+  {item.kind==='png'&&!missing&&<img className="dir-output-image" alt={item.name} src={'/api/work/files/'+item.file_id+'/image'} onError={()=>fail(true)}/>}
   {missing?<small>文件已移除或权限已变更</small>:<a className="jr-download" href={'/api/work/files/'+item.file_id} download={item.name}>
    {item.kind==='xlsx'?<FileSpreadsheet size={21}/>:<FileText size={19}/>}<span>{item.name}</span><Download size={16}/></a>}
  </div>

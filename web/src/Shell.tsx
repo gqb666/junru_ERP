@@ -1,7 +1,7 @@
 import {ReactNode,useState,useEffect,useRef} from 'react'
 import {motion,AnimatePresence} from 'motion/react'
 import {ExportButton} from './WorkChart'
-import {Sun,Moon,Bot,Megaphone,ChartNoAxesCombined,Store,FolderClosed,MessagesSquare,Blocks,Shield,BookOpen,BriefcaseBusiness,ChartColumn,Check,ChevronDown,ChevronRight,ClipboardCheck,Coins,Command,Database,FileClock,Files,FolderOpen,History,KeyRound,Layers,LogOut,Menu,MessageSquareText,Network,PanelLeft,Plug,Plus,RefreshCw,Search,ShieldCheck,Settings2,SlidersHorizontal,Table2,Target,UserRoundCog,Users,Wallet,X,type LucideIcon} from 'lucide-react'
+import {Terminal,ListChecks,Sun,Moon,Bot,Megaphone,ChartNoAxesCombined,Store,FolderClosed,MessagesSquare,Blocks,Shield,BookOpen,BriefcaseBusiness,ChartColumn,Check,ChevronDown,ChevronRight,ClipboardCheck,Coins,Command,Database,FileClock,Files,FolderOpen,History,KeyRound,Layers,LogOut,Menu,MessageSquareText,Network,PanelLeft,Plug,Plus,RefreshCw,Search,ShieldCheck,Settings2,SlidersHorizontal,Table2,Target,UserRoundCog,Users,Wallet,X,type LucideIcon} from 'lucide-react'
 import {usableAsset,Route,Right,useApp,Snapshot,Panel,isMatch,Staff,asMsg,api,cash} from './domain'
 import {Btn,IconBtn,AssistantMark,Mark,useAway,Find,Empty,StateTag,Input,Field,FormError,Spin,Notice} from './ui'
 
@@ -24,8 +24,10 @@ export const collections:{id:string;title:string;icon:LucideIcon;pages:Page[]}[]
  {id:'agent',title:'智能体',icon:Network,pages:[
   {id:'chat',title:'业务聊天',icon:MessagesSquare,right:'chat'},
   {id:'agent1688',title:'1688 智能体',icon:MessageSquareText,right:'shop_chat'},
+  {id:'developer',title:'开发智能体',icon:Terminal,right:'developer'},
   {id:'studio',title:'我的智能体',icon:Network,right:'personal'},
-  {id:'files',title:'我的文件',icon:FolderClosed,right:'files'},
+  {id:'tasks',title:'任务中心',icon:ListChecks,right:'personal'},
+  {id:'files',title:'我的文件',icon:FolderClosed,right:'personal'},
   {id:'skills',title:'技能库',icon:Blocks,right:'personal'},
   {id:'drafts',title:'录入草稿',icon:Files,right:'view_drafts'},
   {id:'agents',title:'MCP 接入',icon:Plug,right:'personal'}]},
@@ -180,7 +182,7 @@ export function Shell({children,online,aiOpen,panels}:{children:ReactNode;online
       <div className="tools">
        <button type="button" title="搜索与快速跳转" aria-label="全局搜索" className="global-search" onClick={()=>show('palette')}><Search size={15}/><span>搜索</span> <kbd>Ctrl K</kbd></button>
        <span className={'status-dot'+(!online?' offline':'')} title={online?(d.site==='cloud'?'云服务器运行 · 独立 MySQL 测试库':d.storage==='mysql-test'?'本机运行 · 远程 MySQL 测试库':'本地 SQLite · 模拟数据'):'连接暂时中断，请刷新'}><i/>{!online?'连接中断':d.site==='cloud'?'云端试用':d.storage==='mysql-test'?'本机试用':'本地演示'}</span>
-       {!['empty','chat','agent1688','studio','skills','agents'].includes(route)&&<ExportButton/>}
+       {!['empty','chat','agent1688','studio','skills','agents','files','tasks','developer'].includes(route)&&<ExportButton/>}
        <ThemeToggle/>
        <IconBtn label="刷新数据" onClick={()=>void refresh()} disabled={busy}><RefreshCw size={15} className={busy?'spin':''}/></IconBtn>
        {can('entry')&&<Btn className={'ai-trigger'+(aiOpen?' pressed':'')} aria-label="打开智能录单助手" onClick={()=>assistant()}><AssistantMark size={18}/><span>智能录单助手</span></Btn>}

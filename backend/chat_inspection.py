@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from sqlalchemy import select
 from sqlalchemy.orm import defer
 from agent.extended_schemas import COMMERCE, FILES, GUIDES, NATIVE, REPORTS, SHOP
-from . import ai_access as acl, config, shop_agent,agent_space,remote_mcp,shop_batch,table_details
+from . import ai_access as acl, config, shop_agent,agent_space,remote_mcp,shop_batch,table_details,agent_runtime
 from .agent_evidence import Evidence, KEYS
 from .core import need, only
 from .models import Draft, uid
@@ -45,6 +45,7 @@ def discard(actor,shop):
 
 def parameters(job, shop):
     args=job.args
+    if job.name in agent_runtime.LABELS:return agent_runtime.parameters(job.name,args)
     if job.name==table_details.TOOL:return {k:args[k] for k in ("sheet","search","offset") if k in args}
     if job.name==shop_batch.NAME:
         return {k:args[k] for k in ("source","queries","tables","columns","merchant_ids","primary_table","export","offset","limit") if k in args}
@@ -67,6 +68,7 @@ def parameters(job, shop):
 
 def public_result(job, shop, refs):
     name,data=job.name,job.data
+    if name in agent_runtime.LABELS:return agent_runtime.summary(name,data)
     if name.startswith(remote_mcp.PREFIX):return dict(service=data["source"],tool=data["method"],characters=len(data["text"]))
     if name==table_details.TOOL:return {k:data[k] for k in ("title","count","offset","more","summary")}
     if name==shop_batch.NAME:
@@ -122,6 +124,7 @@ class Archive:
     shop:bool
     store_scope:str
     profile:str=""
+    project:str=""
     key:str=field(default_factory=uid)
     blocks:dict=field(default_factory=dict)
 
@@ -152,7 +155,7 @@ class Archive:
         body=dict(parameters=parameters(job,self.shop),result=result,status=status)
         if reason:body["error"]=reason
         snapshot=dict(key=self.key,step=step,actor=self.actor,scope=self.scope,shop=self.shop,
-                      tool=job.name,profile=self.profile,refs=sorted(refs),body=body)
+                      tool=job.name,profile=self.profile,project=self.project,refs=sorted(refs),body=body)
         if job.name in SHOP or job.name in ("read_accio_tool",shop_batch.NAME):snapshot["store_scope"]=self.store_scope
         packed=zlib.compress(config.serialize(snapshot).encode("utf8"),level=3)
         block=config.encrypt(base64.b64encode(packed).decode("ascii"))
@@ -184,10 +187,15 @@ def read(s,req,d,*,shop=False):
     record=json.loads(zlib.decompress(base64.b64decode(config.decrypt(block),validate=True)))
     need((record["actor"],record["scope"],record["shop"],record["key"],record["step"])==
          (u.id,scope,shop,key,step),MISSING,404,"NOT_FOUND")
+    if record.get('project'):
+        from . import projects
+        projects.project(s,u,record['project'],light=True)
     tool=record["tool"]
     if record.get("profile") or tool.startswith(remote_mcp.PREFIX):
         _,external,_=agent_space.activate(s,u,flags,items,record.get("profile"),shop)
-    if tool==table_details.TOOL:
+    if tool in agent_runtime.LABELS:
+        need(agent_runtime.can_inspect(u,flags,tool),MISSING,403)
+    elif tool==table_details.TOOL:
         need("files" in flags,MISSING,403)
     elif tool==shop_batch.NAME:
         need(shop and "shop_chat" in flags,"店铺查询权限已变化。",403)

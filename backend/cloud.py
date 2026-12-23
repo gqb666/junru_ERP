@@ -79,7 +79,7 @@ async def exchange(payload,profile):
                     await call("session_close",sessionId=sid)
 
 def server(payload,action):
-    if action in ("python","approved"):
+    if action in ("python","approved","project"):
         with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as client:
             client.settimeout(35);client.connect("/srv/tasks/skills.sock" if action=="approved" else "/srv/channel/python.sock")
             client.sendall(payload);client.shutdown(socket.SHUT_WR)
@@ -88,9 +88,9 @@ def server(payload,action):
     raise Rule("不支持的云端任务。",422)
 
 def request(job):
-    need(job.get("action") in ("python","approved","health"),"不支持的云端任务。")
+    need(job.get("action") in ("python","approved","project","health"),"不支持的云端任务。")
     payload=json.dumps(job,ensure_ascii=False,allow_nan=False).encode()
-    large=(job["action"],job.get("entry")) in (("approved","workbook"),("python","tables"))
+    large=job["action"]=="project" or (job["action"],job.get("entry")) in (("approved","workbook"),("python","tables"),("python","program"))
     limit=7*1024*1024 if large else 196608
     need(len(payload)<=limit,"输入数据过多，请先筛选")
     need(LOCK.acquire(timeout=4),"云端正在执行其他任务，请稍后再试",503,"CLOUD_UNAVAILABLE")
@@ -106,6 +106,7 @@ def request(job):
     finally:LOCK.release()
     if res.get("ok"):return res
     code=res.get("error")
+    if job["action"]=="project":raise Rule("开发环境未能运行这条命令。",422,"JOB_FAILED")
     if job["action"]=="python":
         reason={"TIMEOUT":"计算超过时限","OUTPUT_LIMIT":"计算输出超过限制","EXEC_FAILED":"代码执行失败，请核对脚本"}.get(code,"计算没有完成")
         line,kind=res.get("line"),res.get("exception")

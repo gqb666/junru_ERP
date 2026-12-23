@@ -100,7 +100,7 @@ export function useAttachments<T extends AttachmentInfo>(read:(f:File)=>Promise<
    if(version===generation.current&&task===tail.current){setUploading(false);ready()}
   })
  }
- return {files,uploading,add,remove,clear}
+ return {files,uploading,add,remove,clear,include:(items:T[])=>setFiles(prev=>[...prev,...items])}
 }
 
 async function dataUrl(file:Blob){

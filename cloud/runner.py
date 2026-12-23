@@ -76,17 +76,17 @@ except Exception as error:
           "--ulimit","cpu=6:7","--ulimit","fsize=8388608","--log-driver=none",
           image,"python","-IBS","-c",program]
     answer=bounded(args,json.dumps(job,ensure_ascii=False).encode(),12,
-                   output_limit=1048576 if job.get("entry")=="tables" else MAX_OUTPUT)
+                   output_limit=MAX_ARCHIVE if job.get("entry")=="program" else 1048576 if job.get("entry")=="tables" else MAX_OUTPUT)
     if isinstance(answer,dict):
         subprocess.run([DOCKER,"rm","--force",name],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=4)
         return answer
     return dict(ok=True,stdout=answer,engine="cloud-python",network=False)
 
-def approved(raw):
+def approved(raw,project=False):
     import socket
     with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as client:
         client.settimeout(35)
-        client.connect(str(ROOT/"site"/"skill-socket"/"skills.sock"))
+        client.connect(str(ROOT/"site"/"socket"/"python.sock" if project else ROOT/"site"/"skill-socket"/"skills.sock"))
         client.sendall(raw)
         client.shutdown(socket.SHUT_WR)
         return json.loads(client.makefile("rb").read(1048577))
@@ -96,7 +96,8 @@ def dispatch(raw):
     job=json.loads(raw)
     if not isinstance(job,dict):return fail("INVALID_JOB")
     action=job.get("action")
-    if len(raw)>MAX_INPUT and (action,job.get("entry")) not in (("approved","workbook"),("python","tables")):return fail("SIZE_LIMIT")
+    if action=="project":return approved(raw,True)
+    if len(raw)>MAX_INPUT and (action,job.get("entry")) not in (("approved","workbook"),("python","tables"),("python","program")):return fail("SIZE_LIMIT")
     if action=="python":return compute(job)
     if action=="approved":return approved(raw)
     if action=="health":return dict(ok=True,version=2,compute=(ROOT/"image-id").exists())
@@ -118,7 +119,7 @@ def main():
         else:raw=sys.stdin.buffer.read(MAX_ARCHIVE+1)
         result=dispatch(raw)
         out=json.dumps(result,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode()
-        if len(out)>(MAX_ARCHIVE if result.get("engine")=="cloud-python" else 1048576 if result.get("engine")=="accio-cli" else 65535):out=b'{"ok":false,"error":"OUTPUT_LIMIT"}'
+        if len(out)>(MAX_ARCHIVE if result.get("engine") in ("cloud-python","developer") else 1048576 if result.get("engine")=="accio-cli" else 65535):out=b'{"ok":false,"error":"OUTPUT_LIMIT"}'
     except Exception:
         out=b'{"ok":false,"error":"RUNNER_ERROR"}'
     if key:

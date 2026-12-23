@@ -1,0 +1,108 @@
+"""Command worker, only mounted inside Junru's networkless Linux compute container.
+
+There is no RPC for host executables, environment variables, mounts or working
+directories. Commands receive a fresh project tree. Only text leaves this process.
+"""
+import base64
+import json
+import os
+from pathlib import Path
+import resource
+import select
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import zlib
+
+from developer_job import execute
+
+UID=62038
+RUNTIME=Path("/opt/developer")
+WORK=Path("/jobs")
+
+
+def restrict():
+    os.setgroups([])
+    os.setgid(UID)
+    os.setuid(UID)
+    for key,value in ((resource.RLIMIT_CPU,8),(resource.RLIMIT_NOFILE,96),(resource.RLIMIT_NPROC,24),
+                      (resource.RLIMIT_CORE,0),(resource.RLIMIT_FSIZE,8388608)):
+        resource.setrlimit(key,(value,value))
+
+
+def owned(root):
+    for path in [root,*root.rglob("*")]:
+        if path.is_symlink():raise ValueError("unexpected symlink")
+        os.chown(path,UID,UID,follow_symlinks=False)
+
+
+def reap():
+    # Namespace guard: this must never target a host PID. The sandbox processes
+    # one request at a time, and only development jobs have this numeric UID.
+    if not Path("/.dockerenv").exists() or os.getuid()!=0 or not WORK.is_mount():
+        raise RuntimeError("developer worker requires a private container")
+    for _ in range(12):
+        pids=[]
+        for info in Path("/proc").glob("[0-9]*/status"):
+            try:
+                text=info.read_text(errors="replace")
+                if f"Uid:\t{UID}\t" in text and "State:\tZ" not in text:pids.append(int(info.parent.name))
+            except OSError:continue
+        if not pids:return
+        for pid in pids:
+            try:os.kill(pid,signal.SIGKILL)
+            except ProcessLookupError:pass
+        time.sleep(.01)
+    raise RuntimeError("failed to drain developer workers")
+
+
+def launch(argv,root,deadline):
+    owned(root)
+    env={"LANG":"C.UTF-8","PATH":"/usr/local/bin:/usr/bin:/bin","HOME":str(root),
+         "TMPDIR":str(root),"PYTEST_DISABLE_PLUGIN_AUTOLOAD":"1","GIT_CONFIG_NOSYSTEM":"1",
+         "GIT_CONFIG_GLOBAL":"/dev/null","GIT_TERMINAL_PROMPT":"0","GIT_TEMPLATE_DIR":"/nonexistent"}
+    if argv[0]=="python":
+        command=[sys.executable,"-B","-s",*argv[1:]]
+        if argv[1:3]==["-m","pytest"]:env["PYTHONPATH"]=str(RUNTIME/"test")
+    elif argv[0]=="git":
+        d=RUNTIME/"git"
+        command=[str(d/"loader"),"--library-path",str(d),str(d/"git"),
+                 "-c","core.hooksPath=/dev/null","-c","core.quotepath=false","-c","commit.gpgsign=false",*argv[1:]]
+    elif argv[0]=="node":
+        env.update(LD_LIBRARY_PATH=str(RUNTIME/"node"),NODE_DISABLE_COLORS="1")
+        command=[str(RUNTIME/"node"/"node"),"--max-old-space-size=80",*argv[1:]]
+    else:raise ValueError("unknown interpreter")
+    proc=subprocess.Popen(command,cwd=root,env=env,start_new_session=True,preexec_fn=restrict,
+         stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+    out=bytearray()
+    try:
+        while True:
+            remaining=deadline-time.monotonic()
+            if remaining<=0 or not select.select([proc.stdout],[],[],remaining)[0]:
+                return 124,"执行超时，请检查程序。"
+            part=os.read(proc.stdout.fileno(),8192)
+            if not part:break
+            out.extend(part)
+            if len(out)>60000:return 125,out[:59000].decode("utf8","replace")+"\n输出过长，已停止。"
+        code=proc.wait(timeout=max(.01,deadline-time.monotonic()))
+        return code,out.decode("utf8","replace").replace(str(root),".")
+    except subprocess.TimeoutExpired:return 124,"执行超时，请检查程序。"
+    finally:
+        if proc.poll() is None:proc.kill()
+        proc.wait()
+        proc.stdout.close()
+        reap()
+
+
+def job(request):
+    reap()
+    dec=zlib.decompressobj()
+    raw=dec.decompress(base64.b64decode(request["payload"],validate=True),24*1024*1024)
+    if not dec.eof or dec.unused_data:raise ValueError("invalid project")
+    data=json.loads(raw)
+    deadline=time.monotonic()+12
+    with tempfile.TemporaryDirectory(dir=WORK,prefix="repo-") as folder:
+        result=execute(data,Path(folder),lambda argv,root:launch(argv,root,deadline))
+    return dict(ok=True,engine="developer",network=False,**result)

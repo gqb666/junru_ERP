@@ -400,6 +400,31 @@ def select_tables(tables,args):
     return out
 
 
+def parse_tables(value):
+    if isinstance(value,dict) and len(value)==1 and ("sheets" in value or "tables" in value):
+        value=next(iter(value.values()))
+    if isinstance(value,dict):value=[value]
+    need(isinstance(value,list) and 1<=len(value)<=30,"脚本需返回表格。",422,"BATCH_INPUT")
+    result=[]
+    for item in value:
+        need(isinstance(item,dict) and isinstance(item.get("title"),str) and item["title"].strip()
+             and len(item["title"])<=31,"脚本每张表需要标题。",422,"BATCH_INPUT")
+        cols,rows=item.get("columns"),item.get("rows")
+        need(isinstance(cols,list) and isinstance(rows,list),"列名和数据行均须为数组。",422,"BATCH_INPUT")
+        for number,row in enumerate(rows,1):
+            if not isinstance(row,list) or len(row)!=len(cols):
+                raise Rule(f"第 {number} 行与表头不一致，表头有 {len(cols)} 列，每行请按相同顺序输出，空值用 null。",422,"BATCH_INPUT")
+        table=excel.custom(cols,rows,item["title"])
+        if "formats" in item:
+            fmts=item["formats"]
+            need(isinstance(fmts,list) and len(fmts)==len(cols) and all(f in ("s","#","¥","%") for f in fmts)
+                 and all(f=="s" or x is None or type(x) in (int,float) for row in rows for f,x in zip(fmts,row)),
+                 "formats 每列填写 s、#、¥ 或 %，数值列只允许数字或 null。",422,"BATCH_INPUT")
+            table.formats[:]=fmts
+        result.append(dataset(table))
+    return result
+
+
 def calculate(turn,code,tables):
     with db.Session() as s:
         assert_rights(turn.verify(s),turn,turn.batch.tools,True)
@@ -411,28 +436,7 @@ def calculate(turn,code,tables):
         if raw.startswith("```") and raw.endswith("```"):
             raw=re.sub(r"^```(?:json)?\s*","",raw[:-3],flags=re.I)
         value=json.loads(raw)
-        if isinstance(value,dict) and len(value)==1 and ("sheets" in value or "tables" in value):
-            value=next(iter(value.values()))
-        if isinstance(value,dict):value=[value]
-        need(isinstance(value,list) and 1<=len(value)<=30,"脚本需返回表格。",422,"BATCH_INPUT")
-        result=[]
-        for item in value:
-            need(isinstance(item,dict) and isinstance(item.get("title"),str) and item["title"].strip()
-                 and len(item["title"])<=31,"脚本每张表需要标题。",422,"BATCH_INPUT")
-            cols,rows=item.get("columns"),item.get("rows")
-            need(isinstance(cols,list) and isinstance(rows,list),"列名和数据行均须为数组。",422,"BATCH_INPUT")
-            for number,row in enumerate(rows,1):
-                if not isinstance(row,list) or len(row)!=len(cols):
-                    raise Rule(f"第 {number} 行与表头不一致，表头有 {len(cols)} 列，每行请按相同顺序输出，空值用 null。",422,"BATCH_INPUT")
-            table=excel.custom(cols,rows,item["title"])
-            if "formats" in item:
-                fmts=item["formats"]
-                need(isinstance(fmts,list) and len(fmts)==len(cols) and all(f in ("s","#","¥","%") for f in fmts)
-                     and all(f=="s" or x is None or type(x) in (int,float) for row in rows for f,x in zip(fmts,row)),
-                     "formats 每列填写 s、#、¥ 或 %，数值列只允许数字或 null。",422,"BATCH_INPUT")
-                table.formats[:]=fmts
-            result.append(dataset(table))
-        return result
+        return parse_tables(value)
     except Rule as exc:
         if exc.code=="JOB_FAILED" or exc.status==422:
             raise Rule(exc.message+" 请调整代码或选择必要列后重新计算，使用 current 复用已取数据。",422,"BATCH_INPUT") from None

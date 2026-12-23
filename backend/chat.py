@@ -18,7 +18,7 @@ from . import admin,ai_access as acl,auth,config,db,gateway,skills,agent_space,r
 from .core import Rule,get,need,only,period,trace,txt,in_team,day
 from .models import Draft,User,Sale,Customer,Inquiry,Payment,uid
 from . import tool_scope,finance,agent_flow,shop_agent,query_runtime,chat_inspection,shop_ads,tool_recovery,chat_templates
-from . import excel_skill,shop_batch,table_details
+from . import excel_skill,shop_batch,table_details,agent_runtime,task_journal,personal_memory,developer
 from .agent_context import ConversationScope,KINDS
 from .agent_evidence import Evidence,KEYS
 from .chat_protocol import contains_packet
@@ -29,7 +29,9 @@ KIND="chat_turn"
 RUNNING=set()
 
 def context(s,req,shop=False):
-    return member_context(s,auth.current(req,s),shop)
+    from .workflows import Identity
+    u=req.resolve(s)[0] if isinstance(req,Identity) else auth.current(req,s)
+    return member_context(s,u,shop)
 
 
 def member_context(s,u,shop=False):
@@ -107,6 +109,9 @@ def visible_messages(s,u,docs,scope,shop=False):
             return s.scalar(select(Draft.result["turn_v2"].as_string()).where(
                 Draft.id==doc.id,Draft.actor_id==u.id,Draft.fingerprint==doc.fingerprint,Draft.kind==doc.kind))
         msg=decode_turn(doc.payload_enc,load_block)
+        if doc.origin.startswith("dv:"):
+            try:developer.projects.project(s,u,msg.get("project"),light=True)
+            except Rule:continue
         # Older builds could save a provider command as the answer. Keep the
         # original record, but never render or forward the broken response.
         if contains_packet(msg.get("answer","")) or contains_packet(msg.get("masked","")):
@@ -190,11 +195,16 @@ def history(s,req,shop=False):
     scopes=[scope] if shop else [scope,s.info.get("legacy_chat_scope")]
     q=select(Draft).filter_by(actor_id=u.id,kind=shop_agent.KIND if shop else KIND).where(Draft.fingerprint.in_(scopes)).order_by(Draft.created_at.desc(),Draft.id.desc()).limit(150)
     profile=history_profile(s,u,req,shop)
-    if profile:q=q.where(Draft.origin==agent_space.thread_origin(profile,shop))
-    else:q=q.where(~Draft.origin.startswith("ap:"))
+    project=txt(getattr(req,"query_params",{}).get("project"),"项目",48,False)
+    if project:
+        need(not shop and not profile,"请选择独立项目。")
+        developer.projects.project(s,u,project,light=True)
+        q=q.where(Draft.origin==developer.origin(project))
+    elif profile:q=q.where(Draft.origin==agent_space.thread_origin(profile,shop))
+    else:q=q.where(~Draft.origin.startswith("ap:"),~Draft.origin.startswith("dv:"))
     for item,msg in visible_messages(s,u,s.scalars(q.options(defer(Draft.result))),scope,shop):
         record=out.setdefault(item.model_name,dict(id=item.model_name,title="",updated_at=item.created_at,messages=[]))
-        message={k:msg[k] for k in ("question","answer","sources","skill","steps","model","month","retryable","attachments") if k in msg}
+        message={k:msg[k] for k in ("question","answer","sources","skill","steps","model","month","retryable","attachments","plan","incomplete") if k in msg}
         meta=msg.get("batch") if shop else None
         if not meta or table_details.permitted(u,meta):
             info=meta or {}
@@ -206,11 +216,15 @@ def history(s,req,shop=False):
 
 
 def delete(s,req,data,shop=False):
-    only(data,("id",))
+    only(data,("id","project"))
     u,_,_,_,scope=context(s,req,shop)
     key=txt(data.get("id"),"会话",48)
     q=select(Draft).filter_by(actor_id=u.id,kind=shop_agent.KIND if shop else KIND,model_name=key)
     if shop:q=q.where(Draft.fingerprint==scope)
+    if data.get("project"):
+        developer.projects.project(s,u,data["project"],light=True)
+        q=q.where(Draft.origin==developer.origin(data["project"]))
+    else:q=q.where(~Draft.origin.startswith("dv:"))
     docs=list(s.scalars(q.options(defer(Draft.result))))
     need(docs,"会话不存在",404,"NOT_FOUND")
     # The trial DB account has UPDATE but no DELETE on jr2_drafts. Erase the
@@ -224,6 +238,7 @@ def delete(s,req,data,shop=False):
         doc.fingerprint=""
         doc.version+=1
     trace(s,u,"删除个人会话",key)
+    task_journal.erase(s,u,key)
     chat_inspection.discard(u.id,shop)
     return {"ok":True}
 
@@ -276,9 +291,21 @@ class Turn:
     prior_book:tuple|None=None
     generated_table:dict|None=None
     work_pending:str=""
+    directory_id:str=""
+    task:agent_runtime.Task=field(default_factory=agent_runtime.Task)
+    task_records:list=field(default_factory=list)
+    resume_state:dict|None=None
+    resume_version:int=0
+    journaled:bool=False
+    lease_version:int=0
+    unknown_effect:bool=False
+    preferences:list=field(default_factory=list)
+    project_id:str=''
+    project_version:int=0
+    collaborator:str=''
 
     @property
-    def run_key(self):return (self.actor,self.shop)
+    def run_key(self):return (self.actor,'developer' if self.project_id else self.shop)
 
     @property
     def skill_name(self):
@@ -293,6 +320,10 @@ class Turn:
         need(u.id==self.actor and scope==self.scope,"权限已变更，请刷新后重新提问",403,"FORBIDDEN")
         need(model["mode"]=="remote" and self.policy==model_key(model),
              "模型配置已更新，请刷新后重新提问。",409,"STALE_VERSION")
+        if self.project_id:developer.verify(s,u,self)
+        if self.task.team_grants:
+            from .agent_team import verify
+            verify(s,u,self,flags,items)
         if self.plans and self.plans.versions:
             current={i["id"]:i["version"] for i in items if i["id"] in self.plans.versions and i.get("auto")
                      and not acl.usable(u,i,flags)}
@@ -309,6 +340,7 @@ class Turn:
         if name==table_details.TOOL and self.prior_book and name in self.allowed:
             check(name,raw,catalog={name:dict(inputSchema=table_details.definition()["function"]["parameters"])})
             return raw
+        if name in self.task.capabilities:return agent_runtime.validate(self,name,raw)
         if name==shop_batch.NAME:return shop_batch.validate(self,raw)
         if self.batch and (self.batch.planned or self.batch.audit) and self.batch.compute and name in (shop_batch.BOOK,shop_batch.DETAIL):
             raise Rule("本轮已批量取得底表。请使用 batch_shop_data 计算和导出，避免抄写预览或重复查店。",422,"BATCH_INPUT")
@@ -417,6 +449,9 @@ class Turn:
                  skill=self.skill_name,steps=steps,
                  references=sorted(evidence.refs),prior=state_data,model=self.model,
                  binding=self.policy,masked=masked[:2800],aliases=aliases)
+        if self.project_id:msg['project']=self.project_id
+        if self.task.items or self.task.required:msg["plan"]=self.task.checklist(self,self.task_records)
+        if self.task.incomplete:msg["incomplete"]=self.task.incomplete
         if self.attachments:msg["attachments"]=list(self.attachments)
         if self.images and self.template and any(self.template.styles):
             msg["sheet_styles"]=self.template.styles
@@ -429,9 +464,10 @@ class Turn:
             if self.batch:shop_batch.assert_rights(u,self,self.batch.tools,self.batch.script)
             last=s.scalar(latest(u,self.thread,shop=self.shop))
             need((last.id if last else "")==self.last,"会话已更新或已删除，请刷新后重试。",409)
-            doc=Draft(id=self.archive.key,kind=shop_agent.KIND if self.shop else KIND,status="已完成",origin=agent_space.thread_origin(self.profile.get("id"),self.shop),request_key=self.key,model_name=self.thread,
+            doc=Draft(id=self.archive.key,kind=shop_agent.KIND if self.shop else KIND,status="未完成" if self.task.incomplete else "已完成",origin=developer.origin(self.project_id) if self.project_id else agent_space.thread_origin(self.profile.get("id"),self.shop),request_key=self.key,model_name=self.thread,
                       actor_id=u.id,fingerprint=self.scope,payload_enc=encrypted,result=self.archive.blocks or None)
             s.add(doc)
+            task_journal.finish(s,self,steps)
             for name in results:trace(s,u,"聊天查询 · "+name,self.thread,"",doc.id)
             trace(s,u,"保存个人会话",self.thread,"",doc.id)
 
@@ -463,7 +499,7 @@ def attachment_refs(d):
 def prepare(s,req,d,shop=False):
     need(not any(k in d for k in ("target","clear_target","consent","deep")),
          "聊天已更新。请刷新页面，使用已分配的模型。",409,"STALE_VERSION")
-    only(d,("text","skill","month","key","policy","thread_id","file_id","file_ids","image","image_name","profile","attachments","prior_style"))
+    only(d,("text","skill","month","key","policy","thread_id","file_id","file_ids","image","image_name","profile","attachments","prior_style","folder","project"))
     u,model,flags,items,scope=context(s,req,shop)
     text=txt(d.get("text"),"问题",agent_flow.MAX_QUESTION)
     base=period(d.get("month"))
@@ -473,8 +509,15 @@ def prepare(s,req,d,shop=False):
     key=("chat1688:" if shop else "chat:")+key
     need(not s.scalar(select(Draft.id).filter_by(actor_id=u.id,request_key=key)),"这条消息已保存，请查看历史会话。",409)
     profile_id=txt(d.get("profile"),"智能体",48,False)
-    profile,external,stamp=agent_space.activate(s,u,flags,items,profile_id,shop)
-    selection=txt(d.get("skill"),"技能",110,False) or skills.matches(items,u,flags,text,shop)
+    project=txt(d.get("project"),"项目",48,False)
+    if project:
+        need(not shop and not profile_id and not any(d.get(k) for k in ("skill","attachments","image","file_ids","file_id","prior_style")),
+             "开发项目只能使用对应项目的文件。",403,"FORBIDDEN")
+        developer.projects.project(s,u,project,light=True)
+        profile,external,stamp,selection={},{},'',''
+    else:
+        profile,external,stamp=agent_space.activate(s,u,flags,items,profile_id,shop)
+        selection=txt(d.get("skill"),"技能",110,False) or skills.matches(items,u,flags,text,shop)
     skill=chosen_skill(u,items,flags,selection,shop)
     need(model["mode"]=="remote","尚未分配聊天模型，请联系管理员配置。",409,"MODEL_REQUIRED")
     policy=model_key(model)
@@ -517,8 +560,8 @@ def prepare(s,req,d,shop=False):
         docs=list(s.scalars(latest(u,thread,agent_flow.MEMORY_TURNS,shop)))
         visible={doc.id:msg for doc,msg in visible_messages(s,u,docs,scope,shop)}
         need(docs and docs[0].id in visible,"该会话不可用，请新建对话。",404)
-        origin=agent_space.thread_origin(profile_id,shop)
-        need(all(doc.origin==origin if profile_id else not doc.origin.startswith("ap:") for doc in docs),
+        origin=developer.origin(project) if project else agent_space.thread_origin(profile_id,shop)
+        need(all(doc.origin==origin if profile_id or project else not doc.origin.startswith(("ap:","dv:")) for doc in docs),
              "请在原智能体继续此会话。",403,"FORBIDDEN")
         last_id=docs[0].id
         last=visible[last_id]
@@ -578,11 +621,27 @@ def prepare(s,req,d,shop=False):
     if shop and allowed & shop_batch.READS:
         batch=shop_batch.Workspace(u,allowed,history_for_template)
         allowed.add(shop_batch.NAME)
-    return Turn(req,u.id,scope,text,base,previous,thread,last_id,key,policy,selection,skill,allowed,
+    turn=Turn(req,u.id,scope,text,base,previous,thread,last_id,key,policy,selection,skill,allowed,
         ConversationScope(text,base,previous,aliases=evidence.values),evidence,memory,ROLES[u.role],trial,model["model"],file_id=ids[0] if ids else "",documents=tuple(ids),attachments=tuple(attachments),images=tuple(images),shop=shop,
         profile=profile,external=external,profile_stamp=stamp,
         archive=archive,template=template,excel_method=excel_skill.auto(text,template,flags,allowed,skill,profile),
         shop_names=shop_names,plans=plans,concurrency=acl.query_concurrency(u),batch=batch,prior_book=prior_book)
+    from . import agent_team
+    if project:
+        developer.configure(s,u,turn,project)
+        agent_team.configure(s,u,turn)
+        return turn
+    if d.get("folder"):
+        from .workspace_files import resolve
+        node=resolve(s,u,d["folder"])
+        turn.directory_id=node.id if node.parent_id else ""
+    turn.preferences=personal_memory.read(s,u,turn)
+    agent_runtime.configure(turn)
+    from . import agent_intake
+    from .workflows import Identity
+    if not isinstance(req,Identity):agent_intake.configure(u,turn)
+    agent_team.configure(s,u,turn)
+    return turn
 
 
 class LocalTool:
@@ -599,6 +658,8 @@ class LocalTool:
 
 
 async def query_one(turn,name,args):
+    if name in turn.task.capabilities:
+        return await anyio.to_thread.run_sync(agent_runtime.run,turn,name,args,turn.task_records)
     if name==table_details.TOOL and turn.prior_book and name in turn.allowed:
         return await anyio.to_thread.run_sync(table_details.previous_page,turn,args)
     if name in turn.external:
@@ -639,7 +700,7 @@ class Timeline:
         self.started=asyncio.get_running_loop().time()
 
     def begin(self,title,detail="",tool=None,*,caption="",model=False,summary="",inspect="",purpose="",finding=""):
-        row=dict(id=str(len(self.steps)+1),title=title,detail=detail,status="running")
+        row=dict(id=str(1+max((int(s["id"]) for s in self.steps),default=0)),title=title,detail=detail,status="running")
         self.since[row["id"]]=asyncio.get_running_loop().time()
         if tool:row["tool"]=tool
         if inspect:row["inspect"]=inspect
@@ -684,6 +745,7 @@ class Timeline:
 
 def describe(plan,name,args):
     if name==table_details.TOOL:return "上次工作簿"
+    if name in agent_runtime.LABELS:return "本次任务"
     if name==shop_batch.NAME:return "本次授权数据"
     if name in NATIVE:return "云端技能 · "+(args.get("date") or args.get("month") or "本轮附件")
     if name in SHOP and name!="list_1688_stores":
@@ -706,7 +768,7 @@ def describe(plan,name,args):
 
 
 def outcome(name,d):
-    if name in (shop_batch.NAME,table_details.TOOL):return d["summary"]
+    if name in agent_runtime.LABELS or name in (shop_batch.NAME,table_details.TOOL):return d["summary"]
     if name.startswith(remote_mcp.PREFIX):return "已收到外部工具结果"
     if name=="read_file":return "已读取 "+str(len(d.get("text","")))+" 字"
     if d.get("action")=="ad_solution_detail":
@@ -874,7 +936,7 @@ def record_query(turn,job,executed):
         return dict(tool=name,success=True,data=data),""
     if name in shop_agent.SHEETS and "dataset" not in args and ("columns" in args or "worksheets" in args):
         turn.generated_table=dict(file_id=data["file_id"],tool=name)
-    if name==table_details.TOOL:
+    if name in turn.task.capabilities or name==table_details.TOOL:
         executed.append(name)
         return dict(tool=name,success=True,data=data),""
     if name==shop_batch.NAME:
@@ -908,7 +970,7 @@ def log_interruption(turn,code):
     # Retain only correlation metadata for errors, never raw prompts or upstream responses.
     try:
         with db.Session.begin() as s:
-            u=auth.current(turn.req,s)
+            u=context(s,turn.req,turn.shop)[0]
             if u.id==turn.actor:
                 trace(s,u,"会话未完成",turn.thread,("1688" if turn.shop else "chat")+" · "+code,turn.archive.key)
     except Exception:
@@ -926,6 +988,7 @@ async def generate(turn):
     log=Timeline()
     interrupted=False
     try:
+        await anyio.to_thread.run_sync(task_journal.start,turn)
         from .agent_graph import stream_turn
         async with aclosing(stream_turn(turn,log)) as frames:
             async for frame in frames:yield frame
@@ -949,8 +1012,11 @@ async def generate(turn):
             elif had_detail:yield event("step",step=step)
         yield event("error",message="本次对话未完成，请稍后重试。")
     finally:
-        turn.archive.close(interrupted)
-        RUNNING.discard(turn.run_key)
+        try:
+            with anyio.CancelScope(shield=True):await anyio.to_thread.run_sync(task_journal.pause,turn)
+        finally:
+            turn.archive.close(interrupted)
+            RUNNING.discard(turn.run_key)
 
 
 class ChatStream(StreamingResponse):

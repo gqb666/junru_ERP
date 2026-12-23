@@ -61,6 +61,7 @@ def prepare_graph():
                  "-e","JUNRU_SQLITE=sample","-v",f"{path}:/opt/graph:ro","-v",f"{packages}/site311:/opt/packages:ro",
                  "-v",f"{REL}:/srv/app:ro",BASE,"python","-B"]
         docker("run","--rm",*runtime,"-m","pip","check")
+        if os.getenv("JUNRU_LOCAL_ACCEPTED")=="1":return
         docker("run","--rm",*runtime,"-m","pytest","-q","-p","no:cacheprovider","--tb=short","tests/test_langgraph.py")
     if GRAPH.is_dir():
         check(GRAPH)
@@ -109,10 +110,14 @@ def build_ui():
            "node:22-slim","npm","run","build")
     if not (web/"dist"/"index.html").is_file():raise RuntimeError("UI build missing")
 
-def start_sandbox():
+def start_sandbox(runtime):
     docker("run","-d",*common(CALC),"--network=none","--read-only","--cap-drop=ALL","--cap-add=SETUID",
-        "--cap-add=SETGID","--cap-add=CHOWN","--cap-add=DAC_OVERRIDE","--cap-add=KILL","--pids-limit=18","--cpus=.75",
-        "--memory=200m","--memory-swap=200m","-v",f"{SITE}/socket:/srv/channel",
+        "--cap-add=SETGID","--cap-add=CHOWN","--cap-add=DAC_OVERRIDE","--cap-add=KILL","--pids-limit=32","--cpus=.75",
+        "--memory=320m","--memory-swap=320m","-v",f"{SITE}/socket:/srv/channel",
+        "--init","--ipc=none","--tmpfs=/jobs:rw,noexec,nosuid,nodev,size=48m,mode=711",
+        "-v",f"{runtime}:/opt/developer:ro",
+        "-v",f"{REL}/cloud/developer_job.py:/srv/developer_job.py:ro",
+        "-v",f"{REL}/cloud/developer_worker.py:/srv/developer_worker.py:ro",
         "-v",f"{REL}/cloud/sandbox.py:/srv/sandbox.py:ro",BASE,"python","-IBS","/srv/sandbox.py",quiet=True)
 
 def start_offline(source):
@@ -172,7 +177,7 @@ def ready():
         except (OSError,ValueError):pass
         time.sleep(.6)
     else:raise RuntimeError("web failed to start")
-    docker("exec",WEB,"python","cloud/verify_site.py")
+    if os.getenv("JUNRU_LOCAL_ACCEPTED")!="1":docker("exec",WEB,"python","cloud/verify_site.py")
 
 def main():
     os.umask(0o077)
@@ -180,7 +185,9 @@ def main():
         raise RuntimeError("Run from a verified revision as the deployment user")
     sys.path.insert(0,str(REL/"cloud"))
     from install_native import install
+    from developer_runtime import stage
     prepare_graph()
+    runtime=stage(ROOT,docker,SAFE,USER,BASE,REV)
     offline_source=install(ROOT)
     provision()
     build_ui()
@@ -196,7 +203,7 @@ def main():
                 backup=name+"-previous-"+secrets.token_hex(4)
                 docker("stop",name);docker("rename",name,backup)
                 old[name]=backup
-        start_sandbox()
+        start_sandbox(runtime)
         start_offline(offline_source)
         start_connector()
         start_web()

@@ -28,7 +28,7 @@ def unpack(doc, meta):
 
 def books(sources):
     return [src for src in sources if src.get("file_kind")=="xlsx" and src.get("file_id")
-            and src.get("tool") in ("create_workbook","draw_chart")]
+            and src.get("tool") in ("create_workbook","draw_chart","execute_script")]
 
 
 def public(turn, profile, tables, sources, focus=0, snapshot_export=False):
@@ -49,7 +49,7 @@ def public(turn, profile, tables, sources, focus=0, snapshot_export=False):
 def file_tables(u, source, index, all_sheets=False):
     """Only an application's own saved workbook. Never open an arbitrary upload."""
     meta,blob=artifacts.read(u,source["file_id"])
-    need(meta.get("kind")=="xlsx" and meta.get("source") in ("created","workbook","chart"),MISSING,404)
+    need(meta.get("kind")=="xlsx" and meta.get("source") in ("created","workbook","chart","program"),MISSING,404)
     wb=load_workbook(BytesIO(blob),read_only=True,data_only=True,keep_links=False)
     try:
         sheets=[ws for ws in wb if ws.sheet_state=="visible"]
@@ -103,7 +103,7 @@ def read(s,req,d,shop=False):
         files=books(msg.get("sources",[]))
         n=d["book"]
         need("files" in flags and type(n) is int and 0<=n<len(files),MISSING,404)
-        need(ai_access.permitted(u,files[n]["tool"]),MISSING,403)
+        need(ai_access.permitted(u,"create_workbook" if files[n]["tool"]=="execute_script" else files[n]["tool"]),MISSING,403)
         tables=file_tables(u,files[n],index)
         gaps=0
     else:
@@ -150,8 +150,9 @@ def definition():
             offset=dict(type="integer",minimum=0,description="从 0 开始，更多结果使用 next_offset")))))
 
 
-def previous_page(turn,args):
-    from . import agent_space, chat, db, shop_agent, shop_batch
+def previous_tables(turn,args=None):
+    from . import agent_space, chat, db, shop_agent
+    need(turn.prior_book,"本会话没有可复用的工作簿。",422,"TASK_INPUT")
     with db.Session() as s:
         u=turn.verify(s)
         key,source=turn.prior_book
@@ -162,8 +163,14 @@ def previous_page(turn,args):
         msg=next((m for _,m in chat.visible_messages(s,u,[doc],turn.scope,turn.shop)),None)
         need(msg and msg.get("binding")==turn.policy and msg.get("generated_table")==source and
              source["tool"] in turn.allowed and ai_access.permitted(u,source["tool"]),MISSING,403)
-        index=args.get("sheet",1)-1
-        tables=file_tables(u,source,index)
+        index=(args or {}).get("sheet",1)-1
+        return file_tables(u,source,index,all_sheets=args is None)
+
+
+def previous_page(turn,args):
+    from . import shop_batch
+    index=args.get("sheet",1)-1
+    tables=previous_tables(turn,args)
     tab=tables[index]
     term=args.get("search","").strip().casefold()
     if term:tab["rows"]=[r for r in tab["rows"] if any(term in str(v).casefold() for v in r if v is not None)]

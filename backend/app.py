@@ -11,13 +11,14 @@ from fastapi.exceptions import RequestValidationError
 from sqlalchemy.exc import SQLAlchemyError,IntegrityError,OperationalError
 from . import operations,admin,assistant,auth,config,db,extract,finance,gateway,reports,trading,deals,slips,shops,permissions,matching,ai_access,skills,chat
 from . import public_edge,chat_inspection,agent_space,remote_mcp,chat_media,chat_uploads
+from . import workflows,projects
 from .agent_graph import CHAT_GRAPH
 from .entry_graph import ENTRY_GRAPH
 from .core import *
 from .models import *
 
 log=logging.getLogger("junru")
-BUILD="3.7.5"
+BUILD="4.0.0"
 PUBLIC=config.ROOT/'web'/'dist'
 SITE="cloud" if os.environ.get("JUNRU_CLOUD_SITE")=="1" else "desktop"
 HOST="127.0.0.1:"+str(config.WEB_PORT)
@@ -26,8 +27,10 @@ UI_ORIGIN="http://"+HOST
 @asynccontextmanager
 async def lifespan(app):
     db.init()
-    yield
-    db.engine.dispose()
+    with task_journal.transaction() as s:task_journal.recover(s)
+    try:
+        async with workflows.lifespan(app):yield
+    finally:db.engine.dispose()
 
 app=FastAPI(title="君如协同",version=BUILD,docs_url=None,openapi_url=None,redoc_url=None,lifespan=lifespan)
 
@@ -408,8 +411,13 @@ def test_connection(req:Request,d:dict):
         trace(s,user,"测试模型连接",p.id,model)
     return dict(message=f"{model} 已连通 · {took} ms")
 
-from . import work_api,commerce_api
+from . import work_api,commerce_api,workspace_files,task_journal,personal_memory
 app.include_router(work_api.router)
+app.include_router(workspace_files.router)
+app.include_router(task_journal.router)
+app.include_router(workflows.router)
+app.include_router(projects.router)
+app.include_router(personal_memory.router)
 app.include_router(commerce_api.router)
 
 if PUBLIC.is_dir():app.mount("/",StaticFiles(directory=PUBLIC,html=True),name="web")

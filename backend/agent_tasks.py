@@ -12,9 +12,17 @@ GUIDANCE = """遇到批量、跨对象或多步骤任务，先按本轮原话判
 
 def results(records):
     """Exactly the successful read projections the model saw. No raw job data."""
-    facts=[dict(tool=r["tool"],data=r["result"]["data"]) for r in records
-           if r["result"].get("success") and r["tool"] not in WRITES and "data" in r["result"]
-           and r["result"]["data"].get("action")!="inquiry_messages"]
+    facts=[]
+    for entry in records:
+        name=entry["tool"]
+        result=entry["result"]
+        if not result.get("success") or "data" not in result:continue
+        if name in WRITES|{"task_plan","execute_script","inspect_tables","prepare_business_draft","remember_preference"}:continue
+        if name=="delegate_tasks":
+            for work in result["data"].get("assignments",()):
+                for row in work.get("facts",()):
+                    if row["data"].get("action")!="inquiry_messages" and row not in facts:facts.append(row)
+        elif result["data"].get("action")!="inquiry_messages":facts.append(dict(tool=name,data=result["data"]))
     need(facts,"本轮还没有成功的读取结果，请先获取所需数据。",422,"BATCH_INPUT")
     return facts
 
@@ -37,7 +45,22 @@ def wants_detail(question):
                 and not re.search(r"(?:不(?:需要|用|要|含|附)|无需|省略|去掉|别)(?:看|列出|给|显示|导出)?(?:买家|客户)?(?:明细|详情|清单|名单)|只要汇总",text))
 
 
+def export_formats(question):
+    """Read the target of an explicit export, not an input filename or a Markdown reply."""
+    text=question.casefold()
+    if re.search(r"怎么|如何|只要代码|示例代码|不用执行|无需执行|不(?:要|必|用|需要)导出|无需导出",text):return set()
+    names={"markdown":"md","excel":"xlsx","工作簿":"xlsx","图片":"png","图像":"png"}
+    targets=set()
+    for match in re.finditer(r"(?:导出|另存为|保存为|下载为|export\b|save as\b)([^。；;！?!？\n]{0,65})",text):
+        segment=re.split(r"但|不用|不要|不(?:需要|必)|无需|而非|不含|只要正文|除外|without",match[1])[0]
+        for key in re.findall(r"(?<![a-z])(?:excel|xlsx|csv|tsv|json|xml|markdown|md|txt|html|png|css|sql|js|ts|py|log|diff)(?![a-z])|工作簿|图片|图像",segment):
+            targets.add(names.get(key,key))
+    return targets
+
+
 def wants_file(question):
+    formats=export_formats(question)
+    if formats:return "xlsx" in formats
     text=re.sub(r"\s+","",question)
     return bool(re.search(r"excel|xlsx|工作簿|导出",text,re.I)
                 and not re.search(r"不(?:用|要|需要|必)?(?:做|生成|制作)?(?:excel|导出|表格|文件)|无需导出|只要文字",text,re.I))
@@ -59,7 +82,7 @@ def outstanding(turn,records):
     batch=turn.batch
     if batch and batch.planned:return "请通过 inputs 获取授权范围内的底表，自行编写脚本处理用户所需结果。"
     if batch and batch.audit and batch.compute and not batch.calculated:
-        return "数据已经在 current。请按本轮要求自行编写并运行批量脚本，检查输出后再答复。"
+        return "已备好 inputs 中的底表，请自主编写脚本，用 emit_table 或 emit_workbook 返回可核对的结果再答复。"
     if not records:return ""
     last=records[-1]
     if (last.get("repairable") and not last["result"].get("success") and "code" in last["args"]
@@ -67,8 +90,8 @@ def outstanding(turn,records):
         return "上次计算未通过。根据错误修正脚本，复用已取数据。"
     if ("create_workbook" in turn.allowed and not any(s.get("file_kind")=="xlsx" for s in turn.evidence.sources)
             and (batch and batch.audit and batch.audit.request.export or
-                 wants_file(turn.text) and any(r["tool"] in ("run_python","batch_shop_data") and
-                    r["result"].get("success") and (r["result"]["data"].get("script") or r["tool"]=="run_python") for r in records))):
+                 wants_file(turn.text) and not ("file/png" in turn.task.required and not re.search("excel|xlsx|工作簿",turn.text,re.I)) and any(r["tool"] in ("run_python","batch_shop_data","execute_script") and
+                    r["result"].get("success") and (r["result"]["data"].get("script") or r["tool"] in ("run_python","execute_script")) for r in records))):
         return "用户要求的 Excel 尚未生成。沿用本轮结果生成文件，不重复查询或重算。"
     return ""
 

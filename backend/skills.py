@@ -78,13 +78,13 @@ def visible(u,flags,items):
 
 def scope(u,flags,items):
     """Invalidate prior responses on role, data scope or effective capability changes."""
-    flags=flags-{"shop_chat"}
+    flags=flags-{"shop_chat","developer"}
     active=[(x["id"],x.get("scope_version",x["version"]),x["status"]) for x in items if not acl.usable(u,x,flags)]
     return config.sign("chat-scope",config.serialize([u.id,u.team,u.department_id,u.role,permissions.access(u),sorted(flags),sorted(active)]))
 
 def legacy_scope(u,flags,items):
     old_levels={k:v for k,v in permissions.access(u).items() if k not in ("ads","online")}
-    old_flags=flags-{"files","compute","shop","playbooks","shop_chat"}
+    old_flags=flags-{"files","compute","shop","playbooks","shop_chat","developer"}
     active=[(x["id"],x.get("scope_version",x["version"]),x["status"]) for x in items if x["id"] not in ("marketing","shop_report") and not acl.usable(u,x,old_flags)]
     return config.sign("chat-scope",config.serialize([u.id,u.team,u.department_id,u.role,old_levels,sorted(old_flags),active]))
 

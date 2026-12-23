@@ -23,7 +23,7 @@ class Request:
     def describe(self):
         schema="；".join(t.title+"（"+"、".join(t.columns)+"）" for t in Report(self,[]).inputs())
         return (f"本轮可直接按需读取 {'、'.join(self.stores)} {self.period} 两张底表，尚未取数。"
-                f"用 batch_shop_data 的 source=inputs 自动完成上述范围的批量读取，可同时提交自行编写的 code。无需 queries。表顺序和列如下。{schema}。"
+                f"通过 inspect_tables、batch_shop_data 或 execute_script 的 source=inputs 读取。按需自编脚本。无需重复 queries。表顺序和列如下。{schema}。"
                 +INPUT_RULES)
 
     @property
@@ -105,6 +105,9 @@ def plan(turn, today):
         return "请核对日期，开始日不能晚于结束日，结束日不能晚于今天。"
     export = bool(re.search("excel|xlsx|导出|工作簿|下载|做.*表|制表", text, re.I)
                   and not re.search("不(?:用|要|需要|必)?(?:做|生成|制作)?(?:excel|导出|表格)", text, re.I))
+    from .agent_tasks import export_formats
+    kinds=export_formats(text)
+    if kinds and "xlsx" not in kinds:export=False
     return Request(stores, *period, export)
 
 
@@ -347,6 +350,7 @@ async def execute(ctx, emit):
         ctx.executed.append(job.name)
         emit(log.finish(summary,step=job.step))
 
+    lock=asyncio.Lock()
     async def read_store(store):
         args = dict(store=store,start=str(request.start),end=str(request.end))
         job = begin(shop_agent.DETAIL,"按天核对"+store.removeprefix("1688")+"询盘账号",args)
@@ -355,8 +359,15 @@ async def execute(ctx, emit):
         samples = []
         for i in range(request.days):
             stamp = str(request.start+timedelta(days=i))
-            async with query_runtime.slot(turn.actor,turn.concurrency,True):
-                sample = await anyio.to_thread.run_sync(read_day,turn,store,link,stamp)
+            sample=ctx.samples.get((store,stamp))
+            if sample is None:
+                async with query_runtime.slot(turn.actor,turn.concurrency,True):
+                    sample = await anyio.to_thread.run_sync(read_day,turn,store,link,stamp)
+                async with lock:
+                    ctx.samples[store,stamp]=sample
+                    if len(ctx.samples)%10==0:
+                        from . import task_journal
+                        await anyio.to_thread.run_sync(task_journal.checkpoint,ctx)
             samples.append(sample)
             job.step["summary"] = f"{stamp} · {i+1}/{request.days} 天"
             emit(chat.event("step",step=job.step))

@@ -41,7 +41,7 @@ export function Answer({message:m,attempt,locked,retry}:{message:Message;attempt
  const {can,assistant,notice,go,route}=useApp()
  const fresh=useRef(!!attempt)
  const streaming=!!attempt&&!attempt.stopped&&!attempt.error
- const sources=can('query')?m.sources.filter(s=>!s.file_id):[]
+ const sources=can('query')?m.sources.filter(s=>!s.file_id&&!s.draft_id):[]
  const inquiry=sources.find(s=>s.route==='stores'&&s.tab?.startsWith('inquiry:'))
  const [selectedBuyer,openBuyer]=useState('')
  const historyEnabled=!!inquiry&&route==='agent1688'&&can('shop')&&can('view_inquiries')
@@ -76,9 +76,11 @@ export function Answer({message:m,attempt,locked,retry}:{message:Message;attempt
       <summary>{sources.length} 条来源 <ChevronDown size={13}/></summary>
       <div className="chat-sources">{sources.map((s,i)=><SourceLink source={s} key={i}/>)}</div>
      </details>}
+     {can('entry')&&m.sources.filter(s=>s.draft_id).map(s=><Btn key={s.draft_id} variant="soft" className="sm" onClick={()=>assistant('auto',s.draft_id)}>
+      <FilePenLine size={14}/>查看录入草稿</Btn>)}
      {retry&&<Btn className="sm" variant="link" disabled={locked} onClick={retry}><RotateCcw size={14}/>{m.retryable?'重新查询':'重试'}</Btn>}
      {m.answer&&!m.retryable&&<button type="button" className="chat-mini" aria-label="复制 Markdown" title="复制回答" onClick={copyText}><Copy size={14}/></button>}
-     {route!=='agent1688'&&can('entry')&&m.answer&&!m.retryable&&<button type="button" className="chat-mini" aria-label="转到录单助手" title="把原问题带到录单助手" disabled={locked}
+     {route==='chat'&&can('entry')&&m.answer&&!m.retryable&&<button type="button" className="chat-mini" aria-label="转到录单助手" title="把原问题带到录单助手" disabled={locked}
        onClick={()=>assistant('auto',undefined,false,m.question)}><FilePenLine size={15}/></button>}
     </div>}
    </div>}/>

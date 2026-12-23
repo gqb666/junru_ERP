@@ -162,6 +162,20 @@ def stage_title(batch,default,en=False):
         return "Checking missing information" if en else default
     tools={r["tool"] for r in batch}
     pages=[r["result"]["data"] for r in batch]
+    if tools=={"delegate_tasks"}:
+        missing=any(v.get("completed",0)<len(v.get("assignments",())) for v in pages)
+        if en:return "Reviewing outstanding tasks" if missing else "Combining team results"
+        return "核对剩余分工" if missing else "汇总协作结果"
+    if tools=={"project_command"}:
+        if not pages[-1].get("passed"):return "Reviewing the failure" if en else "定位执行失败原因"
+        return "Checking test results" if en else "核对测试结果" if pages[-1].get("test") else "核对命令输出"
+    if len(tools)==1:
+        operation={"project_files":("查看项目内容","Reviewing the project"),"project_edit":("核对代码改动","Checking changes"),
+                   "project_export":("核对项目打包结果","Checking the archive"),"execute_script":("检查脚本结果","Checking script output"),
+                   "task_plan":("安排下一步","Planning the next step"),"inspect_tables":("确认可用表格","Checking tables"),
+                   "remember_preference":("核对个人记忆","Checking preferences"),"prepare_business_draft":("核对录入草稿","Checking the draft")}
+        name=next(iter(tools))
+        if name in operation:return operation[name][int(en)]
     if tools=={"read_saved_table"}:return "Checking saved rows" if en else "核对已保存的表格明细"
     if tools=={"batch_shop_data"}:
         if en:return "Checking batch results"

@@ -19,7 +19,7 @@ from langsmith import tracing_context
 
 from agent.extended_schemas import EXTRA
 from agent.merchant import PLAN_TOOLS
-from . import (agent_flow, agent_result, agent_tasks, ai_access, chat, chat_media, config, excel_skill,
+from . import (agent_team,agent_flow, agent_result, agent_tasks, agent_runtime, workspace_files, task_journal, ai_access, chat, chat_media, config, excel_skill,
                shop_ads, shop_agent, step_notes, tool_recovery, inquiry_overlap, shop_batch, table_details)
 from .agent_context import KINDS
 from .core import Rule, need
@@ -52,7 +52,7 @@ class TurnContext:
     log: chat.Timeline
     records: list[dict] = field(default_factory=list)
     executed: list[str] = field(default_factory=list)
-    seen: set[tuple[str,str]] = field(default_factory=set)
+    seen: set[tuple] = field(default_factory=set)
     pending: list[dict] = field(default_factory=list)
     batches: list[list[dict]] = field(default_factory=list)
     jobs: list[chat.Query] = field(default_factory=list)
@@ -62,10 +62,11 @@ class TurnContext:
     timed_out: bool = False
     overlap: inquiry_overlap.Request | str | None = None
     corrections: set[str] = field(default_factory=set)
+    samples: dict = field(default_factory=dict)
 
     @property
     def labels(self):
-        return ai_access.TOOL_NAMES | {shop_batch.NAME:shop_batch.LABEL,table_details.TOOL:table_details.LABEL} | {
+        return ai_access.TOOL_NAMES | agent_runtime.LABELS | {shop_batch.NAME:shop_batch.LABEL,table_details.TOOL:table_details.LABEL} | {
             key:info["name"]+" · "+info["spec"]["name"] for key,info in self.turn.external.items()}
 
     def reset(self,emit):
@@ -83,6 +84,9 @@ class TurnContext:
 async def authorize(state: ChatState, runtime: Runtime[TurnContext]):
     ctx=runtime.context
     turn,log,emit=ctx.turn,ctx.log,runtime.stream_writer
+    if turn.resume_state is not None:
+        task_journal.restore(ctx)
+        for step in log.steps:emit(chat.event("step",step=step))
     emit(log.begin("核对会话权限"))
     await anyio.to_thread.run_sync(turn.checkpoint)
     detail=f"衔接最近 {len(turn.memory)//2} 轮对话" if turn.memory else "新问题"
@@ -92,9 +96,12 @@ async def authorize(state: ChatState, runtime: Runtime[TurnContext]):
     if turn.include_excel_guide:detail+=" · 已加载「"+excel_skill.TITLE+"」"
     emit(log.finish(detail))
     opening=step_notes.received(turn.attachments,step_notes.english(turn.text))
-    ctx.overlap=inquiry_overlap.plan(turn,date.fromisoformat(chat.day())) if turn.shop else None
-    direct=ctx.overlap is not None
-    if isinstance(ctx.overlap,inquiry_overlap.Request) and turn.batch and turn.batch.compute:
+    if turn.resume_state is not None:
+        emit(log.begin("从最近的任务记录继续"))
+        emit(log.finish(f"已保留 {len(ctx.executed)} 次成功操作"))
+    ctx.overlap=ctx.overlap or (inquiry_overlap.plan(turn,date.fromisoformat(chat.day())) if turn.shop else None)
+    direct=ctx.overlap is not None and not (turn.batch and turn.batch.audit)
+    if direct and isinstance(ctx.overlap,inquiry_overlap.Request) and turn.batch and turn.batch.compute:
         # Describe the available source, not a finished report. The first model
         # call can submit its program without waiting for any store reads.
         turn.batch.planned=ctx.overlap
@@ -118,7 +125,7 @@ async def model(state: ChatState, runtime: Runtime[TurnContext]):
     """A node runs exactly one metered request, including on capability retries."""
     ctx=runtime.context
     turn,log,emit=ctx.turn,ctx.log,runtime.stream_writer
-    missing=agent_tasks.outstanding(turn,ctx.records)
+    missing=turn.task.outstanding(turn,ctx.records) or agent_tasks.outstanding(turn,ctx.records)
     # Do not stream a premature "done" while a requested result is still missing.
     hold=bool(missing)
     clock=asyncio.get_running_loop().time
@@ -172,17 +179,25 @@ async def model(state: ChatState, runtime: Runtime[TurnContext]):
     if not ctx.pending:
         if hold:
             ctx.masked=""
-            if missing not in ctx.corrections and state["allow_tools"] and turn.requests<agent_flow.MAX_REQUESTS-1 and turn.attempts<agent_flow.MAX_CALLS:
+            unavailable="compute" in turn.task.required and agent_runtime.SCRIPT not in turn.allowed and "run_python" not in turn.allowed
+            if not unavailable and missing not in ctx.corrections and state["allow_tools"] and turn.requests<agent_flow.MAX_REQUESTS-1 and turn.attempts<agent_flow.MAX_CALLS:
                 ctx.corrections.add(missing)
                 turn.work_pending=missing
                 emit(log.finish("仍有未交付的项目，继续处理。"))
                 return ChatState(decision="retry",stage="补齐未完成的项目",description="对照原问题核对所需的明细和文件。",
                                  round_no=turn.requests+1,retrying=False,repairing=False,retry_length=False)
-            ctx.masked=agent_tasks.unfinished(turn,ctx.records)
-            ctx.delta(emit,ctx.masked)
+            if turn.task.outstanding(turn,ctx.records):
+                ctx.masked=turn.task.mark_incomplete(turn,ctx.records)
+                if unavailable:ctx.masked+=" 当前账号或所选技能未开放云端计算。"
+            else:
+                ctx.masked=agent_tasks.unfinished(turn,ctx.records)
+                turn.task.incomplete="部分操作"
+            log.steps[-1]["partial_result"]=True
+            log.steps[-1]["incomplete"]=True
+            ctx.delta(emit,turn.evidence.visible(ctx.masked,True))
         ctx.delta(emit,turn.evidence.visible("",True))
         need(ctx.answer.strip(),"模型没有返回答复，请重试。")
-        emit(log.finish("已根据本轮查询作答" if ctx.executed else "已回复"))
+        emit(log.finish("仍有未完成项目" if turn.task.incomplete else "已根据本轮查询作答" if ctx.executed else "已回复"))
         return ChatState(decision="reply")
     if hold:ctx.masked=""
     elif ctx.masked:ctx.reset(emit)
@@ -190,7 +205,7 @@ async def model(state: ChatState, runtime: Runtime[TurnContext]):
     labels=ctx.labels
     selected=dict.fromkeys(labels[item["name"]] for item in ctx.pending)
     emit(log.finish("模型选择 · "+"、".join(selected)))
-    if turn.batch and turn.batch.planned and any(item["name"]==shop_batch.NAME and
+    if turn.batch and turn.batch.planned and any(item["name"] in (shop_batch.NAME,agent_runtime.SCRIPT,agent_runtime.agent_data.INSPECT) and
             item["arguments"].get("source") in ("inputs","current") for item in ctx.pending):
         need(turn.attempts+len(ctx.overlap.stores)<agent_flow.MAX_CALLS,"本轮剩余查询次数不足以读取指定店铺。")
         return ChatState(decision="inputs")
@@ -210,7 +225,9 @@ async def fallback(state: ChatState, runtime: Runtime[TurnContext]):
     visible=[r for r in ctx.records if r["tool"] not in turn.external and
              r["tool"] not in shop_agent.GUIDES and r["tool"]!="list_1688_stores"]
     en=step_notes.english(turn.text)
-    if turn.batch and turn.batch.audit:
+    if turn.task.team_done or turn.task.team_failed:
+        text=agent_team.summary(turn)
+    elif turn.batch and turn.batch.audit:
         text=agent_tasks.unfinished(turn,ctx.records)
     elif count:
         text=(f"Files generated: {count}. You can download them below." if en else
@@ -271,12 +288,13 @@ async def resolve_batch(state: ChatState, runtime: Runtime[TurnContext]):
             reused=True
             continue
         title="查找业务对象" if name=="find_subjects" else "查询"+labels[name]
-        if name in EXTRA or name in turn.external or name in (shop_batch.NAME,table_details.TOOL):title=labels[name]
+        if name in EXTRA or name in turn.external or name in turn.task.capabilities or name in (shop_batch.NAME,table_details.TOOL):title=labels[name]
         job=chat.Query(name,item["arguments"],title,item["caption"],segment=item.get("segment",""),span=item.get("span",()))
         try:
             raw=agent_tasks.with_results(job.raw,ctx.records) if name=="run_python" else job.raw
             args=await anyio.to_thread.run_sync(turn.resolve_sync,name,raw)
             signature=(name,config.serialize(args))
+            if turn.project_id:signature=(*signature,turn.project_version)
             if signature in ctx.seen or agent_result.covered_plan(name,args,ctx.records):
                 reused=True
                 continue
@@ -329,7 +347,7 @@ def fail_job(ctx,job,emit,can_retry):
         emit(log.finish(reason+"正在核对授权并重试。",True,step=job.step))
         return
     job.repair=tool_recovery.repairable(job,ctx.records)
-    if code=="BATCH_INPUT" or job.name in (shop_batch.NAME,"run_python") and code in ("JOB_FAILED","INVALID_ARGUMENT"):
+    if code in ("BATCH_INPUT","TASK_INPUT") or job.name in (shop_batch.NAME,"run_python",agent_runtime.SCRIPT) and code in ("JOB_FAILED","INVALID_ARGUMENT"):
         job.repair=not any(r["tool"]==job.name and r.get("repairable") and r["args"]==job.raw for r in ctx.records)
     if code=="AMBIGUOUS":emit(log.finish("同名对象，等待用户说明",step=job.step))
     elif job.repair:emit(log.finish(reason+"已请智能体核对条件。",True,step=job.step))
@@ -366,6 +384,14 @@ async def dispatch(ctx,jobs,emit,*,can_retry):
     # The scheduler owns cross-run user and store permits. Tool completion
     # updates the timeline immediately, regardless of the eventual record order.
     # A batch is a barrier. Each internal read acquires its own user/store slot.
+    if len(jobs)==1 and jobs[0].name==agent_team.NAME:
+        job=jobs[0]
+        begin_job(ctx,job,emit)
+        if not job.error:
+            job.data=await agent_team.Group(ctx,job,emit).run()
+        if job.error:fail_job(ctx,job,emit,False)
+        else:complete_job(ctx,job,emit)
+        return
     if len(jobs)==1 and jobs[0].name==shop_batch.NAME:
         job=jobs[0]
         begin_job(ctx,job,emit)
@@ -391,6 +417,8 @@ async def dispatch(ctx,jobs,emit,*,can_retry):
 
 async def tools(state: ChatState, runtime: Runtime[TurnContext]):
     ctx=runtime.context
+    if any(task_journal.side_effect(ctx.turn,j) for j in ctx.jobs):
+        await anyio.to_thread.run_sync(task_journal.before_effect,ctx.turn)
     await dispatch(ctx,ctx.jobs,runtime.stream_writer,can_retry=True)
     return ChatState(retry_reads=any(j.retry for j in ctx.jobs))
 
@@ -412,12 +440,19 @@ async def collect(state: ChatState, runtime: Runtime[TurnContext]):
     ctx=runtime.context
     turn=ctx.turn
     for job in ctx.jobs:
+        if job.name in turn.external and job.error:turn.unknown_effect=True
         result,subject=chat.record_query(turn,job,ctx.executed)
         ctx.records.append(dict(tool=job.name,args=job.raw,id=f"jr_{state['round_no']}_{len(ctx.records)}",
             round=state["round_no"],result=result,resolved=job.args,subject=subject,title=job.title,
             repairable=job.repair,step=job.step,filter_label=job.args.get("status","")))
     ctx.jobs=[]
-    allow=state["allow_tools"] and not turn.scope_state.blocked
+    if turn.task.items:
+        plan=next((s for s in reversed(ctx.log.steps) if s.get("tool")==agent_runtime.PLAN and s.get("status")=="done"),None)
+        if plan:
+            plan["plan"]=[dict(title=i["title"],done=i["done"]) for i in turn.task.checklist(turn,ctx.records)]
+            runtime.stream_writer(chat.event("step",step=plan))
+    await anyio.to_thread.run_sync(task_journal.checkpoint,ctx)
+    allow=state["allow_tools"] and not turn.scope_state.blocked and not turn.unknown_effect
     index=state["batch"]+1
     return ChatState(batch=index,allow_tools=allow,more_batches=allow and not turn.partial and index<state["batch_count"])
 
@@ -465,6 +500,11 @@ async def save(state: ChatState, runtime: Runtime[TurnContext]):
     ctx=runtime.context
     turn=ctx.turn
     need(ctx.answer.strip(),"模型未完成答复，请重新提问。")
+    if not turn.task.incomplete and turn.task.outstanding(turn,ctx.records):
+        note="\n\n> "+turn.task.mark_incomplete(turn,ctx.records)
+        ctx.log.steps[-1]["incomplete"]=True
+        ctx.masked+=note
+        ctx.delta(runtime.stream_writer,note)
     extra="" if ctx.timed_out else agent_tasks.delivery(turn,ctx.answer)
     if extra and len(ctx.masked)+len(extra)<=agent_flow.MAX_ANSWER:
         ctx.masked+=extra
@@ -486,11 +526,14 @@ async def cross_store(state: ChatState, runtime: Runtime[TurnContext]):
     report=await inquiry_overlap.execute(ctx,runtime.stream_writer)
     if not ctx.turn.batch.compute:
         # Members without compute permission still receive the read-only report.
+        if report.request.export:await anyio.to_thread.run_sync(task_journal.before_effect,ctx.turn)
         text=await inquiry_overlap.standard(ctx,runtime.stream_writer,report)
         ctx.records.append(dict(tool=shop_batch.NAME,id="jr_summary",args={},round=0,
             result=dict(success=True,data=dict(summary=text,tables=shop_batch.preview(ctx.turn.batch.tables,0,6)))))
+        await anyio.to_thread.run_sync(task_journal.checkpoint,ctx)
         return ChatState(allow_tools=False,decision="retry",stage="核对报表与本次要求")
     ctx.turn.batch.planned=None
+    await anyio.to_thread.run_sync(task_journal.checkpoint,ctx)
     return ChatState(decision="tools")
 
 
@@ -520,11 +563,12 @@ CHAT_GRAPH=build_chat_graph()
 async def stream_turn(turn,log):
     """Expose custom SSE frames only. A done event requires a successful save and graph exit."""
     ctx=TurnContext(turn,log)
+    turn.task_records=ctx.records
     # A request can plan several batches. Internal graph steps must not replace
     # or narrow the two separate, metered limits.
     options={"recursion_limit":4*agent_flow.MAX_REQUESTS+5*agent_flow.MAX_CALLS+8}
     completed=False
-    with tracing_context(enabled=False,parent=False):
+    with workspace_files.selected(turn.directory_id),tracing_context(enabled=False,parent=False):
         stream=CHAT_GRAPH.astream(ChatState(completed=False),config=options,context=ctx,
                                   stream_mode=["custom","values"],version="v2")
         async with aclosing(stream):
@@ -534,6 +578,8 @@ async def stream_turn(turn,log):
     need(completed,"回复尚未保存，请核对会话记录。",502)
     yield chat.event("done",thread_id=turn.thread,sources=turn.evidence.sources,skill=turn.skill_name,
                      model=turn.model,steps=log.steps,month=turn.month,attachments=list(turn.attachments),
+                     **(dict(plan=turn.task.checklist(turn,ctx.records)) if turn.task.items or turn.task.required else {}),
+                     **(dict(incomplete=turn.task.incomplete) if turn.task.incomplete else {}),
                      **table_details.public(turn.archive.key,turn.profile.get("id"),turn.batch.tables if turn.batch else [],
                                             turn.evidence.sources,turn.batch.focus if turn.batch else 0,
                                             bool(turn.batch and turn.batch.exported)),

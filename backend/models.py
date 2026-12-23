@@ -253,3 +253,105 @@ class RequestLog(Base):
     payload_hash: Mapped[str]=mapped_column(String(64))
     reply: Mapped[dict]=mapped_column(JSON)
     __table_args__=(UniqueConstraint("actor_id","key"),)
+
+
+class PersonalFolder(Version,Base):
+    """Root and child directory assignments. Names stay out of server paths."""
+    __tablename__="jr2_personal_folders"
+    id: Mapped[str]=ident()
+    actor_id: Mapped[str]=fk("users")
+    parent_id: Mapped[str]=mapped_column(String(48),default="")
+    name_enc: Mapped[str]=mapped_column(Text)
+    name_tag: Mapped[str]=mapped_column(String(64))
+    removed: Mapped[bool]=mapped_column(default=False)
+    __table_args__=(UniqueConstraint("actor_id","parent_id","name_tag"),)
+
+
+class TaskRun(Version,Base):
+    __tablename__="jr2_task_runs"
+    id: Mapped[str]=ident()
+    actor_id: Mapped[str]=fk("users")
+    thread: Mapped[str]=mapped_column(String(48),index=True)
+    channel: Mapped[str]=mapped_column(String(16))
+    profile: Mapped[str]=mapped_column(String(48),default="")
+    folder: Mapped[str]=mapped_column(String(48),default="")
+    fingerprint: Mapped[str]=mapped_column(String(64))
+    control: Mapped[str]=mapped_column(String(64))
+    request_key: Mapped[str]=mapped_column(String(128))
+    state: Mapped[str]=mapped_column(String(24))
+    label_enc: Mapped[str]=mapped_column(Text)
+    progress_enc: Mapped[str]=mapped_column(Text,default="")
+    checkpoint: Mapped[dict|None]=mapped_column(JSON)
+    risk: Mapped[bool]=mapped_column(default=False)
+    has_images: Mapped[bool]=mapped_column(default=False)
+    lease: Mapped[str]=mapped_column(String(48))
+    updated: Mapped[str]=mapped_column(String(40),default=now)
+    __table_args__=(UniqueConstraint("actor_id","request_key"),Index("jr2_actor_queue","actor_id","state","updated"))
+
+
+class AgentMemory(Version,Base):
+    __tablename__="jr2_agent_memory"
+    id: Mapped[str]=ident()
+    actor_id: Mapped[str]=fk("users")
+    channel: Mapped[str]=mapped_column(String(16))
+    profile: Mapped[str]=mapped_column(String(48),default="")
+    folder: Mapped[str]=mapped_column(String(48),default="")
+    fingerprint: Mapped[str]=mapped_column(String(64))
+    content_enc: Mapped[str]=mapped_column(Text)
+    enabled: Mapped[bool]=mapped_column(default=True)
+    updated: Mapped[str]=mapped_column(String(40),default=now)
+    __table_args__=(Index("jr2_personal_memory","actor_id","folder","profile","channel"),)
+
+
+class Workflow(Version,Base):
+    """A personal instruction and time rule. Only the owner can maintain it."""
+    __tablename__="jr2_workflows"
+    id: Mapped[str]=ident()
+    actor_id: Mapped[str]=fk("users")
+    spec_enc: Mapped[str]=mapped_column(JSON)
+    stamp: Mapped[str]=mapped_column(String(64))
+    folder: Mapped[str]=mapped_column(String(48),default="")
+    enabled: Mapped[bool]=mapped_column(default=True)
+    removed: Mapped[bool]=mapped_column(default=False)
+    due: Mapped[int]=mapped_column(BigInteger,default=0)
+    updated: Mapped[str]=mapped_column(String(40),default=now)
+    __table_args__=(Index("jr2_schedule_due","enabled","removed","due"),)
+
+
+class WorkflowRun(Version,Base):
+    __tablename__="jr2_workflow_runs"
+    id: Mapped[str]=ident()
+    flow_id: Mapped[str]=fk("workflows")
+    revision: Mapped[int]
+    slot: Mapped[str]=mapped_column(String(96))
+    business_day: Mapped[str]=mapped_column(String(10))
+    state: Mapped[str]=mapped_column(String(24))
+    progress: Mapped[int]=mapped_column(default=0)
+    result: Mapped[dict]=mapped_column(JSON,default=dict)
+    lease: Mapped[str]=mapped_column(String(48),default="")
+    updated: Mapped[str]=mapped_column(String(40),default=now)
+    __table_args__=(UniqueConstraint("flow_id","slot"),Index("jr2_scheduling","state","created_at"))
+
+
+class CodeProject(Version,Base):
+    __tablename__="jr2_code_projects"
+    id: Mapped[str]=ident()
+    actor_id: Mapped[str]=fk("users")
+    folder: Mapped[str]=mapped_column(String(48),default="")
+    name_enc: Mapped[str]=mapped_column(Text)
+    source: Mapped[str]=mapped_column(String(48),default="")
+    original: Mapped[dict]=mapped_column(JSON)
+    tree: Mapped[dict]=mapped_column(JSON)
+    revision: Mapped[str]=mapped_column(String(64),default="")
+    removed: Mapped[bool]=mapped_column(default=False)
+    updated: Mapped[str]=mapped_column(String(40),default=now)
+
+
+class CodeEvent(Version,Base):
+    __tablename__="jr2_code_events"
+    id: Mapped[str]=ident()
+    project: Mapped[str]=fk("code_projects")
+    revision: Mapped[int]
+    kind: Mapped[str]=mapped_column(String(24))
+    details: Mapped[dict]=mapped_column(JSON)
+    __table_args__=(Index("jr2_code_activity","project","created_at"),)

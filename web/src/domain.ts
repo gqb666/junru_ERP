@@ -2,8 +2,8 @@ import {createContext,useContext} from 'react'
 
 export type Role='owner'|'admin'|'ops'|'sales'|'leader'|'finance'|'manager'
 export type Level='hidden'|'read'|'edit'
-export type Right='personal'|'shop_chat'|'accio'|'playbooks'|'files'|'compute'|'shop'|'view_ads'|'edit_ads'|'view_online'|'edit_online'|'entry'|'chat'|'library'|'query'|'external'|'skill_create'|'skill_delete'|'no_pages'|'verify_contracts'|'view_orders'|'view_clients'|'view_slips'|'view_contracts'|'edit_contracts'|'view_approval'|'view_plan'|'view_goals'|'view_budgets'|'budget'|'view_drafts'|'slip'|'deals'|'order'|'customer'|'report'|'draft'|'view_inquiries'|'agent'|'inquiry'|'inquiry_review'|'receipt'|'view_cash'|'overview'|'approve'|'plan'|'admin'|'assign'
-export type Route='studio'|'agent1688'|'connections'|'ads'|'online'|'files'|'stores'|'chat'|'skills'|'assistant_access'|'empty'|'permissions'|'deals'|'sales'|'inquiries'|'clients'|'cash'|'approval'|'insights'|'drafts'|'agents'|'models'|'staff'|'audit'|'plans'
+export type Right='developer'|'personal'|'shop_chat'|'accio'|'playbooks'|'files'|'compute'|'shop'|'view_ads'|'edit_ads'|'view_online'|'edit_online'|'entry'|'chat'|'library'|'query'|'external'|'skill_create'|'skill_delete'|'no_pages'|'verify_contracts'|'view_orders'|'view_clients'|'view_slips'|'view_contracts'|'edit_contracts'|'view_approval'|'view_plan'|'view_goals'|'view_budgets'|'budget'|'view_drafts'|'slip'|'deals'|'order'|'customer'|'report'|'draft'|'view_inquiries'|'agent'|'inquiry'|'inquiry_review'|'receipt'|'view_cash'|'overview'|'approve'|'plan'|'admin'|'assign'
+export type Route='developer'|'tasks'|'studio'|'agent1688'|'connections'|'ads'|'online'|'files'|'stores'|'chat'|'skills'|'assistant_access'|'empty'|'permissions'|'deals'|'sales'|'inquiries'|'clients'|'cash'|'approval'|'insights'|'drafts'|'agents'|'models'|'staff'|'audit'|'plans'
 export type DraftKind='order'|'inquiry'|'slip'
 export type AnyRow=Record<string,any>
 export type Change=(d:AnyRow)=>void
@@ -50,13 +50,13 @@ export interface Policy{id:string;version:number;mode:Mode;model:string;scope:st
 export interface Filter{owner:string;team:string;channel:string}
 export const noFilter:Filter={owner:'',team:'',channel:''}
 export interface Slip{ id:string;actor_id:string;version:number;origin:string;created_at:string;team:string;row:AnyRow;amount:number;gross:number|null;status:string;order_id?:string }
-export interface ChatStep {id:string;title:string;status:'running'|'done'|'error';detail?:string;tool?:string;inspect?:string;duration_ms?:number;model_step?:boolean;partial_result?:boolean;recovered?:boolean;skipped?:boolean;caption?:string;summary?:string;purpose?:string;finding?:string;reply_ms?:number}
-export interface ChatSource {title:string;stores?:string[];buyer?:string;buyers?:string[];file_id?:string;file_kind?:string;tool:string;month:string;period?:string;route?:Route;tab?:string;id?:string;kind?:'order'|'client'|'deal'|'receipt'|'inquiry'}
+export interface ChatStep {id:string;assignments?:{title:string;agent:string;status:'running'|'done'|'failed';reads:number}[];title:string;status:'running'|'done'|'error';detail?:string;tool?:string;inspect?:string;duration_ms?:number;model_step?:boolean;partial_result?:boolean;incomplete?:boolean;plan?:{title:string;done:boolean}[];recovered?:boolean;skipped?:boolean;caption?:string;summary?:string;purpose?:string;finding?:string;reply_ms?:number}
+export interface ChatSource {title:string;draft_id?:string;stores?:string[];buyer?:string;buyers?:string[];file_id?:string;file_kind?:string;tool:string;month:string;period?:string;route?:Route;tab?:string;id?:string;kind?:'order'|'client'|'deal'|'receipt'|'inquiry'}
 export interface AttachmentInfo{name:string;kind:string;size?:number;preview?:string}
 export interface ResultDetails {turn:string;profile:string;index:number;title:string;count?:number;books?:string[]}
 export interface ChatThread {id:string;title:string;updated_at:string;messages:{renderKey?:string;details?:ResultDetails;media?:Record<string,string>;attachments?:AttachmentInfo[];question:string;answer:string;retryable?:boolean;skill:string;sources:ChatSource[];model?:string;month?:string;steps?:ChatStep[]}[]}
 export interface Skill {channel?:'agent1688'|'chat';auto?:boolean;id:string;name:string;description:string;content?:string;tools:string[];status:'草稿'|'已发布'|'已停用'|'回收站';version:number;builtin:boolean;author:string;can_delete:boolean;can_edit:boolean;can_manage:boolean;usable:boolean;reason?:string;updated_at?:string}
-export interface OutputFile{id:string;name:string;source:string;created:string;size:number;kind:string}
+export interface OutputFile{id:string;name:string;source:string;created:string;size:number;kind:string;folder:string;version:number}
 export interface ChartData{title:string;kind:'line'|'bar'|'pie';x:string;y:string;format:string;points:{label:string;value:number}[]}
 export interface WorkProduct{file_id:string;name:string;kind:string;size:number}
 export type AssetKind='agent'|'skill'|'mcp'

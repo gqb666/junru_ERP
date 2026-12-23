@@ -4,7 +4,7 @@ from threading import RLock
 from sqlalchemy import create_engine, event, select
 from sqlalchemy.orm import sessionmaker
 from . import config
-from .models import Base, Workspace
+from .models import Base, Workspace, User
 
 def use_mysql():
     return not os.getenv("JUNRU_SQLITE") and (config.HOME/"database.protected").exists()
@@ -65,6 +65,12 @@ def release_reader(u):
     if s.new or s.deleted or s.dirty:raise RuntimeError("外部查询不能提交业务更改")
     s.commit()  # expire_on_commit=False keeps the authorized projection in memory.
 
+@event.listens_for(User,"after_insert")
+def _assign_personal_root(mapper,connection,user):
+    from .workspace_files import provision
+    provision(connection,user.id)
+
+
 def init():
     if not use_mysql():
         Base.metadata.create_all(engine)
@@ -72,3 +78,5 @@ def init():
     with Session.begin() as s:
         if not s.get(Workspace,"main"):
             initialize(s)
+        from .workspace_files import backfill
+        backfill(s)

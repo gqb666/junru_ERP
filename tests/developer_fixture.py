@@ -1,0 +1,48 @@
+"""Launch only the fixed arithmetic project used by local acceptance tests."""
+import base64
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import zlib
+from cloud import developer_job
+
+BAD="def add(a, b):\n    return a - b\n"
+GOOD=BAD.replace("a - b","a + b")
+TEST="""import unittest
+from totals import add
+
+class Sums(unittest.TestCase):
+    def test_add(self):
+        self.assertEqual(add(20, 22), 42)
+"""
+NODE="""const {test}=require('node:test')
+const assert=require('node:assert/strict')
+test('sum',()=>assert.equal(20+22,42))
+"""
+FILES={"totals.py":BAD,"test_totals.py":TEST}
+EXPECTED={**FILES,"sum.test.js":NODE}
+METHOD="python -m unittest -v"
+
+
+def fixed_job(job):
+    if job.get("action")!="project":raise ValueError("unsupported fixture")
+    payload=json.loads(zlib.decompress(base64.b64decode(job["payload"])))
+    for tree in (payload.get("base",{}),payload["files"]):
+        if any(k not in EXPECTED or not (v==EXPECTED[k] or k=="totals.py" and v==GOOD)
+               for k,v in tree.items()):raise ValueError("only arithmetic fixture files are executable")
+    if payload["command"] not in [METHOD,"python -m pytest -q","node --test sum.test.js","git diff","git status"]:
+        raise ValueError("only fixed test commands are executable")
+    with tempfile.TemporaryDirectory() as temp:
+        def launch(argv,root):
+            exe=sys.executable if argv[0]=="python" else shutil.which(argv[0])
+            env={k:v for k,v in os.environ.items() if k.upper() in ("PATH","SYSTEMROOT","PATHEXT","TEMP","TMP","WINDIR")}
+            env.update(GIT_CONFIG_NOSYSTEM="1",GIT_CONFIG_GLOBAL=os.devnull,GIT_TERMINAL_PROMPT="0",
+                       PYTHONUTF8="1",PYTEST_DISABLE_PLUGIN_AUTOLOAD="1",PYTHONDONTWRITEBYTECODE="1")
+            proc=subprocess.run([exe,*argv[1:]],env=env,cwd=root,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=15)
+            return proc.returncode,proc.stdout.decode("utf8","replace")
+        result=developer_job.execute(payload,Path(temp),launch)
+        return dict(ok=True,engine="fixture",network=False,**result)

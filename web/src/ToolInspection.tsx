@@ -9,6 +9,7 @@ type Report=Data&{columns:string[];rows:unknown[][];formats?:string[];offset?:nu
  summary?:{label:string;value:unknown;format:string}[];note?:string;window?:string;store?:string;action?:string}
 
 const names:Record<string,string>={
+ tasks:'任务',command:'命令',paths:'文件',path:'项目路径',op:'操作',steps:'步骤',exit_code:'退出码',passed:'执行通过',version:'版本',
  sheet:'工作表序号',search:'搜索',count:'行数',source:'数据来源',queries:'批量取数',params:'筛选条件',tables:'工作表',merchant_ids:'补商家ID',export:'导出文件',reads:'新增查询',
  reused:'复用数据',script:'运行脚本',exported:'已导出',incomplete:'来源不全',gaps:'缺失范围',
  store:'店铺',stores:'店铺',date:'日期',month:'月份',start:'开始日期',end:'结束日期',view:'查询内容',buyer_id:'旺旺账号',
@@ -151,7 +152,7 @@ export function ToolInspection({step,stopped,time}:{step:ChatStep;stopped:boolea
     {Object.keys(snapshot.parameters).length?<Fields data={ordered(snapshot.parameters)}/>:<p className="trace-empty">没有可展示的参数。</p>}
     {!visible?<><div className="trace-result-title"><b>请求结果</b></div><p className="trace-wait">{running?'等待工具返回…':'正在读取结果…'}</p></>:
      snapshot.result?step.tool==='load_skill'?<GuideResult data={snapshot.result}/>:<Result data={snapshot.result}/>:<><div className="trace-result-title"><b>请求结果</b></div><p className="trace-failure">{snapshot.error||step.detail}</p></>}
-    {step.tool!=='batch_shop_data'&&step.tool!=='load_skill'&&step.detail&&step.summary&&!running&&!snapshot.result?.window&&<p className="agent-tool-range">{step.detail}</p>}
+    {step.tool!=='batch_shop_data'&&step.tool!=='load_skill'&&step.detail&&step.summary&&!running&&!snapshot.result?.summary&&!snapshot.result?.window&&<p className="agent-tool-range">{step.detail}</p>}
    </>}
   {step.tool!== 'load_skill'&&step.tool&&!step.tool.includes('accio')&&!json&&<code className="trace-method">{step.tool}</code>}
  </section>

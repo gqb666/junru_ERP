@@ -5,40 +5,64 @@ import io
 import json
 import re
 import threading
+import time
 from . import upload_validation
 from cryptography.fernet import InvalidToken
 from . import ai_access,config,excel,extract
 from .models import uid,now
 from .core import Rule,access,need,txt
 
-LOCK=threading.Lock()
+LOCK=threading.RLock()
 LIMIT=5*1024*1024
 FILE_TYPES=("txt","md","json","csv","tsv","xlsx","pdf")
 WRITABLE=("txt","md","json","csv","tsv")
+GENERATED=("png","py","js","ts","html","css","xml","sql","log","diff","zip")
 
 def scope(u):
-    return config.sign("file-scope",config.serialize([u.id,u.role,u.team,u.department_id,access(u),sorted(ai_access.flags(u))]))
+    return config.sign("file-scope",config.serialize([u.id,u.role,u.team,u.department_id,access(u),sorted(ai_access.flags(u)-{'developer'})]))
 
 def home(u):
     ai_access.require_flag(u,"files")
     return config.HOME/"artifacts"/config.sign("file-home",u.id)
 
-def filename(value):
+def filename(value,*,generated=False):
     name=txt(value,"文件名",105)
     need(not re.search(r'[<>:"/\\|?*\x00-\x1f]',name) and not name.startswith(".") and ".." not in name
-         and name.rsplit(".",1)[-1].lower() in FILE_TYPES and "." in name,"请使用有效的文件名及支持的扩展名")
+         and name.rsplit(".",1)[-1].lower() in (FILE_TYPES+GENERATED if generated else FILE_TYPES) and "." in name,"请使用有效的文件名及支持的扩展名")
     return name
 
 def file_id(v):
     need(isinstance(v,str) and re.fullmatch(r"[0-9a-f]{32}",v),"文件编号无效")
     return v
 
-def save(u,name,data,source="created",chart=None):
-    name=filename(name);folder=home(u)
+INPUT_TTL=24*60*60
+
+
+def inputs(u):
+    shelf=home(u)
+    return shelf.parent/"chat-inputs"/shelf.name
+
+
+def expire_inputs(folder):
+    for p in folder.glob("*.meta"):
+        if not re.fullmatch("[a-f0-9]{32}",p.stem):continue
+        if time.time()-p.stat().st_mtime>INPUT_TTL:
+            p.unlink(missing_ok=True)
+            p.with_suffix(".blob").unlink(missing_ok=True)
+
+
+def save(u,name,data,source="created",chart=None,*,directory=None):
+    from . import workspace_files
+    name=filename(name,generated=source in ("program","project"))
+    temporary=source=="input"
+    folder=inputs(u) if temporary else home(u)
     need(0<len(data)<=LIMIT,"文件为空或超过 5 MB")
     item=dict(id=uid(),name=name,kind=name.rsplit(".",1)[1].lower(),size=len(data),created=now(),source=source)
     meta=dict(item,scope=scope(u),actor=u.id,chart=chart)
     with LOCK:
+        if temporary:expire_inputs(folder)
+        meta["folder"]="" if temporary else workspace_files.current(u,directory)
+        meta["version"]=1
         folder.mkdir(parents=True,exist_ok=True,mode=0o700)
         sizes=[p.stat().st_size for p in folder.glob("*.blob")]
         need(len(sizes)<300 and sum(sizes)+len(data)*2<=200*1024*1024,"个人文件空间已满，请在文件页清理")
@@ -59,15 +83,22 @@ def listing(u):
     for p in folder.glob("*.meta"):
         try:entry=metadata(folder,p.stem)
         except (OSError,InvalidToken,ValueError,Rule):continue
+        if entry.get("source")=="project" and "developer" not in ai_access.flags(u):continue
         if entry.get("scope")!=stamp or u.id!=entry.get("actor"):continue
-        items.append({k:entry[k] for k in ("id","name","kind","size","created","source")})
+        row={k:entry[k] for k in ("id","name","kind","size","created","source")}
+        items.append(row|dict(folder=entry.get("folder",""),version=entry.get("version",1)))
     return sorted(items,key=lambda x:x["created"],reverse=True)
 
 def read(u,key,meta_only=False):
     folder=home(u)
     try:
+        file_id(key)
+        if not (folder/(key+".meta")).is_file():
+            folder=inputs(u)
+            need(time.time()-(folder/(key+".meta")).stat().st_mtime<=INPUT_TTL,"找不到该文件",404,"NOT_FOUND")
         meta=metadata(folder,key)
         need(meta.get("scope")==scope(u) and meta.get("actor")==u.id,"找不到该文件",404,"NOT_FOUND")
+        if meta.get('source')=='project':ai_access.require_flag(u,'developer')
         if meta_only:return meta
         return meta,base64.b64decode(config.decrypt((folder/(key+".blob")).read_text(encoding="ascii")))
     except (OSError,InvalidToken,ValueError):raise Rule("找不到该文件",404,"NOT_FOUND") from None
@@ -75,7 +106,8 @@ def read(u,key,meta_only=False):
 def remove(u,key):
     folder=home(u)
     with LOCK:
-        read(u,key,True)
+        meta=read(u,key,True)
+        if meta["source"]=="input":folder=inputs(u)
         for suffix in (".meta",".blob"):(folder/(file_id(key)+suffix)).unlink(missing_ok=True)
 
 def workbook_text(data):
@@ -105,7 +137,10 @@ def plain(name,data):
     except Exception:raise Rule("无法读取文件，请核对格式或去除密码") from None
 
 def as_text(u,key,offset=0,length=8000):
-    meta,data=read(u,key);content=plain(meta["name"],data)
+    meta,data=read(u,key)
+    if meta["kind"] in ("png","zip"):content=""
+    elif meta["kind"] in GENERATED:content=upload_validation.plain(data)
+    else:content=plain(meta["name"],data)
     return dict(name=meta["name"],text=content[offset:offset+length],offset=offset,total=len(content),
                 more=offset+length<len(content))
 

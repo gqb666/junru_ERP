@@ -1,5 +1,6 @@
 import {createContext,createElement,useCallback,useContext,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
 import type {MessageFile} from './ChatFiles'
+import {currentFolder} from './Folders'
 import {discardPhotos,uploadPhotos,priorSheetStyle,type PhotoFile} from './Attachments'
 import {api,asMsg,fresh,useApp,type ChatSource,type ChatStep,type ChatThread} from './domain'
 
@@ -21,8 +22,8 @@ function authError(status:number){
 }
 
 // The ReadableStream may split both UTF-8 text and event boundaries anywhere.
-async function readReply(base:string,body:object,signal:AbortSignal,emit:(event:Update)=>void){
- const response=await fetch('/api/'+base+'stream',{method:'POST',credentials:'same-origin',cache:'no-store',
+export async function readReply(base:string,body:object,signal:AbortSignal,emit:(event:Update)=>void,suffix='stream'){
+ const response=await fetch('/api/'+base+suffix,{method:'POST',credentials:'same-origin',cache:'no-store',
   headers:{'X-Junru':'workspace','Content-Type':'application/json',Accept:'text/event-stream'},
   signal,body:JSON.stringify(body)})
  if(!response.ok){
@@ -57,13 +58,13 @@ async function readReply(base:string,body:object,signal:AbortSignal,emit:(event:
 }
 
 
-function useChannel(shop:boolean){
+function useChannel(shop:boolean,dev=false){
  const {data:d,notice,can,chatMonth,route,tab}=useApp()
- const enabled=can(shop?'shop_chat':'chat')
- const visible=enabled&&route===(shop?'agent1688':'chat')
- const target=tab.startsWith('profile:')?tab.slice(8):''
+ const enabled=can(dev?'developer':shop?'shop_chat':'chat')
+ const visible=enabled&&route===(dev?'developer':shop?'agent1688':'chat')
+ const target=tab.startsWith(dev?'project:':'profile:')?tab.slice(8):''
  const [profile,bind]=useState(visible?target:'')
- const active=visible&&profile===target
+ const active=visible&&profile===target&&(!dev||!!profile)
  const base=shop?'chat/1688/':'chat/'
  const {model}=d
  const [threads,setThreads]=useState<ChatThread[]>([]),[current,openThread]=useState('')
@@ -73,7 +74,7 @@ function useChannel(shop:boolean){
  useLayoutEffect(()=>{if(visible&&!busy)bind(target)},[visible,target,busy])
  const selected=threads.find(t=>t.id===current)
  const fetching=!!loading,locked=busy||deleting||fetching
- const storageKey=(shop?'junru:1688:':'junru:chat:')+d.identity.id+':'+(shop?d.shop_chat_scope:d.chat_scope)+(profile?':'+profile:'')
+ const storageKey=(dev?'junru:developer:':shop?'junru:1688:':'junru:chat:')+d.identity.id+':'+(shop?d.shop_chat_scope:d.chat_scope)+(profile?':'+profile:'')
  const binding=JSON.stringify([storageKey,enabled,model.mode,model.id,model.version,model.provider_version,model.model])
  const lastId=useRef('')
  function remember(id:string){
@@ -85,7 +86,7 @@ function useChannel(shop:boolean){
   const request=++seq.current
   setError('')
   try{
-   const {threads:records}=await api<{threads:ChatThread[]}>(base+'history'+(profile?'?profile='+profile:''),undefined,signal)
+   const {threads:records}=await api<{threads:ChatThread[]}>(base+'history'+(profile?(dev?'?project=':'?profile=')+profile:''),undefined,signal)
    if(request!==seq.current)return
    let last=lastId.current
    try{last=sessionStorage.getItem(storageKey)||''}catch{}
@@ -103,6 +104,14 @@ function useChannel(shop:boolean){
   run(false);remove(false);load('entry')
   return()=>{seq.current++;controller.current?.abort();controller.current=null}
  },[binding])
+ // An explicit task selection supersedes a stale failed attempt, never a live stream.
+ useLayoutEffect(()=>{
+  if(!active||busy||deleting||controller.current)return
+  const requested=sessionStorage.getItem(storageKey+':open-task')
+  if(!requested)return
+  sessionStorage.removeItem(storageKey+':open-task')
+  remember(requested);setAttempt(undefined);load('refresh')
+ },[active,busy,deleting,storageKey])
  // Recheck saved history on entry. Never overwrite a live or interrupted turn
  // with the server's list, which only includes completed replies.
  useLayoutEffect(()=>{
@@ -126,7 +135,7 @@ function useChannel(shop:boolean){
   const request=++seq.current
   remove(true)
   try{
-   await api(base+'delete',{id})
+   await api(base+'delete',{id,project:dev?profile:undefined})
    if(request!==seq.current)return
    setThreads(rows=>rows.filter(t=>t.id!==id))
    if(id===current)select('')
@@ -170,7 +179,7 @@ function useChannel(shop:boolean){
    const refs=files.map(f=>'file_id' in f?{file_id:f.file_id}:{image_id:ids[photo++]})
    const prior=!refs.length&&/模板|图片格式|照片|导出|样表|版式|excel|xlsx/i.test(value)
     ?priorSheetStyle(selected?.messages.slice(-6).reverse().find(m=>m.attachments?.length)?.attachments):undefined
-   const request={text:value,profile:profile||undefined,attachments:refs.length?refs:undefined,prior_style:prior,
+   const request={text:value,folder:dev?undefined:currentFolder(d.identity.id)||undefined,project:dev?profile:undefined,profile:dev?undefined:profile||undefined,attachments:refs.length?refs:undefined,prior_style:prior,
      month:chatMonth,skill:selection,policy:[model.id,model.version,model.provider_version],thread_id:current,key}
    resetTimeout()
    await readReply(base,request,ac.signal,event=>{
@@ -216,8 +225,8 @@ function useChannel(shop:boolean){
 const Conversation=createContext<ReturnType<typeof useChannel>|null>(null)
 export function ConversationProvider({children}:{children:ReactNode}){
  const {route}=useApp()
- const business=useChannel(false),shop=useChannel(true)
- const value=route==='agent1688'?shop:route==='chat'?business:null
+ const business=useChannel(false),shop=useChannel(true),developer=useChannel(false,true)
+ const value=route==='developer'?developer:route==='agent1688'?shop:route==='chat'?business:null
  return createElement(Conversation.Provider,{value},children)
 }
 export function useConversation(){

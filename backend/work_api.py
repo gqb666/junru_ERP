@@ -1,7 +1,7 @@
 """Authenticated exports, files and approved cloud actions for the browser."""
 from urllib.parse import quote
-from fastapi import BackgroundTasks, APIRouter, Request, Response, UploadFile, File
-from . import auth,db,artifacts,config,excel,cloud,grids,worktools,ai_access,admin,permissions
+from fastapi import BackgroundTasks, APIRouter, Request, Response, UploadFile, File, Form
+from . import workspace_files,auth,db,artifacts,config,excel,cloud,grids,worktools,ai_access,admin,permissions
 from .core import need,only,period,trace,require,txt,Rule,day
 from .models import Workspace
 from agent.toolkit import check
@@ -40,7 +40,8 @@ def listing(req:Request):
     with db.Session() as s:return dict(items=artifacts.listing(auth.current(req,s)))
 
 @router.post("/upload")
-def upload(req:Request,file:UploadFile=File(...)):
+def upload(req:Request,file:UploadFile=File(...),folder:str=Form("")):
+    need(not folder and "folder" not in req.query_params,"工作目录仅保存任务成果，附件请随对话提交。",403,"FORBIDDEN")
     with db.Session() as s:
         u=auth.current(req,s);ai_access.require_flag(u,"files")
         stamp=artifacts.scope(u)
@@ -51,8 +52,8 @@ def upload(req:Request,file:UploadFile=File(...)):
     with db.Session.begin() as s:
         u=auth.current(req,s);ai_access.require_flag(u,"files")
         need(stamp==artifacts.scope(u),"文件权限已变更，请重试",403)
-        item=artifacts.save(u,name,blob,"uploaded")
-        trace(s,u,"上传个人文件",item["id"],item["kind"])
+        item=artifacts.save(u,name,blob,"input")
+        trace(s,u,"提交临时附件",item["id"],item["kind"])
     return artifacts.public(item)
 
 @router.get("/files/{key}")
@@ -61,7 +62,16 @@ def download(req:Request,key:str):
         u=auth.current(req,s)
         meta,data=artifacts.read(u,key)
         trace(s,u,"下载个人文件",key,meta["kind"])
-        return attachment(data,meta["name"],excel.MIME if meta["kind"]=="xlsx" else "application/octet-stream")
+        return attachment(data,meta["name"],{"xlsx":excel.MIME,"png":"image/png","zip":"application/zip"}.get(meta["kind"],"application/octet-stream"))
+
+@router.get("/files/{key}/image")
+def view_output_image(req:Request,key:str):
+    with db.Session() as s:
+        u=auth.current(req,s)
+        meta,data=artifacts.read(u,key)
+        need(meta.get("source")=="program" and meta.get("kind")=="png","图片不可用。",404)
+        return Response(data,media_type="image/png")
+
 
 @router.get("/files/{key}/preview")
 def preview(req:Request,key:str,offset:int=0):
@@ -91,7 +101,7 @@ def columns(req:Request,d:dict):
 
 @router.post("/tool")
 def work(req:Request,d:dict):
-    only(d,("tool","args"))
+    only(d,("tool","args","folder"))
     tool=d.get("tool");args=d.get("args")
     need(tool in ("write_file","draw_chart","create_workbook","run_python",
                   *SHOP,*NATIVE),"不支持的操作")
@@ -100,8 +110,11 @@ def work(req:Request,d:dict):
     with db.external_reader() as s:
         u=auth.current(req,s)
         need(ai_access.permitted(u,tool),"没有此工具权限",403)
+        if tool in ("write_file","create_workbook","draw_chart","run_python"):
+            need(u.role=="owner","请通过智能体执行任务。",403,"FORBIDDEN")
         stamp=artifacts.scope(u)
-        result=worktools.run(s,u,tool,args)
+        with workspace_files.selected(workspace_files.current(u,d.get("folder",""))):
+            result=worktools.run(s,u,tool,args)
     with db.Session.begin() as s:
         u=auth.current(req,s)
         need(artifacts.scope(u)==stamp and ai_access.permitted(u,tool),"权限已变更",403)

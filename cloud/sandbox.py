@@ -31,7 +31,11 @@ def restrict():
 
 def job(raw):
     body=json.loads(raw)
-    tables=body.get("entry")=="tables"
+    if body.get("action")=="project":
+        if "/srv" not in sys.path:sys.path.insert(0,"/srv")
+        import developer_worker
+        return developer_worker.job(body)
+    tables=body.get("entry") in ("tables","program")
     if len(raw)>196608 and not tables:return dict(ok=False,error="SIZE_LIMIT")
     if not isinstance(body.get("code"),str) or not 1<=len(body["code"])<=12000:return dict(ok=False,error="INVALID_CODE")
     limit=time.monotonic()+10
@@ -46,7 +50,7 @@ def job(raw):
             b=os.read(proc.stdout.fileno(),4096)
             if not b:break
             out.extend(b)
-            if len(out)>(1048576 if tables else 48000):return dict(ok=False,error="OUTPUT_LIMIT")
+            if len(out)>(7*1024*1024 if body.get("entry")=="program" else 1048576 if tables else 48000):return dict(ok=False,error="OUTPUT_LIMIT")
         if proc.wait(timeout=max(.01,limit-time.monotonic())):
             # Only report the error category and script position. Never emit stderr,
             # exception text, user data or a partial stdout stream on failure.

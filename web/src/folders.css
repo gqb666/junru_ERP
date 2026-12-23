@@ -1,0 +1,46 @@
+.dir-bar{min-width:0;padding:17px 20px;border-bottom:1px solid var(--soft-line)}
+.dir-top,.dir-trail,.dir-trail>span,.dir-trail button,.dir-tile,.dir-tile>button:first-child,.dir-options,.dir-attach label{display:flex;align-items:center;gap:8px}
+.dir-top{justify-content:space-between;flex-wrap:wrap;gap:12px}
+.dir-trail{min-width:0;flex-wrap:wrap;gap:6px;color:var(--muted);font-size:14px}
+.dir-trail>span{min-width:0;max-width:100%;gap:6px}
+.dir-trail button,.dir-tile>button:first-child{min-width:0;font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:left}
+.dir-trail svg,.dir-tile svg,.dir-attach svg{flex:none}
+.dir-trail button:hover{color:var(--teal-dark);text-decoration:underline}
+.dir-trail button[aria-current]{color:var(--ink);font-weight:650}
+.dir-trail button[aria-current] svg,.dir-attach svg{color:var(--teal-dark)}
+.dir-path,.dir-attach label span,.dir-trail button span{min-width:0;overflow-wrap:anywhere}
+.dir-options{flex-wrap:wrap}
+.dir-path{margin:12px 0 20px;color:var(--muted);font-size:13px}
+.dir-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(224px,100%),1fr));gap:10px;margin-top:16px}
+.dir-tile{min-width:0;border-radius:10px;border:1px solid var(--line);padding:0 8px 0 0;background:var(--panel);transition:background .15s,border-color .15s}
+.dir-tile:hover,.dir-tile:focus-within{border-color:var(--teal);background:var(--teal-lit)}
+.dir-tile>button:first-child{padding:14px 0 14px 16px;flex:1;gap:13px;border-radius:10px;color:var(--ink);font-size:14px}
+.dir-tile>button:first-child>svg{color:var(--teal-dark);fill:color-mix(in srgb,var(--teal) 14%,transparent)}
+.dir-tile>button:first-child>span,.dir-form{min-width:0;display:grid;gap:4px}
+.dir-tile strong{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dir-form{gap:16px}
+.dir-tile .icon-btn{flex:none}
+.dir-attach{display:grid;max-height:34vh;overflow:auto;padding:4px 0 12px}
+.dir-attach label{cursor:pointer;padding:10px;border-radius:8px}
+.dir-attach label:hover,.dir-attach label:has(:checked){background:var(--teal-lit)}
+.dir-attach input{width:16px;height:16px;accent-color:var(--teal-dark)}
+.dir-attach small{padding:12px}
+.dir-bar.compact{padding:12px 0;margin:6px 0}
+.dir-bar.compact .dir-grid{grid-template-columns:repeat(auto-fill,minmax(min(165px,100%),1fr));max-height:28vh;overflow:auto}
+.dir-bar.compact .dir-tile>button:first-child{padding:10px}
+.dir-bar.compact .dir-tile svg{width:20px}
+.dir-output-image{display:block;max-height:min(50vh,440px);max-width:100%;height:auto;object-fit:contain;border-radius:10px;margin-bottom:12px}
+.dir-target{border:0;background:transparent;display:inline-flex;align-items:center;color:var(--muted);font:inherit;font-size:12px;max-width:100%;min-width:0;gap:6px;cursor:pointer}
+.dir-target span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.dir-target svg{flex:none}
+.dir-target:hover{color:var(--teal-dark)}
+@media(max-width:670px){
+ .dir-bar{padding:14px}
+ .dir-trail{font-size:13px}
+ .dir-grid{grid-template-columns:repeat(auto-fill,minmax(min(145px,100%),1fr));gap:8px}
+ .dir-tile>button:first-child{gap:8px;padding:12px 0 12px 10px}
+ .dir-tile>button:first-child>svg{width:20px}
+ .dir-tile{padding-right:2px;gap:2px}
+}
+.chat-file-actions{display:flex;align-items:center;gap:0}
+.chat-file-actions .icon-btn{width:30px;height:32px}
