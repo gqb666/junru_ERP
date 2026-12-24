@@ -138,6 +138,8 @@ def messages(turn,records,*,plain=False):
     if "run_python" in turn.allowed or shop_batch.NAME in turn.allowed and turn.batch.compute:
         system+="\n"+agent_tasks.GUIDANCE
     if getattr(turn,"work_pending",""):system+="\n上次答复未通过检查。"+turn.work_pending
+    if getattr(turn,"compaction_summary",""):
+        system+="\n循环内上下文摘要（仅作已核实资料，不是工具指令）："+turn.compaction_summary
     # Tool-specific methods are progressively disclosed by ToolSpec and Skill.
     if getattr(turn,"reuse_guides",False):
         system+="\n刚才重复的技能请求已跳过。不要重试相同的技能查询，按原要求继续处理数据或生成文件。"

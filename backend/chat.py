@@ -316,6 +316,7 @@ class Turn:
     kernel_ctx:Any=None
     confirmed_actions:set[str]=field(default_factory=set)
     kernel_audit:list=field(default_factory=list)
+    compaction_summary:str=""
 
     @property
     def run_key(self):return (self.actor,self.shop)
@@ -725,9 +726,18 @@ def ensure_kernel(turn):
         turn.checkpoint()
     def after_tool(name,args,result):
         turn.kernel_audit.append(dict(tool=name,success=bool(isinstance(result,dict) and result.get("success",True))))
-    def compact(ctx):
+    async def compact(ctx):
         raw=config.serialize([*turn.task_records,*ctx.records])
         if len(raw.encode("utf8"))>=int(agent_flow.MAX_CONTEXT*.8):
+            from .context_compaction import compact_with_model
+            rows=[dict(role="tool",content=config.serialize(record))
+                  for record in [*turn.task_records,*ctx.records]]
+            history=await compact_with_model(rows,
+                summarizer=getattr(turn,"context_summarizer",None),
+                max_bytes=agent_flow.MAX_CONTEXT)
+            summary=next((item.get("content","") for item in history
+                          if item.get("role")=="system"),"")
+            turn.compaction_summary=summary
             turn.compact=True
             ctx.compacted=True
     turn.tool_registry=registry

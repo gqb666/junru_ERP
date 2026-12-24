@@ -173,7 +173,11 @@ class AgentKernel:
         if self.after_tool:
             self.after_tool(name, arguments, result)
         if self.compact:
-            self.compact(context)
+            value=self.compact(context)
+            if inspect.isawaitable(value):
+                close=getattr(value,"close",None)
+                if close:close()
+                raise RuntimeError("异步压缩回调必须通过 dispatch_async 调用")
         return result
 
     async def dispatch_async(self, context: AgentSessionContext, name: str,
@@ -200,5 +204,7 @@ class AgentKernel:
         if self.after_tool:
             self.after_tool(name, arguments, result)
         if self.compact:
-            self.compact(context)
+            value=self.compact(context)
+            if inspect.isawaitable(value):
+                await value
         return result

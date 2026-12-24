@@ -3,12 +3,33 @@ from __future__ import annotations
 
 import anyio
 from datetime import date
+from typing import Protocol, Any
 from . import (agent_runtime,inquiry_overlap,shop_batch,task_journal,knowledge,
                ai_access,table_details,shop_agent,shop_ads,excel_skill,developer,
                read_plan,tool_recovery,agent_data,agent_team,agent_result,step_notes,
                config,shop_discovery)
 from agent.merchant import PLAN_TOOLS
 from agent.extended_schemas import EXTRA
+
+
+class DomainHook(Protocol):
+    """Optional domain extension point used by the generic graph."""
+
+    name: str
+
+    def supports(self, turn: Any) -> bool: ...
+
+    async def on_turn_start(self, ctx: Any, runtime: Any) -> dict: ...
+
+
+_HOOKS: list[DomainHook] = []
+
+
+def register_hook(hook: DomainHook) -> DomainHook:
+    """Register a domain extension without changing graph topology."""
+    if hook not in _HOOKS:
+        _HOOKS.append(hook)
+    return hook
 
 
 def labels(turn):
@@ -70,24 +91,42 @@ def decorate_tool_label(name,args):
     return ""
 
 
-async def on_extension(ctx,runtime):
-    if isinstance(ctx.overlap,str):
-        ctx.masked=ctx.overlap
-        ctx.delta(runtime.stream_writer,ctx.masked)
-        return dict(decision="reply")
-    report=await inquiry_overlap.execute(ctx,runtime.stream_writer)
-    if not ctx.turn.batch.compute:
-        if report.request.export:
-            await anyio.to_thread.run_sync(task_journal.before_effect,ctx.turn)
-        text=await inquiry_overlap.standard(ctx,runtime.stream_writer,report)
-        await anyio.to_thread.run_sync(agent_runtime.deliverables.check_files,ctx.turn)
-        ctx.records.append(dict(tool=shop_batch.NAME,id="jr_summary",args={},round=0,
-            result=dict(success=True,data=dict(summary=text,tables=shop_batch.preview(ctx.turn.batch.tables,0,6)))))
+class ShopInquiryHook:
+    """Cross-store inquiry behavior kept outside the generic graph."""
+
+    name="shop_inquiry"
+
+    def supports(self, turn):
+        return bool(getattr(turn,"shop",False))
+
+    async def on_turn_start(self, ctx, runtime):
+        if isinstance(ctx.overlap,str):
+            ctx.masked=ctx.overlap
+            ctx.delta(runtime.stream_writer,ctx.masked)
+            return dict(decision="reply")
+        report=await inquiry_overlap.execute(ctx,runtime.stream_writer)
+        if not ctx.turn.batch.compute:
+            if report.request.export:
+                await anyio.to_thread.run_sync(task_journal.before_effect,ctx.turn)
+            text=await inquiry_overlap.standard(ctx,runtime.stream_writer,report)
+            await anyio.to_thread.run_sync(agent_runtime.deliverables.check_files,ctx.turn)
+            ctx.records.append(dict(tool=shop_batch.NAME,id="jr_summary",args={},round=0,
+                result=dict(success=True,data=dict(summary=text,tables=shop_batch.preview(ctx.turn.batch.tables,0,6)))))
+            await anyio.to_thread.run_sync(task_journal.checkpoint,ctx)
+            return dict(allow_tools=False,decision="retry",stage="核对报表与本次要求")
+        ctx.turn.batch.planned=None
         await anyio.to_thread.run_sync(task_journal.checkpoint,ctx)
-        return dict(allow_tools=False,decision="retry",stage="核对报表与本次要求")
-    ctx.turn.batch.planned=None
-    await anyio.to_thread.run_sync(task_journal.checkpoint,ctx)
-    return dict(decision="tools")
+        return dict(decision="tools")
+
+
+register_hook(ShopInquiryHook())
+
+
+async def on_extension(ctx,runtime):
+    for hook in _HOOKS:
+        if hook.supports(ctx.turn):
+            return await hook.on_turn_start(ctx,runtime)
+    return dict(decision="retry")
 
 
 
