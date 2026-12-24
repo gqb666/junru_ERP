@@ -291,8 +291,23 @@ async def invoke(turn,records,allow_tools,*,repairing=False,retry_length=False):
         prompt[0]["content"]+="\n把相互独立的只读查询放在同一轮，每项分别写明店铺、对象和日期，系统会按成员设置并行处理。需要上一项结果才能确定参数的查询，以及绘图、制表，等拿到结果后再请求。"
     if can_choose and records:
         repair={r["tool"] for r in records if r["round"]==records[-1]["round"] and r.get("repairable")}
+        failed=[r for r in reversed(records)
+                if r["round"]==records[-1]["round"] and not r["result"].get("success") and r.get("repairable")]
+        if failed:
+            # The tool result is the model's observation.  Keep the feedback
+            # short and actionable, while leaving the original call in the
+            # native tool transcript for the model to inspect.
+            hints=[]
+            for row in failed[:3]:
+                result=row.get("result",{})
+                code=result.get("error_code","")
+                error=result.get("error", "工具返回错误")
+                hints.append(f'{row["tool"]}（{code or "ERROR"}）：{error}')
+            prompt[0]["content"]+="\n本轮工具返回了可修复错误："+"；".join(hints)+"。这是 ReAct 的观察结果，不是最终答案。必须先修改调用参数，再继续调用；不要重复同一组失败参数，也不要用道歉或概括代替重试。"
         if "create_workbook" in repair:
             prompt[0]["content"]+="\n上轮制表在保存前未通过格式核对，文件尚未生成。请按提示修正制表参数后再提交一次，沿用已核对的数据。worksheets 是独立数据源，只传 title 和 worksheets，不要同时传 columns、rows、layout 或其它数据源字段。若提示合并区域会覆盖非空单元格，删除该 merges 区域并保留所有原有 cells 内容，或只保留左上角内容后再合并，绝不要重复提交同一冲突区域。"
+            if any("计算列请传数字" in r.get("result",{}).get("error","") for r in failed):
+                prompt[0]["content"]+="\n具体修复：检查 layout 的 sums、amounts、percentages 和 ratios 所引用的列。计算列中的每个单元格只能传 JSON 数字，确实缺失传 null，不要传带单位、中文、百分号或占位文字的字符串。保持原始明细，修正后重新提交 create_workbook。"
         if "load_skill" in repair:
             prompt[0]["content"]+="\n读取技能未成功。仅在确有必要时用检索结果中的准确 id 修正，勿重复相同调用。已提供所需方法或数据时直接继续原任务，保留已成功的查询。"
         if repair & {"run_python",shop_batch.NAME}:
@@ -413,3 +428,4 @@ async def invoke(turn,records,allow_tools,*,repairing=False,retry_length=False):
         elif exc.option=="messages" and records and turn.transport=="native":turn.transport="facts"
         else:raise Rule(f"模型服务返回 HTTP {exc.status}，请管理员核对接口和模型。",502) from None
     yield "retry_model",dict(allow_tools=allow_tools,repairing=repairing,retry_length=retry_length)
+
