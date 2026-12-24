@@ -8,6 +8,7 @@ export type Message=ChatThread['messages'][number]
 export type Attempt=Message&{sessionId?:string;transfer?:string;error:string;stopped:boolean;selection:string;files:MessageFile[];startedAt:number;replyMs?:number}
 type Update=
  | {type:'session';id:string}
+ | {type:'approval_required';tool_name:string;arguments:Record<string,unknown>;reason:string;approval_id:string}
  | {type:'keepalive'}
  | {type:'step';step:ChatStep}
  | {type:'progress';id:string;text:string}

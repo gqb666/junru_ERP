@@ -1,7 +1,8 @@
 """Contracts for model-owned intent decisions and the generic runtime."""
 
+from pathlib import Path
 from backend import knowledge, shop_discovery
-from backend.agent_kernel import AgentKernel,AgentSessionContext,ToolRegistry,ToolSpec
+from backend.agent_kernel import AgentKernel,AgentSessionContext,ToolRegistry,ToolSpec,ConfirmationRequired
 from backend.core import Rule
 
 
@@ -46,4 +47,30 @@ def test_kernel_rechecks_authorization_before_each_dispatch():
     context=AgentSessionContext("session","actor")
     assert kernel.dispatch(context,"read_demo",{},object())=={"ok":True}
     assert checks==["verify"]
+
+
+def test_generic_graph_has_no_domain_symbol_coupling():
+    source=Path(__file__).parents[1].joinpath("backend","agent_graph.py").read_text(encoding="utf8")
+    for token in ("PLAN_TOOLS","shop_ads","shop_agent","shop_batch","inquiry_overlap","excel_skill","knowledge."):
+        assert token not in source
+
+
+def test_kernel_blocks_ask_until_single_approval():
+    calls=[]
+    registry=ToolRegistry()
+    registry.register(ToolSpec("project_edit","edit",{"type":"object"},
+                               lambda s,a:calls.append(a) or {"ok":True},side_effect=True))
+    kernel=AgentKernel(registry,authorize=lambda:None)
+    session=type("Session",(),{"actor":"u","thread":"t","policy":"p","confirmed_actions":set()})()
+    ctx=AgentSessionContext("t","u")
+    try:
+        kernel.dispatch(ctx,"project_edit",{"files":[{"path":"a","op":"delete"}]},session)
+    except ConfirmationRequired as exc:
+        approval=exc.approval_id
+    else:
+        raise AssertionError("unconfirmed write was executed")
+    assert calls==[] and ctx.tool_calls==0
+    session.confirmed_actions={approval}
+    assert kernel.dispatch(ctx,"project_edit",{"files":[{"path":"a","op":"delete"}]},session)=={"ok":True}
+    assert calls==[{"files":[{"path":"a","op":"delete"}]}]
 

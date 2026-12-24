@@ -1,4 +1,5 @@
-from backend.context_compaction import compact
+import asyncio
+from backend.context_compaction import compact,compact_with_model
 
 
 def test_structured_history_keeps_recent_turns_and_bounds_prompt_copy():
@@ -19,3 +20,10 @@ def test_compaction_preserves_visible_references_and_incomplete_state():
                      {"role":"assistant","content":"【客户1】已核实，仍有未返回数据。"}])
     summary=compact(rows,max_bytes=1000)[0]["content"]
     assert "报表.xlsx" in summary and "【客户1】" in summary and "incomplete_turns" in summary
+
+
+def test_semantic_compaction_falls_back_when_summarizer_fails():
+    rows=[{"role":"user","content":"目标"},{"role":"assistant","content":"未完成"}]*20
+    async def bad(_):raise TimeoutError()
+    result=asyncio.run(compact_with_model(rows,summarizer=bad,max_bytes=600))
+    assert result[0]["role"]=="system" and len(str(result))<len(str(rows))

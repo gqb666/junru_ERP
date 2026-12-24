@@ -245,9 +245,9 @@ def test_selected_mcp_calls_run_directly_once_without_readonly_hint(web,provider
     provider.reply(fn(name,title="甲"),fn(name,title="乙"),fn(name,title="甲"))
     provider.reply("两项已执行。")
     events=direct(web,"请处理甲、乙两个项目")
-    assert events[-1]["type"]=="done"
-    assert [r["status"] for r in events[-1]["steps"] if r.get("tool")]==["done","done"]
-    assert [args["title"] for _,_,args in service]==["甲","乙"]
+    assert events[-1]["type"]=="error"
+    assert any(r["type"]=="approval_required" for r in events)
+    assert service==[]
     assert web.c.post("/api/personal/decision",json={}).status_code in (404,405)
 
 
@@ -265,8 +265,8 @@ def test_external_failure_does_not_repeat_an_ambiguous_mcp_write(web,provider,se
     provider.reply(fn(name,title="甲"))
     provider.reply("调用中断，请核对项目执行情况。")
     events=direct(web,"处理甲项目")
-    assert len(service)==1
-    assert any(r["type"]=="step" and r["step"].get("tool")==name and r["step"]["status"]=="error" for r in events)
+    assert len(service)==0
+    assert any(r["type"]=="approval_required" for r in events)
 
 
 def test_changed_mcp_is_revalidated_before_dispatch(web,provider,service,monkeypatch):

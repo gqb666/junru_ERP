@@ -4,21 +4,20 @@ No credentials or raw database access are delegated to a model.
 import asyncio,base64,json,re,zlib
 from contextlib import aclosing
 from dataclasses import dataclass,field
-from datetime import timedelta
 from typing import Any
 import anyio
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import defer
-from mcp.shared.memory import create_connected_server_and_client_session
-from agent import server,merchant
+from agent import merchant
 from agent.extended_schemas import REPORTS,FILES,SHOP,EXTRA,NATIVE,ATTACHED,WRITES
 from agent.toolkit import TOOLS, check, wrap
 from . import admin,ai_access as acl,auth,config,db,gateway,skills,agent_space,remote_mcp,chat_media,chat_uploads
 from .core import Rule,get,need,only,period,trace,txt,in_team,day
 from .models import Draft,User,Sale,Customer,Inquiry,Payment,uid
-from . import tool_scope,finance,agent_flow,shop_agent,query_runtime,chat_inspection,shop_ads,tool_recovery,chat_templates
+from . import tool_scope,finance,agent_flow,shop_agent,query_runtime,chat_inspection,shop_ads,chat_templates,tool_adapters
 from . import excel_skill,shop_batch,table_details,agent_runtime,task_journal,personal_memory,developer,knowledge
+from .agent_kernel import ConfirmationRequired
 from .agent_context import ConversationScope,KINDS
 from .agent_evidence import Evidence,KEYS
 from .chat_protocol import contains_packet
@@ -313,6 +312,10 @@ class Turn:
     # One registry is built for the whole turn so local and remote adapters
     # share the same schema and authorization boundary.
     tool_registry:Any=None
+    kernel:Any=None
+    kernel_ctx:Any=None
+    confirmed_actions:set[str]=field(default_factory=set)
+    kernel_audit:list=field(default_factory=list)
 
     @property
     def run_key(self):return (self.actor,self.shop)
@@ -533,7 +536,7 @@ def attachment_refs(d):
 def prepare(s,req,d,shop=False):
     need(not any(k in d for k in ("target","clear_target","consent","deep")),
          "聊天已更新。请刷新页面，使用已分配的模型。",409,"STALE_VERSION")
-    only(d,("text","skill","month","key","policy","thread_id","file_id","file_ids","image","image_name","profile","attachments","prior_style","folder","project"))
+    only(d,("text","skill","month","key","policy","thread_id","file_id","file_ids","image","image_name","profile","attachments","prior_style","folder","project","approval_id"))
     u,model,flags,items,scope=context(s,req,shop)
     text=txt(d.get("text"),"问题",agent_flow.MAX_QUESTION)
     base=period(d.get("month"))
@@ -679,6 +682,10 @@ def prepare(s,req,d,shop=False):
         profile=profile,external=external,profile_stamp=stamp,knowledge=kb,
         archive=archive,template=template,excel_method=excel_skill.auto(text,template,flags,allowed,skill,profile),
         shop_names=shop_names,plans=plans,concurrency=acl.query_concurrency(u),batch=batch,prior_book=prior_book)
+    if d.get("approval_id"):
+        need(isinstance(d["approval_id"],str) and re.fullmatch(r"[0-9a-f]{32}",d["approval_id"]),
+             "确认凭证格式不正确。",409,"APPROVAL_REQUIRED")
+        turn.confirmed_actions.add(d["approval_id"])
     from . import agent_team
     turn.directory_id=folder or ""
     knowledge.settle(turn)
@@ -693,61 +700,16 @@ def prepare(s,req,d,shop=False):
         if not kb:agent_intake.configure(u,turn)
     agent_team.configure(s,u,turn)
     if public:knowledge.configure(turn)
+    ensure_kernel(turn)
     return turn
 
 
-class LocalTool:
-    """An isolated MCP call keeps its own typed, sanitized failure for recovery."""
-    def __init__(self,turn):
-        self.turn=turn
-        self.failure=None
-
-    async def execute(self,tool,args,trace_id):
-        try:return await anyio.to_thread.run_sync(self.turn.execute_sync,tool,args,trace_id)
-        except Rule as exc:
-            self.failure=tool_recovery.safe_failure(tool,exc)
-            raise ValueError(exc.code) from None
-
-
-async def _query_one_legacy(turn,name,args):
-    if name in turn.task.capabilities:
-        return await anyio.to_thread.run_sync(agent_runtime.run,turn,name,args,turn.task_records)
-    if name==table_details.TOOL and turn.prior_book and name in turn.allowed:
-        return await anyio.to_thread.run_sync(table_details.previous_page,turn,args)
-    if name in turn.external:
-        spec=turn.external[name]
-        def load_connection():
-            with db.Session() as s:
-                u=turn.verify(s)
-                doc,current=agent_space.service(s,u,spec["service"])
-                need(doc.version==spec["version"],"MCP 连接已经变化，请重新提问。",409,"STALE_VERSION")
-                return current
-        current=await anyio.to_thread.run_sync(load_connection)
-        async def before_call():
-            await anyio.to_thread.run_sync(turn.checkpoint)
-        return await remote_mcp.exchange(current,(spec["spec"],args),before_call=before_call)
-    call=LocalTool(turn)
-    # Leave the MCP cancellation scope before emitting anything to the browser.
-    async with create_connected_server_and_client_session(server.build(call,False,turn.allowed-set(turn.external),catalog=shop_agent.CATALOG if turn.shop else None),
-                   read_timeout_seconds=timedelta(seconds=75)) as client:
-        result=await client.call_tool(name,args)
-    if result.isError:
-        if call.failure:raise call.failure
-        err=json.loads(result.content[0].text)
-        message="有重名或条件冲突，请先选定具体对象。" if err["code"]=="CONFLICT" else err["message"]
-        if err["code"]=="INVALID_ARGUMENT":message="查询参数不符合该工具要求，请核对字段及日期。"
-        raise Rule(message,403 if err["code"]=="FORBIDDEN" else 422,err["code"])
-    data=result.structuredContent
-    check(name,data,True)
-    return data["data"]
-
-
-async def query_one(turn,name,args):
-    """Run one model-proposed call through the generic AgentKernel registry."""
+def ensure_kernel(turn):
+    """Attach one registry, kernel and session context to the whole Turn."""
+    if turn.kernel is not None:return turn.kernel
     from .agent_kernel import AgentKernel,AgentSessionContext,ToolRegistry,ToolSpec
-    registry=turn.tool_registry
-    if registry is None:
-        registry=ToolRegistry()
+    registry=turn.tool_registry or ToolRegistry()
+    if not registry.names():
         for definition in agent_flow.definitions(turn):
             function=definition["function"]
             tool_name=function["name"]
@@ -756,13 +718,29 @@ async def query_one(turn,name,args):
             registry.register(ToolSpec(tool_name,function.get("description", "当前会话已授权工具"),
                                        function.get("parameters",{"type":"object"}),
                                        lambda session,values,tool_name=tool_name:
-                                           _query_one_legacy(session,tool_name,values),
+                                           tool_adapters.dispatch(session,tool_name,values),
                                        readonly=not external_write and tool_name not in agent_runtime.RUNTIME_WRITES,
                                        side_effect=external_write or tool_name in {developer.EDIT,developer.EXPORT,developer.SHELL}))
-        turn.tool_registry=registry
-    kernel=AgentKernel(registry,authorize=turn.checkpoint)
-    context=AgentSessionContext(turn.thread,turn.actor)
-    return await kernel.dispatch_async(context,name,args,turn)
+    def before_tool(name,args):
+        turn.checkpoint()
+    def after_tool(name,args,result):
+        turn.kernel_audit.append(dict(tool=name,success=bool(isinstance(result,dict) and result.get("success",True))))
+    def compact(ctx):
+        raw=config.serialize([*turn.task_records,*ctx.records])
+        if len(raw.encode("utf8"))>=int(agent_flow.MAX_CONTEXT*.8):
+            turn.compact=True
+            ctx.compacted=True
+    turn.tool_registry=registry
+    turn.kernel_ctx=AgentSessionContext(turn.thread,turn.actor)
+    turn.kernel=AgentKernel(registry,authorize=turn.checkpoint,before_tool=before_tool,
+                            after_tool=after_tool,compact=compact)
+    return turn.kernel
+
+
+async def query_one(turn,name,args):
+    """Run one model-proposed call through the generic AgentKernel registry."""
+    kernel=ensure_kernel(turn)
+    return await kernel.dispatch_async(turn.kernel_ctx,name,args,turn)
 
 def event(kind,**data):
     return "data: "+config.serialize(dict(type=kind,**data))+"\n\n"
@@ -974,6 +952,10 @@ async def dispatch_queries(turn,jobs):
                         job.data=await query_one(turn,job.name,job.args)
                         await anyio.to_thread.run_sync(turn.checkpoint)
             except Exception as exc:
+                if isinstance(exc,ConfirmationRequired):
+                    job.error=exc
+                    stop=True
+                    return
                 job.error=exc
                 if not isinstance(exc,(ValueError,Rule)) or isinstance(exc,Rule) and exc.status in (401,403):
                     stop=True
@@ -987,6 +969,7 @@ async def dispatch_queries(turn,jobs):
             job,started=await events.get()
             if not started:
                 remaining-=1
+                if isinstance(job.error,ConfirmationRequired):raise job.error
                 if job.error and not isinstance(job.error,(Rule,ValueError)):raise job.error
                 if isinstance(job.error,Rule) and job.error.status in (401,403):raise job.error
             yield job,started
@@ -1068,6 +1051,14 @@ async def generate(turn):
         from .agent_graph import stream_turn
         async with aclosing(stream_turn(turn,log)) as frames:
             async for frame in frames:yield frame
+    except ConfirmationRequired as exc:
+        await anyio.to_thread.run_sync(log_interruption,turn,exc.code)
+        for step in log.steps:
+            if step["status"]=="running":
+                step.pop("inspect",None)
+                yield log.finish("等待确认",True,step=step)
+        yield event("approval_required",**exc.payload)
+        yield event("error",message="当前操作需要确认后才能继续。")
     except Rule as exc:
         await anyio.to_thread.run_sync(log_interruption,turn,exc.code)
         interrupted=exc.status not in (401,403,409)

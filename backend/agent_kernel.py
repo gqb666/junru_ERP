@@ -16,6 +16,20 @@ from .core import Rule, need
 from .write_policy import Decision, classify
 
 
+class ConfirmationRequired(Rule):
+    """A single high-risk tool call that must be approved by the user."""
+
+    def __init__(self, tool_name: str, arguments: dict[str, Any], reason: str,
+                 approval_id: str):
+        self.tool_name=tool_name
+        self.arguments=dict(arguments)
+        self.reason=reason
+        self.approval_id=approval_id
+        self.payload=dict(tool_name=tool_name,arguments=dict(arguments),reason=reason,
+                          approval_id=approval_id)
+        super().__init__("当前操作需要确认后才能继续。",409,"APPROVAL_REQUIRED")
+
+
 @dataclass(frozen=True)
 class ToolSpec:
     name: str
@@ -100,16 +114,59 @@ class AgentKernel:
         self.after_tool = after_tool
         self.compact = compact
 
+    @staticmethod
+    def approval_id(session: Any, name: str, arguments: dict[str, Any]) -> str:
+        from . import config
+        return config.sign("agent-approval",config.serialize([
+            getattr(session,"actor",getattr(session,"actor_id","")),
+            getattr(session,"thread",getattr(session,"session_id","")),name,arguments,
+            getattr(session,"policy","")]))[:32]
+
+    def _policy(self, session: Any, spec: ToolSpec, name: str,
+                arguments: dict[str, Any]) -> Any:
+        approval_id=self.approval_id(session,name,arguments)
+        confirmed=approval_id in set(getattr(session,"confirmed_actions",()))
+        side_effect=spec.side_effect
+        if name=="project_edit":
+            side_effect=any(item.get("op")=="delete" for item in arguments.get("files",())
+                            if isinstance(item,dict))
+        if name=="project_shell":
+            import re
+            command=str(arguments.get("command","")).casefold()
+            side_effect=bool(re.search(r"(?:\brm\b|\bdel\b|\bmove\b|\bmv\b|\bchmod\b|\bshutdown\b|\bgit\s+push\b|\bdocker\b|\bpip\s+install\b|network\s*=\s*true)",command))
+        if name=="project_export":side_effect=False
+        policy=classify(name,granted=True,confirmed=confirmed,external_write=side_effect)
+        if spec.readonly and not spec.side_effect and policy.decision is Decision.ASK:
+            from .write_policy import WriteDecision
+            policy=WriteDecision(Decision.ALLOW,"工具声明为只读")
+        if policy.decision is Decision.DENY:
+            raise Rule(policy.reason,403,"FORBIDDEN")
+        if policy.decision is Decision.ASK and not confirmed:
+            raise ConfirmationRequired(name,arguments,policy.reason,approval_id)
+        return policy
+
+    def _consume_approval(self, session: Any, name: str,
+                          arguments: dict[str, Any], policy: Any) -> None:
+        """Consume a confirmed side effect before its handler can run.
+
+        The token is bound to the actor, thread, policy version, tool and
+        arguments. Removing it before dispatch makes the approval one-shot,
+        including when a handler raises or a model repeats the same call.
+        """
+        if getattr(policy, "reason", "") != "已确认副作用操作":
+            return
+        actions=getattr(session, "confirmed_actions", None)
+        if hasattr(actions, "discard"):
+            actions.discard(self.approval_id(session,name,arguments))
+
     def dispatch(self, context: AgentSessionContext, name: str,
                  arguments: dict[str, Any], session: Any) -> Any:
         self.authorize()
         if self.before_tool:
             self.before_tool(name, arguments)
         spec = self.registry.get(name)
-        policy = classify(name, granted=True, confirmed=bool(getattr(session, "write_confirmed", False)),
-                          external_write=spec.side_effect)
-        if policy.decision is Decision.DENY:
-            raise Rule(policy.reason,403,"FORBIDDEN")
+        policy=self._policy(session,spec,name,arguments)
+        self._consume_approval(session,name,arguments,policy)
         result = self.registry.execute(session, name, arguments)
         context.tool_calls += 1
         context.records.append(dict(tool=name, arguments=arguments, policy=policy.decision.value, result=result))
@@ -133,10 +190,8 @@ class AgentKernel:
         if not hasattr(session, "resolve_sync"):
             need(Draft202012Validator(spec.schema).is_valid(arguments),
                  "工具参数不符合当前工具契约。", 422, "TASK_INPUT")
-        policy = classify(name, granted=True, confirmed=bool(getattr(session, "write_confirmed", False)),
-                          external_write=spec.side_effect)
-        if policy.decision is Decision.DENY:
-            raise Rule(policy.reason,403,"FORBIDDEN")
+        policy=self._policy(session,spec,name,arguments)
+        self._consume_approval(session,name,arguments,policy)
         result = spec.handler(session, arguments)
         if inspect.isawaitable(result):
             result = await result

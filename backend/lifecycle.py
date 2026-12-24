@@ -2,10 +2,75 @@
 from __future__ import annotations
 
 import anyio
-from . import agent_runtime,inquiry_overlap,shop_batch,task_journal
+from datetime import date
+from . import (agent_runtime,inquiry_overlap,shop_batch,task_journal,knowledge,
+               ai_access,table_details,shop_agent,shop_ads,excel_skill,developer,
+               read_plan,tool_recovery,agent_data,agent_team,agent_result,step_notes,
+               config,shop_discovery)
+from agent.merchant import PLAN_TOOLS
+from agent.extended_schemas import EXTRA
 
 
-async def cross_store(ctx,runtime):
+def labels(turn):
+    return ai_access.TOOL_NAMES|agent_runtime.LABELS|{shop_batch.NAME:shop_batch.LABEL,
+        table_details.TOOL:table_details.LABEL}|{key:knowledge.label(turn,key,info)
+        for key,info in turn.external.items()}
+
+
+def start_overlap(turn,day):
+    return inquiry_overlap.plan(turn,date.fromisoformat(day)) if turn.shop else None
+
+
+def initial_pending(turn,records):
+    return knowledge.initial(turn,records) or (shop_discovery.next_step(turn,records) if turn.shop else [])
+
+
+def knowledge_content(name):return name in knowledge.CONTENT
+def knowledge_method_name(turn,name):return turn.knowledge.method(name) if turn.knowledge else name
+def knowledge_method(turn,name):return bool(turn.knowledge and turn.knowledge.method(name))
+def knowledge_public(turn):return bool(turn.knowledge and turn.knowledge.public)
+def knowledge_grounded(turn):return bool(turn.knowledge and turn.knowledge.grounded)
+def knowledge_gap(turn,records):return knowledge.gap(turn,records)
+def knowledge_evidence(turn,records):return knowledge.evidence(turn,records)
+def knowledge_retry(turn,records):return knowledge.retry_query(turn,records)
+def knowledge_list(turn,name):return bool(turn.knowledge and turn.knowledge.method(name)==knowledge.LIST)
+
+def batch_name():return shop_batch.NAME
+def batch_label():return shop_batch.LABEL
+def batch_coalesce(turn,pending):return shop_batch.coalesce(turn,pending)
+def batch_execute(turn,args,progress):return shop_batch.execute(turn,args,progress)
+def batch_is(name):return name==shop_batch.NAME
+def table_is(name):return name==table_details.TOOL
+def table_name():return table_details.TOOL
+def table_label():return table_details.LABEL
+def script_name():return agent_runtime.SCRIPT
+def inspect_name():return agent_data.INSPECT
+def cli_name():return developer.CLI
+def shell_name():return developer.SHELL
+def plan_tools():return PLAN_TOOLS
+def extra_tools():return EXTRA
+def shop_detail():return shop_agent.DETAIL
+def shop_guides():return shop_agent.GUIDES
+def shop_sheets():return shop_agent.SHEETS
+def shop_lookups():return shop_ads.LOOKUPS
+def read_only(turn,name):return read_plan.readonly(turn,name)
+def project_signature(name,args,version,records):return developer.signature(name,args,version,records)
+def describe(plan,name,args):return chat_describe(plan,name,args)
+def chat_describe(plan,name,args):
+    from . import chat
+    return chat.describe(plan,name,args)
+def public_table(*args):return table_details.public(*args)
+def media_public(*args):
+    from . import chat_media
+    return chat_media.public(*args)
+
+def decorate_tool_label(name,args):
+    if name==shop_discovery.READ and args.get("operation") in shop_discovery.registry.READS:
+        return shop_discovery.registry.READS[args["operation"]].title
+    return ""
+
+
+async def on_extension(ctx,runtime):
     if isinstance(ctx.overlap,str):
         ctx.masked=ctx.overlap
         ctx.delta(runtime.stream_writer,ctx.masked)
