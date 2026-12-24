@@ -26,6 +26,18 @@ def missing_evidence(turn, records):
     return knowledge.missing_evidence(turn, records)
 
 
+def restore_references(ctx):
+    from . import conversation_memory
+    from .core import need
+
+    turn = ctx.turn
+    number = turn.resume_state.get("photo_turn")
+    if number:
+        need(conversation_memory.NAME in turn.allowed and number in turn.window.photo_choices,
+             "参考图片已不可用，不能继续原操作。", 409, "STALE_VERSION")
+        conversation_memory.excerpt(turn, {"section": "images", "number": number}, ctx.records)
+
+
 def opening(turn):
     description = [f"衔接 {turn.history_count} 轮对话" if turn.memory else "新问题"]
     if turn.template and turn.template.mode == "reference":

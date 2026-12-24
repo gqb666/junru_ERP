@@ -4,7 +4,7 @@ from __future__ import annotations
 import inspect
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable
 from .core import Rule
 
@@ -25,6 +25,9 @@ class ModelWindow:
     summary: str = ""
     through: int = 0
     summarizer: Callable | None = None
+    photo_choices: dict[int, int] = field(default_factory=dict)
+    photo_turn: int = 0
+    thumbnails: tuple[str, ...] = ()
 
 
 def encode(value):

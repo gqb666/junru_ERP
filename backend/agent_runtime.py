@@ -123,11 +123,11 @@ class Task:
         return text
 
 
-def configure(turn):
+def configure(turn, *, read_history):
     task=turn.task
     compute="run_python" in turn.allowed or bool(turn.batch and turn.batch.compute)
     if not turn.allowed:return
-    if "search_skills" in turn.allowed or compute or "list_orders" in turn.allowed:
+    if read_history:
         task.capabilities[conversation_memory.NAME]=conversation_memory.capability(turn,tool)
     if turn.prior_book and "create_workbook" in turn.allowed:
         task.capabilities[workbook_revisions.NAME] = workbook_revisions.definition(turn, tool)

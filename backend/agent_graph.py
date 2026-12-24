@@ -80,6 +80,7 @@ async def authorize(state: ChatState, runtime: Runtime[TurnContext]):
     turn,log,emit=ctx.turn,ctx.log,runtime.stream_writer
     if turn.resume_state is not None:
         task_journal.restore(ctx)
+        await anyio.to_thread.run_sync(lifecycle.restore_references, ctx)
         failures = await anyio.to_thread.run_sync(agent_runtime.deliverables.check_files,turn)
         for failure in failures:
             turn.task.file_gaps[failure["target"]] = failure["reason"]

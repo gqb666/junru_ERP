@@ -198,6 +198,7 @@ def checkpoint_data(ctx):
     checkpoint=dict(runtime_version=1,text=turn.text,month=turn.month,last=turn.last,policy=turn.policy,skill=turn.skill_id,
         project=turn.project_id,documents=list(turn.documents),thread=turn.thread,requests=turn.requests,attempts=turn.attempts,
         compact_through=turn.window.through, receipt_summary=turn.window.summary,
+        photo_turn=turn.window.photo_turn,
         steps=[s for s in ctx.log.steps if s["status"]!="running"],
         blocks={k:v for k,v in turn.archive.blocks.items() if k.startswith("s")},
         executed=ctx.executed,records=ctx.records,items=turn.task.items,required=turn.task.required,

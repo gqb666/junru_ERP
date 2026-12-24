@@ -725,7 +725,9 @@ def prepare(s,req,d,shop=False):
     if not public:turn.preferences=personal_memory.read(s,u,turn)
     if shop:
         discovery.configure(turn,shop_grants)
-    agent_runtime.configure(turn)
+    if model.get("vision"):
+        turn.window.photo_choices = {history.count - i: count for i, count in history.photo_groups.items()}
+    agent_runtime.configure(turn, read_history="query" in flags)
     from . import agent_intake
     if not isinstance(req,Identity):
         developer.configure(s,u,turn,project,flags)

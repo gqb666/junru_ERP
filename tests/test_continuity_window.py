@@ -33,6 +33,40 @@ def test_constraints_at_end_of_first_question_survive_beyond_six_and_exact_recal
     assert "排除样机" not in str(provider.requests[-1]) and other["thread_id"]!=first["thread_id"]
 
 
+def test_model_can_reopen_same_name_thumbnails_by_turn_without_automatic_disclosure(web, provider):
+    from backend.models import uid
+    from test_chat_uploads import enable_vision, photo, stage, SOURCES
+    enable_vision()
+    threads = []
+    previews = []
+    for n in (0, 1):
+        key = uid()
+        preview = photo(b"\xff\xd8\xff\xe0preview" + bytes([65 + n]) + b"\xff\xd9", "jpeg")
+        previews.append(preview)
+        ident = stage(web, key, SOURCES[n], preview=preview)
+        provider.reply("已收下这一组资料。")
+        threads.append(ask(web, "记录参考样式。", key=key, attachments=[dict(image_id=ident)])["thread_id"])
+    for n in range(7):
+        provider.reply("已记录。")
+        ask(web, f"保留备注 {n}", thread_id=threads[0])
+        assert not any(url in str(provider.requests[-1]) for url in previews)
+    for i, thread in enumerate(threads):
+        provider.reply(fn("read_conversation", section="images", number=1))
+        provider.reply("已参考这次对话的缩略图。")
+        result = ask(web, "照最开始的视觉风格继续。", thread_id=thread)
+        assert previews[i] not in str(provider.requests[-2])
+        request = provider.requests[-1]["messages"]
+        assert previews[i] in str(request) and previews[1-i] not in str(request)
+        assert all(original not in str(request) for original in SOURCES)
+        assert "第 1 轮的历史缩略图" in str(request)
+        assert "base64," not in str(result) and not result["attachments"]
+    provider.reply("没有历史。")
+    ask(web, "独立任务")
+    methods = next(t["function"] for t in provider.requests[-1]["tools"]
+                   if t["function"]["name"] == "read_conversation")
+    assert "images" not in methods["parameters"]["properties"]["section"]["enum"]
+
+
 def test_oversized_history_is_bounded_and_keeps_last_constraints():
     rows=[{"role":"user","content":"甲"*500000+"按含税额"},{"role":"assistant","content":"【客户1】核对未完成"}]
     for n in range(12):
