@@ -67,7 +67,7 @@ export function Answer({message:m,attempt,locked,retry}:{message:Message;attempt
     {m.answer&&<MessageBody text={m.answer} media={m.media} streaming={streaming} buyers={buyers} onBuyer={buyers?.length?openBuyer:undefined}/>}
     {m.details&&can('query')&&(m.details.books?can('files'):route==='agent1688'&&can('shop'))&&<Suspense fallback={null}><ResultTables key={m.details.turn} details={m.details}/></Suspense>}
     {products.map(s=><FileCard key={s.file_id} item={{file_id:s.file_id!,name:s.title,kind:s.file_kind||'txt',size:0}}/>)}
-    {attempt?.error&&<Notice kind="error">{attempt.error}</Notice>}
+    {attempt?.error&&<Notice kind={attempt.approval?'warn':'error'}>{attempt.approval?<>这项操作需要确认。{attempt.approval.reason&&<span>（{attempt.approval.reason}）</span>}</>:attempt.error}</Notice>}
     {attempt?.stopped&&<small>已停止生成</small>}
     {!streaming&&<div className="chat-meta">
      {inquiry&&can('shop')&&can('view_inquiries')&&<button type="button" className="chat-source" onClick={()=>go('stores',inquiry.tab)}><Table2 size={14}/>查看询盘明细<ArrowUpRight size={13}/></button>}
@@ -78,7 +78,7 @@ export function Answer({message:m,attempt,locked,retry}:{message:Message;attempt
      </details>}
      {can('entry')&&m.sources.filter(s=>s.draft_id).map(s=><Btn key={s.draft_id} variant="soft" className="sm" onClick={()=>assistant('auto',s.draft_id)}>
       <FilePenLine size={14}/>查看录入草稿</Btn>)}
-     {retry&&<Btn className="sm" variant="link" disabled={locked} onClick={retry}><RotateCcw size={14}/>{m.retryable?'重新查询':'重试'}</Btn>}
+     {retry&&<Btn className="sm" variant={attempt?.approval?'warn':'link'} disabled={locked} onClick={retry}><RotateCcw size={14}/>{attempt?.approval?'确认并继续':m.retryable?'重新查询':'重试'}</Btn>}
      {m.answer&&!m.retryable&&<button type="button" className="chat-mini" aria-label="复制 Markdown" title="复制回答" onClick={copyText}><Copy size={14}/></button>}
      {route==='chat'&&can('entry')&&m.answer&&!m.retryable&&<button type="button" className="chat-mini" aria-label="转到录单助手" title="把原问题带到录单助手" disabled={locked}
        onClick={()=>assistant('auto',undefined,false,m.question)}><FilePenLine size={15}/></button>}

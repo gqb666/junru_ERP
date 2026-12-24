@@ -5,7 +5,7 @@ import {discardPhotos,uploadPhotos,priorSheetStyle,type PhotoFile} from './Attac
 import {api,asMsg,fresh,useApp,type ChatSource,type ChatStep,type ChatThread} from './domain'
 
 export type Message=ChatThread['messages'][number]
-export type Attempt=Message&{sessionId?:string;transfer?:string;error:string;stopped:boolean;selection:string;files:MessageFile[];startedAt:number;replyMs?:number}
+export type Attempt=Message&{sessionId?:string;transfer?:string;error:string;stopped:boolean;selection:string;files:MessageFile[];startedAt:number;replyMs?:number;approval?:Extract<Update,{type:'approval_required'}>}
 type Update=
  | {type:'session';id:string}
  | {type:'approval_required';tool_name:string;arguments:Record<string,unknown>;reason:string;approval_id:string}
@@ -175,7 +175,7 @@ function useChannel(shop:boolean){
    notice('已删除会话')
   }catch(e){if(request===seq.current)notice(asMsg(e),true)}finally{if(request===seq.current)remove(false)}
  }
- async function send(value:string,selection='',skill='',files:MessageFile[]=[]){
+ async function send(value:string,selection='',skill='',files:MessageFile[]=[],approvalId='',threadOverride=''){
   if(!active||locked||controller.current||!value.trim()||model.mode!=='remote')return
   const ac=new AbortController()
   controller.current=ac
@@ -213,7 +213,8 @@ function useChannel(shop:boolean){
    const prior=!refs.length&&/模板|图片格式|照片|导出|样表|版式|excel|xlsx/i.test(value)
     ?priorSheetStyle(selected?.messages.slice(-6).reverse().find(m=>m.attachments?.length)?.attachments):undefined
    const request={text:value,folder,project,profile:profile||undefined,attachments:refs.length?refs:undefined,prior_style:prior,
-     month:chatMonth,skill:selection,policy:[model.id,model.version,model.provider_version],thread_id:current,key}
+     month:chatMonth,skill:selection,policy:[model.id,model.version,model.provider_version],thread_id:threadOverride||current,key,
+     ...(approvalId?{approval_id:approvalId}:{})}
    resetTimeout()
    await readReply(base,request,ac.signal,event=>{
     if(controller.current!==ac||ac.signal.aborted)return
@@ -230,6 +231,7 @@ function useChannel(shop:boolean){
      return
     }
     if(event.type==='session')turn.sessionId=event.id
+    else if(event.type==='approval_required')turn.approval=event
     else if(event.type==='step'){
      const prior=turn.steps||[]
      turn.steps=prior.some(s=>s.id===event.step.id)?prior.map(s=>s.id===event.step.id?event.step:s):[...prior,event.step]

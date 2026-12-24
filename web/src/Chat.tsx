@@ -284,8 +284,8 @@ export function Chat(){
       </section>:<>
        {(attempt?[...messages,attempt]:messages).map((m,index)=><Answer key={m.renderKey||current+'-'+index}
         message={m} attempt={m===attempt?attempt:undefined} locked={locked}
-        retry={m===attempt?()=>send(m.question,attempt.selection,attempt.files):
-         m.retryable&&ready&&index===messages.length-1&&!attempt?()=>send(m.question,'',[]):undefined}/>)}
+        retry={m===attempt?()=>send(m.question,attempt.selection,attempt.skill,attempt.files,attempt.approval?.approval_id,attempt.approval?attempt.sessionId:''):
+         m.retryable&&ready&&index===messages.length-1&&!attempt?()=>send(m.question,'','',[]):undefined}/>)}
       </>}
      </div>
     </div>
