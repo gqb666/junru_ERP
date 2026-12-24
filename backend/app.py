@@ -18,7 +18,7 @@ from .core import *
 from .models import *
 
 log=logging.getLogger("junru")
-BUILD="4.3.4"
+BUILD="4.3.5"
 PUBLIC=config.ROOT/'web'/'dist'
 SITE="cloud" if os.environ.get("JUNRU_CLOUD_SITE")=="1" else "desktop"
 HOST="127.0.0.1:"+str(config.WEB_PORT)
@@ -440,3 +440,4 @@ def serve():
     public_edge.run(server)
 
 if __name__=="__main__":serve()
+
