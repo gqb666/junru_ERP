@@ -51,6 +51,12 @@ flowchart TD
 - [交付校验](../backend/deliverables.py)回读文件。工作簿核对工作表、数据行、字段及可识别的公式错误。交付状态随原 SSE 的 `done` 事件返回。工作流可按步明确要求查询结果、运行计算或文件，缺少指定回执不会进入下一步。
 - [上下文](../backend/context_compaction.py)对发给模型的文本副本做增量整理。默认以 1 MiB 为文字预算，85% 触发，计入工具定义，图片按上传规则单独限量。保留最近对话、关键条件、未完成目标及回执索引。授权范围内可以按会话轮次或本轮回执编号回读。该预算以 UTF-8 字节计量，实际模型的 token 上限另受服务商限制。
 
+### 复现方法
+
+- [端到端会话流程](../tests/ui_conversations.py)在临时 SQLite 上用浏览器点击与下载，覆盖混排历史、置顶、切换、运行时补充、停止续做、确认、工作簿版本和隔离预览。先构建 web，再显式运行 `python -B -m pytest -q -p no:cacheprovider tests/ui_conversations.py`。本机需有 Node.js、Playwright 和 Chrome。可通过 `JUNRU_EVIDENCE` 指定截图输出目录。
+- [五类模拟任务](../tests/agent_observations.py)可用 `python -B -m pytest -q -s -p no:cacheprovider tests/agent_observations.py` 复测。每类三种表述，固定模型事件和数据，记录模型请求及工具调用次数、请求字节、进度、第一份可用结果、首段正文、可下载时间和结束时间。只测本地运行时行为，不能据此评估真实模型决策、计费或公网速度。
+- [工作簿版本](../backend/workbook_revisions.py)按本会话、工作区和成员授权选择已有成品。补列时另存，重新核对原表结构和公式缓存。[文件架](../backend/artifacts.py)在校验通过前隐藏新成品，失败的文件不会出现在下载列表。
+
 ### 边界
 
 执行过程展示真实调用和可公开的步骤说明。知识库客服只有在本轮明确要求且具备相应权限时才可查内部台账。聊天外部资料和附件仅作输入。副作用确认、店铺授权、凭据隔离、可见引用复核和写前记录沿用原边界。每次提问共用 60 次模型请求和 60 次工具调用的额度。
