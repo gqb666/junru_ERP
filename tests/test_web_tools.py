@@ -18,6 +18,47 @@ def test_web_search_returns_structured_results_without_api_key(monkeypatch):
     assert result["results"][0]["source"]=="duckduckgo"
 
 
+def test_bocha_uses_post_body_and_parses_web_pages(monkeypatch):
+    calls=[]
+    class Response:
+        def raise_for_status(self):pass
+        def json(self):return {"data":{"webPages":{"value":[{"name":"博查标题","url":"https://example.com/b","snippet":"摘要","datePublished":"2026-12-25"}]}}}
+    class Client:
+        def __init__(self,*args,**kwargs):pass
+        def __enter__(self):return self
+        def __exit__(self,*args):pass
+        def post(self,url,**kwargs):calls.append((url,kwargs));return Response()
+    monkeypatch.setenv("BOCHA_API_KEY","bocha-key")
+    for name in ("TAVILY_API_KEY","SERPER_API_KEY","BING_SEARCH_API_KEY"):monkeypatch.delenv(name,raising=False)
+    monkeypatch.setattr(web_tools,"validate_url",lambda value:value)
+    monkeypatch.setattr(web_tools.httpx,"Client",Client)
+    result=web_tools.search("测试",1,"oneDay")
+    assert calls[0][0]=="https://api.bochaai.com/v1/web-search"
+    assert calls[0][1]["json"]=={"query":"测试","count":1,"summary":True,"freshness":"oneDay"}
+    assert result["results"]==[dict(title="博查标题",url="https://example.com/b",snippet="摘要",source="bocha",published_at="2026-12-25")]
+
+
+def test_provider_failure_falls_through_to_next_provider(monkeypatch):
+    class Response:
+        def __init__(self,payload):self.payload=payload
+        def raise_for_status(self):pass
+        def json(self):return self.payload
+    class Client:
+        def __init__(self,*args,**kwargs):pass
+        def __enter__(self):return self
+        def __exit__(self,*args):pass
+        def post(self,url,**kwargs):
+            if "bochaai" in url:raise RuntimeError("expired key")
+            return Response({"results":[{"title":"Tavily 标题","url":"https://example.com/t","snippet":"摘要"}]})
+    monkeypatch.setenv("BOCHA_API_KEY","bad")
+    monkeypatch.setenv("TAVILY_API_KEY","good")
+    monkeypatch.delenv("SERPER_API_KEY",raising=False);monkeypatch.delenv("BING_SEARCH_API_KEY",raising=False)
+    monkeypatch.setattr(web_tools,"validate_url",lambda value:value)
+    monkeypatch.setattr(web_tools.httpx,"Client",Client)
+    result=web_tools.search("测试",1)
+    assert result["source"]=="configured_provider" and result["results"][0]["source"]=="tavily"
+
+
 def test_web_fetch_extracts_plain_text(monkeypatch):
     class Response:
         text='<html><title>标题</title><script>ignore()</script><p>正文内容</p></html>'

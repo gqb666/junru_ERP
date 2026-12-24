@@ -1,14 +1,15 @@
 import json
 from pathlib import Path
+from types import SimpleNamespace
 import pytest
 from backend import skill_hub
 from backend.core import Rule
 
 
-def setup_skill(tmp_path,monkeypatch,side_effect=False):
-    root=tmp_path/"skills_hub"; path=root/"next-1688"/"demo"; path.mkdir(parents=True)
-    (root/"manifest.json").write_text(json.dumps({"skills":[{"id":"demo","repo":"demo","side_effect":side_effect}]}),encoding="utf8")
-    (path/"SKILL.md").write_text("---\nname: demo\ndescription: demo\n---\n# Demo",encoding="utf8")
+def setup_skill(tmp_path,monkeypatch,side_effect=False,skill_id="demo"):
+    root=tmp_path/"skills_hub"; path=root/"next-1688"/skill_id;path.mkdir(parents=True)
+    (root/"manifest.json").write_text(json.dumps({"skills":[{"id":skill_id,"repo":"demo","side_effect":side_effect}]}),encoding="utf8")
+    (path/"SKILL.md").write_text(f"---\nname: {skill_id}\ndescription: demo\n---\n# Demo",encoding="utf8")
     (path/"script.py").write_text("import os\nprint('AK='+os.getenv('ALI_1688_AK',''))",encoding="utf8")
     monkeypatch.setattr(skill_hub,"ROOT",root);monkeypatch.setattr(skill_hub,"MANIFEST",root/"manifest.json")
     return path
@@ -32,3 +33,37 @@ def test_skill_script_rejects_unregistered_and_path_traversal(tmp_path,monkeypat
 def test_write_skill_is_marked_for_confirmation(tmp_path,monkeypatch):
     setup_skill(tmp_path,monkeypatch,True)
     assert skill_hub.side_effect("demo")
+
+
+def test_encrypted_workspace_credential_makes_skill_ready(tmp_path,monkeypatch):
+    setup_skill(tmp_path,monkeypatch,skill_id="1688-demo")
+    workspace=SimpleNamespace(options={})
+    user=SimpleNamespace(role="admin")
+    monkeypatch.setattr(skill_hub.permissions,"workspace",lambda u:workspace)
+    monkeypatch.setattr(skill_hub,"rights",lambda u:{"admin"})
+    skill_hub.save_credentials(None,user,{"ALI_1688_AK":"encrypted-value"})
+    assert "encrypted-value" not in workspace.options["skill_credentials_enc"]
+    rows=skill_hub.scan(configured_keys=skill_hub.configured_keys(object(),user))
+    assert rows[0]["status"]=="ready"
+
+
+def test_mjs_skill_uses_node_command(tmp_path,monkeypatch):
+    path=setup_skill(tmp_path,monkeypatch)
+    script=path/"report.mjs";script.write_text("console.log('ok')",encoding="utf8")
+    calls=[]
+    monkeypatch.setattr(skill_hub,"credentials_for_turn",lambda turn,item:{})
+    monkeypatch.setattr(skill_hub.subprocess,"run",lambda command,**kwargs:calls.append(command) or SimpleNamespace(returncode=0,stdout="ok",stderr=""))
+    result=skill_hub.run(object(),{"skill_name":"demo","script_path":"report.mjs"})
+    assert result["success"] and calls[0][:2]==["node",str(script)]
+
+
+def test_generated_html_is_saved_and_attached_to_evidence(tmp_path,monkeypatch):
+    path=setup_skill(tmp_path,monkeypatch)
+    (path/"report.py").write_text("from pathlib import Path\nPath('report.html').write_text('<h1>ok</h1>')",encoding="utf8")
+    monkeypatch.setattr(skill_hub,"credentials_for_turn",lambda turn,item:{})
+    saved=[]
+    monkeypatch.setattr(skill_hub.artifacts,"save",lambda user,name,data,source: saved.append((name,data,source)) or {"id":"a"*32,"name":name,"size":len(data),"kind":"html"})
+    turn=SimpleNamespace(evidence=SimpleNamespace(sources=[]),verify=lambda session:SimpleNamespace(id="U1"))
+    result=skill_hub.run(turn,{"skill_name":"demo","script_path":"report.py"})
+    assert result["files"] and result["files"][0]["name"].endswith("report.html")
+    assert saved and turn.evidence.sources[0]["file_id"]=="a"*32

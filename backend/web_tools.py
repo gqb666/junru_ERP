@@ -84,7 +84,7 @@ def _json_results(payload, source):
         title = row.get("title") or row.get("name")
         if isinstance(url, str) and isinstance(title, str):
             result.append(dict(title=title[:300], url=url[:2048], snippet=str(row.get("snippet") or row.get("content") or "")[:1000],
-                               source=source, published_at=str(row.get("published_at") or row.get("date") or "")[:64]))
+                               source=source, published_at=str(row.get("published_at") or row.get("datePublished") or row.get("date") or "")[:64]))
     return result
 
 
@@ -98,29 +98,42 @@ def _provider(query: str, count: int, freshness: str):
     for name, key in providers:
         if not key:
             continue
-        if name == "bocha":
-            url = "https://api.bochaai.com/v1/web-search"
-            _, response = _request(url, headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
-            return _json_results(response.json(), "bocha")
-        if name == "tavily":
-            url = "https://api.tavily.com/search"
-            with httpx.Client(timeout=TIMEOUT, trust_env=False) as client:
-                response = client.post(url, json={"api_key": key, "query": query, "max_results": count,
-                                                  "topic": "general", "time_range": freshness or None})
-            response.raise_for_status()
-            return _json_results(response.json(), "tavily")
-        if name == "serper":
-            with httpx.Client(timeout=TIMEOUT, trust_env=False) as client:
-                response = client.post("https://google.serper.dev/search", headers={"X-API-KEY": key},
-                                       json={"q": query, "num": count})
-            response.raise_for_status()
-            return _json_results(dict(results=response.json().get("organic", [])), "serper")
-        if name == "bing":
-            _, response = _request("https://api.bing.microsoft.com/v7.0/search",
-                                   params={"q": query, "count": count, "freshness": freshness or None},
-                                   headers={"Ocp-Apim-Subscription-Key": key})
-            data=response.json().get("webPages", {})
-            return _json_results(dict(results=data.get("value", [])), "bing")
+        try:
+            if name == "bocha":
+                url = "https://api.bochaai.com/v1/web-search"
+                validate_url(url)
+                body = {"query": query, "count": count, "summary": True}
+                if freshness:
+                    body["freshness"] = freshness
+                with httpx.Client(timeout=TIMEOUT, trust_env=False) as client:
+                    response = client.post(url, headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"}, json=body)
+                response.raise_for_status()
+                payload = response.json()
+                values = payload.get("data", {}).get("webPages", {}).get("value", []) if isinstance(payload, dict) else []
+                return _json_results(dict(results=[dict(title=x.get("name"), url=x.get("url"), snippet=x.get("snippet"),
+                                                        datePublished=x.get("datePublished")) for x in values if isinstance(x, dict)]), "bocha")
+            if name == "tavily":
+                url = "https://api.tavily.com/search"
+                with httpx.Client(timeout=TIMEOUT, trust_env=False) as client:
+                    response = client.post(url, json={"api_key": key, "query": query, "max_results": count,
+                                                      "topic": "general", "time_range": freshness or None})
+                response.raise_for_status()
+                return _json_results(response.json(), "tavily")
+            if name == "serper":
+                with httpx.Client(timeout=TIMEOUT, trust_env=False) as client:
+                    response = client.post("https://google.serper.dev/search", headers={"X-API-KEY": key},
+                                           json={"q": query, "num": count})
+                response.raise_for_status()
+                return _json_results(dict(results=response.json().get("organic", [])), "serper")
+            if name == "bing":
+                _, response = _request("https://api.bing.microsoft.com/v7.0/search",
+                                       params={"q": query, "count": count, "freshness": freshness or None},
+                                       headers={"Ocp-Apim-Subscription-Key": key})
+                data=response.json().get("webPages", {})
+                return _json_results(dict(results=data.get("value", [])), "bing")
+        except Exception:
+            # A stale key or a transient provider error must not block the next provider.
+            continue
     return None
 
 

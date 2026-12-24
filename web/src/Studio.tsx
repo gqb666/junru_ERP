@@ -89,7 +89,7 @@ export function Studio(){
   copy={seed=>{switchTo('');select({mode:'new',seed})}}/>
  if(other==='legacy'&&can(kind==='skill'?'library':'external'))return <>
   <Btn className="studio-back" variant="link" onClick={()=>switchTo('')}><ArrowLeft size={16}/>返回{kind==='skill'?'我的技能':'MCP 服务'}</Btn>
-  {kind==='skill'?<SkillCenter legacy={()=>switchTo('legacy')}/>:<Access/>}
+  {kind==='skill'?<SkillCenter legacy={()=>switchTo('')}/>:<Access/>}
  </>
  return <div className="studio skill-library">
   <PageTitle title={titles[kind]}>

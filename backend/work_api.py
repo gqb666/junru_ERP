@@ -44,13 +44,13 @@ def listing(req:Request):
 def skill_hub_view(req:Request):
     with db.Session() as s:
         u=auth.current(req,s); ai_access.require_flag(u,"library")
-        return dict(items=skill_hub.scan(),credentials=skill_hub.credentials(s,u),can_sync=can_sync(u))
+        return dict(items=skill_hub.scan(configured_keys=skill_hub.configured_keys(s,u)),credentials=skill_hub.credentials(s,u),can_sync=can_sync(u))
 
 @router.get("/skill-center")
 def skill_center(req:Request):
     with db.Session() as s:
         u=auth.current(req,s); flags=ai_access.flags(u)
-        rows=list(skill_hub.scan())
+        rows=list(skill_hub.scan(configured_keys=skill_hub.configured_keys(s,u)))
         for item in skills.visible(u,flags,skills.catalog(s)):
             rows.append(dict(id=item["id"],name=item["name"],description=item.get("description","")[:300],source="custom" if not item.get("builtin") else "local",
                              status="ready" if item.get("usable") else "disabled",missing=[],access="write_confirm" if item.get("tools") else "readonly",path="",credentials=[],side_effect=False))

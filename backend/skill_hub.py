@@ -2,7 +2,7 @@
 from __future__ import annotations
 import json, os, re, subprocess, sys, tempfile
 from pathlib import Path
-from . import config, permissions
+from . import artifacts, config, permissions
 from .core import Rule, need, rights, txt
 
 ROOT=config.ROOT/"skills_hub"
@@ -51,15 +51,23 @@ def save_credentials(s,u,data,store=""):
     ws.options={**ws.options,"skill_credentials_enc":config.encrypt(config.serialize(all_values))}
     return {"store":store or "workspace","configured":credentials(s,u,store)}
 
-def scan(root=None):
+def configured_keys(s=None, u=None, store=""):
+    keys={key for key in CREDENTIALS if os.getenv(key)}
+    if s is not None and u is not None:
+        keys.update(key for key,ready in credentials(s,u,store).items() if ready)
+    return keys
+
+def scan(root=None, configured_keys=()):
     root=root or ROOT
+    configured=set(configured_keys or ())
+    configured.update(key for key in CREDENTIALS if os.getenv(key))
     manifest={x["id"]:x for x in _manifest().get("skills",[]) if isinstance(x,dict)}
     rows=[]
     for path in root.rglob("SKILL.md") if root.is_dir() else ():
         if ".git" in path.parts:continue
         sid=path.parent.name; name,description,required=_meta(path)
         item=manifest.get(sid,{})
-        missing=[x for x in required if not os.getenv(x)]
+        missing=[x for x in required if x not in configured]
         rows.append(dict(id=sid,name=name,description=description,source="official_1688" if "next-1688" in path.parts else "local",
                          status="needs_config" if missing else "ready",missing=missing,access="write_confirm" if item.get("side_effect") else "readonly",
                          path=str(path.parent),credentials=required,side_effect=bool(item.get("side_effect"))))
@@ -101,12 +109,31 @@ def run(turn,args,records=()):
     values=credentials_for_turn(turn,item)
     env={k:v for k,v in os.environ.items() if k in ("PATH","SYSTEMROOT","WINDIR")}
     env.update(values)
-    command=[sys.executable,str(script)] if script.suffix.lower()==".py" else [str(script)]
+    suffix=script.suffix.lower()
+    command=[sys.executable,str(script)] if suffix==".py" else ["node",str(script)] if suffix in (".js",".mjs") else [str(script)]
     if isinstance(args.get("args"),list):command.extend(str(x) for x in args["args"][:30])
+    before={p:(p.stat().st_mtime_ns,p.stat().st_size) for p in base.rglob("*") if p.is_file() and p.suffix.lower() in {".html",".xlsx",".pdf",".png",".csv"}}
     try:proc=subprocess.run(command,cwd=base,env=env,text=True,capture_output=True,timeout=120)
     except (OSError,subprocess.TimeoutExpired) as exc:raise Rule("技能脚本执行失败。",502,"SKILL_FAILED") from exc
     stdout=_redact(proc.stdout,values.values()); stderr=_redact(proc.stderr,values.values())
-    return dict(skill_name=skill,script_path=path,exit_code=proc.returncode,stdout=stdout[:48000],stderr=stderr[:12000],success=proc.returncode==0,files=[])
+    files=[]
+    if proc.returncode==0:
+        after={p:(p.stat().st_mtime_ns,p.stat().st_size) for p in base.rglob("*") if p.is_file() and p.suffix.lower() in {".html",".xlsx",".pdf",".png",".csv"}}
+        changed=[p for p,state in after.items() if before.get(p)!=state]
+        if changed:
+            with __import__("backend.db",fromlist=["Session"]).Session() as s:
+                user=turn.verify(s)
+            for source in changed[:40]:
+                raw=source.read_bytes()
+                if not raw or len(raw)>artifacts.LIMIT:continue
+                relative=source.relative_to(base).as_posix().replace("/","_")
+                name=re.sub(r"[^A-Za-z0-9_.-]","_",f"{skill}_{relative}")[:105]
+                item=artifacts.save(user,name,raw,"program")
+                files.append(artifacts.public(item))
+                evidence=getattr(turn,"evidence",None)
+                if evidence is not None:
+                    evidence.sources.append(dict(title=item["name"],file_id=item["id"],file_kind=item["kind"],tool="run_skill_script"))
+    return dict(skill_name=skill,script_path=path,exit_code=proc.returncode,stdout=stdout[:48000],stderr=stderr[:12000],success=proc.returncode==0,files=files)
 
 def credentials_for_turn(turn,item):
     with __import__("backend.db",fromlist=["Session"]).Session() as s:
