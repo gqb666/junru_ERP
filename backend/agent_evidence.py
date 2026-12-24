@@ -4,7 +4,7 @@ from __future__ import annotations
 import json,re
 from agent.merchant import PLAN_REPORTS
 from .ai_access import TOOL_NAMES
-from agent.extended_schemas import REPORTS,FILES,SHOP,NATIVE,COMMERCE
+from agent.extended_schemas import REPORTS,FILES,SHOP,NATIVE,COMMERCE,WEB
 
 ROUTES={
     "list_orders":"sales","get_order":"sales","sales_summary":"sales","receivables":"sales",
@@ -142,6 +142,12 @@ class Evidence:
                 payload=json.loads(data["report_json"])
                 if "rows" in payload:return self.store_facts(payload)
                 return data
+            return data
+        if tool in WEB:
+            rows=data.get("results",[]) if tool=="web_search" else [data]
+            for row in rows[:20]:
+                if isinstance(row,dict) and row.get("url"):
+                    self.sources.append(dict(title=str(row.get("title") or row["url"])[:120],url=row["url"],tool=tool,route="web"))
             return data
         if tool in SHOP:
             if data.get("rows"):

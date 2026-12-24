@@ -59,6 +59,7 @@ export function Chat(){
  const {threads,current,selected,attempt,locked,busy}=chat
  const sessionId=current||attempt?.sessionId||''
  const profile=d.personal.find(s=>s.kind==='agent'&&s.id===chat.profile&&usableAsset(s))
+ const assistantOptions=[{id:'chat',name:'通用助手',route:'chat' as const},...(can('shop_chat')?[{id:'agent1688',name:'1688 经营助手',route:'agent1688' as const}]:[]),...d.personal.filter(s=>s.kind==='agent'&&usableAsset(s)&&can(s.channel==='agent1688'?'shop_chat':'chat')).map(s=>({id:'profile:'+s.id,name:s.name,route:(s.channel||'chat') as 'chat'|'agent1688'}))]
  const {model}=d
  const ready=model.mode==='remote'
  const historyKey=(shop?'junru:1688:hide-history:':'junru:chat:hide-history:')+d.identity.id
@@ -247,8 +248,8 @@ export function Chat(){
   <ChatHistory items={threads} active={current} sessionId={sessionId} sendingTitle={busy?selected?.title||attempt?.question.slice(0,60):undefined} select={switchThread} remove={chat.deleteThread} loading={chat.fetching} error={chat.error}
    request={()=>void chat.history()} close={closeHistory} locked={locked} open={historyOpen} small={small}/>
   <div className="chat-stage" inert={small&&historyOpen} {...uploads.events}>
-  <div className="chat-title">
-   <div className="chat-heading"><h1>{profile?.name||(shop?'1688 智能体':'业务聊天')}</h1>{ready&&<AboutChat/>}{sessionId&&<SessionMenu key={sessionId} id={sessionId}/>}</div>
+   <div className="chat-title">
+   <div className="chat-heading"><h1>{profile?.name||(shop?'1688 智能体':'业务聊天')}</h1><select aria-label="切换助手" className="assistant-switcher" value={profile?'profile:'+profile.id:shop?'agent1688':'chat'} onChange={e=>{const item=assistantOptions.find(x=>x.id===e.target.value);if(item)go(item.route,item.id.startsWith('profile:')?item.id:undefined)}}>{assistantOptions.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select>{ready&&<AboutChat/>}{sessionId&&<SessionMenu key={sessionId} id={sessionId}/>}</div>
    <div className="chat-actions">
     <button type="button" className="chat-toolbtn switch-workspace" aria-label="切换工作区" title="切换工作区" disabled={locked||uploading} onClick={uploads.switchFolder}><FolderOpen size={17}/><span>切换工作区</span></button>
     {can('developer')&&<button type="button" className="chat-toolbtn project-switch" aria-label="项目文件" title="项目文件、差异与终端" aria-expanded={projectOpen} aria-controls="chat-project"

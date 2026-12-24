@@ -14,7 +14,9 @@ from pathlib import Path
 GATE="/srv/egress/tls.sock"
 PACKAGES=("pypi.org","files.pythonhosted.org")
 DOCS=("docs.python.org","packaging.python.org","developer.mozilla.org","nodejs.org",
-      "pandas.pydata.org","openpyxl.readthedocs.io","numpy.org")
+      "pandas.pydata.org","openpyxl.readthedocs.io","numpy.org","pypi.org",
+      "files.pythonhosted.org","mirrors.aliyun.com","github.com",
+      "raw.githubusercontent.com","registry.npmjs.org")
 HOST=re.compile(r"(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
 
 

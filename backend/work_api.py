@@ -1,12 +1,13 @@
 """Authenticated exports, files and approved cloud actions for the browser."""
 from urllib.parse import quote
 from fastapi import BackgroundTasks, APIRouter, Request, Response, UploadFile, File, Form
-from . import workspace_files,auth,db,artifacts,config,excel,cloud,grids,worktools,ai_access,admin,permissions
+from . import workspace_files,auth,db,artifacts,config,excel,cloud,grids,worktools,ai_access,admin,permissions,skills,agent_space
 from .core import need,only,period,trace,require,txt,Rule,day
-from .models import Workspace
+from .models import Workspace,User
 from agent.toolkit import check
 from agent import merchant
 from agent.extended_schemas import TABS,SHOP,NATIVE
+from . import skill_hub
 
 router=APIRouter(prefix="/api/work")
 
@@ -38,6 +39,44 @@ def export(req:Request,d:dict):
 @router.get("/files")
 def listing(req:Request):
     with db.Session() as s:return dict(items=artifacts.listing(auth.current(req,s)))
+
+@router.get("/skill-hub")
+def skill_hub_view(req:Request):
+    with db.Session() as s:
+        u=auth.current(req,s); ai_access.require_flag(u,"library")
+        return dict(items=skill_hub.scan(),credentials=skill_hub.credentials(s,u),can_sync=can_sync(u))
+
+@router.get("/skill-center")
+def skill_center(req:Request):
+    with db.Session() as s:
+        u=auth.current(req,s); flags=ai_access.flags(u)
+        rows=list(skill_hub.scan())
+        for item in skills.visible(u,flags,skills.catalog(s)):
+            rows.append(dict(id=item["id"],name=item["name"],description=item.get("description","")[:300],source="custom" if not item.get("builtin") else "local",
+                             status="ready" if item.get("usable") else "disabled",missing=[],access="write_confirm" if item.get("tools") else "readonly",path="",credentials=[],side_effect=False))
+        return dict(items=rows,credentials=skill_hub.credentials(s,u),can_sync=can_sync(u))
+
+@router.post("/skill-hub-sync")
+def skill_hub_sync(req:Request,background:BackgroundTasks):
+    only({},())
+    with db.Session() as s:
+        u=auth.current(req,s); need(can_sync(u),"没有更新技能目录的权限。",403)
+        actor=u.id
+    def refresh():
+        from scripts.sync_skills import sync
+        try:
+            sync()
+            with db.Session.begin() as s:trace(s,s.get(User,actor),"同步 next-1688 技能","技能中心","16 项官方技能")
+        except Exception:pass
+    background.add_task(refresh)
+    return {"phase":"fetching"}
+
+@router.post("/skill-credentials")
+def skill_credentials(req:Request,d:dict):
+    only(d,("store","ALI_1688_AK","JST_APP_KEY","JST_APP_SECRET","JST_ACCESS_TOKEN"))
+    with db.write() as (s,ws):
+        u=auth.current(req,s); ai_access.require_flag(u,"library")
+        return skill_hub.save_credentials(s,u,d,d.get("store",""))
 
 @router.post("/upload")
 def upload(req:Request,file:UploadFile=File(...),folder:str=Form("")):
@@ -154,9 +193,7 @@ def sync_library(req:Request,d:dict,background:BackgroundTasks):
     def refresh():
         try:
             result=accio_library.sync(verify)
-            with db.Session.begin() as s:
-                from .models import User
-                trace(s,s.get(User,actor),"更新扩展技能","官方目录",f"{result['total']} 项，更新 {result['changed']} 项")
+            with db.Session.begin() as s:trace(s,s.get(User,actor),"更新扩展技能","官方目录",f"{result['total']} 项，更新 {result['changed']} 项")
         except Rule:pass
     need(not accio_library.LOCK.locked(),"技能目录正在更新。",409)
     background.add_task(refresh)

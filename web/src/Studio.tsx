@@ -2,7 +2,7 @@ import {useEffect,useId,useRef,useState,type FormEvent} from 'react'
 import {ArchiveRestore,ArrowLeft,ArrowUpRight,Blocks,Bot,Check,ChevronDown,Copy,Download,FileUp,Globe2,KeyRound,LockKeyhole,MoreHorizontal,Pause,PencilLine,Play,Plug,Plus,Share2,Trash2,Users,X} from 'lucide-react'
 import {api,asMsg,fresh,isMatch,personalSkills,usableAsset,useApp,type AgentChannel,type Asset,type AssetKind,type Role,type ToolInfo} from './domain'
 import {Btn,Empty,Field,Find,IconBtn,Input,Notice,PageTitle,StateTag,Tabs,useAway} from './ui'
-import {Skills} from './Skills'
+import {SkillCenter} from './SkillCenter'
 import {Playbooks} from './Playbooks'
 import {Access} from './Settings'
 import './studio.css'
@@ -89,7 +89,7 @@ export function Studio(){
   copy={seed=>{switchTo('');select({mode:'new',seed})}}/>
  if(other==='legacy'&&can(kind==='skill'?'library':'external'))return <>
   <Btn className="studio-back" variant="link" onClick={()=>switchTo('')}><ArrowLeft size={16}/>返回{kind==='skill'?'我的技能':'MCP 服务'}</Btn>
-  {kind==='skill'?<Skills/>:<Access/>}
+  {kind==='skill'?<SkillCenter legacy={()=>switchTo('legacy')}/>:<Access/>}
  </>
  return <div className="studio skill-library">
   <PageTitle title={titles[kind]}>
@@ -158,6 +158,7 @@ export function StudioDialog({kind,picked:{item,mode,seed},done}:{kind:AssetKind
  const [roles,setRoles]=useState<Role[]>(item?.roles||allRoles)
  const applicable=kind!=='mcp'&&channel==='agent1688'?allRoles.filter(r=>['owner','ops','manager'].includes(r)):allRoles
  const [url,address]=useState(item?.url||''),[token,secret]=useState(''),[clear,wipe]=useState(false)
+ const [mcpJson,setMcpJson]=useState(''),[importing,setImporting]=useState(false)
  const [probe,setProbe]=useState(''),[tools,setTools]=useState<ToolInfo[]>(item?.tools||[])
  const [transport,setTransport]=useState<Asset['transport']>(item?.transport)
  const plain=/^http:\/\//i.test(url.trim())
@@ -203,6 +204,10 @@ export function StudioDialog({kind,picked:{item,mode,seed},done}:{kind:AssetKind
    expose(exposed.filter(t=>res.tools.some(v=>v.name===t)))
   }catch(e){fail(asMsg(e))}
   finally{test(false)}
+ }
+ async function importMcp(){
+  setImporting(true);fail('')
+  try{const res=await api<{items:{name:string;url:string;token:string;transport:Asset['transport']}[]}>('personal/import-mcp',{json:mcpJson});const item=res.items[0];if(item){setName(item.name);address(item.url);secret(item.token||'');setTransport(item.transport);invalidate();change(true)}}catch(e){fail(asMsg(e))}finally{setImporting(false)}
  }
  function setTool(key:string,names:string[]){
   const next={...bindings}
@@ -270,6 +275,7 @@ export function StudioDialog({kind,picked:{item,mode,seed},done}:{kind:AssetKind
       <Field required label={subject+'名称'}><Input required aria-label={subject+'名称'} maxLength={50} value={name} on={setName}
        placeholder={kind==='agent'?'例如 运营日报助手':kind==='skill'?'例如 询盘复盘':'例如 产品资料库'}/></Field>
       {kind==='mcp'?<>
+       <details className="studio-group"><summary>导入标准 MCP JSON <small>Claude Desktop / Cursor</small><ChevronDown size={15}/></summary><textarea className="control" rows={5} value={mcpJson} onChange={e=>setMcpJson(e.currentTarget.value)} placeholder={'{"mcpServers":{"资料":{"url":"https://example.com/mcp","headers":{"Authorization":"Bearer ..."}}}}'}/><Btn type="button" className="sm" onClick={()=>void importMcp()} busy={importing} disabled={!mcpJson.trim()}>导入并回填</Btn></details>
        <Field required label="服务地址"><Input type="url" required aria-label="服务地址" value={url} on={v=>{address(v);invalidate()}} placeholder="https://example.com/mcp"/></Field>
        <Field label="访问密钥"><Input type="password" autoComplete="new-password" aria-label="访问密钥" value={token} on={v=>{secret(v);wipe(false);invalidate()}}
         placeholder={editing&&item?.has_token?'已配置，留空保留原密钥':'按需填写 Bearer 令牌'}/></Field>

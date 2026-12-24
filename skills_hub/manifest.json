@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "source": "https://github.com/next-1688",
+  "skills": [
+    {"id":"1688-shop-operate","repo":"1688-shop-operate","category":"1688经营"},
+    {"id":"1688-shop-health-check","repo":"1688-shop-health-check","category":"1688经营"},
+    {"id":"1688-shop-daily-report","repo":"1688-shop-daily-report","category":"1688经营"},
+    {"id":"1688-multi-shop-compare","repo":"1688-multi-shop-compare","category":"1688经营"},
+    {"id":"1688-shop-compete-analysis","repo":"1688-shop-compete-analysis","category":"1688经营"},
+    {"id":"1688-product-analysis","repo":"1688-product-analysis","category":"1688商品"},
+    {"id":"1688-item-select","repo":"1688-item-select","category":"1688商品"},
+    {"id":"1688-item-title-optimizer","repo":"1688-item-title-optimizer","category":"1688商品"},
+    {"id":"1688-item-batch-opt-apply","repo":"1688-item-batch-opt-apply","category":"1688商品","side_effect":true},
+    {"id":"1688-item-one-click","repo":"1688-item-one-click","category":"1688商品","side_effect":true},
+    {"id":"1688-shop-crm-customer-filter","repo":"1688-shop-crm-customer-filter","category":"客户与ERP"},
+    {"id":"1688-customer-opportunity","repo":"1688-customer-opportunity","category":"客户与ERP"},
+    {"id":"1688-shop-jushuitan-erp","repo":"1688-shop-jushuitan-erp","category":"客户与ERP","credentials":["JST_APP_KEY","JST_APP_SECRET","JST_ACCESS_TOKEN"]},
+    {"id":"1688-finance-tax","repo":"1688-finance-tax","category":"财税"},
+    {"id":"1688-common-html-report-generator","repo":"1688-common-html-report-generator","category":"报表"},
+    {"id":"cha88-company-report-skill","repo":"cha88-company-report-skill","category":"报表"}
+  ]
+}

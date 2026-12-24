@@ -13,6 +13,16 @@ import type {Attempt,Message} from './useConversation'
 
 const ResultTables=lazy(()=>import('./ResultTables'))
 
+function approvalSummary(value:Attempt['approval']):string{
+ if(!value)return ''
+ const rows=Object.entries(value.arguments||{}).map(([key,raw])=>{
+  if(/token|secret|password|authorization|cookie|key/i.test(key))return key+'=[已隐藏]'
+  const text=typeof raw==='string'?raw:JSON.stringify(raw)
+  return key+'='+String(text??'').slice(0,180)
+ })
+ return rows.slice(0,6).join('，')||'无参数'
+}
+
 function SourceLink({source:s}:{source:ChatSource}){
  const {data:d,refresh,show,go,can}=useApp()
  const route=s.route&&pages.some(p=>p.id===s.route&&can(p.right))?s.route:undefined
@@ -67,7 +77,7 @@ export function Answer({message:m,attempt,locked,retry}:{message:Message;attempt
     {m.answer&&<MessageBody text={m.answer} media={m.media} streaming={streaming} buyers={buyers} onBuyer={buyers?.length?openBuyer:undefined}/>}
     {m.details&&can('query')&&(m.details.books?can('files'):route==='agent1688'&&can('shop'))&&<Suspense fallback={null}><ResultTables key={m.details.turn} details={m.details}/></Suspense>}
     {products.map(s=><FileCard key={s.file_id} item={{file_id:s.file_id!,name:s.title,kind:s.file_kind||'txt',size:0}}/>)}
-    {attempt?.error&&<Notice kind={attempt.approval?'warn':'error'}>{attempt.approval?<>这项操作需要确认。{attempt.approval.reason&&<span>（{attempt.approval.reason}）</span>}</>:attempt.error}</Notice>}
+    {attempt?.error&&<Notice kind={attempt.approval?'warn':'error'}>{attempt.approval?<>这项操作需要确认。工具：<b>{attempt.approval.tool_name}</b>。参数：<code>{approvalSummary(attempt.approval)}</code>{attempt.approval.reason&&<span>（{attempt.approval.reason}）</span>}</>:attempt.error}</Notice>}
     {attempt?.stopped&&<small>已停止生成</small>}
     {!streaming&&<div className="chat-meta">
      {inquiry&&can('shop')&&can('view_inquiries')&&<button type="button" className="chat-source" onClick={()=>go('stores',inquiry.tab)}><Table2 size={14}/>查看询盘明细<ArrowUpRight size={13}/></button>}

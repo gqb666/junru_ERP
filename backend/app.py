@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse,FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.exceptions import RequestValidationError
 from sqlalchemy.exc import SQLAlchemyError,IntegrityError,OperationalError
-from . import operations,admin,assistant,auth,config,db,extract,finance,gateway,reports,trading,deals,slips,shops,permissions,matching,ai_access,skills,chat
+from . import operations,admin,assistant,auth,config,db,extract,finance,gateway,reports,trading,deals,slips,shops,permissions,matching,ai_access,skills,chat,mcp_import
 from . import public_edge,chat_inspection,agent_space,remote_mcp,chat_media,chat_uploads
 from . import workflows,projects
 from .agent_graph import CHAT_GRAPH
@@ -18,7 +18,7 @@ from .core import *
 from .models import *
 
 log=logging.getLogger("junru")
-BUILD="4.2.1"
+BUILD="4.3.0"
 PUBLIC=config.ROOT/'web'/'dist'
 SITE="cloud" if os.environ.get("JUNRU_CLOUD_SITE")=="1" else "desktop"
 HOST="127.0.0.1:"+str(config.WEB_PORT)
@@ -273,6 +273,14 @@ async def probe_mcp(req:Request,d:dict):
         key=u.id
         connection=agent_space.probe_fields(s,u,d)
     return await remote_mcp.probe(key,connection)
+
+@app.post("/api/personal/import-mcp")
+def import_mcp(req:Request,d:dict):
+    only(d,("json",))
+    with db.Session() as s:
+        u=auth.current(req,s)
+        ai_access.require_flag(u,"external")
+    return {"items":mcp_import.parse(d.get("json"))}
 
 
 @app.get("/api/chat/history")

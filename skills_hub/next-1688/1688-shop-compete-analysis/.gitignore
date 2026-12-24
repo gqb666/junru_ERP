@@ -1,0 +1,18 @@
+# IDE
+.idea/
+
+# Temp files: keep the directory tracked but ignore its contents
+.tmp/*
+!.tmp/.gitkeep
+
+# 本地鉴权模块（含 AK 调试改动，不入库）
+scripts/_auth.py
+
+# Python 字节码缓存（构建产物，不入库）
+__pycache__/
+*.pyc
+
+*.pyd
+*.pyo
+.DS_Store
+.env

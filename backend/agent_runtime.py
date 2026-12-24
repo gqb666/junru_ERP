@@ -13,7 +13,7 @@ from . import deliverables,read_plan,capabilities
 
 PLAN="task_plan"
 SCRIPT="execute_script"
-LABELS={**discovery.LABELS,agent_team.NAME:agent_team.LABEL,**developer.LABELS,agent_intake.NAME:agent_intake.LABEL,PLAN:"规划任务",SCRIPT:"执行 Python 脚本",agent_data.INSPECT:"查看可用表格",personal_memory.REMEMBER:"保存个人记忆"}
+LABELS={**discovery.LABELS,agent_team.NAME:agent_team.LABEL,**developer.LABELS,agent_intake.NAME:agent_intake.LABEL,PLAN:"规划任务",SCRIPT:"执行 Python 脚本",agent_data.INSPECT:"查看可用表格",personal_memory.REMEMBER:"保存个人记忆","run_skill_script":"运行技能脚本"}
 LABELS[capabilities.NAME]=capabilities.LABEL
 LABELS[read_plan.NAME]=read_plan.LABEL
 LABELS[developer.SHELL]="运行项目 Shell"
@@ -268,6 +268,9 @@ def run(turn,name,args,records):
     if name==developer.SHELL:
         from . import project_shell
         return project_shell.run(turn,args,records)
+    if name=="run_skill_script":
+        from . import skill_hub
+        return skill_hub.run(turn,args,records)
     if name in developer.LABELS:return developer.run(turn,name,args,records)
     if name==agent_intake.NAME:return agent_intake.prepare(turn,args)
     if name==personal_memory.REMEMBER:return personal_memory.remember(turn,args)

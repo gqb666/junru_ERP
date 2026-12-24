@@ -15,7 +15,7 @@ from agent.toolkit import TOOLS, check, wrap
 from . import admin,ai_access as acl,auth,config,db,gateway,skills,agent_space,remote_mcp,chat_media,chat_uploads
 from .core import Rule,get,need,only,period,trace,txt,in_team,day
 from .models import Draft,User,Sale,Customer,Inquiry,Payment,uid
-from . import tool_scope,finance,agent_flow,shop_agent,query_runtime,chat_inspection,shop_ads,chat_templates,tool_adapters
+from . import tool_scope,finance,agent_flow,shop_agent,query_runtime,chat_inspection,shop_ads,chat_templates,tool_adapters,web_tools
 from . import excel_skill,shop_batch,table_details,agent_runtime,task_journal,personal_memory,developer,knowledge,chat_model
 from .agent_kernel import ConfirmationRequired
 from .agent_context import ConversationScope,KINDS
@@ -449,6 +449,8 @@ class Turn:
                 value=self.plans.run(tool.removeprefix("shop_1688_"),args)
             elif self.shop and tool in shop_agent.GUIDES:
                 value=shop_agent.guide_call(u,tool,args)
+            elif tool in web_tools.TOOLS:
+                value=web_tools.run(tool,args)
             elif self.shop and tool in shop_agent.SHEETS:
                 value=shop_agent.output(u,tool,args,self.evidence)
             else:value=gateway.handle(s,None,u,tool,args)

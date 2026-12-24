@@ -1,0 +1,16 @@
+# 调试/执行快照（run-swj 产物）
+workflow/*.exec.html
+workflow/*.exec.json
+
+# Python 字节码缓存
+__pycache__/
+*.pyc
+
+# 编辑备份（旧版本从 git 历史取即可，不需要 .bak 进仓库）
+*.bak
+*.orig
+
+*.pyd
+*.pyo
+.DS_Store
+.env

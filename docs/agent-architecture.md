@@ -2,7 +2,7 @@
 
 ## 当前阶段
 
-4.2.1 将 LangGraph 作为 SSE 外壳和安全生命周期，认知决策交给模型。
+4.3.0 将 LangGraph 作为 SSE 外壳和安全生命周期，认知决策交给模型。
 
 - `backend/agent_kernel.py` 提供通用 `AgentKernel`、`AgentSessionContext` 和 `ToolRegistry`。
 - 工具由注册表描述和调用，业务模块只提供适配器。每次工具调用仍进入原有 `turn.verify`、Evidence、任务日志和输出校验。

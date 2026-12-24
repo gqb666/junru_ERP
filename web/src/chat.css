@@ -408,3 +408,4 @@
  .chat-title:has(.project-switch){padding-inline:8px}
  .chat-title:has(.project-switch) .chat-toolbtn{padding-inline:4px}
 }
+.assistant-switcher{border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);padding:5px 24px 5px 8px;font:inherit;max-width:190px}

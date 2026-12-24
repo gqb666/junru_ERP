@@ -23,6 +23,7 @@ BASE = [
  ("developer","项目文件与命令","允许现有智能体读写本人项目、运行命令和测试，需开启聊天内查数、个人文件和云端 Python","工作工具"),
  ("shell","联网 Shell 与依赖","在个人项目运行 Shell、按需联网、自动安装 Python 依赖。需先开启项目文件与命令","工作工具"),
  ("accio","平台工具目录","检索平台工具。读店铺还需店铺权限，业务操作逐次由超级管理员确认","工作工具"),
+ ("web","联网搜索","搜索公开网页并读取公开资料，结果作为不可信外部资料","工作工具"),
  ("shop","1688 店铺分析","读取授权店铺的经营数据，不自动投放","工作工具"),
  ("external","MCP 接入","外部令牌与工具调用","外部工具"),
 ]
@@ -34,6 +35,7 @@ TOOL_RIGHTS={
     "list_orders":"view_orders","get_order":"view_orders",
     "search_customers":"view_clients","deal_queue":"view_contracts","cash_summary":"view_cash",
 }
+TOOL_RIGHTS.update({"web_search":"web","web_fetch":"web","run_skill_script":"playbooks"})
 TOOL_NAMES={
     "find_subjects":"查询对象","list_inquiries":"询盘明细","list_deals":"成交明细",
     "customer_followups":"跟进记录","receivables":"未收合同","list_payments":"回款明细","get_payment":"流水详情",
@@ -46,12 +48,12 @@ TOOL_NAMES.update(EXTRA)
 TOOL_RIGHTS.update({k:flag for flag,tools in SCOPES.items() for k in tools if k in EXTRA})
 ENABLED={
     "owner":BASE_KEYS|{"monthly","inquiry","deals","cash"},
-    "admin":{"chat","library","skill_create","skill_delete","external","entry","query"},
-    "sales":{"entry","chat","query","library","monthly","external"},
-    "leader":{"entry","chat","query","library","monthly","inquiry","deals","external"},
-    "ops":{"entry","chat","query","library","inquiry","deals","external"},
-    "finance":{"entry","chat","query","library","cash","external"},
-    "manager":{"entry","chat","query","library","monthly","inquiry","cash","deals","external"},
+    "admin":{"chat","library","skill_create","skill_delete","external","entry","query","web"},
+    "sales":{"entry","chat","query","library","monthly","external","web"},
+    "leader":{"entry","chat","query","library","monthly","inquiry","deals","external","web"},
+    "ops":{"entry","chat","query","library","inquiry","deals","external","web"},
+    "finance":{"entry","chat","query","library","cash","external","web"},
+    "manager":{"entry","chat","query","library","monthly","inquiry","cash","deals","external","web"},
 }
 
 for role in ("owner","sales","ops","leader","finance","manager"):ENABLED[role].add("files")
@@ -96,7 +98,7 @@ def permitted(u,tool):
 
 def allowed_tools(u):
     grants=rights(u);levels=permissions.access(u)
-    extra={k for k in ("files","compute","shop","accio") if configured(u,k)}
+    extra={k for k in ("files","compute","shop","accio","web") if configured(u,k)}
     if configured(u,"playbooks") and configured(u,"library"):extra.add("playbooks")
     if "view_online" not in grants:extra.discard("shop")
     extra.update(k for k in ("details","manager") if levels[k]!="hidden")
@@ -162,7 +164,7 @@ def editor(s,u,catalog):
         available=permissions.table_rights(r,levels)
         if "draft" not in available:blocked["entry"]="需可编辑草稿和目标表"
         if "agent" not in available:blocked["external"]="无接入权限"
-        available.update({"files","compute","playbooks","accio"})
+        available.update({"files","compute","playbooks","accio","web"})
         if "view_online" in available:available.add("shop")
         else:blocked["shop"]="需开放线上数据分析表"
         if r not in SHOP_CHAT_ROLES:blocked["shop_chat"]="仅超级管理员、运营和管理层可用"

@@ -135,6 +135,9 @@ class AgentKernel:
             command=str(arguments.get("command","")).casefold()
             side_effect=bool(re.search(r"(?:\brm\b|\bdel\b|\bmove\b|\bmv\b|\bchmod\b|\bshutdown\b|\bgit\s+push\b|\bdocker\b|\bpip\s+install\b|network\s*=\s*true)",command))
         if name=="project_export":side_effect=False
+        if name=="run_skill_script":
+            from . import skill_hub
+            side_effect=skill_hub.side_effect(str(arguments.get("skill_name","")))
         policy=classify(name,granted=True,confirmed=confirmed,external_write=side_effect)
         if spec.readonly and not spec.side_effect and policy.decision is Decision.ASK:
             from .write_policy import WriteDecision
