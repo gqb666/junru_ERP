@@ -1,5 +1,5 @@
 import {createContext,useContext,useEffect,useLayoutEffect,useMemo,useRef,useState,type ReactNode,type SetStateAction} from 'react'
-import {ArrowLeft,PanelLeftOpen} from 'lucide-react'
+import {ArrowLeft,History} from 'lucide-react'
 import type {SenderRef} from '@ant-design/x/es/sender'
 import {type AgentChannel,type Asset,type OutputFile,type Route,useApp} from './domain'
 import {type ConversationItem,useConversation} from './useConversation'
@@ -155,12 +155,13 @@ export function useWorkspace(){
  return value
 }
 
-export function RailButton({label='打开导航'}:{label?:string}){
+export function RailButton(){
+ const label='历史会话'
  const {opener,setOpen,open}=useWorkspace()
  if(open)return null
  return <button type="button" className="icon-btn history-reveal" ref={opener}
   aria-label={label} title={label} aria-expanded={open} aria-controls="chat-history-panel"
-  onClick={()=>setOpen(true)}><PanelLeftOpen size={18}/></button>
+  onClick={()=>setOpen(true)}><History size={18}/></button>
 }
 
 export function WorkspaceTitle({title,children}:{title:string;children?:ReactNode}){
@@ -168,7 +169,7 @@ export function WorkspaceTitle({title,children}:{title:string;children?:ReactNod
  const {back}=useWorkspace()
  return <header className="workspace-title">
   <div className="workspace-heading">
-   <RailButton/>
+   {assistant&&<RailButton/>}
    {assistant&&<IconBtn label="返回对话" title={'返回'+assistant.name} onClick={back}><ArrowLeft size={18}/></IconBtn>}
    <h1>{title}</h1>
   </div>

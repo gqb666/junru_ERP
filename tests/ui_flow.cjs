@@ -235,7 +235,10 @@ async function run() {
     phase = "assistant role and individual grants"
     await require('./ui_assistant_access.cjs')({page,nav,main,role,show,click,heading,text,capture,assertBounds})
     phase = "business chat and skill lifecycle"
+    assert.deepEqual(failures,[])
     await require('./ui_chat.cjs')({page,nav,main,role,show,click,heading,text,capture,assertBounds})
+    // The negative import case below is the only expected non-2xx response.
+    assert.deepEqual(failures.splice(0),['HTTP 422 /api/command'])
     phase = "model setup"
     await click("模型配置", nav)
     await heading("模型配置")
@@ -339,7 +342,8 @@ async function run() {
     phase = "restore and confirm edited draft"
     await page.reload()
     await heading("销售台账")
-    await click(/^智能体/, nav)
+    const agents=nav.locator('.group-trigger').filter({hasText:/^智能体/})
+    if(await agents.getAttribute('aria-expanded')!=='true')await agents.click()
     await click(/^录入草稿/, nav)
     await heading("录入草稿")
     await text("待确认", main).click()

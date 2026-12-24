@@ -265,7 +265,7 @@ async function rapid(p){
  })
  await p.reload()
  await show(main(p))
- // The title index belongs to the persistent rail and must be reused across all routes.
+ // The authorized title index belongs to the session and survives unmounting the history pane.
  // All route-bound fetches must still abort immediately when their page unmounts.
  await p.waitForFunction(()=>window.readLog.starts.some(u=>u.endsWith('chat/conversations')))
  for(const [name,test] of [['files','work/files'],['connections','commerce/state'],['agent1688','chat/1688/skills'],['chat',''],['files','work/files'],['sales','']]){
@@ -282,9 +282,14 @@ async function rapid(p){
  const owned=seen.filter(u=>!u.endsWith('chat/conversations'))
  assert(owned.includes('/api/chat/1688/skills'))
  assert.deepEqual(cancelled.sort(),owned.sort())
+ assert.equal(await p.locator('.unified-history').count(),0)
+ assert.equal(await p.locator('.frame>.sidebar nav').count(),1)
+ await p.evaluate(()=>location.hash='studio')
+ await show(p.getByRole('heading',{name:'我的智能体',exact:true}))
  await p.waitForFunction(()=>!document.querySelector('.unified-history .chat-progress'))
- assert.equal(await p.locator('.unified-history').count(),1)
+ assert.equal(await p.locator('.workspace .unified-history').count(),1)
  assert.equal(await p.locator('.unified-history [role=alert]').count(),0)
+ assert.equal(await p.evaluate(()=>window.readLog.starts.filter(u=>u.endsWith('chat/conversations')).length),1)
  console.log('PASS 6 rapid navigation changes, shared index requested once, aborted '+owned.length+' obsolete reads')
 }
 

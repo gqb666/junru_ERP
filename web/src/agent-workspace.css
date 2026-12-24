@@ -1,5 +1,6 @@
 /* The right-hand pane stays on the same surface as the conversation. */
 .directory-frame #main-view{
+ container:directory / inline-size;
  --inset:clamp(22px,3vw,56px);background:var(--panel);padding:0;
  scrollbar-gutter:auto;scroll-padding-top:80px
 }
@@ -11,6 +12,7 @@
  padding:10px clamp(16px,2vw,32px);margin-bottom:22px
 }
 .workspace-heading,.workspace-actions{display:flex;gap:9px;align-items:center;min-width:0}
+.workspace-heading{flex:none}
 .workspace-heading h1{font-size:18px;font-weight:600;white-space:nowrap;letter-spacing:0;margin:0}
 .workspace-actions .btn{padding:7px 12px;font-size:13px;min-height:35px}
 .workspace-actions{flex-wrap:wrap;justify-content:flex-end}
@@ -123,7 +125,7 @@
 .file-directory .dir-tile>button:first-child>span{flex:1;display:flex;align-items:center;gap:8px}
 .file-directory .dir-tile strong{flex:1}
 .file-directory .dir-tile small{flex:none;margin:0}
-@media(max-width:730px){
+@container directory (max-width:730px){
  .file-directory .grid-table .file-attach-cell{width:92px;padding-inline:3px}
  .file-directory .grid-table.adaptive td,.file-directory .grid-table.adaptive th{padding-inline:7px}
  .file-directory .grid-table .file-name-cell{width:auto}
@@ -131,15 +133,15 @@
  .file-directory .grid-table .use-in-chat{font-size:12px;gap:4px}
 }
 .directory-frame .workspace-title .workspace-actions small{color:var(--muted)}
-@media(min-width:731px) and (max-width:1180px){
+@container directory (min-width:731px) and (max-width:1000px){
  .directory-tools .tabs{gap:17px}
  .directory-tools .tabs button{font-size:13px}
  .resource-actions{gap:7px}
  .resource-actions .btn.sm{padding-inline:6px}
  .directory-options{margin-left:0}
 }
-@media(max-width:730px){
- .directory-frame #main-view{--inset:16px}
+@container directory (max-width:730px){
+ .directory-body{--inset:16px}
  .workspace-title{flex-wrap:wrap;min-height:55px;padding:9px 12px;margin-bottom:12px}
  .workspace-heading{gap:3px}
  .workspace-heading h1{font-size:16px}

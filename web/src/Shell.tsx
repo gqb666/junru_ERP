@@ -1,11 +1,13 @@
-import {ReactNode,useState,useEffect,useRef} from 'react'
+import {ReactNode,useState,useEffect,useLayoutEffect,useRef} from 'react'
+import {motion,AnimatePresence} from 'motion/react'
+import {useConversation} from './useConversation'
 import {ChatHistory} from './ChatHistory'
 import {StudioDialog} from './Studio'
 import {isConversation,isDirectory,useWorkspace} from './Workspace'
 import {ExportButton} from './WorkChart'
-import {ListChecks,Sun,Moon,Bot,Megaphone,ChartNoAxesCombined,Store,FolderClosed,MessagesSquare,Blocks,Shield,BookOpen,BriefcaseBusiness,ChartColumn,Check,ChevronDown,ChevronRight,ClipboardCheck,Coins,Command,Database,FileClock,Files,FolderOpen,History,KeyRound,Layers,LogOut,Menu,MessageSquareText,Network,PanelLeft,Plug,Plus,RefreshCw,Search,ShieldCheck,Settings2,SlidersHorizontal,Table2,Target,UserRoundCog,Users,Wallet,X,type LucideIcon} from 'lucide-react'
-import {usableAsset,Route,Right,useApp,Snapshot,Panel,isMatch,Staff,asMsg,api,cash} from './domain'
-import {Btn,IconBtn,AssistantMark,Mark,useAway,Find,Empty,StateTag,Input,Field,FormError,Spin,Notice} from './ui'
+import {ListChecks,Sun,Moon,Bot,Megaphone,ChartNoAxesCombined,Store,FolderClosed,MessagesSquare,Blocks,Shield,BookOpen,BriefcaseBusiness,ChartColumn,ChevronDown,ChevronRight,ClipboardCheck,Coins,FileClock,Files,History,KeyRound,Layers,LogOut,MessageSquareText,Network,PanelLeft,Plug,Plus,RefreshCw,Search,ShieldCheck,Settings2,SlidersHorizontal,SquarePen,Table2,Target,UserRoundCog,Users,Wallet,X,type LucideIcon} from 'lucide-react'
+import {usableAsset,Route,Right,useApp,Snapshot,isMatch,Staff,asMsg,api,cash} from './domain'
+import {Btn,IconBtn,AssistantMark,Mark,useAway,Empty,Input,Field,FormError,Notice} from './ui'
 
 type Page={id:Route;title:string;icon:LucideIcon;right:Right}
 export const collections:{id:string;title:string;icon:LucideIcon;pages:Page[]}[]=[
@@ -46,65 +48,105 @@ export function firstPage(d:Snapshot):Route{
  const visible=pages.filter(p=>d.rights.includes(p.right))
  return visible.find(p=>p.id===initial)?.id||visible[0]?.id||'empty'
 }
-function BusinessLinks(){
+const narrowNavigation='(max-width: 880px)'
+
+function Sidebar({mobile,expanded,historyModal,close}:{
+ mobile:boolean;expanded:boolean;historyModal:boolean;close:()=>void
+}){
  const {data:d,route,go,can}=useApp()
- const groups=collections.filter(group=>group.id!=='agent')
- const active=groups.find(group=>group.pages.some(p=>p.id===route))?.id||(route==='drafts'?'sales':'')
- const [open,setOpen]=useState(!!active)
- const [expanded,setExpanded]=useState<string[]>(active?[active]:[])
+ const {back,newChat,uploads,launchEditor}=useWorkspace()
+ const {assistant,locked,busy}=useConversation()
+ const activePage=isConversation(route)?'chat':route
+ const group=collections.find(g=>g.pages.some(p=>p.id===activePage))?.id
+ const [groups,expand]=useState(()=>new Set(['sales','agent',...(group?[group]:[])]))
+ const nav=useRef<HTMLElement>(null)
  const root=useRef<HTMLElement>(null)
- const {setDrawer}=useWorkspace()
  useEffect(()=>{
-  setOpen(!!active)
-  if(active)setExpanded(prev=>prev.includes(active)?prev:[...prev,active])
- },[active])
+  if(group)expand(prev=>prev.has(group)?prev:new Set(prev).add(group))
+ },[group,route])
  useEffect(()=>{
-  if(!open||!active)return
-  const id=requestAnimationFrame(()=>root.current?.querySelector('[aria-current="page"]')?.scrollIntoView({block:'nearest'}))
-  return()=>cancelAnimationFrame(id)
- },[route,open,active])
+  if(!expanded)return
+  if(mobile)root.current?.querySelector<HTMLButtonElement>('.mobile-show')?.focus({preventScroll:true})
+  // Only move the navigation list when the selected row is outside it.
+  // Scrolling the entire document also moves the user's reading position.
+  const timer=window.setTimeout(()=>{
+   const host=nav.current
+   const item=host?.querySelector<HTMLElement>('[aria-current="page"]')
+   if(!host||!item)return
+   const box=host.getBoundingClientRect(),row=item.getBoundingClientRect()
+   const dy=row.bottom>box.bottom-6?row.bottom-box.bottom+6:Math.min(0,row.top-box.top-6)
+   if(dy)host.scrollBy({top:dy,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})
+  },225)
+  return()=>window.clearTimeout(timer)
+ },[route,mobile,expanded])
+ function toggle(id:string){
+  expand(prev=>{
+   const next=new Set(prev)
+   if(next.has(id))next.delete(id)
+   else next.add(id)
+   return next
+  })
+ }
+ function navigate(item:Page){
+  if(item.id==='chat')back()
+  else go(item.id)
+  close()
+ }
+ function onKey(e:React.KeyboardEvent){
+  if(!mobile)return
+  if(e.key==='Escape'){e.stopPropagation();close();return}
+  if(e.key!=='Tab')return
+  const buttons=root.current?.querySelectorAll<HTMLButtonElement>('button:enabled')
+  if(!buttons?.length)return
+  const first=buttons[0],last=buttons[buttons.length-1]
+  if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus()}
+  if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus()}
+ }
  const counts:Partial<Record<Route,number>>={
-   deals:d.identity.role==='ops'&&can('verify_contracts')?d.contract_orders.filter(o=>o.signed_on.startsWith(d.month)&&!o.deal?.match?.verified).length:0,
-   approval:d.review_orders.filter(o=>o.status==='待审核').length,
-   drafts:d.drafts.filter(i=>i.status==='待确认').length,
-   clients:d.customers.filter(i=>i.stage==='待接收').length,
-   inquiries:d.inquiries.filter(i=>i.status==='待核').length,
+  deals:d.identity.role==='ops'&&can('verify_contracts')?d.contract_orders.filter(o=>o.signed_on.startsWith(d.month)&&!o.deal?.match?.verified).length:0,
+  approval:d.review_orders.filter(o=>o.status==='待审核').length,
+  drafts:d.drafts.filter(i=>i.status==='待确认').length,
+  clients:d.customers.filter(i=>i.stage==='待接收').length,
+  inquiries:d.inquiries.filter(i=>i.status==='待核').length,
  }
- function links(items:Page[]){
-  return <div className="workspace-links">{items.map(item=>
-   <button type="button" key={item.id} aria-current={item.id===route?'page':undefined}
-    onClick={()=>{go(item.id);setDrawer(false)}}>
-    <item.icon size={15}/><span>{item.title}</span>
-    {!!counts[item.id]&&<b>{counts[item.id]}</b>}
-   </button>)}</div>
- }
- const sales=pages.filter(p=>(p.id==='drafts'||groups[0].pages.includes(p))&&can(p.right))
- const rest=groups.slice(1).map(g=>({...g,pages:g.pages.filter(p=>can(p.right))})).filter(g=>g.pages.length)
- if(!sales.length&&!rest.length)return null
- const badge=(items:Page[])=>items.reduce((sum,p)=>sum+(counts[p.id]||0),0)
- const todo=badge([...sales,...rest.flatMap(g=>g.pages)])
- return <section className="business-tree" ref={root}>
-  <button type="button" className="group-trigger" aria-expanded={open} aria-label="业务工作台"
-   aria-controls="workspace-business" onClick={()=>setOpen(x=>!x)}>
-   <BriefcaseBusiness size={17}/><span>业务工作台</span>
-   {!open&&todo>0&&<b>{todo}</b>}<ChevronDown className="turn" size={14}/>
-  </button>
-  <div id="workspace-business" hidden={!open}>
-   {links(sales)}
-   {rest.map(group=>{
-    const expandedNow=expanded.includes(group.id)
-    const count=badge(group.pages)
-    return <section className="business-group" key={group.id}>
-     <button type="button" className="group-trigger" aria-expanded={expandedNow}
-      onClick={()=>setExpanded(current=>expandedNow?current.filter(id=>id!==group.id):[...current,group.id])}>
-      <group.icon size={16}/><span>{group.title}</span>
-      {!expandedNow&&count>0&&<b>{count}</b>}<ChevronDown className="turn" size={14}/>
-     </button>
-     {expandedNow&&links(group.pages)}
-    </section>
-   })}
+ function link(page:Page){
+  const current=page.id===activePage
+  const add=page.id==='studio',start=page.id==='chat'&&!!assistant
+  return <div className="navigation-item" key={page.id}>
+   <button type="button" className="navigation-link" aria-current={current?'page':undefined}
+    aria-busy={start&&busy||undefined} onClick={()=>navigate(page)}>
+    <page.icon size={16}/><span>{page.title}</span>
+    {!!counts[page.id]&&<b>{counts[page.id]}</b>}
+    {start&&busy&&!current&&<i aria-hidden="true" className="navigation-running" title="对话执行中"/>}
+   </button>
+   {(start||add)&&<IconBtn className="navigation-action"
+    label={add?'快速新建智能体':'新任务'} disabled={start&&(locked||uploads.uploading)}
+    onClick={()=>{close();if(add)launchEditor();else newChat()}}>
+    {add?<Plus size={15}/>:<SquarePen size={14}/>}
+   </IconBtn>}
   </div>
- </section>
+ }
+ return <aside className="sidebar" id="workspace-navigation" ref={root} inert={!expanded||historyModal} aria-hidden={!expanded||undefined}
+  role={mobile?'dialog':undefined} aria-modal={mobile&&expanded||undefined} aria-label="主导航" onKeyDown={onKey}>
+  <div className="brand"><Mark size={37}/>君如协同<IconBtn className="mobile-show" label="收起导航" onClick={close}><X size={20}/></IconBtn></div>
+  <nav ref={nav} aria-label="工作区导航">{collections.map(g=>{
+   const entries=g.pages.filter(p=>p.id==='chat'?!!assistant:can(p.right))
+   if(!entries.length)return null
+   const open=groups.has(g.id)
+   const count=entries.reduce((sum,item)=>sum+(counts[item.id]||0),0)
+   return <section className={'collection'+(open?' expanded':'')+(group===g.id?' current':'')} key={g.id}>
+    <button type="button" className="group-trigger" aria-expanded={open} onClick={()=>toggle(g.id)}>
+     <g.icon size={17}/><span>{g.title}</span>{!open&&count>0&&<b>{count}</b>}<ChevronDown className="turn" size={15}/>
+    </button>
+    <AnimatePresence initial={false}>{open&&<motion.div initial={{height:0,opacity:0}} animate={{height:'auto',opacity:1}}
+     exit={{height:0,opacity:0}} transition={{duration:.2,ease:[.2,.8,.3,1]}} className="links">
+     {entries.map(link)}
+    </motion.div>}</AnimatePresence>
+   </section>
+  })}</nav>
+  <div className="plant"><img src="/plant.svg" alt=""/></div>
+  <div className="org"><span className="org-icon"><Layers size={19}/></span><div>{d.workspace.name}<small>JINCHENG 02</small></div></div>
+ </aside>
 }
 type Theme='dark'|'light'
 function colorScheme():Theme{
@@ -137,7 +179,7 @@ export function ThemeToggle({menu=false}:{menu?:boolean}){
  return menu?<button type="button" className="theme-menu" onClick={switchMode}>{icon}{label}</button>:
   <IconBtn label={label} className="theme-toggle" onClick={switchMode}>{icon}</IconBtn>
 }
-export function Profile({workspace=false}:{workspace?:boolean}={}){
+function Profile(){
  const {data:d,show,logout}=useApp(),[visible,set]=useState(false),ref=useAway(visible,()=>set(false))
  const me=d.identity
  const display=me.name
@@ -146,7 +188,7 @@ export function Profile({workspace=false}:{workspace?:boolean}={}){
  const assistants=(['entry','chat','shop_chat'] as const).filter(id=>d.assistant_rights.includes(id)).length
  return <div className="profile" ref={ref}>
    <button type="button" className="profile-btn" aria-label="个人菜单" aria-expanded={visible} onClick={()=>set(!visible)}>
-    <span className="avatar">{me.role==='owner'?'管':me.name[0]}</span><span>{display}{workspace&&<small>{d.workspace.name}</small>}</span><ChevronDown size={13}/>
+    <span className="avatar">{me.role==='owner'?'管':me.name[0]}</span><span>{display}</span><ChevronDown size={13}/>
    </button>
    {visible&&<div className="popover profile-card">
     <strong>{display}</strong><small>{display===d.roles[me.role]?'登录名':d.roles[me.role]} · {me.username}</small>
@@ -163,36 +205,64 @@ export function Profile({workspace=false}:{workspace?:boolean}={}){
  </div>
 }
 export function Shell({children,online,aiOpen,panels}:{children:ReactNode;online:boolean;aiOpen:boolean;panels:ReactNode}){
- const {data:d,go,show,can,route,tab,refresh,busy,assistant}=useApp()
- const {small,open,setOpen,close,quick,closeEditor}=useWorkspace()
- const group=collections.find(g=>g.pages.some(p=>p.id===route||(route==='agent1688'&&p.id==='chat')))||{title:'工作区'}
- const name=d.personal.find(s=>s.kind==='agent'&&tab==='profile:'+s.id&&usableAsset(s))?.name||(route==='agent1688'?'1688 智能体':pages.find(i=>i.id===route)?.title||'暂无页面')
- useEffect(()=>{document.title=name+' · 君如协同'},[name])
+ const {data:d,show,can,route,tab,refresh,busy,assistant}=useApp()
+ const {small,open,close,quick,closeEditor}=useWorkspace()
+ const {assistants}=useConversation()
+ const [mobile,resize]=useState(()=>matchMedia(narrowNavigation).matches)
+ const [collapsed,collapse]=useState(false)
+ const [drawer,setDrawer]=useState(false)
+ const expanded=mobile?drawer:!collapsed
  const chatView=isConversation(route)
  const directory=isDirectory(route)
- const layout='frame unified-frame'+(chatView?' chat-frame':directory?' directory-frame':' business-frame')+
-  (open?' history-open':'')+(aiOpen?' ai-open':'')
+ const historyAvailable=(chatView||directory)&&assistants.length>0
+ const historyOverlay=historyAvailable&&small&&open
+ const historyModal=historyOverlay&&mobile
+ const group=collections.find(g=>g.pages.some(p=>p.id===(chatView?'chat':route)))
+ const name=d.personal.find(s=>s.kind==='agent'&&tab==='profile:'+s.id&&usableAsset(s))?.name||
+  (route==='agent1688'?'1688 智能体':pages.find(i=>i.id===route)?.title||'暂无页面')
+ useEffect(()=>{document.title=name+' · 君如协同'},[name])
+ useEffect(()=>{
+  const media=matchMedia(narrowNavigation)
+  const changed=()=>{resize(media.matches);setDrawer(false)}
+  media.addEventListener('change',changed)
+  return()=>media.removeEventListener('change',changed)
+ },[])
+ useLayoutEffect(()=>setDrawer(false),[route])
+ function toggleNavigation(){
+  if(mobile)setDrawer(true)
+  else collapse(value=>!value)
+ }
+ function closeNavigation(){
+  if(!mobile||!drawer)return
+  setDrawer(false)
+  requestAnimationFrame(()=>document.querySelector<HTMLButtonElement>('[aria-controls="workspace-navigation"]')?.focus({preventScroll:true}))
+ }
+ const layout='frame'+(!mobile&&collapsed?' compact':'')+(drawer?' nav-open':'')+(aiOpen?' ai-open':'')
+ const content='workspace'+(chatView?' chat-frame':directory?' directory-frame':'')+
+  (historyAvailable?' agent-space':'')+(historyAvailable&&open?' history-open':'')
  return <div className={layout}>
-   {open&&small&&<button type="button" aria-label="关闭菜单" tabIndex={-1} className="workspace-mask" onClick={close}/>}
-   <ChatHistory business={<BusinessLinks/>} footer={<><Profile workspace/><ThemeToggle/></>}/>
-   <div className="workspace" inert={small&&open}>
-    {!chatView&&!directory&&<header className="top">
+   {drawer&&<button type="button" aria-label="关闭菜单" tabIndex={-1} className="mobile-mask" onClick={closeNavigation}/>}
+   <Sidebar mobile={mobile} expanded={expanded} historyModal={historyModal} close={closeNavigation}/>
+   <div className={content} inert={drawer}>
+    <header className="top" inert={historyModal}>
       <div className="crumb">
-       <IconBtn label="切换侧边栏" onClick={()=>setOpen(!open)}><PanelLeft size={18}/></IconBtn>
-       <span className="crumb-org">{d.workspace.name}</span><ChevronRight className="crumb-org" size={14}/><b>{group.title}</b><ChevronRight className="crumb-next" size={14}/><strong>{name}</strong>
+       <IconBtn label="切换侧边栏" aria-expanded={expanded} aria-controls="workspace-navigation" onClick={toggleNavigation}><PanelLeft size={18}/></IconBtn>
+       <span className="crumb-org">{d.workspace.name}</span><ChevronRight className="crumb-org" size={14}/><b>{group?.title||'工作区'}</b><ChevronRight className="crumb-next" size={14}/><strong title={name}>{mobile&&directory?'智能体':name}</strong>
       </div>
       <div className="tools">
        <button type="button" title="搜索与快速跳转" aria-label="全局搜索" className="global-search" onClick={()=>show('palette')}><Search size={15}/><span>搜索</span> <kbd>Ctrl K</kbd></button>
        <span className={'status-dot'+(!online?' offline':'')} title={online?(d.site==='cloud'?'云服务器运行 · 独立 MySQL 测试库':d.storage==='mysql-test'?'本机运行 · 远程 MySQL 测试库':'本地 SQLite · 模拟数据'):'连接暂时中断，请刷新'}><i/>{!online?'连接中断':d.site==='cloud'?'云端试用':d.storage==='mysql-test'?'本机试用':'本地演示'}</span>
        {!['empty','chat','agent1688','studio','skills','agents','files','tasks'].includes(route)&&<ExportButton/>}
-       {!open&&<ThemeToggle/>}
+       <ThemeToggle/>
        <IconBtn label="刷新数据" onClick={()=>void refresh()} disabled={busy}><RefreshCw size={15} className={busy?'spin':''}/></IconBtn>
        {can('entry')&&<Btn className={'ai-trigger'+(aiOpen?' pressed':'')} aria-label="打开智能录单助手" onClick={()=>assistant()}><AssistantMark size={18}/><span>智能录单助手</span></Btn>}
-       {!open&&<Profile/>}
+       <Profile/>
       </div>
       {busy&&<div className="busy-line"/>}
-    </header>}
-    <main id="main-view">
+    </header>
+    {historyOverlay&&<button type="button" aria-label="关闭历史会话" tabIndex={-1} className="workspace-mask" onClick={close}/>}
+    {historyAvailable&&<ChatHistory modal={historyModal}/>}
+    <main id="main-view" inert={historyOverlay}>
      {!online&&<Notice kind="warn">暂时无法刷新服务器数据，当前仍显示上次读取的内容。请检查连接后重试。</Notice>}
      <div className="slide-view" key={route}>{children}</div>
     </main>

@@ -233,7 +233,7 @@ export function Chat(){
   <div className="chat-stage" {...uploads.events}>
    <div className="chat-title">
     <div className="chat-heading">
-     <RailButton label="历史会话"/>
+     <RailButton/>
      <div className="assistant-switcher-wrap" ref={assistantMenu}>
       <h1 aria-label={profile?.name||(shop?'1688 智能体':'业务聊天')}>
        <button type="button" className="assistant-switcher" aria-label="切换助手" aria-haspopup="menu"

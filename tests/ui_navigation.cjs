@@ -22,7 +22,9 @@ async function check(){
  page.setDefaultTimeout(7200)
  const main=page.locator('#main-view')
  const rail=page.locator('.unified-history')
- const nav=rail.getByRole('navigation',{name:'工作区导航'})
+ const sidebar=page.locator('.frame>.sidebar')
+ const nav=sidebar.getByRole('navigation',{name:'工作区导航'})
+ const tools=page.locator('.workspace>.top')
  const compose=main.locator('.chat-compose textarea')
  const thread=name=>rail.locator('.chat-thread').filter({hasText:name}).first()
  const hash=()=>new URL(page.url()).hash
@@ -33,32 +35,52 @@ async function check(){
  const routes=[
   ['我的智能体','studio'],['技能库','skills'],['MCP 接入','agents'],['任务中心','tasks'],['我的文件','files']
  ]
- let initial
+ let initial,agentRail,toolbar
  async function shot(name){
   await page.evaluate(()=>document.fonts.ready)
   await page.waitForTimeout(170)
   await page.screenshot({path:path.join(output,name+'.png'),animations:'disabled',caret:'hide'})
  }
- async function openRail(){
-  if(await rail.isVisible())return
-  const label=await button(main,'历史会话').isVisible()?'历史会话':await button(main,'打开导航').isVisible()?'打开导航':'切换侧边栏'
-  await click(label)
+ async function openNavigation(){
+  if(!await nav.isVisible())await click('切换侧边栏',tools)
   await see(nav)
  }
  async function navigate(name){
-  await openRail()
+  await openNavigation()
   await click(name,nav)
+  await page.locator('.mobile-mask').waitFor({state:'detached'})
+ }
+ async function checkShell(agent){
+  assert(await sidebar.evaluate((n,el)=>n===el,initial),'the outer sidebar was replaced')
+  assert(await tools.evaluate((n,el)=>n===el,toolbar),'the toolbar was replaced')
+  assert.equal(await page.locator('nav[aria-label="工作区导航"]').count(),1)
+  assert.equal(await page.locator('.mobile-mask,.workspace-mask,[aria-modal=true]:visible').count(),0)
+  assert.equal(await sidebar.locator('.chat-history').count(),0)
+  assert.equal(await page.locator('.workspace>.chat-rail .unified-history').count(),agent?1:0)
+  const {width}=page.viewportSize()
+  if(width>880){
+   await see(nav)
+   const box=await sidebar.boundingBox(),content=await main.boundingBox()
+   assert(box.width>=175&&Math.abs(box.x)<1&&content.x>=box.width-1)
+   if(agent&&width>1080){
+    const middle=await rail.boundingBox()
+    assert(middle.x>=box.width-1&&content.x>=middle.x+middle.width-1,'the conversation list must sit inside the right pane')
+   }
+  }else{
+   assert.equal(await nav.isVisible(),false)
+  }
  }
  async function checkSurface(name){
   await see(main.getByRole('heading',{level:1,name,exact:true}))
   await page.waitForTimeout(130)
-  assert(await rail.evaluate((node,original)=>node===original,initial),'replaced rail '+name)
-  assert.equal(await page.locator('.sidebar,.mobile-mask').count(),0)
+  await checkShell(true)
+  assert(await rail.evaluate((node,original)=>node===original,agentRail),'replaced conversation list '+name)
+  assert.equal(await rail.locator('nav,.business-tree,.rail-tools').count(),0)
   assert.equal(await main.locator('.card,.skill-grid').count(),0,name)
   const metrics=await page.evaluate(()=>{
-   const nodes=[...document.querySelectorAll('body,#main-view,.workspace-title,.directory-body,.resource-row,.resource-actions,.tasks-top,.file-directory,.directory-options,.rail-content,.chat-history-item')]
+   const nodes=[...document.querySelectorAll('body,.top,.sidebar .links button,#main-view,.workspace-title,.directory-body,.resource-row,.resource-actions,.tasks-top,.file-directory,.directory-options,.rail-content,.chat-history-item')]
    const clipped=nodes.filter(n=>n.clientWidth&&n.scrollWidth>n.clientWidth+2)
-   const controls=[...document.querySelectorAll('main .workspace-title button,main .resource-actions button,main .directory-tools button,main .tasks-top button')]
+   const controls=[...document.querySelectorAll('.top .tools button,.crumb button,main .workspace-title button,main .resource-actions button,main .directory-tools button,main .tasks-top button')]
      .filter(n=>n.getClientRects().length)
    const rects=controls.map(n=>n.getBoundingClientRect())
    const crosses=rects.some((a,i)=>rects.some((b,j)=>i<j&&Math.min(a.right,b.right)-Math.max(a.left,b.left)>1
@@ -85,16 +107,71 @@ async function check(){
   await page.goto(origin+'/#launch='+ticket)
   await see(main)
   await see(nav)
-  initial=await rail.elementHandle()
+  initial=await sidebar.elementHandle()
+  toolbar=await tools.elementHandle()
+  await checkShell(false)
+  await see(button(nav,'销售台账'))
+  const agents=nav.locator('.collection').filter({has:button(page,'智能体')})
+  for(const name of ['智能体对话',...routes.map(([label])=>label),'录入草稿']){
+   await see(button(agents,name))
+  }
+  assert.deepEqual(await nav.locator('.group-trigger span').allTextContents(),['业务工作台','运营分析','团队管理','智能体','系统设置'])
   await shot('01-业务主界面')
   await navigate('智能体对话')
   await see(thread('核对交货'))
+  agentRail=await rail.elementHandle()
+  await checkShell(true)
+  await click('收起历史',rail)
+  await rail.waitFor({state:'hidden'})
+  await see(button(nav,'销售台账'))
+  await click('历史会话',main)
+  await see(rail)
+  await click('切换侧边栏',tools)
+  await nav.waitFor({state:'hidden'})
+  await see(thread('核对交货'))
+  await click('切换侧边栏',tools)
+  await see(nav)
+  await page.waitForTimeout(300)
   await thread('核对交货').click()
   await see(main.getByText('合同约定分两批交货。',{exact:false}))
   await compose.fill(userText)
   await main.locator('input[type=file]').first().setInputFiles({name:'合同附件.txt',mimeType:'text/plain',buffer:Buffer.from('交货单')})
   await checkDraft()
   await shot('02-对话草稿')
+  for(const [width,height] of [[1920,1080],[1366,768],[1280,720],[1440,900]]){
+   await page.setViewportSize({width,height})
+   await page.waitForTimeout(300)
+   await checkShell(true)
+   const current=await nav.evaluate(n=>{
+    const bounds=n.getBoundingClientRect()
+    const rows=[...n.querySelectorAll('button')].filter(b=>b.getClientRects().length)
+    const cut=rows.filter(b=>{
+     const rect=b.getBoundingClientRect()
+     return rect.top<bounds.top-1||rect.bottom>bounds.bottom+1||rect.left<bounds.left||rect.right>bounds.right
+    })
+    return {overflow:n.scrollHeight-n.clientHeight,cut:cut.map(e=>e.innerText)}
+   })
+   assert.deepEqual(current.cut,[],JSON.stringify({width,height,current}))
+   assert(current.overflow<=2,JSON.stringify({width,height,current}))
+   if(width===1366)await shot('02b-笔记本对话')
+  }
+  await navigate('录入草稿')
+  await see(main.getByRole('heading',{name:'录入草稿'}))
+  await checkShell(false)
+  await navigate('智能体对话')
+  await checkDraft()
+  agentRail=await rail.elementHandle()
+  await click('收起历史',rail)
+  await rail.waitFor({state:'hidden'})
+  await navigate('技能库')
+  await see(button(main,'新建技能'))
+  assert.equal(await rail.isVisible(),false)
+  await navigate('智能体对话')
+  await checkDraft()
+  await click('历史会话',main)
+  await see(rail)
+  await page.waitForTimeout(300)
+  console.log('PASS four desktop sizes, complete default navigation, separate history toggle and original draft')
   await click('快速新建智能体',nav)
   await see(dialog)
   assert.equal(hash(),original)
@@ -123,15 +200,16 @@ async function check(){
    await click('返回对话',main)
    await checkDraft()
   }
-  await navigate('业务工作台')
   await see(button(nav,'销售台账'))
-  await shot('08-展开业务')
   assert.equal(hash(),original)
-  assert.equal(await page.locator('.sidebar,.mobile-mask,[aria-modal=true]:visible').count(),0)
   await navigate('销售台账')
   await see(main.getByRole('heading',{name:'销售台账'}))
+  await checkShell(false)
+  await shot('08-切回销售台账')
   await navigate('智能体对话')
   await checkDraft()
+  await checkShell(true)
+  await shot('08b-返回原草稿')
   await click('新任务',nav)
   await see(main.locator('.chat-empty'))
   assert.equal(await compose.inputValue(),'')
@@ -241,11 +319,12 @@ async function check(){
   await see(main.getByText('先确认保温厚度。'))
   assert.equal(await compose.inputValue(),'这条仅属于客服')
   console.log('PASS deleting the active thread unlocks a new task without mixing drafts')
-  console.log('PASS real navigation, retained rail node, drafts, different profiles, two file handles, skills, task and background stream')
+  console.log('PASS persistent outer navigation, right pane history, drafts, profiles, attachments, skills, tasks and streams')
   for(const theme of ['dark','light']){
    await page.setViewportSize({width:1440,height:900})
    if(theme!==await page.locator('html').getAttribute('data-theme'))await click('切换浅色模式')
-   for(const width of [1366,1081,1024,768,414,390,360,320]){
+   for(const width of [1920,1440,1366,1280,1152,1081,1080,1024,881,880,768,414,390,360,320]){
+    agentRail=await rail.elementHandle()
     await page.setViewportSize({width,height:width>730?900:844})
     await page.waitForTimeout(160)
     for(const [name,key] of routes){
@@ -261,15 +340,39 @@ async function check(){
     await navigate('智能体对话')
     await see(compose)
     assert.equal(await compose.inputValue(),'这条仅属于客服')
-    if(width===390){
-     await openRail()
-     await shot(width+'-'+theme+'-rail')
-     await navigate('业务工作台')
-     await see(button(nav,'销售台账'))
-     await navigate('销售台账')
+    if(width===1081||width===1366)await shot(width+'-'+theme+'-conversation')
+    if(width===1024){
+     await click('历史会话',main)
+     await see(rail)
+     await page.waitForTimeout(300)
+     assert((await rail.boundingBox()).x>=(await sidebar.boundingBox()).width-1)
+     await shot(width+'-'+theme+'-history')
+     await click('销售台账',nav)
      await see(main.getByRole('heading',{name:'销售台账'}))
+     await checkShell(false)
      await navigate('智能体对话')
      await see(compose)
+     assert.equal(await compose.inputValue(),'这条仅属于客服')
+    }
+    if(width===390){
+     await shot(width+'-'+theme+'-conversation')
+     await click('历史会话',main)
+     await see(rail)
+     assert.equal(await nav.isVisible(),false)
+     await shot(width+'-'+theme+'-rail')
+     await page.keyboard.press('Escape')
+     await rail.waitFor({state:'hidden'})
+     await openNavigation()
+     assert.equal(await rail.isVisible(),false)
+     await shot(width+'-'+theme+'-nav')
+     await page.keyboard.press('Escape')
+     await nav.waitFor({state:'hidden'})
+     await navigate('销售台账')
+     await see(main.getByRole('heading',{name:'销售台账'}))
+     await checkShell(false)
+     await navigate('智能体对话')
+     await see(compose)
+     assert.equal(await compose.inputValue(),'这条仅属于客服')
     }
    }
   }

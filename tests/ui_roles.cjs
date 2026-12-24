@@ -25,7 +25,7 @@ const state=async(month='2027-09')=>{
  assert.equal(data.identity.id,id)
  return data
 }
-// Use the shared rail to resume the last assistant, then choose a different
+// Use the main navigation to resume the last assistant, then choose a different
 // channel only when this particular exercise needs it.
 async function assistant(chat,name){
  if(!await chat.locator('.chat-page').count()){
@@ -42,7 +42,7 @@ async function assistant(chat,name){
 }
 async function businessPage(chat,name){
  const nav=chat.getByRole('navigation',{name:'工作区导航'})
- if(!await nav.isVisible())await click('历史会话',chat)
+ if(!await nav.isVisible())await click('切换侧边栏',chat)
  const group=nav.locator('.group-trigger').filter({hasText:/^业务工作台/})
  if(await group.getAttribute('aria-expanded')!=='true')await group.click()
  await click(name,nav)
@@ -91,7 +91,8 @@ async function checkComparison(chat,input,save){
    await full.waitFor({state:'detached'})
  }
  await inspect('智能体完整指标')
- assert.equal(await btn('隐藏侧边栏',chat).count(),1)
+ assert.equal(await btn('收起历史',chat).count(),1)
+ assert.equal(await btn('切换侧边栏',chat).count(),1)
  await chat.setViewportSize(mobile)
  await fit()
  assert.deepEqual(await columns.allTextContents(),['店铺','消耗','询盘','询盘成本'])
@@ -644,7 +645,7 @@ async function checkShopDiagnosis(chat,input,save){
  await chat.setViewportSize(mobile)
  await show(reply.getByText('3 项并行查询',{exact:true}))
  await chat.waitForFunction(()=>document.querySelector('.chat-history').getBoundingClientRect().right<=1&&
-  !document.querySelector('.sidebar'))
+  document.querySelector('.sidebar').getBoundingClientRect().right<=1)
  assert(await chat.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
  await snap('手机执行中查看参数')
  await chat.emulateMedia({reducedMotion:'reduce'})
@@ -773,7 +774,7 @@ async function checkStudio(chat,input,save){
  const label=name=>editor.getByLabel(name,{exact:true})
  const record=name=>chat.locator('.studio-card').filter({hasText:name})
  const finish=async title=>{await click(title,editor);await editor.waitFor({state:'hidden'})}
- if(await btn('历史会话',chat).isVisible())await click('历史会话',chat)
+ if(!await nav.isVisible())await click('切换侧边栏',chat)
  await click('技能库',nav)
  await click('新建技能',chat)
  await label('技能名称').fill('项目周报')
@@ -1295,7 +1296,7 @@ async function run(){
         assert(await layoutOk())
         await save('角色-超级管理员权限')
         await chat.setViewportSize(mobile)
-        await click('历史会话',chat)
+        assert.equal(await chat.locator('.top .profile').count(),1)
         if(!await account.isVisible())await click('个人菜单',chat)
         assert(await layoutOk())
         await save('角色-手机管理员权限')

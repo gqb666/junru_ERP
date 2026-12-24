@@ -1,8 +1,7 @@
-import {useEffect,useRef,useState,type ReactNode} from 'react'
-import {Blocks,ChevronDown,Clock3,FolderOpen,History,MessagesSquare,PanelLeftClose,Pin,
- Plus,Plug,RotateCcw,Search,SquarePen,Store,UserRound,UsersRound,X} from 'lucide-react'
+import {useEffect,useRef,useState} from 'react'
+import {ChevronDown,History,PanelLeftClose,Pin,RotateCcw,Search,Store,UserRound,X} from 'lucide-react'
 import {SessionMenu} from './SessionMenu'
-import {useApp,when,type Route} from './domain'
+import {useApp,when} from './domain'
 import {Btn,IconBtn,Mark,Notice,Spin} from './ui'
 import {useWorkspace} from './Workspace'
 import {useConversation,type AssistantOption,type ConversationItem} from './useConversation'
@@ -27,17 +26,13 @@ export function AgentAvatar({role}:{role:AssistantOption}){
  return <span className={'agent-face tone-'+tint} aria-hidden>{Array.from(role.name)[0]||<UserRound size={14}/>}</span>
 }
 
-export function ChatHistory({business,footer}:{business:ReactNode;footer:ReactNode}){
+export function ChatHistory({modal}:{modal:boolean}){
  const chat=useConversation()
- const {data,go,can,route,show}=useApp()
- const {small,close,open,uploads,visit,newChat,back,setDrawer,launchEditor,draft}=useWorkspace()
+ const {data}=useApp()
+ const {small,close,open,uploads,visit,setDrawer,draft}=useWorkspace()
  const {assistants,assistant,visible}=chat
  const activeRole=visible?assistant?.id:''
  const disabled=uploads.uploading
- function navigate(target:Route,tab?:string){
-  go(target,tab)
-  setDrawer(false)
- }
  const [pending,confirm]=useState(''),[filter,search]=useState(''),[searchOpen,find]=useState(false)
  const [folded,fold]=useState<string[]>([])
  const modeKey='junru:conversations:mode:'+data.identity.id
@@ -78,7 +73,7 @@ export function ChatHistory({business,footer}:{business:ReactNode;footer:ReactNo
   if(e.key==='Escape'&&(pending||searchOpen)){
    e.stopPropagation();confirm('');search('');find(false);return
   }
-  if(!small||e.key!=='Tab')return
+  if(!modal||e.key!=='Tab')return
   const all=Array.from(panel.current?.querySelectorAll<HTMLElement>('button:enabled,input')||[])
    .filter(button=>button.getClientRects().length)
   if(!all?.length)return
@@ -112,39 +107,18 @@ export function ChatHistory({business,footer}:{business:ReactNode;footer:ReactNo
   </div>
  }
  return <div className="chat-rail" id="chat-history-panel" inert={!open}>
-  <aside ref={panel} className="chat-history unified-history" aria-label="工作区侧边栏" role={small?'dialog':undefined}
-   aria-modal={small||undefined} onKeyDown={trap}>
+  <aside ref={panel} className="chat-history unified-history" aria-label="会话历史" role={modal?'dialog':undefined}
+   aria-modal={modal||undefined} onKeyDown={trap}>
    <header className="rail-head">
-    <div className="rail-brand"><Mark size={26}/>君如协同</div>
-    <IconBtn label={assistants.length?'搜索会话':'搜索与快速跳转'} aria-expanded={searchOpen}
-     onClick={()=>{if(!assistants.length){setDrawer(false);show('palette');return}search('');find(!searchOpen)}}>
-     <Search size={17}/>
+    <h2>历史会话</h2>
+    <IconBtn label="搜索会话" aria-expanded={searchOpen} onClick={()=>{search('');find(!searchOpen)}}>
+     <Search size={16}/>
     </IconBtn>
-    <IconBtn className="rail-collapse" label={small?(visible?'收起历史':'收起导航'):'隐藏侧边栏'} onClick={close}>
-     {small?<X size={18}/>:<PanelLeftClose size={17}/>}
+    <IconBtn className="rail-collapse" label="收起历史" onClick={close}>
+     {small?<X size={18}/>:<PanelLeftClose size={16}/>}
     </IconBtn>
    </header>
    <div className="rail-content">
-    <nav className="rail-tools" aria-label="工作区导航">
-     {!!assistant&&<div className={'rail-shortcut'+(visible?' selected':'')}>
-      <button type="button" aria-current={visible?'page':undefined} onClick={back}>
-       <MessagesSquare/>智能体对话</button>
-      <IconBtn label="新任务" title="新任务" disabled={disabled||chat.locked} onClick={newChat}><SquarePen size={16}/></IconBtn>
-     </div>}
-     {can('personal')&&<>
-      <div className={'rail-shortcut'+(route==='studio'?' selected':'')}>
-       <button type="button" aria-current={route==='studio'?'page':undefined} onClick={()=>navigate('studio')}>
-        <UsersRound/>我的智能体</button>
-       <IconBtn label="快速新建智能体" title="新建智能体" onClick={()=>launchEditor()}><Plus size={16}/></IconBtn>
-      </div>
-      <button type="button" aria-current={route==='skills'?'page':undefined} onClick={()=>navigate('skills')}><Blocks/>技能库</button>
-      <button type="button" aria-current={route==='agents'?'page':undefined} onClick={()=>navigate('agents')}><Plug/>MCP 接入</button>
-      <button type="button" aria-current={route==='tasks'?'page':undefined} onClick={()=>navigate('tasks')}><Clock3/>任务中心</button>
-      <button type="button" aria-current={route==='files'?'page':undefined} onClick={()=>navigate('files')}><FolderOpen/>我的文件</button>
-     </>}
-     {business}
-    </nav>
-   {!!assistants.length&&<>
    {searchOpen&&<div className="chat-search">
     <Search size={15}/><input ref={box} value={filter} onChange={e=>{search(e.target.value);confirm('')}}
      placeholder="搜索标题或助手" aria-label="搜索所有会话"/>
@@ -182,9 +156,7 @@ export function ChatHistory({business,footer}:{business:ReactNode;footer:ReactNo
      </div>}
     </>}
    </div>
-   </>}
    </div>
-   <footer className="rail-footer">{footer}</footer>
   </aside>
  </div>
 }
