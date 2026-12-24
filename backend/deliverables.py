@@ -104,7 +104,9 @@ def check_files(turn, pending=()):
         for key, source in candidates.items():
             try:
                 meta, body = artifacts.read(user, key)
-                turn.task.verified[key] = inspect_file(meta, body, source["file_kind"])
+                verified = inspect_file(meta, body, source["file_kind"])
+                artifacts.publish(user, key)
+                turn.task.verified[key] = verified
                 continue
             except Rule as exc:
                 if exc.status in (401, 403, 409):

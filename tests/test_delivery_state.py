@@ -32,7 +32,49 @@ def test_readback_failure_is_a_tool_result_and_never_a_download(web, provider, m
     assert result["delivery"] == {"status": "incomplete", "files": 0}
     assert result["incomplete"] and not result["sources"] and not result.get("details")
     assert tasks(web)[0]["status"] == "incomplete"
+    assert web.c.get("/api/work/files").json()["items"] == []
     assert "incomplete" in web.c.get("/api/chat/history").json()["threads"][0]["messages"][0]
+
+
+def test_only_verified_files_belong_in_the_shelf(web, provider, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from backend.core import Rule
+
+    original = artifacts.read
+    before = []
+
+    def observe(user, key, meta_only=False):
+        meta, data = original(user, key)
+        if meta_only:
+            return meta
+        # An independent request has no publication context. The title must
+        # stay private even if validation is blocked in the middle of a read.
+        def other_request():
+            assert key not in {r["id"] for r in artifacts.listing(user)}
+            try:
+                original(user, key)
+            except Rule as error:
+                assert error.status == 404
+            else:
+                raise AssertionError("An unpublished file was readable")
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pool.submit(other_request).result()
+        before.append((key, artifacts.home(user)))
+        return (meta, b"broken") if len(before) == 1 else (meta, data)
+
+    monkeypatch.setattr(artifacts, "read", observe)
+    for value in (1, 2):
+        provider.reply(fn("create_workbook", title="同名报价表", columns=["价格"], rows=[[value]]))
+    provider.reply("生成了第二版。")
+    result = ask(web, "给我一份可下载的报价表")
+    assert result["delivery"] == dict(status="delivered", files=1)
+    (broken, folder), (kept, _) = before
+    visible, = web.c.get("/api/work/files").json()["items"]
+    assert kept == visible["id"] and broken != kept
+    assert not list(folder.glob("*.pending"))
+    assert not list(folder.glob(broken + ".*"))
+    assert (folder / (kept + ".blob")).exists()
 
 
 def test_plan_distinguishes_table_and_empty_template(web, provider):
@@ -96,6 +138,7 @@ def test_only_a_verified_product_survives_a_partial_failure(web, provider, monke
     answer = ask(web,"分开交付两份报表。")
     assert answer["delivery"] == {"status": "partial", "files": 1}
     assert [row["title"] for row in answer["sources"] if row.get("file_id")] == ["明细.xlsx"]
+    assert [f["name"] for f in web.c.get("/api/work/files").json()["items"]] == ["明细.xlsx"]
     assert tasks(web)[0]["status"] == "incomplete"
 
 

@@ -18,7 +18,7 @@ from langsmith import tracing_context
 
 from agent.extended_schemas import EXTRA
 from . import (call_edits,turn_updates,developer,agent_team,agent_flow,agent_result,agent_tasks,agent_runtime,
-               workspace_files,task_journal,ai_access,chat,chat_media,config,step_notes,
+               workspace_files,task_journal,artifacts,chat,chat_media,config,step_notes,
                tool_recovery,lifecycle,read_plan,table_details)
 from .agent_context import KINDS
 from .core import Rule, need
@@ -661,7 +661,7 @@ async def stream_turn(turn,log):
     # or narrow the two separate, metered limits.
     options={"recursion_limit":4*agent_flow.MAX_REQUESTS+5*agent_flow.MAX_CALLS+8}
     completed=False
-    with workspace_files.selected(turn.directory_id),tracing_context(enabled=False,parent=False):
+    with workspace_files.selected(turn.directory_id), artifacts.staging(), tracing_context(enabled=False, parent=False):
         stream=CHAT_GRAPH.astream(ChatState(completed=False),config=options,context=ctx,
                                   stream_mode=["custom","values"],version="v2")
         async with aclosing(stream):

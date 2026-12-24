@@ -5,6 +5,8 @@ import io
 import json
 import re
 import threading
+from contextlib import contextmanager
+from contextvars import ContextVar
 import time
 from . import upload_validation
 from cryptography.fernet import InvalidToken
@@ -17,6 +19,45 @@ LIMIT=5*1024*1024
 FILE_TYPES=("txt","md","json","csv","tsv","xlsx","pdf")
 WRITABLE=("txt","md","json","csv","tsv")
 GENERATED=("png","py","js","ts","html","css","xml","sql","log","diff","zip")
+
+# The task owns its unpublished files. Tool workers inherit this context,
+# including concurrent read jobs. Ordinary uploads never enter this area.
+_PENDING = ContextVar("unpublished_agent_files", default=None)
+
+
+@contextmanager
+def staging():
+    """Only a successful read-back makes an agent file visible to other requests."""
+    pending = set()
+    token = _PENDING.set(pending)
+    try:
+        yield
+    finally:
+        _PENDING.reset(token)
+        with LOCK:
+            for path in pending:
+                path.unlink(missing_ok=True)
+                path.with_suffix(".blob").unlink(missing_ok=True)
+
+
+def publish(u, key):
+    pending = _PENDING.get()
+    if not pending:
+        return
+    path = home(u) / (file_id(key) + ".pending")
+    with LOCK:
+        if path in pending:
+            path.replace(path.with_suffix(".meta"))
+            pending.remove(path)
+
+
+def record_path(folder, key):
+    pending = _PENDING.get()
+    path = folder / (file_id(key) + ".pending")
+    if pending and path in pending:
+        return path
+    return path.with_suffix(".meta")
+
 
 def scope(u):
     return config.sign("file-scope",config.serialize([u.id,u.role,u.team,u.department_id,access(u),sorted(ai_access.flags(u)-{'developer','shell'})]))
@@ -68,14 +109,19 @@ def save(u,name,data,source="created",chart=None,*,directory=None):
         need(len(sizes)<300 and sum(sizes)+len(data)*2<=200*1024*1024,"个人文件空间已满，请在文件页清理")
         blob=folder/(item["id"]+".blob")
         with blob.open("x",encoding="ascii") as f:f.write(config.encrypt(base64.b64encode(data).decode("ascii")))
+        pending = None if temporary else _PENDING.get()
+        path = blob.with_suffix(".pending" if pending is not None else ".meta")
         try:
-            with (folder/(item["id"]+".meta")).open("x",encoding="ascii") as f:f.write(config.encrypt(config.serialize(meta)))
+            with path.open("x", encoding="ascii") as f:
+                f.write(config.encrypt(config.serialize(meta)))
+            if pending is not None:
+                pending.add(path)
         except Exception:
             blob.unlink(missing_ok=True);raise
     return item
 
 def metadata(folder,key):
-    return json.loads(config.decrypt((folder/(file_id(key)+".meta")).read_text(encoding="ascii")))
+    return json.loads(config.decrypt(record_path(folder, key).read_text(encoding="ascii")))
 
 def listing(u):
     folder=home(u);items=[]
@@ -93,7 +139,7 @@ def read(u,key,meta_only=False):
     folder=home(u)
     try:
         file_id(key)
-        if not (folder/(key+".meta")).is_file():
+        if not record_path(folder, key).is_file():
             folder=inputs(u)
             need(time.time()-(folder/(key+".meta")).stat().st_mtime<=INPUT_TTL,"找不到该文件",404,"NOT_FOUND")
         meta=metadata(folder,key)
@@ -108,7 +154,11 @@ def remove(u,key):
     with LOCK:
         meta=read(u,key,True)
         if meta["source"]=="input":folder=inputs(u)
-        for suffix in (".meta",".blob"):(folder/(file_id(key)+suffix)).unlink(missing_ok=True)
+        path = record_path(folder, key)
+        path.unlink(missing_ok=True)
+        path.with_suffix(".blob").unlink(missing_ok=True)
+        if pending := _PENDING.get():
+            pending.discard(path)
 
 def workbook_text(data):
     import openpyxl
