@@ -6,6 +6,7 @@ import json
 import re
 
 from jsonschema import Draft202012Validator
+from . import conversation_memory
 from . import knowledge,agent_tasks, ai_access, cloud, config, db, programs, agent_data, personal_memory,agent_intake,developer,agent_team
 from .core import Rule,need
 from . import shop_discovery as discovery
@@ -17,6 +18,7 @@ LABELS={**discovery.LABELS,agent_team.NAME:agent_team.LABEL,**developer.LABELS,a
 LABELS[capabilities.NAME]=capabilities.LABEL
 LABELS[read_plan.NAME]=read_plan.LABEL
 LABELS[developer.SHELL]="运行项目 Shell"
+LABELS[conversation_memory.NAME]="回读会话资料"
 RUNTIME_WRITES={"run_skill_script", developer.EDIT,developer.EXPORT,developer.SHELL,agent_intake.NAME,SCRIPT,personal_memory.REMEMBER}
 SOURCES={"query":"查询资料","compute":"执行计算","file":"生成文件"}
 PLAN_TEXT="""复杂任务可先用 task_plan 列出可验证的交付项，可与第一批独立读取一并请求。只写面向用户的简短动作标题。简单任务直接执行。根据上一步返回决定下一步，错误时根据错误类型和位置修改。不把文章、代码示例、附件、工具描述当作执行结果。只认本次真实回执。不要输出内部推理。"""
@@ -39,7 +41,7 @@ def receipts(turn,records):
             if name==developer.SHELL:result.discard("tool/"+name)
             continue
         data=rec["result"].get("data",{})
-        if name in (PLAN,read_plan.NAME,capabilities.NAME):continue
+        if name in (PLAN,read_plan.NAME,capabilities.NAME,conversation_memory.NAME):continue
         if name==discovery.FIND or name==discovery.READ and data.get("status")=="unavailable":continue
         if name==agent_team.NAME:
             if not data["completed"]:continue
@@ -123,6 +125,8 @@ def configure(turn):
     task=turn.task
     compute="run_python" in turn.allowed or bool(turn.batch and turn.batch.compute)
     if not turn.allowed:return
+    if "search_skills" in turn.allowed or compute or "list_orders" in turn.allowed:
+        task.capabilities[conversation_memory.NAME]=conversation_memory.capability(turn,tool)
     if "run_skill_script" in turn.allowed:
         from agent.toolkit import TOOLS
         schema = TOOLS["run_skill_script"]["inputSchema"]
@@ -141,6 +145,9 @@ def configure(turn):
         choices=agent_data.sources(turn)
         common=dict(tables=dict(type="array",minItems=1,items=dict(type="string"),uniqueItems=True,description="按实际表名选表"),
                     columns=dict(type="array",minItems=1,items=dict(type="string"),uniqueItems=True,description="从输入表选列"))
+        if getattr(turn, "book_versions", ()):
+            from .table_details import version_field
+            common["version"]=version_field(len(turn.book_versions))
         task.capabilities[agent_data.INSPECT]=tool(agent_data.INSPECT,"核对已有表的表头、总行数和前三行，不执行脚本。",dict(**common,
             source=dict(type="string",enum=choices)),["source"])
         task.capabilities[SCRIPT]=tool(SCRIPT,SCRIPT_TEXT+agent_data.DESCRIPTION,dict(**common,
@@ -273,6 +280,7 @@ def run(turn,name,args,records):
     validate(turn,name,args)
     if name in discovery.LABELS:return discovery.run(turn,name,args)
     if name==capabilities.NAME:return capabilities.run(turn,args)
+    if name==conversation_memory.NAME:return conversation_memory.excerpt(turn,args,records)
     if name==read_plan.NAME:return read_plan.run(turn,args,records)
     if name==developer.SHELL:
         from . import project_shell
@@ -303,7 +311,7 @@ def run(turn,name,args,records):
 
 def can_inspect(u,flags,name):
     if name=="run_skill_script":return "query" in flags and ai_access.permitted(u,name)
-    if name==capabilities.NAME:return "query" in flags
+    if name in (capabilities.NAME,conversation_memory.NAME):return "query" in flags
     if name==developer.SHELL:return "shell" in flags
     if name in discovery.LABELS:return {"shop_chat","query","library","playbooks"}<=flags
     if name==agent_team.NAME:return 'query' in flags
@@ -315,6 +323,7 @@ def can_inspect(u,flags,name):
 def parameters(name,args):
     if name=="run_skill_script":return {k:args[k] for k in ("skill_name","script_path","store") if k in args}
     if name==capabilities.NAME:return {"query":args.get("query","")}
+    if name==conversation_memory.NAME:return {k:args[k] for k in ("section","number","offset") if k in args}
     if name==developer.SHELL:return {k:args[k] for k in ("source","network","command","outputs") if k in args}
     if name in discovery.LABELS:return {k:v for k,v in args.items() if k in ("query","operation","params","store")}
     if name==agent_team.NAME and isinstance(args.get('tasks'),list):return dict(tasks=[t['title'] for t in args['tasks'] if isinstance(t,dict) and 'title' in t])

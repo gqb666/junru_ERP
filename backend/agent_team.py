@@ -77,7 +77,7 @@ def make_child(parent,item):
     child=replace(parent,text=text,previous={},profile=profile,profile_stamp=stamp,skill_id="",skill=None,
         memory=[],preferences=[],external=external,allowed=allowed,task=task,task_records=[],evidence=evidence,
         scope_state=ConversationScope(text,parent.month,{},aliases=evidence.values),directory=None,
-        attachments=parent.attachments,documents=parent.documents,images=parent.images,template=None,excel_method=False,prior_book=None,batch=None,
+        attachments=parent.attachments,documents=parent.documents,images=parent.images,template=None,excel_method=False,prior_book=None,book_versions=(),history_handles=(),history_count=0,compact_through=0,batch=None,
         attempts=0,requests=0,resume_state=None,resume_version=0,journaled=False,lease_version=0,
         compact=False,summarize=False,partial=False,generated_table=None,work_pending="",collaborator=member["name"],
         tool_registry=None,kernel=None,kernel_ctx=None,confirmed_actions=set(),kernel_audit=[],compaction_summary="",context_summarizer=None)

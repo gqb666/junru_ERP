@@ -272,7 +272,7 @@ def test_memory_is_a_window_not_a_turn_limit(web, provider):
         thread=thread or msg["thread_id"]
         assert thread==msg["thread_id"]
         sent=[m["content"] for m in provider.requests[-1]["messages"] if m["role"]=="user"]
-        assert sent==["独立问题"+str(n) for n in range(max(0,i-6),i+1)]
+        assert sent==["独立问题"+str(n) for n in range(i+1)]
     assert len(web.c.get("/api/chat/history").json()["threads"][0]["messages"])==9
 
 

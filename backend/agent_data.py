@@ -136,7 +136,10 @@ def documents(turn,indices):
 def resolve(turn,args,records):
     source=args.get("source","current")
     batch=turn.batch
-    if source=="documents":tabs=documents(turn,args.get("attachments",[]))
+    if "version" in args:
+        need(source == "previous", "指定文件版本时请使用 source=previous。", 422, "TASK_INPUT")
+        tabs=table_details.previous_tables(turn,version=args["version"])
+    elif source=="documents":tabs=documents(turn,args.get("attachments",[]))
     elif source=="ledger":tabs=ledger(turn,records)
     elif source=="current":tabs=turn.task.tables or (batch.tables if batch else [])
     elif source=="inputs" and batch:

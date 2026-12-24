@@ -117,6 +117,7 @@ class AgentSessionContext:
     pending: list[dict[str, Any]] = field(default_factory=list)
     compacted: bool = False
     stopped: bool = False
+    keep_records: bool = True
 
 
 class AgentKernel:
@@ -203,7 +204,8 @@ class AgentKernel:
         self._consume_approval(session,name,arguments,policy)
         result = self.registry.execute(session, name, arguments)
         context.tool_calls += 1
-        context.records.append(dict(tool=name, arguments=arguments, policy=policy.decision.value, result=result))
+        if context.keep_records:
+            context.records.append(dict(tool=name, arguments=arguments, policy=policy.decision.value, result=result))
         if self.after_tool:
             self.after_tool(name, arguments, result)
         if self.compact:
@@ -234,7 +236,8 @@ class AgentKernel:
         if inspect.isawaitable(result):
             result = await result
         context.tool_calls += 1
-        context.records.append(dict(tool=name, arguments=arguments, policy=policy.decision.value, result=result))
+        if context.keep_records:
+            context.records.append(dict(tool=name, arguments=arguments, policy=policy.decision.value, result=result))
         if self.after_tool:
             self.after_tool(name, arguments, result)
         if self.compact:

@@ -88,7 +88,7 @@ async def authorize(state: ChatState, runtime: Runtime[TurnContext]):
         for step in log.steps:emit(chat.event("step",step=step))
     emit(log.begin("核对会话权限"))
     await anyio.to_thread.run_sync(turn.checkpoint)
-    detail=f"衔接最近 {len(turn.memory)//2} 轮对话" if turn.memory else "新问题"
+    detail=f"衔接 {turn.history_count} 轮对话" if turn.memory else "新问题"
     if turn.template and turn.template.mode=="reference":detail+=" · 已参考本会话的表格模板"
     elif turn.template and turn.template.previews:detail+=" · 已附上本会话的参考图"
     if lifecycle.knowledge_public(turn) and turn.profile.get("skills"):

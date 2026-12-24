@@ -39,7 +39,7 @@ def local_worker(monkeypatch,*allowed):
         jobs.append(job)
         if job["code"]=="broken":raise Rule("代码执行失败",422,"JOB_FAILED")
         script="import json,sys\ndata=json.load(sys.stdin)\n"+job["code"]
-        output=subprocess.run([sys.executable,"-IBS","-c",script],input=json.dumps(job["data"]).encode(),
+        output=subprocess.run([sys.executable,"-IBS","-X","utf8","-c",script],input=json.dumps(job["data"]).encode(),
                               capture_output=True,timeout=5,check=True)
         return dict(stdout=output.stdout.decode(),engine="cloud-python")
     monkeypatch.setattr(cloud,"request",run)

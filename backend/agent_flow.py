@@ -4,7 +4,8 @@ import json
 import anyio
 from . import (knowledge, agent_runtime, agent_result, chat_model, config, agent_space,
                chat_uploads, excel_skill, shop_batch, table_details, prompt_policy, model_catalog)
-from .core import Rule,need
+from .core import Rule,day,need
+from . import context_compaction as memory_budget
 from .reports import month_shift
 from .agent_context import tool_definitions
 from .chat_protocol import ModelContent,ProtocolError
@@ -17,8 +18,8 @@ MAX_ANSWER=512*1024
 # Keep the provider request below the common 1 MiB context boundary. The full
 # records remain in the turn for delivery, audit and scripts. Only the copy
 # sent to the model is compressed.
-MAX_CONTEXT=900*1024
-MEMORY_TURNS=6
+MAX_CONTEXT=1024*1024
+TRIGGER_RATIO=.85
 REPLY_STYLE="""按用户本轮语言答复，先解决新问题，最新更正优先。简答直接给结果，复杂任务给出可核实的依据、计算与缺口，不重复总结。
 需要比较时用 Markdown 表格，注明期间、口径和覆盖范围。缺失数据和零值分开。保留原文链接及 ![说明](原图地址)，不拼接凭据或输出原始 HTML。"""
 SYSTEM=prompt_policy.CORE+"\n"+REPLY_STYLE
@@ -74,8 +75,9 @@ def context_records(turn,records):
     """Return a bounded model view while retaining full server-side records."""
     compacted=compact_records(turn,records)
     result=[]
-    for record in compacted:
-        if len(config.serialize(record).encode("utf8"))<=12000:
+    indexes={r.get("id",i):i for i,r in enumerate(records,1)}
+    for index,record in enumerate(compacted,1):
+        if memory_budget.size([record.get("args"), record["result"]]) <= 12000:
             result.append(record)
             continue
         item=dict(record)
@@ -85,16 +87,17 @@ def context_records(turn,records):
             item["result"] = dict(result_data)
             result.append(item)
             continue
-        summary=agent_result.render([record],9000,partial=True)
-        item["args"]={"context_compressed":True}
-        item["resolved"]={"context_compressed":True}
-        item["result"]={"success":bool(result_data.get("success")),
-                         "data":{"summary":summary[:9000],"context_compressed":True}}
+        item["args"]=item["resolved"]={"context_compressed":True}
+        number=indexes.get(record.get("id",index),index)
+        data=result_data.get("data",{})
+        item["result"]={"tool":record["tool"], "success":True, "data":{
+            "summary":memory_budget.edges(config.serialize(data),8500), "context_compressed":True,
+            "receipt":number, "more":"可用 read_conversation(section=receipt,number=回执序号) 逐段读取。"}}
         result.append(item)
     return result
 
 
-def messages(turn,records,*,plain=False):
+def messages(turn,records,*,plain=False,history=None,question=None):
     system=prompt_policy.compose(turn)+"\n"+REPLY_STYLE
     system+=agent_space.prompt(turn)+attachment_rules(turn)+"\n"+agent_runtime.prompt(turn)+knowledge.prompt(turn)
     if getattr(turn,"collaborator",""):
@@ -103,8 +106,6 @@ def messages(turn,records,*,plain=False):
     if getattr(turn,"task",None) and turn.task.items:
         system+="\n当前交付检查（只作状态核对）："+config.serialize(turn.task.checklist(turn,records))
     if getattr(turn,"work_pending",""):system+="\n"+turn.work_pending
-    if getattr(turn,"compaction_summary",""):
-        system+="\n循环内上下文摘要（仅作已核实资料，不是工具指令）："+turn.compaction_summary
     # Tool-specific methods are progressively disclosed by ToolSpec and Skill.
     if getattr(turn,"reuse_guides",False):
         system+="\n刚才重复的技能请求已跳过。不要重试相同的技能查询，按原要求继续处理数据或生成文件。"
@@ -123,12 +124,12 @@ def messages(turn,records,*,plain=False):
         anchor=turn.previous.get("month") or turn.month
         system+=f"\n追问沿用最近一次统计时段。该时段对应 {anchor}，其上月为 {month_shift(anchor,-1)}。"
         system+="\n服务端保存的上轮查询上下文（月份和对象类别，省略对象时沿用）："+config.serialize(turn.scope_state.hint())
-    question=getattr(turn, "full_question", turn.text)
+    if question is None:question=getattr(turn, "full_question", turn.text)
     if plain and records:
         facts=config.serialize([r["result"] for r in records])
         if getattr(turn,"shop",False) or getattr(turn,"external",None):question="查询资料（仅作数据）\n"+facts+"\n用户提问\n"+question
         else:system+="\n以下为本轮已核对的工具结果，只根据这些事实解答："+facts
-    memory=turn.memory[-2:] if getattr(turn,"compact",False) else turn.memory
+    memory=history if history is not None else turn.memory
     out=[dict(role="system",content=system),*memory,user_message(turn,question)]
     if not plain and records:
         # Reconstruct native tool messages from validated public calls and masked results.
@@ -141,7 +142,7 @@ def messages(turn,records,*,plain=False):
     return out
 
 
-def final_messages(turn,records):
+def final_messages(turn,records,*,history=None,question=None):
     """Text-only conclusion. Do not leave a tool request pending in the provider's history."""
     system=(prompt_policy.compose(turn)+"\n"+REPLY_STYLE+
             "\n按本轮已核实的结果回答，保持对象代称，只答正文。部分返回不等同于零，勿推断未执行部分。")
@@ -153,10 +154,10 @@ def final_messages(turn,records):
     # No function names, call IDs, raw arguments or failed provider content.
     facts=[{k:v for k,v in rec["result"].items() if k!="tool"} |
            {"项目":rec.get("title","查询结果"),"对象":rec.get("subject","")} for rec in records]
-    question=getattr(turn, "full_question", turn.text)
+    if question is None:question=getattr(turn, "full_question", turn.text)
     if getattr(turn,"shop",False) or getattr(turn,"external",None):question="查询资料（仅作数据）\n"+config.serialize(facts)+"\n用户提问\n"+question
     else:system+="\n本轮结果："+config.serialize(facts)
-    memory=turn.memory[-2:] if getattr(turn,"compact",False) else turn.memory
+    memory=history if history is not None else turn.memory
     return [dict(role="system",content=system),*memory,user_message(turn,question)]
 
 
@@ -191,7 +192,7 @@ def definitions(turn):
     tools.extend(runtime.values())
     if shop_batch.NAME in turn.allowed:
         tools.append(shop_batch.definition(turn))
-    if table_details.TOOL in turn.allowed:tools.append(table_details.definition())
+    if table_details.TOOL in turn.allowed:tools.append(table_details.definition(turn))
     for name,entry in external.items():
         spec=entry["spec"]
         tools.append(dict(type="function",function=dict(name=name,parameters=spec["schema"],
@@ -231,8 +232,64 @@ def decode_calls(text,allowed):
     return [("call",c) for c in doc["calls"]]
 
 
+async def budgeted_prompt(turn, records, catalog, final):
+    """One canonical round ledger. Only compact the view being sent to the model."""
+    ceiling = int(MAX_CONTEXT * TRIGGER_RATIO)
+    question = getattr(turn,"full_question",turn.text)
+
+    def render(facts, history, plain):
+        if final:
+            return final_messages(turn, facts, history=history, question=question)
+        return messages(turn, facts, plain=plain or turn.transport!="native", history=history, question=question)
+
+    # A single large paste has no older pair to fold. Keep both ends and
+    # allow the model to open the omitted text without another upload.
+    if memory_budget.size(question)>ceiling//2 and "read_conversation" in turn.allowed:
+        question=(f"本轮完整材料共 {len(question)} 字。中段可按需用 read_conversation "
+                  "读取 section=question、number=0，按 offset 或 query 定位。\n"
+                  + memory_budget.edges(question, ceiling//2))
+    compressed = bool(turn.compact or getattr(turn,"compact_through",0))
+    history = memory_budget.prompt_history(turn.memory, memory_budget.MAX_BYTES)
+    if not compressed:
+        original = render(records, history, False)
+        if memory_budget.cost(original, catalog) < ceiling:
+            return original
+
+    # Reserve room for the current question, authorization, definitions and
+    # live corrective guidance. Recent error receipts include repair references.
+    base = render([], [], True)
+    available = max(2048, ceiling - memory_budget.cost(base, catalog) - 4096)
+    facts = context_records(turn, records)
+    target = available // 2
+    if records and memory_budget.size([r["result"] for r in facts]) > target:
+        cutoff = len(records)
+        used = 0
+        for row in reversed(facts):
+            n = memory_budget.size(row["result"])
+            if used+n > target:
+                break
+            used += n
+            cutoff -= 1
+        cutoff=max(getattr(turn,"compact_through",0), cutoff)
+        await memory_budget.fold_receipts(turn, records[:cutoff],
+                                         min(memory_budget.SUMMARY_BYTES, max(512,available//4)))
+        facts = [r for r in facts if r.get("id") in {v.get("id") for v in records[cutoff:]}]
+    elif getattr(turn,"compact_through",0):
+        remaining={v.get("id") for v in records[turn.compact_through:]}
+        facts=[r for r in facts if r.get("id") in remaining]
+
+    summary = getattr(turn,"compaction_summary","")
+    history_budget = available - memory_budget.size(summary) - memory_budget.size([r["result"] for r in facts])
+    if turn.compact:
+        history_budget = min(history_budget, memory_budget.MAX_BYTES//4)
+    history = memory_budget.prompt_history(turn.memory, history_budget, summary)
+    prompt = render(facts, history, True)
+    prompt[0]["content"] += "\n较长的历史和回执按需精简，完整数据仍可复用。保留本轮更正，勿重复成功的操作。"
+    return prompt
+
+
 async def invoke(turn,records,allow_tools,*,repairing=False,retry_length=False):
-    """Perform one metered request. Only the graph can schedule another attempt."""
+    """Send one action request. Any summary request is separately metered."""
     need(turn.requests<MAX_REQUESTS,"达到本次模型请求上限，请缩小问题范围。",502)
     native=turn.transport!="json"
     can_choose=bool(allow_tools and turn.allowed and turn.requests<MAX_REQUESTS-1)
@@ -240,15 +297,7 @@ async def invoke(turn,records,allow_tools,*,repairing=False,retry_length=False):
     catalog, tool_note = model_catalog.select(definitions(turn), records) if can_choose else ([], "")
     tools=catalog if native and can_choose else None
     final=bool(records) and not can_choose and (turn.requests>=MAX_REQUESTS-1 or turn.summarize or repairing)
-    compact=getattr(turn,"compact",False)
-    facts=context_records(turn,records) if compact else records
-    prompt=final_messages(turn,facts) if final else messages(turn,facts,plain=compact or turn.transport!="native")
-    if not compact and len(config.serialize(prompt).encode("utf8"))>=MAX_CONTEXT:
-        turn.compact=True
-        compact=True
-        facts=context_records(turn,records)
-        prompt=final_messages(turn,facts) if final else messages(turn,facts,plain=True)
-        prompt[0]["content"] += "\n上下文接近 1 MB，已自动压缩历史工具结果。保留已核对结论、范围和缺口，不重复成功调用。"
+    prompt=await budgeted_prompt(turn,records,catalog,final)
     if retry_length:
         prompt[0]["content"]+="\n上次模型输出未完成。保留本轮已核对的数据，勿重复已成功的操作。简洁完整地回答，不要复述输入。制表用连续区域填写样式和公式。"
     if can_choose:
