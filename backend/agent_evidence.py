@@ -147,7 +147,11 @@ class Evidence:
             rows=data.get("results",[]) if tool=="web_search" else [data]
             for row in rows[:20]:
                 if isinstance(row,dict) and row.get("url"):
-                    self.sources.append(dict(title=str(row.get("title") or row["url"])[:120],url=row["url"],tool=tool,route="web"))
+                    if not any(source.get("url") == row["url"] for source in self.sources):
+                        self.sources.append(dict(title=str(row.get("title") or row["url"])[:120],
+                                                 url=row["url"], tool=tool, route="web", month="",
+                                                 published_at=row.get("published_at", "")[:64],
+                                                 provider=row.get("source", "")))
             return data
         if tool in SHOP:
             if data.get("rows"):

@@ -170,7 +170,7 @@ class AgentKernel:
             from . import skill_hub
             side_effect=skill_hub.side_effect(str(arguments.get("skill_name","")))
         policy=classify(name,granted=True,confirmed=confirmed,external_write=side_effect)
-        if spec.readonly and not spec.side_effect and policy.decision is Decision.ASK:
+        if spec.readonly and not side_effect and not spec.side_effect and policy.decision is Decision.ASK:
             from .write_policy import WriteDecision
             policy=WriteDecision(Decision.ALLOW,"工具声明为只读")
         if policy.decision is Decision.DENY:

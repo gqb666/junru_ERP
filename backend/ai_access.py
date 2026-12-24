@@ -93,7 +93,7 @@ def permitted(u,tool):
         grants=rights(u)
         return ("view_online" in grants and configured(u,"shop") and (tool not in AD_TOOLS or "view_ads" in grants)
                 and (tool not in INQUIRY_TOOLS or "view_inquiries" in grants))
-    if key in ("files","compute"):return configured(u,key)
+    if key in ("files","compute","web"):return configured(u,key)
     return key in rights(u)
 
 def allowed_tools(u):

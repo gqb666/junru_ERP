@@ -14,9 +14,9 @@
     {"id":"1688-item-one-click","repo":"1688-item-one-click","category":"1688商品","side_effect":true},
     {"id":"1688-shop-crm-customer-filter","repo":"1688-shop-crm-customer-filter","category":"客户与ERP"},
     {"id":"1688-customer-opportunity","repo":"1688-customer-opportunity","category":"客户与ERP"},
-    {"id":"1688-shop-jushuitan-erp","repo":"1688-shop-jushuitan-erp","category":"客户与ERP","credentials":["JST_APP_KEY","JST_APP_SECRET","JST_ACCESS_TOKEN"]},
-    {"id":"1688-finance-tax","repo":"1688-finance-tax","category":"财税"},
-    {"id":"1688-common-html-report-generator","repo":"1688-common-html-report-generator","category":"报表"},
-    {"id":"cha88-company-report-skill","repo":"cha88-company-report-skill","category":"报表"}
+    {"id":"1688-shop-jushuitan-erp","repo":"1688-shop-jushuitan-erp","category":"客户与ERP","side_effect":true,"credentials":["JST_APP_KEY","JST_APP_SECRET","JST_ACCESS_TOKEN"]},
+    {"id":"1688-finance-tax","repo":"1688-finance-tax","category":"财税","credentials":[]},
+    {"id":"1688-common-html-report-generator","repo":"1688-common-html-report-generator","category":"报表","credentials":[]},
+    {"id":"cha88-company-report-skill","repo":"cha88-company-report-skill","category":"报表","credentials":[]}
   ]
 }

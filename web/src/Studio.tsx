@@ -11,6 +11,7 @@ const labels={agent:'智能体',skill:'技能',mcp:'MCP 服务'}
 const titles={agent:'我的智能体',skill:'技能库',mcp:'MCP 接入'}
 const channels={agent1688:'1688 智能体',chat:'业务聊天'}
 const actions={share:'发布共享',unshare:'取消共享',disable:'停用',enable:'启用',delete:'删除',restore:'恢复'}
+type ImportedServer={name:string;url:string;token:string;transport:string;headers:Record<string,string>}
 type Mode='edit'|'new'|'copy'|'view'|'import'|keyof typeof actions
 type Picked={mode:Mode;item?:Asset;seed?:{name:string;description:string;content:string;channel?:AgentChannel}}
 const scope=(s:Asset)=>s.status==='回收站'?'回收站':s.global_item?'全局':s.status==='已共享'?'共享':'个人'
@@ -159,12 +160,15 @@ export function StudioDialog({kind,picked:{item,mode,seed},done}:{kind:AssetKind
  const [mcpJson,setMcpJson]=useState(''),[importing,setImporting]=useState(false)
  const [probe,setProbe]=useState(''),[tools,setTools]=useState<ToolInfo[]>(item?.tools||[])
  const [transport,setTransport]=useState<Asset['transport']>(item?.transport)
+ const [protocol,setProtocol]=useState<'sse'|'streamable_http'>(item?.protocol||'streamable_http')
+ const [headers,putHeaders]=useState(''),[candidates,setCandidates]=useState<ImportedServer[]>([])
+ const [duration,setDuration]=useState<number>()
  const plain=/^http:\/\//i.test(url.trim())
- const [exposed,expose]=useState<string[]>(item?.global_tools||[])
+ const [exposed,expose]=useState<string[]>(item?.global_tools||item?.enabled_tools||item?.tools?.map(t=>t.name)||[])
  const [busy,wait]=useState(false),[testing,test]=useState(false),[error,fail]=useState('')
  const [dirty,change]=useState(false),[discard,warn]=useState(false)
  const key=useRef({fingerprint:'',value:''})
- const locked=busy||testing
+ const locked=busy||testing||importing
  const publishing=editing&&item?.status==='已共享'
  const stale=!!item&&!d.personal.some(r=>r.id===item.id&&r.version===item.version)
  const title=discard?'放弃未保存的修改？':mode==='import'?'导入 SKILL.md':view?item!.name:action?action+subject:(creating?'新建':'编辑')+subject
@@ -190,22 +194,38 @@ export function StudioDialog({kind,picked:{item,mode,seed},done}:{kind:AssetKind
   else if(dirty&&!stale)warn(true)
   else done()
  }
- function invalidate(){setProbe('');setTransport(undefined);setTools([]);expose([]);fail('')}
+ function invalidate(){setProbe('');setDuration(undefined);setTransport(undefined);setTools([]);fail('')}
  function connection(){
-  return {...(editing?{id:item?.id,version:item?.version}:{}),url:url.trim(),token:token.trim(),clear_token:clear}
+  let values:Record<string,string>|undefined
+  if(headers.trim()){
+   try{values=JSON.parse(headers)}catch{throw new Error('请按 JSON 对象格式填写附加请求头')}
+  }
+  return {...(editing?{id:item?.id,version:item?.version}:{}),url:url.trim(),token:token.trim(),clear_token:clear,
+   protocol,...(values?{headers:values}:{})}
  }
  async function verify(){
   test(true);fail('')
   try{
-   const res=await api<{probe:string;tools:ToolInfo[];transport:Asset['transport']}>('personal/probe',connection())
-   setProbe(res.probe);setTools(res.tools);setTransport(res.transport)
-   expose(exposed.filter(t=>res.tools.some(v=>v.name===t)))
+   const res=await api<{probe:string;tools:ToolInfo[];transport:Asset['transport'];duration_ms:number}>('personal/probe',connection())
+   setProbe(res.probe);setTools(res.tools);setTransport(res.transport);setDuration(res.duration_ms)
+   expose(global?[]:editing?exposed.filter(t=>res.tools.some(v=>v.name===t)):res.tools.map(t=>t.name))
   }catch(e){fail(asMsg(e))}
   finally{test(false)}
  }
+ function applyImport(value:ImportedServer){
+  setName(value.name);address(value.url);secret(value.token||'')
+  setProtocol(value.transport==='sse'?'sse':'streamable_http')
+  putHeaders(Object.keys(value.headers).length?JSON.stringify(value.headers,null,2):'')
+  wipe(editing);setMcpJson('');invalidate();change(true)
+ }
  async function importMcp(){
   setImporting(true);fail('')
-  try{const res=await api<{items:{name:string;url:string;token:string;transport:Asset['transport']}[]}>('personal/import-mcp',{json:mcpJson});const item=res.items[0];if(item){setName(item.name);address(item.url);secret(item.token||'');setTransport(item.transport);invalidate();change(true)}}catch(e){fail(asMsg(e))}finally{setImporting(false)}
+  try{
+   const res=await api<{items:ImportedServer[]}>('personal/import-mcp',{json:mcpJson})
+   setCandidates(res.items)
+   if(res.items.length===1)applyImport(res.items[0])
+  }catch(e){fail(asMsg(e))}
+  finally{setImporting(false)}
  }
  function setTool(key:string,names:string[]){
   const next={...bindings}
@@ -221,7 +241,7 @@ export function StudioDialog({kind,picked:{item,mode,seed},done}:{kind:AssetKind
   const props={...ref,kind,name:name.trim(),...sharing,publish:publishing}
   const copy=mode==='copy'&&!item?.mine&&item?.url===url?{source:item?.id}:{}
   const data=action?{...ref,kind,action:mode}:mode==='import'?{kind,markdown:body}:
-    kind==='mcp'?{...props,...connection(),...copy,probe,...(global?{global_tools:exposed}:{})}:
+    kind==='mcp'?{...props,...connection(),...copy,probe,...(global?{global_tools:exposed}:{enabled_tools:exposed})}:
      {...props,channel,description:description.trim(),content:body.trim(),...(kind==='skill'?{auto}:{skills:chosen,connections:bindings})}
   const fingerprint=JSON.stringify(data)
   if(key.current.fingerprint!==fingerprint)key.current={fingerprint,value:fresh()}
@@ -273,13 +293,33 @@ export function StudioDialog({kind,picked:{item,mode,seed},done}:{kind:AssetKind
       <Field required label={subject+'名称'}><Input required aria-label={subject+'名称'} maxLength={50} value={name} on={setName}
        placeholder={kind==='agent'?'例如 运营日报助手':kind==='skill'?'例如 询盘复盘':'例如 产品资料库'}/></Field>
       {kind==='mcp'?<>
-       <details className="studio-group"><summary>导入标准 MCP JSON <small>Claude Desktop / Cursor</small><ChevronDown size={15}/></summary><textarea className="control" rows={5} value={mcpJson} onChange={e=>setMcpJson(e.currentTarget.value)} placeholder={'{"mcpServers":{"资料":{"url":"https://example.com/mcp","headers":{"Authorization":"Bearer ..."}}}}'}/><Btn type="button" className="sm" onClick={()=>void importMcp()} busy={importing} disabled={!mcpJson.trim()}>导入并回填</Btn></details>
+       <details className="studio-group">
+        <summary>导入标准 MCP JSON <small>Claude Desktop / Cursor</small><ChevronDown size={15}/></summary>
+        <textarea className="control" rows={5} aria-label="标准 MCP JSON" value={mcpJson}
+         onChange={e=>{setMcpJson(e.currentTarget.value);setCandidates([])}}
+         placeholder={'{"mcpServers":{"资料":{"url":"https://example.com/mcp"}}}'}/>
+        <Btn className="sm" onClick={()=>void importMcp()} busy={importing} disabled={!mcpJson.trim()}>导入并回填</Btn>
+        {candidates.length>1&&<div className="mcp-candidates"><small>选择要配置的服务</small>
+         {candidates.map(row=><Btn key={row.name} className="sm" variant="soft" onClick={()=>applyImport(row)}>{row.name}</Btn>)}
+        </div>}
+       </details>
+       <Field label="传输协议">
+        <select className="control" aria-label="传输协议" value={protocol}
+         onChange={e=>{setProtocol(e.target.value==='sse'?'sse':'streamable_http');invalidate()}}>
+         <option value="streamable_http">Streamable HTTP</option><option value="sse">SSE</option>
+        </select>
+       </Field>
        <Field required label="服务地址"><Input type="url" required aria-label="服务地址" value={url} on={v=>{address(v);invalidate()}} placeholder="https://example.com/mcp"/></Field>
        <Field label="访问密钥"><Input type="password" autoComplete="new-password" aria-label="访问密钥" value={token} on={v=>{secret(v);wipe(false);invalidate()}}
         placeholder={editing&&item?.has_token?'已配置，留空保留原密钥':'按需填写 Bearer 令牌'}/></Field>
        {editing&&item?.has_token&&<label className="checkbox"><input type="checkbox" checked={clear} onChange={e=>{wipe(e.target.checked);secret('');invalidate()}}/>清除原密钥</label>}
-       <div className="studio-probe"><Btn onClick={verify} busy={testing} disabled={!url.trim()}><Plug size={15}/>测试连接</Btn>
-        <small aria-live="polite">{probe?'连接成功 · '+tools.length+' 个工具':tools.length?'上次检测到 '+tools.length+' 个工具':!plain?'支持 HTTP 和 HTTPS · Streamable HTTP':''}
+       <details className="studio-group" open={!!headers}>
+        <summary>附加请求头 <small>{item?.header_names?.length?'已配置 '+item.header_names.join('、'):'可选'}</small><ChevronDown size={15}/></summary>
+        <textarea className="control" aria-label="附加请求头 JSON" rows={3} value={headers} onChange={e=>{putHeaders(e.target.value);invalidate()}}
+         placeholder={'例如 {"X-Workspace":"团队编号"}，留空保留已配置内容，填 {} 清空'}/>
+       </details>
+       <div className="studio-probe"><Btn aria-label="测试连接" onClick={verify} busy={testing} disabled={!url.trim()}><Plug size={15}/>测试连接并拉取工具</Btn>
+        <small aria-live="polite">{probe?'连接成功 · '+tools.length+' 个工具 · '+duration+' 毫秒':tools.length?'上次检测到 '+tools.length+' 个工具':!plain?'支持 HTTP 和 HTTPS':''}
          {plain&&<>{tools.length?' · ':''}{transport==='local'?'服务器本机直连':'HTTP 明文传输，请使用可信地址'}</>}</small></div>
       </>:<>
        <Field label="用途说明"><Input aria-label="用途说明" value={description} on={setDescription} maxLength={240} placeholder="简要说明在什么情况下使用"/></Field>
@@ -302,7 +342,7 @@ export function StudioDialog({kind,picked:{item,mode,seed},done}:{kind:AssetKind
           {servers.map(s=><div className="studio-bind" key={s.id}>
            <b>{s.name}</b>
            {!s.mine&&s.has_token?<small>请先从 MCP 接入复制服务并填写个人密钥。</small>:
-             <ToolRows items={s.tools||[]} selected={bindings[s.id]||[]} update={n=>setTool(s.id,n)}/>}
+             <ToolRows items={(s.tools||[]).filter(t=>!s.enabled_tools||s.enabled_tools.includes(t.name))} selected={bindings[s.id]||[]} update={n=>setTool(s.id,n)}/>}
           </div>)}
           {Object.keys(bindings).filter(k=>!servers.some(s=>s.id===k)).map(k=><label key={k} className="checkbox"><input type="checkbox" checked onChange={()=>setTool(k,[])}/>服务不可用，取消引用</label>)}
           {!servers.length&&!Object.keys(bindings).length&&<small>可以在「MCP 接入」添加个人服务。</small>}
@@ -311,7 +351,7 @@ export function StudioDialog({kind,picked:{item,mode,seed},done}:{kind:AssetKind
       </>}
       {can('admin')&&<>
        {(!item?.global_item||creating)&&<label className="checkbox studio-global">
-        <input type="checkbox" checked={global} onChange={e=>{company(e.target.checked);if(!e.target.checked&&!can('shop_chat')){setChannel('chat');choose([])}}}/>{kind==='mcp'?'设为全局 MCP 服务':'设为全局'+subject}
+        <input type="checkbox" checked={global} onChange={e=>{company(e.target.checked);if(kind==='mcp')expose(e.target.checked?[]:tools.map(t=>t.name));if(!e.target.checked&&!can('shop_chat')){setChannel('chat');choose([])}}}/>{kind==='mcp'?'设为全局 MCP 服务':'设为全局'+subject}
        </label>}
        {global&&<details className="studio-group" open={creating||!item?.global_item}>
         <summary>使用角色 <small>{selectedRoles.length===applicable.length?'所有适用角色':selectedRoles.map(r=>d.roles[r]).join('、')||'请至少选一项'}</small><ChevronDown size={15}/></summary>
@@ -321,7 +361,8 @@ export function StudioDialog({kind,picked:{item,mode,seed},done}:{kind:AssetKind
       </>}
       {kind==='mcp'&&tools.length>0&&<section>
        {global&&<><h3>全局开放的工具</h3><small>所选角色的智能体可直接调用这些工具，密钥由服务器保管。</small></>}
-       <ToolRows items={tools} selected={exposed} update={global?expose:undefined}/>
+       {!global&&<small>已勾选工具在默认助手中可用，自定义助手可单独指定。</small>}
+       <ToolRows items={tools} selected={exposed} update={expose}/>
       </section>}
      </fieldset>}
    </div>
@@ -348,7 +389,7 @@ function ToolRows({items,selected=[],update}:{items:ToolInfo[];selected?:string[
   {items.length>5&&<Find placeholder="搜索工具" value={q} on={search}/>}
   <div>{shown.map(t=><label key={t.name}>
    {update&&<input type="checkbox" aria-label={t.name} checked={selected.includes(t.name)} onChange={()=>update(toggle(selected,t.name))}/>}
-   <span><b>{t.name}</b><small>{t.description||'未提供说明'}</small></span>
+   <span><b>{t.name}</b><small className={t.readonly?'tool-readonly':'tool-confirm'}>{t.readonly?'只读':'写入 · 执行前需确认'}</small><small>{t.description||'未提供说明'}</small></span>
   </label>)}</div>
  </div>
 }

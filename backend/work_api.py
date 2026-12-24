@@ -1,5 +1,6 @@
 """Authenticated exports, files and approved cloud actions for the browser."""
 from urllib.parse import quote
+from threading import Lock
 from fastapi import BackgroundTasks, APIRouter, Request, Response, UploadFile, File, Form
 from . import workspace_files,auth,db,artifacts,config,excel,cloud,grids,worktools,ai_access,admin,permissions,skills,agent_space
 from .core import need,only,period,trace,require,txt,Rule,day
@@ -40,43 +41,109 @@ def export(req:Request,d:dict):
 def listing(req:Request):
     with db.Session() as s:return dict(items=artifacts.listing(auth.current(req,s)))
 
-@router.get("/skill-hub")
-def skill_hub_view(req:Request):
-    with db.Session() as s:
-        u=auth.current(req,s); ai_access.require_flag(u,"library")
-        return dict(items=skill_hub.scan(configured_keys=skill_hub.configured_keys(s,u)),credentials=skill_hub.credentials(s,u),can_sync=can_sync(u))
+_sync_lock = Lock()
+_sync = {"phase":"idle", "done":0, "total":0}
 
+
+def skill_settings(user, store):
+    from . import shop_agent
+    from .core import rights
+    manage = "admin" in rights(user) or user.role == "owner"
+    stores = shop_agent.shops() if manage and "shop" in ai_access.flags(user) else []
+    need(not store or store in stores, "没有该店铺的配置权限。",403,"FORBIDDEN")
+    return manage, stores
+
+
+@router.get("/skill-hub")
 @router.get("/skill-center")
-def skill_center(req:Request):
+def skill_center(req:Request, store:str=""):
     with db.Session() as s:
-        u=auth.current(req,s); flags=ai_access.flags(u)
-        rows=list(skill_hub.scan(configured_keys=skill_hub.configured_keys(s,u)))
-        for item in skills.visible(u,flags,skills.catalog(s)):
-            rows.append(dict(id=item["id"],name=item["name"],description=item.get("description","")[:300],source="custom" if not item.get("builtin") else "local",
-                             status="ready" if item.get("usable") else "disabled",missing=[],access="write_confirm" if item.get("tools") else "readonly",path="",credentials=[],side_effect=False))
-        return dict(items=rows,credentials=skill_hub.credentials(s,u),can_sync=can_sync(u))
+        user = auth.current(req,s)
+        ai_access.require_flag(user,"library")
+        flags = ai_access.flags(user)
+        manage, stores = skill_settings(user,store)
+        rows = []
+        if "playbooks" in flags or manage:
+            catalog = skill_hub.scan(configured_keys=skill_hub.configured_keys(s,user,store),
+                                     disabled=skill_hub.disabled_for(user))
+            for item in catalog:
+                if not item["installed"]:
+                    continue
+                public = {k:v for k,v in item.items() if k not in {"path","credentials"}}
+                public["executable"] = bool(skill_hub.scripts(item))
+                public["managed"] = True
+                if item["credentials"] and "shop" not in flags:
+                    public["status"] = "disabled"
+                    public["restricted"] = True
+                rows.append(public)
+        for item in skills.visible(user, flags, skills.catalog(s)):
+            rows.append(dict(id=item["id"],name=item["name"],description=item.get("description","")[:300],
+                             source="custom" if not item.get("builtin") else "local",
+                             status="ready" if item.get("usable") else "disabled",missing=[],
+                             access="readonly"))
+        return dict(items=rows,credentials=skill_hub.credentials(s,user,store) if manage else {},
+                    stores=stores, can_configure=manage, can_sync=can_sync(user), sync=dict(_sync))
+
+
+@router.post("/skill-hub-state")
+def enable_hub_skill(req:Request,d:dict):
+    only(d,("id","enabled"))
+    with db.write() as (session, workspace):
+        user = auth.current(req,session)
+        need(can_sync(user),"没有更新技能目录的权限。",403,"FORBIDDEN")
+        sid = txt(d.get("id"),"技能编号",96)
+        skill_hub.get(sid)
+        need(type(d.get("enabled")) is bool,"请选择启用状态。")
+        disabled = skill_hub.disabled_for(user)
+        if d["enabled"]:
+            disabled.discard(sid)
+        else:
+            disabled.add(sid)
+        workspace.options = {**workspace.options,"disabled_hub_skills":sorted(disabled)}
+        trace(session,user,"启用目录技能" if d["enabled"] else "停用目录技能",sid)
+        return {"enabled":d["enabled"]}
+
 
 @router.post("/skill-hub-sync")
 def skill_hub_sync(req:Request,background:BackgroundTasks):
-    only({},())
     with db.Session() as s:
-        u=auth.current(req,s); need(can_sync(u),"没有更新技能目录的权限。",403)
-        actor=u.id
+        user=auth.current(req,s)
+        need(can_sync(user),"没有更新技能目录的权限。",403,"FORBIDDEN")
+        actor=user.id
+    need(_sync_lock.acquire(blocking=False),"技能同步正在进行。",409)
+    _sync.update(phase="fetching",done=0,total=0)
+    def verify():
+        with db.Session() as s:
+            current=auth.current(req,s)
+            need(current.id==actor and can_sync(current),"权限已变化。",403,"FORBIDDEN")
     def refresh():
-        from scripts.sync_skills import sync
         try:
-            sync()
-            with db.Session.begin() as s:trace(s,s.get(User,actor),"同步 next-1688 技能","技能中心","16 项官方技能")
-        except Exception:pass
+            from scripts.sync_skills import sync
+            result=sync(runtime=skill_hub.runtime_path(), verify=verify,
+                        progress=lambda n,total:_sync.update(done=n,total=total))
+            with db.Session.begin() as s:
+                trace(s,s.get(User,actor),"同步 next-1688 技能","技能中心",f"{result['synced']} 项官方技能")
+            _sync.update(phase="done")
+        except Exception:
+            _sync.update(phase="failed")
+        finally:
+            _sync_lock.release()
     background.add_task(refresh)
-    return {"phase":"fetching"}
+    return dict(_sync)
+
 
 @router.post("/skill-credentials")
 def skill_credentials(req:Request,d:dict):
-    only(d,("store","ALI_1688_AK","JST_APP_KEY","JST_APP_SECRET","JST_ACCESS_TOKEN"))
+    only(d,("store",*skill_hub.CREDENTIALS))
     with db.write() as (s,ws):
-        u=auth.current(req,s); ai_access.require_flag(u,"library")
-        return skill_hub.save_credentials(s,u,d,d.get("store",""))
+        u=auth.current(req,s)
+        ai_access.require_flag(u,"library")
+        store=txt(d.get("store"),"店铺",64,False)
+        skill_settings(u,store)
+        result=skill_hub.save_credentials(s,u,d,store)
+        trace(s,u,"更新技能凭据",store or "工作区")
+        return result
+
 
 @router.post("/upload")
 def upload(req:Request,file:UploadFile=File(...),folder:str=Form("")):

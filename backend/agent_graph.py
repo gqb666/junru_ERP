@@ -639,6 +639,10 @@ async def save(state: ChatState, runtime: Runtime[TurnContext]):
             turn.task.incomplete = "、".join(turn.task.file_gaps.values())
         elif turn.partial:
             turn.task.incomplete = "部分操作未执行"
+        elif (any(not r["result"].get("success") for r in ctx.records)
+              and not any(r["result"].get("success") and r["tool"] not in agent_runtime.deliverables.DIRECTORY
+                          for r in ctx.records)):
+            turn.task.incomplete = "没有取得可用的执行结果"
     if turn.task.incomplete:
         ctx.log.steps[-1]["incomplete"] = True
     turn.task.delivery = agent_runtime.deliverables.outcome(turn, ctx.records)

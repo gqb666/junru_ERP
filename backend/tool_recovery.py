@@ -62,7 +62,7 @@ def stops_scope(turn, job, code):
     if code in TRANSIENT or job.name in {"web_fetch", "web_search"}:
         return False
     if job.name in {"create_workbook", "draw_chart", "run_python", "execute_script",
-                   "load_skill", "search_skills", "inspect_tables", "batch_read_tools"}:
+                   "load_skill", "search_skills", "inspect_tables", "batch_read_tools", "run_skill_script"}:
         return False
     # Preserve the existing protections on unresolved ledger objects, store
     # bindings and unfamiliar write outcomes. These are not network failures.

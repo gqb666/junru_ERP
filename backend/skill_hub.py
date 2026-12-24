@@ -2,7 +2,7 @@
 from __future__ import annotations
 import json, os, re, subprocess, sys, tempfile
 from pathlib import Path
-from . import artifacts, config, permissions
+from . import artifacts, config, permissions, db, skill_catalog
 from .core import Rule, need, rights, txt
 
 ROOT=config.ROOT/"skills_hub"
@@ -14,33 +14,31 @@ def _manifest():
     try:return json.loads(MANIFEST.read_text(encoding="utf8"))
     except (OSError,ValueError):return {"skills":[]}
 
-def _meta(path):
-    raw=path.read_text(encoding="utf8",errors="replace")[:12000]
-    front={}
-    if raw.startswith("---"):
-        end=raw.find("\n---",3)
-        if end>0:
-            for line in raw[3:end].splitlines():
-                if ":" in line:
-                    key,value=line.split(":",1);front[key.strip()]=value.strip().strip('"\'')
-    name=front.get("name") or path.parent.name
-    description=front.get("description") or next((l[1:].strip() for l in raw.splitlines() if l.startswith("# ")),name)
-    metadata=front.get("metadata","")
-    credentials=["ALI_1688_AK"] if "1688" in name else []
-    if "JST" in metadata or "jushuitan" in name:credentials += ["JST_APP_KEY","JST_APP_SECRET","JST_ACCESS_TOKEN"]
-    return name[:120],description[:300],credentials
+def runtime_path():
+    return config.HOME / "skills-hub"
+
+
+def settings(user):
+    return permissions.workspace(user).options
+
+
+def disabled_for(user):
+    return set(settings(user).get("disabled_hub_skills", ()))
+
 
 def credentials(s,u,store=""):
     data=permissions.workspace(u).options.get("skill_credentials_enc","")
     try:values=json.loads(config.decrypt(data)) if data else {}
     except Exception:values={}
-    values=values.get(store or "workspace",{}) if isinstance(values,dict) else {}
-    return {key:bool(values.get(key)) for key in CREDENTIALS}
+    workspace = values.get("workspace", {}) if isinstance(values, dict) else {}
+    selected = values.get(store, {}) if store and isinstance(values, dict) else {}
+    return {key:bool(selected.get(key) or workspace.get(key) or os.getenv(key)) for key in CREDENTIALS}
 
 def save_credentials(s,u,data,store=""):
     need("admin" in rights(u) or u.role=="owner","仅管理员可以配置技能凭据。",403,"FORBIDDEN")
     need(isinstance(data,dict),"凭据格式有误。",422)
-    values={key:str(data[key]) for key in CREDENTIALS if data.get(key)}
+    values={key:txt(data[key],key,4096) for key in CREDENTIALS if data.get(key)}
+    need(values, "请至少填写一项需要更新的凭据。")
     ws=permissions.workspace(u)
     all_values={}
     old=ws.options.get("skill_credentials_enc","")
@@ -57,90 +55,181 @@ def configured_keys(s=None, u=None, store=""):
         keys.update(key for key,ready in credentials(s,u,store).items() if ready)
     return keys
 
-def scan(root=None, configured_keys=()):
-    root=root or ROOT
-    configured=set(configured_keys or ())
-    configured.update(key for key in CREDENTIALS if os.getenv(key))
-    manifest={x["id"]:x for x in _manifest().get("skills",[]) if isinstance(x,dict)}
-    rows=[]
-    for path in root.rglob("SKILL.md") if root.is_dir() else ():
-        if ".git" in path.parts:continue
-        sid=path.parent.name; name,description,required=_meta(path)
-        item=manifest.get(sid,{})
-        missing=[x for x in required if x not in configured]
-        rows.append(dict(id=sid,name=name,description=description,source="official_1688" if "next-1688" in path.parts else "local",
-                         status="needs_config" if missing else "ready",missing=missing,access="write_confirm" if item.get("side_effect") else "readonly",
-                         path=str(path.parent),credentials=required,side_effect=bool(item.get("side_effect"))))
-    existing={x["id"] for x in rows}
-    for sid,item in manifest.items():
-        if sid in existing:continue
-        rows.append(dict(id=sid,name=sid,description="官方技能尚未同步到本机。",source="official_1688",status="disabled",missing=[],access="write_confirm" if item.get("side_effect") else "readonly",path="",credentials=item.get("credentials",[]),side_effect=bool(item.get("side_effect"))))
-    return sorted(rows,key=lambda x:x["id"])
+def scan(root=None, configured_keys=(), disabled=()):
+    configured = set(configured_keys) | {key for key in CREDENTIALS if os.getenv(key)}
+    manifest = {x["id"]:x for x in _manifest().get("skills", [])}
+    active = skill_catalog.overlays(runtime_path(), manifest) if root is None else {}
+    rows = {}
+    for path, official in skill_catalog.documents(root or ROOT, active):
+        sid = path.parent.name
+        if sid in rows or not official and sid in manifest:
+            continue
+        rows[sid] = skill_catalog.describe(path, manifest.get(sid, {}), CREDENTIALS,
+                                           configured, disabled, official)
+    for sid, item in manifest.items():
+        if sid in rows:
+            continue
+        effect = bool(item.get("side_effect"))
+        rows[sid] = dict(id=sid,name=sid,description="未安装",source="official_1688",
+                         status="disabled",missing=[],access="write_confirm" if effect else "readonly",
+                         path="",credentials=item.get("credentials",[]),side_effect=effect,installed=False)
+    return sorted(rows.values(), key=lambda x: (x["source"],x["id"]))
 
-def get(skill_name):
-    rows={x["id"]:x for x in scan()}; item=rows.get(skill_name)
-    need(item and item["status"]!="disabled","技能未注册或尚未同步。",404,"SKILL_NOT_FOUND")
+
+def available(s, user, store=""):
+    return [row for row in scan(configured_keys=configured_keys(s,user,store), disabled=disabled_for(user))
+            if row["status"] != "disabled"]
+
+
+def get(skill_name, *, user=None):
+    rows = scan(disabled=disabled_for(user) if user is not None else ())
+    item = next((x for x in rows if x["id"] == skill_name), None)
+    need(item and item["status"] != "disabled", "技能未注册、已停用或尚未同步。", 404, "SKILL_NOT_FOUND")
     return item
 
-def load(skill_name,offset=0):
-    item=get(skill_name); path=Path(item["path"])/"SKILL.md"
-    need(path.is_file(),"技能正文不存在，请重新同步。",404,"SKILL_NOT_FOUND")
-    body=path.read_text(encoding="utf8",errors="replace"); need(0<=offset<=len(body),"技能段落位置无效。",422,"SKILL_OFFSET")
-    chunk=body[offset:offset+8000]
-    return dict(id=skill_name,title=item["name"],summary=item["description"],
-                category="1688 经营" if item.get("source")=="official_1688" else "文档与通用",
-                guide=chunk,offset=offset,total=len(body),more=offset+len(chunk)<len(body),
-                mode="mapped" if item.get("side_effect") else "guide",tools=[],provider_tools=[])
 
-def side_effect(skill_name):return bool(get(skill_name).get("side_effect"))
+def guide(item):
+    return dict(id=item["id"], title=item["name"][:80], summary=item["description"][:240],
+                category=item["category"][:60], mode="mapped" if item["side_effect"] else "guide",
+                tools=["run_skill_script"] if item["status"] == "ready" and scripts(item) else [],
+                status=item["status"], access=item["access"], missing=item["missing"])
+
+
+def scripts(item):
+    if not item.get("path"):
+        return []
+    return skill_catalog.registered_files(Path(item["path"]))
+
+
+def search(s, user, args, legacy):
+    """Merge before paging so offsets and exact IDs have identical semantics."""
+    query = args.get("query", "").strip().casefold()
+    terms = query.replace("-", " ").split()
+    rows = {r["id"]: r for r in legacy}
+    for item in available(s, user):
+        rows.pop(item["id"], None)
+        # Employees see usable matches by default. Exact requests can always
+        # inspect the guide and learn which dependencies are missing.
+        if item["status"] != "ready" and user.role not in {"owner", "admin"} and query not in (
+                item["id"].casefold(), item["name"].casefold()):
+            continue
+        line = " ".join([item["id"],item["name"],item["description"],item["category"]])
+        if all(term in line.replace("-", " ").casefold() for term in terms):
+            rows[item["id"]] = guide(item)
+    ranked = sorted(rows.values(), key=lambda r: (r["id"].casefold() != query, r["mode"] == "dependency", r["id"]))
+    offset = args.get("offset", 0)
+    return dict(items=ranked[offset:offset+args.get("limit", 10)], total=len(ranked))
+
+
+def load(skill_name, offset=0, reference="", *, item=None):
+    item = item or get(skill_name)
+    base = Path(item["path"])
+    path = (skill_catalog.resolve_file(item, reference, reference=True)
+            if reference else base / "SKILL.md")
+    body = path.read_text(encoding="utf-8-sig",errors="replace")
+    need(type(offset) is int and 0 <= offset <= len(body),"技能段落位置无效。",422,"GUIDE_LOOKUP")
+    chunk = body[offset:offset+8000]
+    return guide(item) | dict(guide=chunk,offset=offset,total=len(body),more=offset+len(chunk)<len(body),
+                              references=skill_catalog.registered_files(base,references=True)[:200],
+                              scripts=scripts(item)[:100], provider_tools=[])
+
+
+def read_guide(s, user, args, legacy):
+    sid = args["id"]
+    need(sid not in disabled_for(user), "该技能已停用。", 403, "FORBIDDEN")
+    item = next((row for row in available(s,user) if row["id"] == sid), None)
+    if item:
+        return load(sid, args.get("offset",0), args.get("reference",""), item=item)
+    need(not args.get("reference"), "当前技能没有该参考文件。",422,"GUIDE_LOOKUP")
+    return legacy()
+
+
+def side_effect(skill_name):
+    return bool(get(skill_name).get("side_effect"))
+
 
 def _redact(text,secrets):
     result=text
     for value in secrets:
         if value:result=result.replace(value,"[REDACTED]")
-    return SECRET_RE.sub(lambda m:m.group(0).split()[0]+" [REDACTED]",result)
+    return SECRET_RE.sub("[REDACTED]",result)
 
 def run(turn,args,records=()):
-    skill=txt(args.get("skill_name"),"技能名称",120); item=get(skill)
-    path=txt(args.get("script_path"),"脚本路径",300)
-    need(not Path(path).is_absolute() and "\\" not in path and ".." not in Path(path).parts,"脚本路径不在技能目录内。",403,"SKILL_PATH")
-    script=(Path(item["path"])/path).resolve(); base=Path(item["path"]).resolve()
-    need(script.is_relative_to(base) and script.is_file(),"脚本未在已注册技能目录中。",403,"SKILL_PATH")
-    values=credentials_for_turn(turn,item)
-    env={k:v for k,v in os.environ.items() if k in ("PATH","SYSTEMROOT","WINDIR")}
+    """Run one registered entry with a private, empty working directory."""
+    sid = txt(args.get("skill_name"),"技能名称",120)
+    item = get(sid)
+    path = txt(args.get("script_path"),"脚本路径",300)
+    script = skill_catalog.resolve_file(item, path)
+    values = credentials_for_turn(turn, item | {"store":args.get("store","")})
+    missing = sorted(set(item["credentials"]) - values.keys())
+    need(not missing, "请先在技能中心配置 " + "、".join(missing),422,"SKILL_CONFIG")
+    argv = args.get("args", [])
+    need(isinstance(argv, list) and len(argv) <= 30 and all(isinstance(x,str) for x in argv),
+         "脚本参数应为字符串数组。",422,"TASK_INPUT")
+    for value in argv:
+        candidate = value.partition("=")[2] if value.startswith("-") and "=" in value else value
+        need(not Path(candidate).is_absolute() and ".." not in Path(candidate.replace("\\","/")).parts
+             and "\x00" not in candidate, "脚本文件名应使用任务内的相对路径。",422,"TASK_INPUT")
+    engine = sys.executable if script.suffix.lower() == ".py" else "node"
+    env = {k:v for k,v in os.environ.items() if k in ("PATH","SYSTEMROOT","WINDIR")}
     env.update(values)
-    suffix=script.suffix.lower()
-    command=[sys.executable,str(script)] if suffix==".py" else ["node",str(script)] if suffix in (".js",".mjs") else [str(script)]
-    if isinstance(args.get("args"),list):command.extend(str(x) for x in args["args"][:30])
-    before={p:(p.stat().st_mtime_ns,p.stat().st_size) for p in base.rglob("*") if p.is_file() and p.suffix.lower() in {".html",".xlsx",".pdf",".png",".csv"}}
-    try:proc=subprocess.run(command,cwd=base,env=env,text=True,capture_output=True,timeout=120)
-    except (OSError,subprocess.TimeoutExpired) as exc:raise Rule("技能脚本执行失败。",502,"SKILL_FAILED") from exc
-    stdout=_redact(proc.stdout,values.values()); stderr=_redact(proc.stderr,values.values())
-    files=[]
-    if proc.returncode==0:
-        after={p:(p.stat().st_mtime_ns,p.stat().st_size) for p in base.rglob("*") if p.is_file() and p.suffix.lower() in {".html",".xlsx",".pdf",".png",".csv"}}
-        changed=[p for p,state in after.items() if before.get(p)!=state]
-        if changed:
-            with __import__("backend.db",fromlist=["Session"]).Session() as s:
-                user=turn.verify(s)
-            for source in changed[:40]:
-                raw=source.read_bytes()
-                if not raw or len(raw)>artifacts.LIMIT:continue
-                relative=source.relative_to(base).as_posix().replace("/","_")
-                name=re.sub(r"[^A-Za-z0-9_.-]","_",f"{skill}_{relative}")[:105]
-                item=artifacts.save(user,name,raw,"program")
-                files.append(artifacts.public(item))
-                evidence=getattr(turn,"evidence",None)
-                if evidence is not None:
-                    evidence.sources.append(dict(title=item["name"],file_id=item["id"],file_kind=item["kind"],tool="run_skill_script"))
-    return dict(skill_name=skill,script_path=path,exit_code=proc.returncode,stdout=stdout[:48000],stderr=stderr[:12000],success=proc.returncode==0,files=files)
+    with tempfile.TemporaryDirectory(prefix="junru-skill-job-") as tmp:
+        env.update(HOME=tmp, USERPROFILE=tmp, TMP=tmp, TEMP=tmp, TMPDIR=tmp, SKILL_ROOT=tmp,
+                   PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1")
+        try:
+            proc = subprocess.run([engine, str(script), *argv], cwd=tmp, env=env, stdin=subprocess.DEVNULL,
+                                  text=True, encoding="utf8", errors="replace", capture_output=True, timeout=120)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise Rule("无法启动技能脚本或运行超时，请检查运行环境。",502,"SKILL_FAILED") from exc
+        stdout = _redact(proc.stdout,values.values()).replace(tmp,"[任务目录]")
+        stderr = _redact(proc.stderr,values.values()).replace(tmp,"[任务目录]")
+        outputs = save_products(turn, Path(tmp), values) if proc.returncode == 0 else []
+    return dict(skill_name=sid,script_path=path,exit_code=proc.returncode,stdout=stdout[:48000],
+                stderr=stderr[:12000],success=proc.returncode==0,files=outputs)
+
+
+def save_products(turn, folder, values):
+    types = {".html",".xlsx",".pdf",".png",".csv"}
+    files = [p for p in sorted(folder.rglob("*")) if p.suffix.lower() in types and p.is_file()
+             and not p.is_symlink() and p.resolve().is_relative_to(folder.resolve())]
+    if not files:
+        return []
+    need(len(files) <= 20, "产物过多，请分批输出。",422,"SKILL_OUTPUT")
+    outputs = []
+    with db.Session() as session:
+        user = turn.verify(session)
+        for path in files:
+            need(0 < path.stat().st_size <= artifacts.LIMIT, "脚本文件为空或过大。",422,"SKILL_OUTPUT")
+            raw = path.read_bytes()
+            need(not any(secret.encode() in raw for secret in values.values() if secret),
+                 "输出中包含凭据，未发布文件。",422,"SKILL_OUTPUT")
+            stem = path.relative_to(folder).with_suffix("").as_posix().replace("/", "_")[:94]
+            name = re.sub(r"[^\w.-]", "_", stem).replace("..", "_").strip(".") or "报告"
+            item = artifacts.save(user, name + path.suffix.lower(), raw, "program")
+            outputs.append({k:item[k] for k in ("name","kind","size")})
+            turn.evidence.sources.append(dict(title=item["name"], file_id=item["id"],file_kind=item["kind"],
+                                              tool="run_skill_script",month=getattr(turn,"month","")))
+    return outputs
+
 
 def credentials_for_turn(turn,item):
-    with __import__("backend.db",fromlist=["Session"]).Session() as s:
-        user=turn.verify(s)
-        configured=credentials(s,user,getattr(turn,"shop_scope",""))
-        row=permissions.workspace(user).options.get("skill_credentials_enc","")
-        try:all_values=json.loads(config.decrypt(row)) if row else {}
-        except Exception:all_values={}
-    values=all_values.get(getattr(turn,"shop_scope","") or "workspace",{}) if isinstance(all_values,dict) else {}
+    from . import ai_access, shop_agent
+    with db.Session() as s:
+        user = turn.verify(s)
+        need(ai_access.permitted(user,"run_skill_script") and "run_skill_script" in turn.allowed,
+             "当前账号未获技能执行权限。",403,"FORBIDDEN")
+        need(item["id"] not in disabled_for(user), "该技能已停用。",403,"FORBIDDEN")
+        store = item.get("store")
+        if item["credentials"]:
+            need("shop" in ai_access.flags(user), "当前账号未获得店铺权限。",403,"FORBIDDEN")
+        if store:
+            names = [k for k in shop_agent.shops() if k == store or k.removeprefix("1688") == store]
+            need(len(names)==1, "该店铺未授权。",403,"FORBIDDEN")
+            store = names[0]
+        encrypted = settings(user).get("skill_credentials_enc","")
+        saved = json.loads(config.decrypt(encrypted)) if encrypted else {}
+    values = {k:os.getenv(k,"") for k in CREDENTIALS}
+    values.update(saved.get("workspace", {}))
+    if store:
+        values.update(saved.get(store, {}))
     return {k:values[k] for k in item.get("credentials",[]) if values.get(k)}

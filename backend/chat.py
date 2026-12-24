@@ -374,7 +374,7 @@ class Turn:
             # Keep the public MCP strict. A chat model can echo a slash command,
             # the UI's guide: key or the display title instead of the catalog ID.
             keys=set(raw)&{"id","name","skill_id"}
-            need(len(keys)==1 and set(raw)-keys<={"offset"},"请按技能检索返回的 id 读取，可选填 offset。",
+            need(len(keys)==1 and set(raw)-keys<={"offset","reference"},"请按技能检索返回的 id 读取，可选填 offset。",
                  422,"GUIDE_LOOKUP")
             key=keys.pop()
             code=knowledge.bound_id(self,raw[key]) if self.knowledge and self.knowledge.public else ''
@@ -384,7 +384,7 @@ class Turn:
                     u=self.verify(s)
                     candidate=str(raw[key]).strip()
                     try:
-                        code=skill_hub.get(candidate)["id"]
+                        code=skill_hub.get(candidate.removeprefix("guide:"), user=u)["id"]
                     except Rule:
                         code=playbooks.chat_guide_id(s,u,candidate,self.shop)
             raw={**raw,"id":code}
@@ -462,7 +462,7 @@ class Turn:
                 need(acl.permitted(u,tool),"广告查询权限已变化",403,"FORBIDDEN")
                 value=self.plans.run(tool.removeprefix("shop_1688_"),args)
             elif self.shop and tool in shop_agent.GUIDES:
-                value=shop_agent.guide_call(u,tool,args)
+                value=shop_agent.guide_call(u,tool,args,s)
             elif tool in web_tools.TOOLS:
                 value=web_tools.run(tool,args)
             elif self.shop and tool in shop_agent.SHEETS:
@@ -860,6 +860,10 @@ def describe(plan,name,args):
 
 
 def outcome(name,d):
+    if name == "web_search":
+        return f"找到 {len(d['results'])} 条网页结果"
+    if name == "web_fetch":
+        return "已读取网页 · " + str(len(d["text"])) + " 字"
     if name in agent_runtime.LABELS or name in (shop_batch.NAME,table_details.TOOL):return d["summary"]
     if name.startswith(remote_mcp.PREFIX):return "已收到外部工具结果"
     if name=="read_file":return "已读取 "+str(len(d.get("text","")))+" 字"
@@ -971,7 +975,7 @@ def groups(pending,limit):
 
 
 async def dispatch_queries(turn,jobs):
-    """Each task owns a separate MCP session. Only the stream task publishes
+    """Independent calls share the authorized registry. Only the stream task publishes
     progress and mutates the conversation, in particular the buyer row map."""
     if not jobs:return
     events=asyncio.Queue()

@@ -1,7 +1,7 @@
 import {lazy,Suspense,useRef,useState} from 'react'
 import {MessageBody} from './ReplyMarkdown'
 import Bubble from '@ant-design/x/es/bubble/Bubble'
-import {ArrowUpRight,ChevronDown,Copy,FilePenLine,RotateCcw,Table2} from 'lucide-react'
+import {ArrowUpRight,ChevronDown,Copy,FilePenLine,Globe2,RotateCcw,Table2} from 'lucide-react'
 import {FileCard} from './WorkChart'
 import {copy,noFilter,useApp,type ChatSource} from './domain'
 import {Btn,Mark,Notice} from './ui'
@@ -25,6 +25,17 @@ function approvalSummary(value:Attempt['approval']):string{
 
 function SourceLink({source:s}:{source:ChatSource}){
  const {data:d,refresh,show,go,can}=useApp()
+ if(s.url){
+  try{
+   const page=new URL(s.url)
+   if(['http:','https:'].includes(page.protocol)&&!page.username&&!page.password){
+    const subtitle=[page.hostname,s.published_at?.slice(0,10)].filter(Boolean).join(' · ')
+    return <a className="chat-source web-source" href={page.href} title={s.title} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
+     <Globe2 size={15}/><span>{s.title}<small>{subtitle}</small></span><ArrowUpRight size={14}/>
+    </a>
+   }
+  }catch{/* A malformed legacy link stays inert. */}
+ }
  const route=s.route&&pages.some(p=>p.id===s.route&&can(p.right))?s.route:undefined
  const direct=s.id&&s.kind&&(
   s.kind==='order'&&can('view_orders')&&d.orders.some(row=>row.id===s.id)||

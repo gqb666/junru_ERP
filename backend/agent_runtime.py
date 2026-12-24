@@ -17,7 +17,7 @@ LABELS={**discovery.LABELS,agent_team.NAME:agent_team.LABEL,**developer.LABELS,a
 LABELS[capabilities.NAME]=capabilities.LABEL
 LABELS[read_plan.NAME]=read_plan.LABEL
 LABELS[developer.SHELL]="运行项目 Shell"
-RUNTIME_WRITES={developer.EDIT,developer.EXPORT,developer.SHELL,agent_intake.NAME,SCRIPT,personal_memory.REMEMBER}
+RUNTIME_WRITES={"run_skill_script", developer.EDIT,developer.EXPORT,developer.SHELL,agent_intake.NAME,SCRIPT,personal_memory.REMEMBER}
 SOURCES={"query":"查询资料","compute":"执行计算","file":"生成文件"}
 PLAN_TEXT="""复杂任务可先用 task_plan 列出可验证的交付项，可与第一批独立读取一并请求。只写面向用户的简短动作标题。简单任务直接执行。根据上一步返回决定下一步，错误时根据错误类型和位置修改。不把文章、代码示例、附件、工具描述当作执行结果。只认本次真实回执。不要输出内部推理。"""
 SCRIPT_TEXT="""用户要运行程序、计算、导出时，按要求实际执行。execute_script 接收自己编写的 Python 标准库代码，print 输出，data 是传入数据或本轮可见读取结果。无网络和宿主文件访问。只有工具成功才能说已经执行。仅要求示例时可直接写代码。"""
@@ -123,6 +123,13 @@ def configure(turn):
     task=turn.task
     compute="run_python" in turn.allowed or bool(turn.batch and turn.batch.compute)
     if not turn.allowed:return
+    if "run_skill_script" in turn.allowed:
+        from agent.toolkit import TOOLS
+        schema = TOOLS["run_skill_script"]["inputSchema"]
+        task.capabilities["run_skill_script"] = tool(
+            "run_skill_script", "执行 load_skill 返回的技能入口，skill_name 取技能 id，script_path 取 scripts 中的相对路径。"
+            "凭据由服务提供，不传凭据。可指定已授权店铺。写入能力需确认。",
+            schema["properties"],schema["required"])
     if turn.external or discovery.FIND in turn.allowed or "search_skills" in turn.allowed:
         task.capabilities[capabilities.NAME]=capabilities.definition(tool)
     if turn.allowed:
@@ -278,7 +285,19 @@ def run(turn,name,args,records):
         return project_shell.run(turn,args,records)
     if name=="run_skill_script":
         from . import skill_hub
-        return skill_hub.run(turn,args,records)
+        writing = skill_hub.side_effect(args["skill_name"])
+        try:
+            result = skill_hub.run(turn,args,records)
+        except Rule as exc:
+            if writing and exc.code in {"SKILL_FAILED","SKILL_OUTPUT"}:
+                turn.unknown_effect = True
+            raise
+        if not result.get("success"):
+            if writing:
+                turn.unknown_effect = True
+            reason = result.get("stderr") or result.get("stdout") or "请核对参数或运行环境"
+            raise Rule(f"技能脚本退出码 {result['exit_code']}。{reason[:500]}",422,"SKILL_EXIT")
+        return result | {"summary": f"已运行技能，生成 {len(result.get('files', []))} 个文件"}
     if name in developer.LABELS:return developer.run(turn,name,args,records)
     if name==agent_intake.NAME:return agent_intake.prepare(turn,args)
     if name==personal_memory.REMEMBER:return personal_memory.remember(turn,args)
@@ -289,6 +308,7 @@ def run(turn,name,args,records):
 
 
 def can_inspect(u,flags,name):
+    if name=="run_skill_script":return "query" in flags and ai_access.permitted(u,name)
     if name==capabilities.NAME:return "query" in flags
     if name==developer.SHELL:return "shell" in flags
     if name in discovery.LABELS:return {"shop_chat","query","library","playbooks"}<=flags
@@ -299,6 +319,7 @@ def can_inspect(u,flags,name):
 
 
 def parameters(name,args):
+    if name=="run_skill_script":return {k:args[k] for k in ("skill_name","script_path","store") if k in args}
     if name==capabilities.NAME:return {"query":args.get("query","")}
     if name==developer.SHELL:return {k:args[k] for k in ("source","network","command","outputs") if k in args}
     if name in discovery.LABELS:return {k:v for k,v in args.items() if k in ("query","operation","params","store")}

@@ -37,3 +37,31 @@ def test_recover_all_previous_services_after_gateway_failure(monkeypatch):
     with pytest.raises(RuntimeError,match="gateway failed"):site.switch(None,None)
     assert started==list(reversed(names))
     assert state[site.EGRESS]=="foreign" and all(state[n]=="old" for n in names)
+
+
+def test_tool_contracts_are_complete_and_match_runtime():
+    """A partial transfer or stale contract must fail the local release check."""
+    import json
+    from pathlib import Path
+    from agent.toolkit import TOOLS
+
+    root = Path(__file__).resolve().parents[1]
+    contracts = root / "contracts"
+    catalog = json.loads((contracts / "mcp-tools.json").read_text("utf8"))
+    spec = json.loads((contracts / "agent-openapi.json").read_text("utf8"))
+    assert catalog["tools"] == list(TOOLS.values())
+    for name, tool in TOOLS.items():
+        operation = spec["paths"]["/agent/" + name]["post"]
+        assert operation["operationId"] == name
+        assert operation["requestBody"]["content"]["application/json"]["schema"] == tool["inputSchema"]
+        assert operation["responses"]["200"]["content"]["application/json"]["schema"] == tool["outputSchema"]
+
+
+def test_skill_bundle_has_no_truncated_export_text():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1] / "skills_hub" / "next-1688"
+    for path in root.rglob("*"):
+        if path.is_file() and path.suffix in {".md", ".py", ".js", ".mjs", ".json"}:
+            text = path.read_text("utf-8-sig")
+            assert "Warning: truncated output (original token count:" not in text, path.relative_to(root)

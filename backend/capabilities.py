@@ -26,10 +26,10 @@ def run(turn,args):
             for g in guides["items"]:
                 results.append(dict(kind="skill",name="load_skill",id=g["id"],title=g["title"],mode=g["mode"]))
             seen={x["id"] for x in results}
-            for g in skill_hub.scan():
+            for g in skill_hub.available(s,u):
                 line=" ".join((g["id"],g["name"],g["description"])).casefold()
                 if g["id"] not in seen and all(term in line for term in terms):
-                    results.append(dict(kind="skill",name="load_skill",id=g["id"],title=g["name"],mode=g["access"],source=g["source"]))
+                    results.append(dict(kind="skill",name="load_skill",id=g["id"],title=g["name"],mode=g["access"],source=g["source"],status=g["status"],missing=g["missing"]))
     for entry in agent_flow.definitions(turn):
         fn=entry["function"]
         key=fn["name"]

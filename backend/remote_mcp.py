@@ -1,14 +1,13 @@
-"""User-managed Streamable HTTP MCP connections. No shell or model-chosen URLs."""
+"""User-managed Streamable HTTP and SSE MCP connections. No shell or model-chosen URLs."""
 import asyncio
 import ipaddress
 import re
 import socket
 import time
+from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
 
 import httpx
-from mcp import ClientSession
-from mcp.client.streamable_http import streamable_http_client
 
 from . import config
 from .core import need, Rule, txt
@@ -87,13 +86,19 @@ class ResponseStream(httpx.AsyncByteStream):
 
 class BoundTransport(httpx.AsyncHTTPTransport):
     """Resolve once, preserve the original Host and TLS name, refuse redirects."""
-    def __init__(self,url,address):
+    def __init__(self,url,address,*,sse=False):
         super().__init__(trust_env=False)
         self.endpoint=url
         self.address=address
+        self.sse = sse
 
     async def handle_async_request(self,request):
-        need(request.url==self.endpoint,"MCP 地址已变化，请重新测试。",409)
+        # SSE advertises a per-session POST path. The request origin and
+        # resolved address must still match the authenticated entry point.
+        url = request.url
+        same_origin = (url.scheme, url.host, url.port) == (self.endpoint.scheme, self.endpoint.host, self.endpoint.port)
+        allowed_post = self.sse and request.method == "POST" and same_origin and not url.userinfo
+        need(request.url==self.endpoint or allowed_post,"MCP 地址已变化，请重新测试。",409)
         if self.endpoint.scheme=="https":request.extensions["sni_hostname"]=self.endpoint.host
         request.url=request.url.copy_with(host=self.address)
         response=await super().handle_async_request(request)
@@ -126,51 +131,73 @@ def tool_spec(item):
                 readonly=bool(item.annotations and item.annotations.readOnlyHint is True))
 
 
+@asynccontextmanager
+async def streams(url, mode, protocol, headers):
+    sse = protocol == "sse"
+    transport = BoundTransport(url, "127.0.0.1" if mode == "local" else await resolve(url), sse=sse)
+    if sse:
+        need(mode != "local", "本机专用连接只支持 Streamable HTTP。", 409)
+        def client(**kwargs):
+            return httpx.AsyncClient(transport=transport,trust_env=False,follow_redirects=False,**kwargs)
+        from mcp.client.sse import sse_client
+        async with sse_client(str(url), headers=headers, timeout=25, sse_read_timeout=60,
+                              httpx_client_factory=client) as pair:
+            yield pair
+    else:
+        async with httpx.AsyncClient(transport=transport, trust_env=False, headers=headers,
+                                     follow_redirects=False, timeout=35) as client:
+            from mcp.client.streamable_http import streamable_http_client
+            async with streamable_http_client(str(url), http_client=client) as (reader, writer, _):
+                yield reader, writer
+
+
 async def exchange(connection,call=None,*,before_call=None):
     """Discover the session's tools and run the selected tool once if still available."""
     url=httpx.URL(endpoint(connection["url"]))
     mode=transport_mode(str(url))
     need(connection.get("transport",mode)==mode,"MCP 连接方式已变化，请重新测试。",409,"MCP_ROUTE")
     secret=connection.get("token","")
-    headers={"Accept-Encoding":"identity"}
+    headers = {**connection.get("headers", {}), "Accept-Encoding":"identity"}
+    protocol = connection.get("protocol","streamable_http")
+    secrets = {v for k,v in connection.get("headers",{}).items() if re.search("token|key|auth|secret|pass", k, re.I)}
+    if secret:secrets.add(secret)
     if secret:headers["Authorization"]="Bearer "+secret
     try:
         async with asyncio.timeout(60 if call else 25):
-            transport=BoundTransport(url,"127.0.0.1" if mode=="local" else await resolve(url))
-            async with httpx.AsyncClient(transport=transport,trust_env=False,headers=headers,
-                                         follow_redirects=False,timeout=35) as http:
-                async with streamable_http_client(str(url),http_client=http) as (r,w,_):
-                    async with ClientSession(r,w) as session:
-                        await session.initialize()
-                        tools={}
-                        cursor=None
-                        seen=set()
-                        size=0
-                        while True:
-                            page=await session.list_tools(cursor)
-                            for raw in page.tools:
-                                spec=tool_spec(raw)
-                                encoded=config.serialize(spec)
-                                size+=len(encoded.encode())
-                                need(not secret or secret not in encoded,"工具清单包含连接密钥，已停止。")
-                                need(spec["name"] not in tools and size<=1024*1024,"工具清单过大或重名。")
-                                tools[spec["name"]]=spec
-                            cursor=page.nextCursor
-                            if not cursor:break
-                            need(cursor not in seen,"工具清单分页重复。")
-                            seen.add(cursor)
-                        if not call:return list(tools.values())
-                        spec,args=call
-                        need(tools.get(spec["name"])==spec,"工具定义已更新，请重新测试连接。",409)
-                        # A service can be disabled while the remote catalogue is loading.
-                        if before_call is not None:await before_call()
-                        reply=await session.call_tool(spec["name"],args)
-                        need(not reply.isError,"MCP 服务报告工具执行失败。",409)
-                        data=reply.structuredContent
-                        value=(config.serialize(data) if data is not None else
-                               "\n".join(v.text for v in reply.content if v.type=="text"))
-                        if secret:value=value.replace(secret,"[凭据已隐藏]")
-                        return dict(text=value[:24000],truncated=len(value)>24000,source=connection["name"],method=spec["name"])
+            async with streams(url,mode,protocol,headers) as (r,w):
+                from mcp import ClientSession
+                async with ClientSession(r,w) as session:
+                    await session.initialize()
+                    tools={}
+                    cursor=None
+                    seen=set()
+                    size=0
+                    while True:
+                        page=await session.list_tools(cursor)
+                        for raw in page.tools:
+                            spec=tool_spec(raw)
+                            encoded=config.serialize(spec)
+                            size+=len(encoded.encode())
+                            need(not any(v and v in encoded for v in secrets),"工具清单包含连接密钥，已停止。")
+                            need(spec["name"] not in tools and size<=1024*1024,"工具清单过大或重名。")
+                            tools[spec["name"]]=spec
+                        cursor=page.nextCursor
+                        if not cursor:break
+                        need(cursor not in seen,"工具清单分页重复。")
+                        seen.add(cursor)
+                    if not call:return list(tools.values())
+                    spec,args=call
+                    need(tools.get(spec["name"])==spec,"工具定义已更新，请重新测试连接。",409)
+                    # A service can be disabled while the remote catalogue is loading.
+                    if before_call is not None:await before_call()
+                    reply=await session.call_tool(spec["name"],args)
+                    need(not reply.isError,"MCP 服务报告工具执行失败。",409)
+                    data=reply.structuredContent
+                    value=(config.serialize(data) if data is not None else
+                           "\n".join(v.text for v in reply.content if v.type=="text"))
+                    for credential in secrets:
+                        if credential:value=value.replace(credential,"[凭据已隐藏]")
+                    return dict(text=value[:24000],truncated=len(value)>24000,source=connection["name"],method=spec["name"])
     except Rule:raise
     except Exception as exc:
         # TaskGroup wrappers must never expose HTTP headers, remote error text, or stack traces.
@@ -189,11 +216,14 @@ def summary(tools):
 
 def fingerprint(actor,connection):
     return config.sign("mcp.probe",config.serialize([actor,connection["url"],connection.get("token",""),
-                                                     connection.get("transport")]))
+                                                     connection.get("transport"),connection.get("protocol","streamable_http"),
+                                                     sorted(connection.get("headers",{}).items())]))
 
 
 async def probe(actor,connection):
+    started = time.monotonic()
     tools=await exchange(connection)
+    elapsed = round((time.monotonic()-started)*1000)
     need(tools,"连接成功，但服务未提供工具。")
     key=uid()
     now=time.monotonic()
@@ -201,7 +231,8 @@ async def probe(actor,connection):
         if PROBES[k][0]<now:PROBES.pop(k,None)
     while len(PROBES)>=32:PROBES.pop(next(iter(PROBES)))
     PROBES[key]=(now+900,fingerprint(actor,connection),tools)
-    return dict(probe=key,tools=summary(tools),transport=connection.get("transport"))
+    return dict(probe=key,tools=summary(tools),transport=connection.get("transport"),
+                protocol=connection.get("protocol","streamable_http"),duration_ms=elapsed)
 
 
 def verified(actor,connection,ticket):

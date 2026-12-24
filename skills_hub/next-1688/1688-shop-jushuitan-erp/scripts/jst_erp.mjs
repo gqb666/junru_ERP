@@ -31,6 +31,11 @@ function parseArgs(argv) {
 }
 
 function loadProfiles() {
+  // The ERP passes only the selected shop's credentials for this process.
+  const { JST_APP_KEY, JST_APP_SECRET, JST_ACCESS_TOKEN } = process.env;
+  if (JST_APP_KEY && JST_APP_SECRET && JST_ACCESS_TOKEN) {
+    return { default: { app_key: JST_APP_KEY, app_secret: JST_APP_SECRET, access_token: JST_ACCESS_TOKEN, env: "prod" } };
+  }
   if (!fs.existsSync(STORE_FILE)) return {};
   return JSON.parse(fs.readFileSync(STORE_FILE, "utf8"));
 }

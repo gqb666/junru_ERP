@@ -183,8 +183,15 @@ def selected(u,key):
     return dict(id=key,name=info["title"][:50],content=msg,tools=info["tools"],
                 version=config.hash_body([msg,info["tools"],row.get("version")]),builtin=False)
 
-def guide_call(u,name,args):
-    if name=="search_skills":return guides(u,args.get("query",""),args.get("offset",0),args.get("limit",10))
+def guide_call(u,name,args,session=None):
+    from . import skill_hub
+    if name == "search_skills":
+        legacy = guides(u, args.get("query", ""), 0, 10000)["items"]
+        return skill_hub.search(session, u, args, legacy)
+    return skill_hub.read_guide(session, u, args, lambda:_legacy_guide(u,args))
+
+
+def _legacy_guide(u,args):
     row=get_guide(u,args["id"])
     text=row["manual"] or row["guide"]
     at=args.get("offset",0)

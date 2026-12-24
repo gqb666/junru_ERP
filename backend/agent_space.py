@@ -72,7 +72,12 @@ def connection(d,doc):
     old=unpack(doc) if doc else {}
     url=remote_mcp.endpoint(d.get("url"))
     transport=remote_mcp.transport_mode(url)
+    from .mcp_import import fields
+    protocol = choice(d.get("protocol", old.get("protocol","streamable_http")),
+                      ("streamable_http","sse"), "MCP 协议")
+    need(not (protocol == "sse" and transport == "local"), "本机专用连接只支持 Streamable HTTP。")
     token=txt(d.get("token"),"访问密钥",4096,False)
+    token, headers = fields(d.get("headers",{}),token)
     if token.lower().startswith("bearer "):
         token=txt(token[7:],"访问密钥",4096)
     need(not token or token.isascii() and token.isprintable() and " " not in token,"请核对访问密钥。")
@@ -80,11 +85,15 @@ def connection(d,doc):
         need(url==old["url"],"地址已更换，请重新填写密钥或清除原密钥。")
         need(transport==old.get("transport","https"),"连接方式已更换，请重新填写密钥。")
         token=old["token"]
-    return dict(url=url,token=token,transport=transport)
+    if old.get("headers") and "headers" not in d and d.get("clear_token") is not True:
+        need(url == old["url"] and transport == old.get("transport","https"),
+             "连接已变化，请重新填写请求头或清除原凭据。")
+        headers = old["headers"]
+    return dict(url=url,token=token,transport=transport,protocol=protocol,headers=headers)
 
 
 def probe_fields(s,u,d):
-    only(d,("id","version","url","token","clear_token"))
+    only(d,("id","version","url","token","clear_token","protocol","headers"))
     doc=owned(s,u,"mcp",d)
     need(not doc or doc.status!=BIN,"请先恢复此项。")
     return connection(d,doc)
@@ -117,7 +126,7 @@ def service(s,u,key):
     data=unpack(doc)
     if data.get("global_item"):
         need(applies(data,u),"全局 MCP 未分配给当前角色。",403)
-    elif doc.actor_id!=u.id and data.get("token"):
+    elif doc.actor_id!=u.id and (data.get("token") or data.get("headers")):
         # A shared definition is a template. Resolve the caller's own copy and
         # never use the publisher's bearer on another user's behalf.
         own=next(((r,unpack(r)) for r,_ in visible(s,u,"mcp",True)
@@ -146,7 +155,7 @@ def ids_for_agent(s,u,flags,channel,chosen,connections,global_item):
         need(isinstance(key,str) and len(key)<=48,"连接编号有误。")
         doc,data=service(s,u,key)
         need(not data.get("global_item"),"全局 MCP 只能使用管理员开放的工具。",403)
-        need(tool_list(names) and set(names)<={t["name"] for t in manifest(doc)},"请核对可用的 MCP 工具。")
+        need(tool_list(names) and set(names)<=set(data.get("enabled_tools",[t["name"] for t in manifest(doc)])),"请核对可用的 MCP 工具。")
 
 
 def save(s,u,d):
@@ -175,10 +184,13 @@ def save(s,u,d):
         data.update(global_item=True,roles=roles)
     elif doc:need(doc.origin!="global","全局项目可停用，不能转为个人项目。")
     if kind=="mcp":
-        only(d,(*base,"url","token","clear_token","probe","source","global_tools"))
+        only(d,(*base,"url","token","clear_token","probe","source","global_tools","enabled_tools","protocol","headers"))
         values=connection(d,doc)
         before=unpack(doc) if doc else {}
-        if doc:before.setdefault("transport","https")
+        if doc:
+            before.setdefault("transport","https")
+            before.setdefault("protocol","streamable_http")
+            before.setdefault("headers",{})
         if doc and not d.get("probe") and all(values[k]==before[k] for k in values):
             tools=manifest(doc)
         else:
@@ -193,6 +205,11 @@ def save(s,u,d):
             exposed=tool_list(d.get("global_tools",[]))
             need(exposed and set(exposed)<={t["name"] for t in tools},"请勾选全局开放的工具。")
             data.update(global_tools=exposed)
+        else:
+            found = [t["name"] for t in tools]
+            enabled = tool_list(d.get("enabled_tools", before.get("enabled_tools", found)))
+            need(set(enabled) <= set(found), "请核对启用的工具。")
+            data.update(enabled_tools=enabled)
     else:
         only(d,(*base,"channel","description","content",*(("auto","tools") if kind=="skill" else ("skills","connections"))))
         channel=choice(d.get("channel","chat"),("chat","agent1688"),"适用智能体")
@@ -274,10 +291,15 @@ def snapshot(s,u,flags):
             if kind=="mcp":
                 data["tools"]=remote_mcp.summary(manifest(doc))
                 data.setdefault("transport","https")
-                has_token=bool(data.pop("token",""))
+                headers = data.pop("headers", {})
+                has_token = bool(data.pop("token","") or headers)
+                if mine:
+                    data["header_names"] = sorted(headers)
                 data["has_token"]=has_token
                 if not mine:
                     data.pop("source",None)
+                    if "enabled_tools" in data:
+                        data["tools"] = [t for t in data["tools"] if t["name"] in data["enabled_tools"]]
                     if data.get("global_item"):
                         data={k:data[k] for k in ("name","updated_at","global_item","transport")}|dict(
                             tools=[v for v in data["tools"] if v["name"] in data["global_tools"]])
@@ -308,15 +330,20 @@ def activate(s,u,flags,items,key,shop):
     bindings=dict(agent["connections"])
     if "query" in flags:
         for server,_ in visible(s,u,"mcp",True):
-            if server.origin!="global" or server.status!=SHARED:continue
-            info=unpack(server)
-            if applies(info,u):bindings[server.id]=info["global_tools"]
+            info = unpack(server)
+            if server.origin == "global" and server.status == SHARED and applies(info,u):
+                bindings[server.id] = info["global_tools"]
+            elif not key and server.origin != "global" and server.actor_id == u.id:
+                bindings[server.id] = info.get("enabled_tools", [t["name"] for t in manifest(server)])
     for ref,names in bindings.items():
         need("query" in flags,"请先开启聊天内查数。",403,"FORBIDDEN")
         server,meta=service(s,u,ref)
         versions.append((ref,server.id,server.version))
         specs={spec["name"]:spec for spec in manifest(server)}
+        enabled = set(meta.get("global_tools", meta.get("enabled_tools", specs)))
         for name in names:
+            if name not in enabled:
+                continue
             spec=specs.get(name)
             need(spec,"MCP 工具清单已变化，请重新选择。",409)
             ident=remote_mcp.PREFIX+config.hash_body([ref,name])[:12]+"_"+re.sub("[^A-Za-z0-9_]","_",name)[:38]

@@ -408,6 +408,10 @@
  .chat-title:has(.project-switch){padding-inline:8px}
  .chat-title:has(.project-switch) .chat-toolbtn{padding-inline:4px}
 }
+.chat-sources .web-source{height:auto;max-width:100%;padding:8px 10px;text-decoration:none;gap:8px}
+.web-source span{min-width:0;overflow-wrap:anywhere;white-space:normal;line-height:1.45}
+.web-source small{display:block;color:var(--muted);font-size:12px}
+.web-source svg{flex:none}
 .assistant-switcher-wrap{position:relative;min-width:0;flex:0 1 auto}
 .assistant-switcher{display:flex;align-items:center;gap:5px;min-width:0;max-width:min(190px,24vw);border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);padding:5px 8px;font:inherit}
 .assistant-switcher span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

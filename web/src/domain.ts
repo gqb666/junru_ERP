@@ -51,7 +51,7 @@ export interface Filter{owner:string;team:string;channel:string}
 export const noFilter:Filter={owner:'',team:'',channel:''}
 export interface Slip{ id:string;actor_id:string;version:number;origin:string;created_at:string;team:string;row:AnyRow;amount:number;gross:number|null;status:string;order_id?:string }
 export interface ChatStep {id:string;assignments?:{title:string;agent:string;status:'running'|'done'|'failed';reads:number}[];title:string;status:'running'|'done'|'error';detail?:string;tool?:string;inspect?:string;duration_ms?:number;model_step?:boolean;partial_result?:boolean;incomplete?:boolean;plan?:{title:string;done:boolean}[];recovered?:boolean;skipped?:boolean;caption?:string;summary?:string;purpose?:string;finding?:string;reply_ms?:number}
-export interface ChatSource {title:string;draft_id?:string;stores?:string[];buyer?:string;buyers?:string[];file_id?:string;file_kind?:string;tool:string;month:string;period?:string;route?:Route;tab?:string;id?:string;kind?:'order'|'client'|'deal'|'receipt'|'inquiry'}
+export interface ChatSource {title:string;url?:string;provider?:string;published_at?:string;draft_id?:string;stores?:string[];buyer?:string;buyers?:string[];file_id?:string;file_kind?:string;tool:string;month:string;period?:string;route?:Route;tab?:string;id?:string;kind?:'order'|'client'|'deal'|'receipt'|'inquiry'}
 export interface AttachmentInfo{name:string;kind:string;size?:number;preview?:string}
 export interface ResultDetails {turn:string;profile:string;index:number;title:string;count?:number;books?:string[]}
 export type Delivery={status:'answered'|'completed'|'delivered'|'partial'|'unknown'|'incomplete';files:number}
@@ -67,6 +67,7 @@ export type Asset={
  id:string;kind:AssetKind;name:string;description?:string;content?:string;channel?:AgentChannel;auto?:boolean
  version:number;status:'仅自己'|'已共享'|'已停用'|'回收站';author:string;mine:boolean;updated_at:string
  global_item?:boolean;roles?:Role[];included?:boolean;skills?:string[];connections?:Record<string,string[]>
+ protocol?:'sse'|'streamable_http';header_names?:string[];enabled_tools?:string[]
  tools?:ToolInfo[];global_tools?:string[];url?:string;has_token?:boolean;source?:string;transport?:'http'|'https'|'local'
 }
 export function usableAsset(item:Asset){

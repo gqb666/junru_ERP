@@ -6,6 +6,12 @@
 .skill-toolbar .chosen small{color:var(--teal-dark);background:var(--teal-lit)}
 .skill-toolbar .find{flex:none}
 .skill-toolbar .find input{height:35px;font-size:13px}
+.unified-skill-center .skill-toolbar{flex-wrap:wrap;gap:12px;padding-block:10px}
+.unified-skill-center .skill-toolbar-actions{flex-wrap:wrap}
+.unified-skill-center .skill-toolbar-actions select{width:auto;max-width:180px}
+.unified-skill-center .skill-actions{margin-top:auto;gap:8px;flex-wrap:wrap}
+.unified-skill-center .skill-actions small{margin-right:auto;color:var(--muted)}
+.unified-skill-center .hub-missing{color:var(--orange);overflow-wrap:anywhere}
 .skill-toolbar-actions{display:flex;align-items:center;gap:8px;margin-left:auto;min-width:0}
 .skill-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,360px),1fr));gap:16px}
 .skill-card{min-width:0;display:flex;flex-direction:column;gap:13px;padding:var(--skill-space) var(--skill-space) 14px;transition:box-shadow var(--speed),border-color var(--speed)}

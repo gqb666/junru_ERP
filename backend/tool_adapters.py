@@ -1,39 +1,31 @@
 """Adapters that connect the generic tool registry to Junru's tool hosts.
 
 The AgentKernel only knows about ToolSpec and lifecycle callbacks. This module
-owns transport details for a resolved call, including the local MCP bridge,
+owns transport details for a resolved call, including direct local calls,
 task runtime and remote MCP adapter. It never receives credentials from the
 model. The Turn resolves and re-checks every argument before this boundary.
 """
 from __future__ import annotations
 
-import json
-from datetime import timedelta
+from uuid import uuid4
 
 import anyio
-from mcp.shared.memory import create_connected_server_and_client_session
-from agent import server
-from agent.toolkit import check
 
-from . import agent_runtime, agent_space, db, remote_mcp, shop_agent, table_details, tool_recovery
+from . import agent_runtime, agent_space, db, remote_mcp, table_details, tool_recovery
 from .core import Rule, need
 
 
-class LocalTool:
-    """An isolated local MCP call with a typed, sanitized failure."""
-
-    def __init__(self, turn):
-        self.turn = turn
-        self.failure = None
-
-    async def execute(self, tool, args, trace_id):
-        try:
-            return await anyio.to_thread.run_sync(
-                self.turn.execute_sync, tool, args, trace_id
-            )
-        except Rule as exc:
-            self.failure = tool_recovery.safe_failure(tool, exc)
-            raise ValueError(exc.code) from None
+def local_result(turn, name, args):
+    """Turn.execute_sync validates input, verifies the actor and wraps checked output."""
+    try:
+        payload = turn.execute_sync(name, args, uuid4().hex)
+    except Rule as error:
+        raise tool_recovery.safe_failure(name, error) from None
+    except ValueError as error:
+        if str(error) == "BAD_RESPONSE":
+            raise Rule("工具返回的内容与字段定义不一致。", 502, "BAD_RESPONSE") from None
+        raise Rule("查询参数不符合当前工具定义。", 422, "INVALID_ARGUMENT") from None
+    return payload["data"]
 
 
 async def dispatch(turn, name, args):
@@ -64,26 +56,4 @@ async def dispatch(turn, name, args):
             current, (spec["spec"], args), before_call=before_call
         )
 
-    call = LocalTool(turn)
-    # Leave the MCP cancellation scope before emitting anything to the browser.
-    async with create_connected_server_and_client_session(
-        server.build(
-            call,
-            False,
-            turn.allowed - set(turn.external),
-            catalog=shop_agent.CATALOG if turn.shop else None,
-        ),
-        read_timeout_seconds=timedelta(seconds=75),
-    ) as client:
-        result = await client.call_tool(name, args)
-    if result.isError:
-        if call.failure:
-            raise call.failure
-        err = json.loads(result.content[0].text)
-        message = "有重名或条件冲突，请先选定具体对象。" if err["code"] == "CONFLICT" else err["message"]
-        if err["code"] == "INVALID_ARGUMENT":
-            message = "查询参数不符合该工具要求，请核对字段及日期。"
-        raise Rule(message, 403 if err["code"] == "FORBIDDEN" else 422, err["code"])
-    data = result.structuredContent
-    check(name, data, True)
-    return data["data"]
+    return await anyio.to_thread.run_sync(local_result, turn, name, args)

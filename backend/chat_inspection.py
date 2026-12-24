@@ -45,6 +45,8 @@ def discard(actor,shop):
 
 def parameters(job, shop):
     args=job.args
+    if job.name in {"web_fetch", "web_search"}:
+        return {k:v for k,v in args.items() if k in {"url", "max_chars", "query", "freshness", "count"}}
     if job.name in agent_runtime.LABELS:return agent_runtime.parameters(job.name,args)
     if job.name==table_details.TOOL:return {k:args[k] for k in ("sheet","search","offset") if k in args}
     if job.name==shop_batch.NAME:
@@ -68,6 +70,11 @@ def parameters(job, shop):
 
 def public_result(job, shop, refs):
     name,data=job.name,job.data
+    if name == "web_search":
+        return dict(total=len(data["results"]), items=data["results"], source=data["source"])
+    if name == "web_fetch":
+        return dict(url=data["url"], title=data["title"], characters=len(data["text"]),
+                    truncated=data["truncated"], text=data["text"][:4000])
     if name in agent_runtime.LABELS:return agent_runtime.summary(name,data)
     if name.startswith(remote_mcp.PREFIX):return dict(service=data["source"],tool=data["method"],characters=len(data["text"]))
     if name==table_details.TOOL:return {k:data[k] for k in ("title","count","offset","more","summary")}
