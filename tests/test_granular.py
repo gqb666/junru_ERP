@@ -170,7 +170,8 @@ def test_repeated_model_call_is_deduplicated(web,provider):
     provider.reply("已核对。")
     result=ask(web,Q)
     assert sum(s.get("tool")=="list_orders" and "已审" in s["detail"] for s in result["steps"])==1
-    assert not provider.tools() and len(provider.requests)==3
+    assert len(provider.requests) == 3 and provider.tools() == provider.tools(0)
+    assert len(provider.facts()) == 1 and provider.facts()[0]["tool"] == "list_orders"
 
 
 def test_model_cannot_switch_to_another_customer_silently(web,provider):

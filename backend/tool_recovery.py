@@ -33,19 +33,41 @@ def repair_attempts(name, records):
 
 
 def auto_repairable(record):
-    """Whether the runtime may force another model/tool cycle.
+    """A reminder can invite another approach. Never replay an effect here."""
+    from .call_edits import EDITABLE
 
-    Ambiguous objects, missing skills and changed authorization require a
-    human decision.  Other safe preflight failures are actionable observations
-    for the model and may enter the bounded repair loop.
-    """
-    result=record.get("result",{})
-    # Writes and query plans still receive the model-level repair prompt, but
-    # the runtime must not force a second side-effect or control-flow attempt.
-    # Workbook/chart rendering is preflight-only and is safe to drive through
-    # the bounded automatic loop.
-    if record.get("tool") not in {"create_workbook","draw_chart"}:return False
-    return bool(record.get("repairable")) and result.get("error_code") not in _USER_INPUT_ERRORS
+    result = record.get("result", {})
+    return (record.get("tool") in EDITABLE and record.get("repairable")
+            and not result.get("success") and result.get("error_code") not in _USER_INPUT_ERRORS
+            and not (record.get("step") or {}).get("recovered"))
+
+
+def retry_candidate(records, prompted):
+    for row in reversed(records):
+        if not auto_repairable(row) or row["id"] in prompted:
+            continue
+        if repair_attempts(row["tool"], records) < MAX_REPAIR_ATTEMPTS:
+            return row
+    return None
+
+
+def stops_scope(turn, job, code):
+    """Only a scope/authority failure or an uncertain effect closes the tool path."""
+    if turn.scope_state.blocked or code in {"FORBIDDEN", "AMBIGUOUS", "STALE_VERSION",
+                                            "CONFLICT", "SHOP_AUTH_REQUIRED", "CONNECTOR_STALE",
+                                            "CONNECTOR_LOGIN_REQUIRED"}:
+        return True
+    if job.name in turn.external:
+        return not turn.external[job.name]["spec"].get("readonly", False)
+    if code in TRANSIENT or job.name in {"web_fetch", "web_search"}:
+        return False
+    if job.name in {"create_workbook", "draw_chart", "run_python", "execute_script",
+                   "load_skill", "search_skills", "inspect_tables", "batch_read_tools"}:
+        return False
+    # Preserve the existing protections on unresolved ledger objects, store
+    # bindings and unfamiliar write outcomes. These are not network failures.
+    return not job.repair
+
 
 # Preserve the internal error class in chat. Do not forward raw exceptions,
 # merchant payloads, provider messages or the generic draft-amount hint.
@@ -86,7 +108,7 @@ def readonly(name):
 def repairable(job,records):
     exc=job.error
     code=exc.code if isinstance(exc,Rule) else str(exc)
-    if job.name in {"create_workbook","draw_chart"} and code in {"WORKBOOK_LAYOUT","REPAIR_REQUIRED"}:
+    if job.name in {"create_workbook","draw_chart"} and code in {"WORKBOOK_LAYOUT","REPAIR_REQUIRED","OUTPUT_INVALID","INVALID_ARGUMENT"}:
         # These tools validate everything before saving.  A failed preflight
         # has no side effect, so the ReAct loop may ask the model to repair it.
         return repair_attempts(job.name,records)<MAX_REPAIR_ATTEMPTS
@@ -101,15 +123,22 @@ def repairable(job,records):
     return not any(r["tool"]==job.name and r.get("repairable") and r["args"]==job.raw for r in records)
 
 
-def corrected_step(job,records):
-    # Only clear an error when a successful correction matches the original scope.
-    for r in reversed(records):
-        if r["tool"]!=job.name or not r.get("repairable") or r["step"].get("recovered"):continue
-        old=r["resolved"] or r["args"]
-        if all(old.get(k)==job.args.get(k) for k in ("store","stores","date","start","end","plan","solution","solution_id",
-                                                        "buyer_id","item","keyword","category","label","dimension","offset")):
-            return r["step"]
-    return None
+def corrected_steps(job, records):
+    """Resolve all earlier attempts for the same target without masking unrelated failures."""
+    if job.previous_step:
+        yield job.previous_step
+    for record in records:
+        step = record.get("step")
+        if (not step or step.get("recovered") or record["tool"] != job.name
+                or record["result"].get("success") or not record.get("repairable")):
+            continue
+        old = record.get("resolved") or record["args"]
+        keys = ("store", "stores", "date", "start", "end", "plan", "solution", "solution_id",
+                "buyer_id", "item", "keyword", "category", "label", "dimension", "offset")
+        if old.get("title") and job.args.get("title") and old["title"] != job.args["title"]:
+            continue
+        if all(old.get(k) == job.args.get(k) for k in keys):
+            yield step
 
 
 def split_ranges(pending,limit,history=()):

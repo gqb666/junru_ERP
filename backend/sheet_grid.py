@@ -11,6 +11,7 @@ from openpyxl.styles import Alignment,Border,Font,Side
 from openpyxl.utils import get_column_letter as letter,range_boundaries
 
 from . import excel
+from .core import Rule
 from .workbook_layout import fill,foreground,number,require
 
 MATH={"add":"+","subtract":"-","multiply":"*","divide":"/"}
@@ -172,7 +173,19 @@ def set_format(cell,rule):
             except ValueError:require(False,f"{cell.coordinate} 的日期请用 YYYY-MM-DD，日期区间请保留文本。")
         cell.number_format="yyyy-mm-dd"
     else:
-        if isinstance(cell.value,str):cell.value=number(cell.value)
+        if isinstance(cell.value, str):
+            try:
+                cell.value = number(cell.value)
+            except Rule as exc:
+                sheet = cell.parent
+                page = sheet.parent.worksheets.index(sheet)
+                position = f"{sheet.title}!{cell.coordinate}"
+                error = Rule(f"{position} 在 {rule['range']} 数值区域内。{exc.message}"
+                             "若该格是说明文字，请缩小样式区域。", 422, exc.code)
+                error.location = dict(sheet=sheet.title, cell=cell.coordinate, area=rule["range"],
+                                      path=f"/worksheets/{page}/cells/{cell.row-1}/{cell.column-1}",
+                                      actual="string", expected="number|null")
+                raise error from exc
         places=0 if fmt=="integer" else rule.get("decimals",2)
         cell.number_format=("#,##0" if fmt=="money" else "0")+("."+"0"*places if places else "")+("%" if fmt=="percent" else "")
 
@@ -286,7 +299,12 @@ def render(pages,trial=False):
                     for row in matrix for v in row),"请传有限数字，长编号使用文本。")
         ws=book.create_sheet(name)
         if trial:ws.oddHeader.left.text="模拟数据"
-        values,note=draw(ws,page,width,height)
+        try:
+            values,note=draw(ws,page,width,height)
+        except Rule as exc:
+            if hasattr(exc, "location"):
+                raise
+            raise Rule(f"工作表「{name}」{exc.message}", exc.status, exc.code) from exc
         cache.append(values)
         notes.append(note)
     raw=excel.checked_template(book,cache)

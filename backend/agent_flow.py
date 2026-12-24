@@ -121,6 +121,11 @@ def context_records(turn,records):
             continue
         item=dict(record)
         result_data=record.get("result",{})
+        if not result_data.get("success"):
+            item["args"] = item["resolved"] = {"context_compressed": True}
+            item["result"] = dict(result_data)
+            result.append(item)
+            continue
         summary=agent_result.render([record],9000,partial=True)
         item["args"]={"context_compressed":True}
         item["resolved"]={"context_compressed":True}
@@ -244,6 +249,17 @@ def definitions(turn):
         spec=entry["spec"]
         tools.append(dict(type="function",function=dict(name=name,parameters=spec["schema"],
             description="外部服务 "+entry["name"]+" · "+spec["name"]+"。按需直接调用。"+spec["description"])))
+    from . import call_edits
+    editable = {r["tool"] for r in getattr(turn, "task_records", []) if call_edits.eligible(r)}
+    if editable:
+        from copy import deepcopy
+        for i, entry in enumerate(tools):
+            if entry["function"]["name"] in editable:
+                entry = tools[i] = deepcopy(entry)
+                schema = entry["function"]["parameters"]
+                schema["properties"]["repair"] = call_edits.SCHEMA
+                schema.pop("required", None)
+                schema.pop("oneOf", None)
     return tools
 
 def json_instructions(turn):
@@ -290,30 +306,14 @@ async def invoke(turn,records,allow_tools,*,repairing=False,retry_length=False):
     if can_choose:
         prompt[0]["content"]+="\n把相互独立的只读查询放在同一轮，每项分别写明店铺、对象和日期，系统会按成员设置并行处理。需要上一项结果才能确定参数的查询，以及绘图、制表，等拿到结果后再请求。"
     if can_choose and records:
-        repair={r["tool"] for r in records if r["round"]==records[-1]["round"] and r.get("repairable")}
-        failed=[r for r in reversed(records)
-                if r["round"]==records[-1]["round"] and not r["result"].get("success") and r.get("repairable")]
-        if failed:
-            # The tool result is the model's observation.  Keep the feedback
-            # short and actionable, while leaving the original call in the
-            # native tool transcript for the model to inspect.
-            hints=[]
-            for row in failed[:3]:
-                result=row.get("result",{})
-                code=result.get("error_code","")
-                error=result.get("error", "工具返回错误")
-                hints.append(f'{row["tool"]}（{code or "ERROR"}）：{error}')
-            prompt[0]["content"]+="\n本轮工具返回了可修复错误："+"；".join(hints)+"。这是 ReAct 的观察结果，不是最终答案。必须先修改调用参数，再继续调用；不要重复同一组失败参数，也不要用道歉或概括代替重试。"
-        if "create_workbook" in repair:
-            prompt[0]["content"]+="\n上轮制表在保存前未通过格式核对，文件尚未生成。请按提示修正制表参数后再提交一次，沿用已核对的数据。worksheets 是独立数据源，只传 title 和 worksheets，不要同时传 columns、rows、layout 或其它数据源字段。若提示合并区域会覆盖非空单元格，删除该 merges 区域并保留所有原有 cells 内容，或只保留左上角内容后再合并，绝不要重复提交同一冲突区域。"
-            if any("计算列请传数字" in r.get("result",{}).get("error","") for r in failed):
-                prompt[0]["content"]+="\n具体修复：检查 layout 的 sums、amounts、percentages 和 ratios 所引用的列。计算列中的每个单元格只能传 JSON 数字，确实缺失传 null，不要传带单位、中文、百分号或占位文字的字符串。保持原始明细，修正后重新提交 create_workbook。"
-        if "load_skill" in repair:
-            prompt[0]["content"]+="\n读取技能未成功。仅在确有必要时用检索结果中的准确 id 修正，勿重复相同调用。已提供所需方法或数据时直接继续原任务，保留已成功的查询。"
-        if repair & {"run_python",shop_batch.NAME}:
-            prompt[0]["content"]+="\n上次批量处理失败。参照具体错误自行修正脚本或输出字段，沿用已返回的数据。不要重复执行已成功的写入。"
-        if repair-{"create_workbook","load_skill","run_python",shop_batch.NAME}:
-            prompt[0]["content"]+="\n上轮有可修正的只读查询失败。先核对错误原因和工具定义，修正日期、参数类型或排序后重新调用失败项。不要重查已成功项，不得扩大原有店铺、对象和权限范围。不能修改写入或授权状态。缺数据须标明，不得补零。"
+        if any(r["result"].get("error_code") == "WORKBOOK_LAYOUT" for r in records
+               if r["round"] == records[-1]["round"]):
+            prompt[0]["content"] += "\n本次制表在保存前发现格式问题，原始输入仍可局部修改。"
+        if any(not row["result"].get("success") and row.get("repairable")
+               for row in records if row["round"] == records[-1]["round"]):
+            prompt[0]["content"] += ("\n请根据工具错误修改调用参数或选择另一种已授权方法。"
+                                     "有 repair_ref 时可只传 repair 修改出错位置，保留已有数据。"
+                                     "不要重放已成功或结果不明的写操作。")
     if (tools or records) and not planner and not repairing:
         prompt[0]["content"]+=("\n公开进度和最终答复都跟随用户本轮使用或指定的语言。简单问题直接回答。"
             "复杂任务每轮开始时，若支持公开文字，先单独写一行，以固定标记【进度】开头，写一个用于实时标题的短语，中文尽量六到十六字。"

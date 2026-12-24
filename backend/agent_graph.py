@@ -17,7 +17,7 @@ from langgraph.runtime import Runtime
 from langsmith import tracing_context
 
 from agent.extended_schemas import EXTRA
-from . import (developer,agent_team,agent_flow,agent_result,agent_tasks,agent_runtime,
+from . import (call_edits,developer,agent_team,agent_flow,agent_result,agent_tasks,agent_runtime,
                workspace_files,task_journal,ai_access,chat,chat_media,config,step_notes,
                tool_recovery,lifecycle,read_plan,table_details)
 from .agent_context import KINDS
@@ -151,6 +151,9 @@ async def model(state: ChatState, runtime: Runtime[TurnContext]):
     missing=agent_tasks.outstanding(turn,ctx.records) or turn.task.outstanding(turn,ctx.records)
     # Do not stream a premature "done" while a requested result is still missing.
     hold=bool(missing)
+    retryable = (tool_recovery.retry_candidate(ctx.records, ctx.repair_prompts)
+                 if state["allow_tools"] and turn.requests < agent_flow.MAX_REQUESTS - 2
+                 and turn.attempts < agent_flow.MAX_CALLS and not turn.unknown_effect else None)
     clock=asyncio.get_running_loop().time
     if not state["retrying"]:
         emit(log.begin(state["stage"],turn.model,model=True,purpose=state["description"],finding=ctx.verified))
@@ -197,34 +200,23 @@ async def model(state: ChatState, runtime: Runtime[TurnContext]):
                     await anyio.to_thread.run_sync(turn.checkpoint)
                     last_at=clock()
                 ctx.masked+=value
-                if not hold:ctx.delta(emit,turn.evidence.visible(value))
+                if not hold and not retryable:ctx.delta(emit,turn.evidence.visible(value))
     await anyio.to_thread.run_sync(turn.checkpoint)
     directory_only=lifecycle.knowledge_grounded(turn) and ctx.records and all(
         lifecycle.knowledge_list(turn,c["name"]) for c in ctx.pending)
     if (not ctx.pending or directory_only) and hold and state["allow_tools"] and turn.attempts<agent_flow.MAX_CALLS and turn.requests<agent_flow.MAX_REQUESTS:
         ctx.pending=lifecycle.knowledge_retry(turn,ctx.records) or ctx.pending
     if not ctx.pending:
-        # A repairable tool error is an observation in the ReAct loop.  Do not
-        # let the model end the turn with a polished apology while a safe
-        # preflight call can still be corrected.  The next model request gets
-        # the error, the failed tool name and a bounded repair instruction.
-        recent_round=ctx.records[-1]["round"] if ctx.records else None
-        failed=next((r for r in reversed(ctx.records)
-                     if r["round"]==recent_round and not r["result"].get("success")
-                     and tool_recovery.auto_repairable(r)),None)
-        if (failed and state["allow_tools"] and turn.requests<agent_flow.MAX_REQUESTS-1
-                and turn.attempts<agent_flow.MAX_CALLS
-                and failed["id"] not in ctx.repair_prompts
-                and tool_recovery.repair_attempts(failed["tool"],ctx.records)<tool_recovery.MAX_REPAIR_ATTEMPTS):
-            ctx.repair_prompts.add(failed["id"])
-            if ctx.masked:ctx.reset(emit)
-            error=failed["result"].get("error", "工具返回错误")
-            turn.work_pending=(f"工具 {failed['tool']} 返回了可修复错误：{error}。"
-                               "必须修改参数后重新调用该工具，不能直接结束本轮。")
-            emit(log.finish("工具报错，自动修复参数并重试。",True))
-            return ChatState(decision="retry",stage="修复工具错误",
-                             description="根据工具错误修改参数并再次执行。",
-                             round_no=turn.requests+1,retrying=False,repairing=True,retry_length=False)
+        if retryable:
+            # Keep the speculative reply private while an actionable result is missing.
+            ctx.repair_prompts.update(r["id"] for r in ctx.records if tool_recovery.auto_repairable(r))
+            ctx.masked = ""
+            turn.work_pending = ("上次尝试尚未完成。请根据错误回执修改调用参数，或换用其他已授权方法。"
+                                 "复用已有数据。确需用户补充时说明具体缺口，不能重复已成功的写入。")
+            emit(log.finish("已保留数据，正在尝试修正。"))
+            return ChatState(decision="retry", stage="修复工具错误",
+                             description="检查未完成的操作并选择下一步。",
+                             round_no=turn.requests+1, retrying=False, repairing=True, retry_length=False)
         if hold:
             ctx.masked=""
             unavailable="compute" in turn.task.required and agent_runtime.SCRIPT not in turn.allowed and "run_python" not in turn.allowed
@@ -247,7 +239,7 @@ async def model(state: ChatState, runtime: Runtime[TurnContext]):
         need(ctx.answer.strip(),"模型没有返回答复，请重试。",502,"EMPTY_COMPLETION")
         emit(log.finish("仍有未完成项目" if turn.task.incomplete else "已根据本轮查询作答" if ctx.executed else "已回复"))
         return ChatState(decision="reply")
-    if hold:ctx.masked=""
+    if hold or retryable:ctx.masked=""
     elif ctx.masked:ctx.reset(emit)
     turn.work_pending=""
     labels=ctx.labels
@@ -351,22 +343,23 @@ async def resolve_batch(state: ChatState, runtime: Runtime[TurnContext]):
         if name==developer.SHELL:turn.task.expect("tool/"+name,"运行并核对 Shell 命令")
         job=chat.Query(name,item["arguments"],title,item["caption"],segment=item.get("segment",""),span=item.get("span",()))
         try:
+            job.raw = call_edits.expand(name, job.raw, ctx.records)
             raw=agent_tasks.with_results(job.raw,ctx.records) if name=="run_python" else job.raw
             args=await anyio.to_thread.run_sync(turn.resolve_sync,name,raw)
             signature=developer.signature(name,args,turn.project_version,ctx.records)
-            previous_failure=next((r for r in reversed(ctx.records)
-                                   if r["tool"]==name and not r["result"].get("success")),None)
             if signature in ctx.seen or agent_result.covered_plan(name,args,ctx.records):
-                # Never silently swallow an identical failed write.  A
-                # repeated proposal becomes a visible repair observation,
-                # so the model must change its arguments on the next pass.
-                if (previous_failure and signature in ctx.seen
-                        and name in {"create_workbook","draw_chart","run_python",lifecycle.batch_name()}):
-                    job.args=args
-                    job.error=Rule("上一调用已失败，不能重复提交相同参数。请先修改参数后重试。",422,"REPAIR_REQUIRED")
-                    job.repair=tool_recovery.repairable(job,ctx.records)
+                previous = next((r for r in reversed(ctx.records) if r["tool"] == name
+                                 and r.get("resolved") == args), None)
+                if (previous and not previous["result"].get("success") and signature in ctx.seen
+                        and name in call_edits.EDITABLE | {lifecycle.batch_name()}):
+                    job.args = args
+                    previous_reason = previous["result"].get("error", "上次调用失败")
+                    job.error = Rule(previous_reason if previous["result"].get("error_code") == "REPAIR_REQUIRED"
+                                     else f"未重复执行。请修改调用参数。{previous_reason}", 422, "REPAIR_REQUIRED")
+                    if "location" in previous["result"]:
+                        job.error.location = previous["result"]["location"]
                     ctx.jobs.append(job)
-                    turn.attempts+=1
+                    turn.attempts += 1
                     continue
                 reused=True
                 continue
@@ -428,7 +421,8 @@ def fail_job(ctx,job,emit,can_retry):
     if code=="AMBIGUOUS":emit(log.finish("同名对象，等待用户说明",step=job.step))
     elif job.repair:emit(log.finish(reason+"已请智能体核对条件。",True,step=job.step))
     else:emit(log.finish(reason,True,step=job.step))
-    if not job.repair:turn.scope_state.blocked=True
+    if tool_recovery.stops_scope(turn, job, code):
+        turn.scope_state.blocked = True
 
 
 def complete_job(ctx,job,emit):
@@ -440,8 +434,7 @@ def complete_job(ctx,job,emit):
         scope.bind_search(rows,job.data["total"])
         job.targets=scope.targets.copy()
         if not scope.blocked:job.detail=KINDS[scope.target["kind"]]+" · "+scope.target["label"]
-    old=job.previous_step or tool_recovery.corrected_step(job,ctx.records)
-    if old:
+    for old in tool_recovery.corrected_steps(job, ctx.records):
         old["recovered"]=True
         emit(chat.event("step",step=old))
     if job.name in lifecycle.shop_sheets():
@@ -532,6 +525,10 @@ async def collect(state: ChatState, runtime: Runtime[TurnContext]):
         if job.error:
             result["error_code"]=(job.error.code if isinstance(job.error,Rule) else "INVALID_ARGUMENT")
             result["retryable"]=bool(job.repair)
+            if hasattr(job.error, "location"):
+                result["location"] = job.error.location
+            if job.repair and job.name in call_edits.EDITABLE and "repair" not in job.raw:
+                result["repair_ref"] = f"jr_{state['round_no']}_{len(ctx.records)}"
         if (job.name in developer.LABELS or job.name==developer.SHELL) and result.get("success"):
             # Lazy selection and edits can advance the bound version within a batch.
             ctx.seen.add(developer.signature(job.name,job.args,turn.project_version,ctx.records))
@@ -565,26 +562,10 @@ async def review(state: ChatState, runtime: Runtime[TurnContext]):
     ctx.verified=step_notes.verified(batch,en)
     if en:description="Checking the returned information against your request." if batch else "Using the results already received."
     if state["reused"] and len(ctx.records)==state["before"]:
-        if lifecycle.knowledge_gap(turn,ctx.records) and not turn.reuse_guides:
-            turn.reuse_guides=True
-            turn.work_pending="清单和技能已核对，按当前问题用正文检索工具获取答案依据。"
-            emit(log.begin("复用已读清单"))
-            emit(log.finish("继续检索问题相关正文"))
-        elif turn.excel_method and not turn.reuse_guides and all(t["name"] in lifecycle.shop_guides() for t in ctx.pending):
-            turn.reuse_guides=True
-            emit(log.begin("沿用本轮制表说明"))
-            emit(log.finish("已核对过这项技能，继续使用本轮已有资料。"))
-        elif (not turn.reuse_reports and all(t["name"] in lifecycle.plan_tools() for t in ctx.pending)
-              and any(r["tool"] in lifecycle.plan_tools() and r["result"]["success"] for r in ctx.records)):
-            # A redundant page request should not remove the option to export.
-            turn.reuse_reports=True
-            emit(log.begin("复用投放数据"))
-            emit(log.finish("本轮已有对应数据，未重复查询。"))
-        else:
-            emit(log.begin("核对查询范围"))
-            emit(log.finish("本轮结果已覆盖查询条件，未重复查表"))
-            allow=False
-            turn.summarize=state["covered"]
+        turn.work_pending = ("这些参数已有结果，请直接沿用先前回执，不再重复同一请求。"
+                             "按原需求继续其他工作；若已满足，直接回答。")
+        emit(log.begin("复用已有结果"))
+        emit(log.finish("已保留上次结果和其他可用工具。"))
     if turn.attempts>=agent_flow.MAX_CALLS:
         turn.summarize=True
         allow=False

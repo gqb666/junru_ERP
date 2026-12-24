@@ -156,7 +156,9 @@ def test_persistent_timeout_stops_and_mutations_are_not_retried(web,provider,pla
     provider.reply("本次无法读取。")
     result=shop(web,"统计投放")
     assert result["type"]=="done" and len(platform.calls)==2
-    assert not provider.tools() and not provider.facts()[0]["success"]
+    assert not provider.facts()[0]["success"]
+    assert provider.tools() == provider.tools(0) and "web_search" in provider.tools()
+    assert len(provider.facts()) == 1 and provider.facts()[0]["tool"] == PLANS
     assert not any(tool_recovery.readonly(n) for n in ("write_file","request_accio_action","draw_chart","create_workbook","run_python"))
 
 

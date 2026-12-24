@@ -138,14 +138,15 @@ def test_ambiguous_search_has_distinct_labels_and_no_auto_selection(web,provider
     assert not provider.tools(1) and not provider.tools(2)
 
 
-def test_duplicate_call_after_results_only_asks_model_for_plain_answer(web,provider):
+def test_duplicate_call_preserves_approved_tools_and_filters_control_packets(web,provider):
     provider.reply(fn("cash_summary",customer="云川环保科技"))
     provider.reply(fn("cash_summary",customer="云川环保科技"))
     provider.reply(*packet(args={"customer":"云川环保科技"}))
     provider.reply("净回款 4.8 万元。")
     ans=ask(web,"云川环保科技的回款")
     assert "DSML" not in str(ans) and "48000.00" in str(provider.requests[-1]["messages"])
-    assert len(provider.requests)==4 and not provider.tools()
+    assert len(provider.requests) == 4 and provider.tools() == provider.tools(0)
+    assert sum(s.get("tool") == "cash_summary" for s in ans["steps"]) == 1
 
 
 @pytest.mark.parametrize("tag",["calls","tool_calls","function_calls"])
