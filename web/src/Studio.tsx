@@ -90,8 +90,8 @@ export function Studio(){
    onEdit={skillId=>{const item=d.personal.find(s=>s.kind==='skill'&&s.id===skillId);if(item)select({mode:'edit',item})}}/>
   {selection&&<StudioDialog kind="skill" picked={selection} done={done}/>}
  </div>
- if(other==='legacy'&&can(kind==='skill'?'library':'external'))return <>
-  <Btn className="studio-back" variant="link" onClick={()=>switchTo('')}><ArrowLeft size={16}/>返回{kind==='skill'?'我的技能':'MCP 服务'}</Btn>
+ if(other==='legacy'&&can('external'))return <>
+  <Btn className="studio-back" variant="link" onClick={()=>switchTo('')}><ArrowLeft size={16}/>返回 MCP 服务</Btn>
   <Access/>
  </>
  return <div className="studio skill-library">
@@ -122,13 +122,12 @@ export function Studio(){
        {s.transport==='local'?<span>本机直连</span>:s.transport==='http'?<span>HTTP 明文</span>:null}
        {s.has_token&&<span>{s.mine?'已配置密钥':'需个人密钥'}</span>}</>}
       {kind==='agent'&&<><span>{s.skills?.length||0} 项技能</span>{globalServices>0&&<span>{globalServices} 个全局 MCP</span>}{Object.keys(s.connections||{}).length>0&&<span>{Object.keys(s.connections||{}).length} 个专属 MCP</span>}</>}
-      {kind==='skill'&&<span className={s.auto?'skill-auto':''}>{s.auto&&(s.mine||s.global_item)?'自动匹配':'按需选择'}</span>}
      </div>
      <div className="skill-card-footer"><AssetActions item={s} open={open}/></div>
     </article>
    })}
   </div>:<div className="card studio-empty"><Empty title={q?'没有匹配的结果':tab==='回收站'?'回收站为空':tab==='全部'?'还没有'+labels[kind]:'暂无'+tab+labels[kind]}
-    help={q?'换个名称或创建人试试。':tab==='回收站'?'删除的项目可以在这里恢复。':kind==='agent'?'用文字描述工作方式，选好技能和 MCP 工具后即可对话。':kind==='skill'?'把常用要求写成文字，之后在聊天里输入 / 即可选择。':'添加远程服务后，测试连接并选择要开放的工具。'}/></div>}
+    help={q?'换个名称或创建人试试。':tab==='回收站'?'删除的项目可以在这里恢复。':kind==='agent'?'用文字描述工作方式，选好技能和 MCP 工具后即可对话。':'添加远程服务后，测试连接并选择要开放的工具。'}/></div>}
   {kind==='agent'&&tab==='全部'&&!q&&<section className="studio-defaults">
    <h3>系统智能体</h3>
    {can('chat')&&<Btn variant="ghost" onClick={()=>go('chat')}>业务聊天<ArrowUpRight size={14}/></Btn>}
