@@ -673,7 +673,7 @@ async def stream_turn(turn,log):
                      delivery=turn.task.delivery,
                      **(dict(question=turn.full_question) if turn.task.updates else {}),
                      model=turn.model,steps=log.steps,month=turn.month,attachments=list(turn.attachments),
-                     **(dict(project=turn.project_id,folder=turn.directory_id) if turn.project_id else {}),
+                     folder=turn.directory_id, **(dict(project=turn.project_id) if turn.project_id else {}),
                      **(dict(plan=turn.task.checklist(turn,ctx.records)) if turn.task.items or turn.task.required else {}),
                      **(dict(incomplete=turn.task.incomplete) if turn.task.incomplete else {}),
                      **table_details.public(turn.archive.key,turn.profile.get("id"),turn.batch.tables if turn.batch else [],

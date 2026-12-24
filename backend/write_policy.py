@@ -35,7 +35,7 @@ def classify(name: str, *, granted: bool, confirmed: bool=False,
     readonly=lowered.startswith(READ_PREFIXES) or lowered in {
         "run_python","project_files","project_command","inspect_tables",
         "search_capabilities","batch_read_tools","execute_script","task_plan",
-        "prepare_business_draft","remember_preference","create_workbook","draw_chart",
+        "prepare_business_draft","remember_preference","create_workbook","extend_workbook","draw_chart",
         "project_edit","project_export","project_shell","web_search","web_fetch","run_skill_script"}
     if readonly and not external_write:
         return WriteDecision(Decision.ALLOW,"只读或隔离计算")

@@ -6,6 +6,7 @@ const {chromium}=require('playwright')
 const {origin,ticket,assistant,output,ids}=JSON.parse(fs.readFileSync(0,'utf8'))
 const button=(page,name)=>page.getByRole('button',{name,exact:true})
 const file=name=>path.join(output,name)
+const waitForRoom=require('./ui_capacity.cjs')
 const errors=[]
 const results=[]
 
@@ -15,7 +16,7 @@ async function run(){
   headless:true,args:['--disable-extensions','--disable-background-networking','--renderer-process-limit=2']
  })
  const ctx=await browser.newContext({viewport:{width:1440,height:900},locale:'zh-CN',timezoneId:'Asia/Shanghai',
-    reducedMotion:'reduce',serviceWorkers:'block'})
+    reducedMotion:'reduce'})
  await ctx.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort())
  const page=await ctx.newPage()
  page.on('pageerror',e=>errors.push(e.message))
@@ -48,6 +49,7 @@ async function run(){
   }
  }
  try{
+  await waitForRoom(page,185)
   await page.goto(origin+'/#launch='+ticket)
   await see(page.locator('#main-view'))
   await page.evaluate(()=>location.hash='chat')
@@ -70,6 +72,7 @@ async function run(){
   await selection.locator('..').locator('.session-more').click()
   await page.getByRole('menuitem',{name:'置顶会话'}).click()
   await see(rail.locator('.rail-pins .chat-thread').filter({hasText:'整理询盘买家'}))
+  await waitForRoom(page,145)
   await page.reload()
   await visible('复核口径为店内去重。')
   await see(rail.locator('.rail-pins .chat-thread').filter({hasText:'整理询盘买家'}))
@@ -111,6 +114,11 @@ async function run(){
   if(!await failure.evaluate(e=>e.open))await failure.locator('summary').click()
   await see(answer().getByText(/B16/).first())
   await snap('03-定位与修复')
+  await ask('第四张表给前十五项加地区华东，保留原有数值')
+  await visible(/第四张表已补充地区/)
+  const [version]=await Promise.all([page.waitForEvent('download'),answer().locator('a[download]').first().click()])
+  await version.saveAs(file('五表复核附地区-模拟数据.xlsx'))
+  await snap('11-沿用原表补列')
   await click('新对话')
   await ask('查找公开资料里的产品选型手册')
   await visible(/详见来源/)
@@ -134,9 +142,28 @@ async function run(){
   assert.match(await input.inputValue(),/华东.*询盘人数.*第 6 行/)
   await input.fill('')
   await click('新对话')
+  await ask('用本地验证材料做一份离线报告')
+  await visible(/本地报告已生成/)
+  await click('预览报告')
+  const report=page.getByRole('dialog',{name:'报告预览'})
+  await see(report.locator('iframe'))
+  assert.equal(await report.locator('iframe').getAttribute('sandbox'),'')
+  await see(report.frameLocator('iframe').getByText('验证报告',{exact:true}).first())
+  const isolated=report.frameLocator('iframe')
+  await see(isolated.getByText('200',{exact:true}))
+  assert.equal(await isolated.locator('script').count(),0)
+  assert.equal(await isolated.locator('[data-jr-preview] strong').allTextContents().then(v=>v.join(',')),'120,200,150')
+  assert.equal(ctx.serviceWorkers().length,0)
+  await page.waitForTimeout(500)
+  await snap('12-报告预览')
+  await button(report,'关闭预览').click()
+  const [html]=await Promise.all([page.waitForEvent('download'),answer().locator('a[download]').first().click()])
+  await html.saveAs(file('本地报告-模拟数据.html'))
+  await click('新对话')
   await ask('登记项目进度')
   await see(button(page,'确认并继续'))
   await see(thread('登记项目进度').getByText('待确认'))
+  await waitForRoom(page,145)
   await page.reload()
   await see(button(page,'确认并继续'))
   await see(page.getByLabel('待确认操作').getByText(/核对发货进度/))
@@ -220,7 +247,7 @@ async function run(){
   assert.deepEqual(errors,[])
   console.log('PASS unified conversation, live switch, pin, search, approval, recovery, sources, 16 sizes/themes')
  }catch(error){
-  console.error('Unexpected UI', errors)
+  console.error('Unexpected UI', errors, await page.locator('body').innerText({timeout:1000}).then(t=>t.slice(0,250)).catch(()=>''))
   await snap('failure')
   throw error
  }finally{

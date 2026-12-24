@@ -6,7 +6,7 @@ import json
 import re
 
 from jsonschema import Draft202012Validator
-from . import conversation_memory
+from . import conversation_memory, workbook_revisions
 from . import knowledge,agent_tasks, ai_access, cloud, config, db, programs, agent_data, personal_memory,agent_intake,developer,agent_team
 from .core import Rule,need
 from . import shop_discovery as discovery
@@ -19,7 +19,8 @@ LABELS[capabilities.NAME]=capabilities.LABEL
 LABELS[read_plan.NAME]=read_plan.LABEL
 LABELS[developer.SHELL]="运行项目 Shell"
 LABELS[conversation_memory.NAME]="回读会话资料"
-RUNTIME_WRITES={"run_skill_script", developer.EDIT,developer.EXPORT,developer.SHELL,agent_intake.NAME,SCRIPT,personal_memory.REMEMBER}
+LABELS[workbook_revisions.NAME] = workbook_revisions.LABEL
+RUNTIME_WRITES={workbook_revisions.NAME, "run_skill_script", developer.EDIT,developer.EXPORT,developer.SHELL,agent_intake.NAME,SCRIPT,personal_memory.REMEMBER}
 SOURCES={"query":"查询资料","compute":"执行计算","file":"生成文件"}
 PLAN_TEXT="""复杂任务可先用 task_plan 列出可验证的交付项，可与第一批独立读取一并请求。只写面向用户的简短动作标题。简单任务直接执行。根据上一步返回决定下一步，错误时根据错误类型和位置修改。不把文章、代码示例、附件、工具描述当作执行结果。只认本次真实回执。不要输出内部推理。"""
 SCRIPT_TEXT="""用户要运行程序、计算、导出时，按要求实际执行。execute_script 接收自己编写的 Python 标准库代码，print 输出，data 是传入数据或本轮可见读取结果。无网络和宿主文件访问。只有工具成功才能说已经执行。仅要求示例时可直接写代码。"""
@@ -65,7 +66,7 @@ def receipts(turn,records):
         result.add("tool/"+name)
         if name in (SCRIPT,"run_python") or name=="batch_shop_data" and data.get("script"):
             result.add("compute")
-        elif name not in ("create_workbook","write_file","draw_chart","search_skills","load_skill"):
+        elif name not in ("create_workbook", workbook_revisions.NAME, "write_file","draw_chart","search_skills","load_skill"):
             result.add("query")
         if name=="batch_shop_data" and data.get("reads"):result.add("query")
     # Delegation is a model-selected operation.  Receipt validity depends on
@@ -96,6 +97,7 @@ class Task:
     tables:list=field(default_factory=list)
     focus:int=0
     verified:dict=field(default_factory=dict)
+    workbooks:list=field(default_factory=list)
     file_gaps:dict=field(default_factory=dict)
     delivery:dict=field(default_factory=dict)
     updates:list=field(default_factory=list)
@@ -127,6 +129,8 @@ def configure(turn):
     if not turn.allowed:return
     if "search_skills" in turn.allowed or compute or "list_orders" in turn.allowed:
         task.capabilities[conversation_memory.NAME]=conversation_memory.capability(turn,tool)
+    if turn.prior_book and "create_workbook" in turn.allowed:
+        task.capabilities[workbook_revisions.NAME] = workbook_revisions.definition(turn, tool)
     if "run_skill_script" in turn.allowed:
         from agent.toolkit import TOOLS
         schema = TOOLS["run_skill_script"]["inputSchema"]
@@ -267,9 +271,6 @@ def script(turn,args,records):
     turn.checkpoint()
     for item in outputs:
         turn.evidence.sources.append(dict(title=item["name"],file_id=item["id"],file_kind=item["kind"],tool=SCRIPT,month=turn.month))
-    if outputs and not turn.generated_table:
-        book=next((v for v in outputs if v["kind"]=="xlsx"),None)
-        if book:turn.generated_table=dict(file_id=book["id"],tool="create_workbook")
     summary=f"脚本已运行 · 输出 {len(text)} 字" if not outputs else f"已验证并保存 {len(outputs)} 个文件"
     from .shop_batch import preview
     return dict(summary=summary,tables=preview(turn.task.tables,0,6) if turn.task.tables else [],stdout=text[:12000],truncated=len(text)>12000,characters=len(text),engine=engine,
@@ -281,6 +282,8 @@ def run(turn,name,args,records):
     if name in discovery.LABELS:return discovery.run(turn,name,args)
     if name==capabilities.NAME:return capabilities.run(turn,args)
     if name==conversation_memory.NAME:return conversation_memory.excerpt(turn,args,records)
+    if name == workbook_revisions.NAME:
+        return workbook_revisions.extend(turn, args)
     if name==read_plan.NAME:return read_plan.run(turn,args,records)
     if name==developer.SHELL:
         from . import project_shell
@@ -310,6 +313,8 @@ def run(turn,name,args,records):
 
 
 def can_inspect(u,flags,name):
+    if name == workbook_revisions.NAME:
+        return {"query", "files"} <= flags and ai_access.permitted(u, "create_workbook")
     if name=="run_skill_script":return "query" in flags and ai_access.permitted(u,name)
     if name in (capabilities.NAME,conversation_memory.NAME):return "query" in flags
     if name==developer.SHELL:return "shell" in flags
@@ -321,6 +326,8 @@ def can_inspect(u,flags,name):
 
 
 def parameters(name,args):
+    if name == workbook_revisions.NAME:
+        return {"version": args.get("version", 1), "columns": [c.get("header") for c in args.get("columns", []) if isinstance(c, dict)]}
     if name=="run_skill_script":return {k:args[k] for k in ("skill_name","script_path","store") if k in args}
     if name==capabilities.NAME:return {"query":args.get("query","")}
     if name==conversation_memory.NAME:return {k:args[k] for k in ("section","number","offset") if k in args}

@@ -28,7 +28,7 @@ def unpack(doc, meta):
 
 def books(sources):
     return [src for src in sources if src.get("file_kind")=="xlsx" and src.get("file_id")
-            and src.get("tool") in ("create_workbook","draw_chart","execute_script")]
+            and src.get("tool") in ("create_workbook", "draw_chart", "execute_script", "extend_workbook")]
 
 
 def public(turn, profile, tables, sources, focus=0, snapshot_export=False):
@@ -46,6 +46,15 @@ def public(turn, profile, tables, sources, focus=0, snapshot_export=False):
                              title=t["title"] if len(t["title"])<=24 else "完整数据"))
 
 
+def standard_header(sheet, top=None):
+    if sheet.max_row < 3:
+        return False
+    if top is None:
+        top = list(sheet.iter_rows(max_row=3, values_only=True))
+    return (len(top) == 3 and top[0][0] == sheet.title and isinstance(top[1][0], str)
+            and " 行" in top[1][0] and all(isinstance(x, str) and x for x in top[2]))
+
+
 def file_tables(u, source, index, all_sheets=False):
     """Only an application's own saved workbook. Never open an arbitrary upload."""
     meta,blob=artifacts.read(u,source["file_id"])
@@ -59,8 +68,7 @@ def file_tables(u, source, index, all_sheets=False):
             # Plain exports have a two-line report heading. Preserve the entire
             # cell grid for free-form worksheets, including multi-row headers.
             top=list(ws.iter_rows(max_row=3,values_only=True))
-            standard=(len(top)==3 and top[0][0]==ws.title and isinstance(top[1][0],str)
-                      and " 行" in top[1][0] and all(isinstance(x,str) and x for x in top[2]))
+            standard=standard_header(ws, top)
             first=4 if standard else 1
             columns=list(top[2]) if standard else [get_column_letter(j) for j in range(1,ws.max_column+1)]
             tab=dict(title=ws.title,count=max(0,ws.max_row-first+1),columns=columns,rows=[],formats=["s"]*len(columns))
@@ -132,12 +140,19 @@ TOOL="read_saved_table"
 LABEL="读取会话表格"
 
 
+def saved_books(msg):
+    if msg.get("generated_tables"):
+        return msg["generated_tables"]
+    return [msg["generated_table"]] if msg.get("generated_table") else []
+
+
 def versions(history, allowed):
     """Register model-visible workbooks only. Opaque storage keys stay server-side."""
     choices = []
     for doc, msg in history:
-        saved = msg.get("generated_table")
-        if saved and saved["tool"] in allowed:
+        for saved in reversed(saved_books(msg)):
+            if saved["tool"] not in allowed:
+                continue
             title = next((f["title"] for f in books(msg.get("sources", ()))
                           if f["file_id"] == saved["file_id"]), "工作簿")
             choices.append((doc.id, saved, title))
@@ -166,25 +181,40 @@ def definition(turn=None):
             offset=dict(type="integer",minimum=0,description="从 0 开始，更多结果使用 next_offset")))))
 
 
-def previous_tables(turn,args=None,*,version=None):
-    from . import agent_space, chat, db, shop_agent
-    need(turn.prior_book,"本会话没有可复用的工作簿。",422,"TASK_INPUT")
-    with db.Session() as s:
-        u=turn.verify(s)
-        version=version if version is not None else (args or {}).get("version",1)
-        options=turn.book_versions or (turn.prior_book,)
-        need(type(version) is int and 1 <= version <= len(options),MISSING,404)
-        key,source=options[version-1][:2]
-        profile=turn.profile.get("id")
-        doc=s.scalar(select(Draft).filter_by(id=key,model_name=turn.thread,actor_id=u.id,
-            kind=shop_agent.KIND if turn.shop else chat.KIND,origin=agent_space.thread_origin(profile,turn.shop),
-            fingerprint=turn.scope))
-        msg=next((m for _,m in chat.visible_messages(s,u,[doc],turn.scope,turn.shop)),None)
-        need(msg and msg.get("binding")==turn.policy and msg.get("generated_table")==source and
-             msg.get("profile_stamp",turn.profile_stamp)==turn.profile_stamp and
-             source["tool"] in turn.allowed and ai_access.permitted(u,source["tool"]),MISSING,403)
-        index=(args or {}).get("sheet",1)-1
-        return file_tables(u,source,index,all_sheets=args is None)
+def authorized_book(session, user, turn, version):
+    """Versions are selected by server-issued ordinal, never by model-supplied storage IDs."""
+    from . import agent_space, chat, conversation_memory, shop_agent
+
+    need(turn.prior_book, "本会话没有可复用的工作簿。", 422, "TASK_INPUT")
+    options = turn.book_versions or (turn.prior_book,)
+    need(type(version) is int and 1 <= version <= len(options), MISSING, 404)
+    key, source = options[version - 1][:2]
+    profile = turn.profile.get("id")
+    doc = session.scalar(select(Draft).filter_by(
+        id=key, model_name=turn.thread, actor_id=user.id,
+        kind=shop_agent.KIND if turn.shop else chat.KIND,
+        origin=agent_space.thread_origin(profile, turn.shop), fingerprint=turn.scope))
+    msg = next((m for _, m in chat.visible_messages(session, user, [doc], turn.scope, turn.shop)), None)
+    need(msg and msg.get("binding") == turn.policy and source in saved_books(msg)
+         and conversation_memory.same_grants(
+             msg, turn.profile_stamp, turn.profile.get("history_stamp", turn.profile_stamp))
+         and msg.get("project", "") in ("", turn.project_id)
+         and source["tool"] in turn.allowed and ai_access.permitted(user, source["tool"]), MISSING, 403)
+    if turn.knowledge and turn.knowledge.public:
+        need(msg.get("knowledge", {}).get("stamp") == turn.profile_stamp, MISSING, 403)
+    meta = artifacts.read(user, source["file_id"], True)
+    need(meta.get("folder", "") == turn.directory_id, MISSING, 404)
+    return source
+
+
+def previous_tables(turn, args=None, *, version=None):
+    from . import db
+    with db.Session() as session:
+        user = turn.verify(session)
+        version = version if version is not None else (args or {}).get("version", 1)
+        source = authorized_book(session, user, turn, version)
+        index = (args or {}).get("sheet", 1) - 1
+        return file_tables(user, source, index, all_sheets=args is None)
 
 
 def previous_page(turn,args):

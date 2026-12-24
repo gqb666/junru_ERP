@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from 'react'
 import {ArrowDownToLine, FileSpreadsheet, FileText, X, Download, Eye} from 'lucide-react'
 import {api,useApp,asMsg,type ChartData,type AnyRow,type WorkProduct, noFilter} from './domain'
 import {IconBtn,Spin} from './ui'
+import {reportPreview} from './reportPreview'
 
 export function ExportButton({thread}:{thread?:string}){
  const {data,route,filter,notice,tab}=useApp()
@@ -165,8 +166,7 @@ function HtmlReport({item}:{item:WorkProduct}){
    if(!res.ok)throw new Error('文件已移除或没有查看权限。')
    const html=await res.text()
    if(active.signal.aborted)return
-   const policy="default-src 'none'; img-src data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'"
-   setView('<meta http-equiv="Content-Security-Policy" content="'+policy+'">'+html)
+   setView(reportPreview(html))
   }catch(e){if(!active.signal.aborted)setError(asMsg(e))}
  }
  return <>

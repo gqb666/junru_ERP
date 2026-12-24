@@ -7,7 +7,7 @@ from . import artifacts, db
 from .core import Rule
 
 OUTPUT_TOOLS = {**dict.fromkeys(NATIVE, "xlsx"), "write_file": "file",
-                "create_workbook": "xlsx", "draw_chart": "xlsx", "project_export": "zip"}
+                "create_workbook": "xlsx", "extend_workbook": "xlsx", "draw_chart": "xlsx", "project_export": "zip"}
 
 DIRECTORY={"search_capabilities","batch_read_tools","list_1688_stores","search_skills","load_skill","search_1688_tools","inspect_tables","task_plan",
            "search_accio_tools","describe_accio_tool","remember_preference","prepare_business_draft"}

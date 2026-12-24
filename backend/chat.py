@@ -209,7 +209,11 @@ def history(s,req,shop=False):
     for item,msg in visible_messages(s,u,s.scalars(q.options(defer(Draft.result))),scope,shop):
         record=out.setdefault(item.model_name,dict(id=item.model_name,title="",updated_at=item.created_at,messages=[]))
         # The newest visible turn determines the current working context.
-        if not record["messages"] and msg.get("project"):record.update(project=msg["project"],folder=msg["folder"])
+        if not record["messages"]:
+            if msg.get("project"):
+                record["project"] = msg["project"]
+            if "folder" in msg:
+                record["folder"] = msg["folder"]
         message={k:msg[k] for k in ("question","answer","project","folder","sources","skill","steps","model","month","retryable","attachments","plan","incomplete","delivery") if k in msg}
         message["turn_id"]=item.id
         meta=msg.get("batch") if shop else None
@@ -533,7 +537,9 @@ class Turn:
             msg["history_stamp"] = self.profile["history_stamp"]
         if self.knowledge and self.knowledge.public:
             msg["knowledge"]=self.knowledge.save(self,self.task_records)
-        if self.project_id:msg.update(project=self.project_id,folder=self.directory_id)
+        msg["folder"] = self.directory_id
+        if self.project_id:
+            msg["project"] = self.project_id
         if self.task.items or self.task.required:msg["plan"]=self.task.checklist(self,self.task_records)
         if self.task.incomplete:msg["incomplete"]=self.task.incomplete
         msg["delivery"] = self.task.delivery
@@ -541,7 +547,10 @@ class Turn:
         if self.images and self.template and any(self.template.styles):
             msg["sheet_styles"]=self.template.styles
         if self.batch:self.batch.persist(self,msg)
-        if self.generated_table:msg["generated_table"]=self.generated_table
+        if self.generated_table:
+            msg["generated_table"] = self.generated_table
+        if self.task.workbooks:
+            msg["generated_tables"] = self.task.workbooks
         if self.shop:shop_agent.buyer_links(msg)
         encrypted=encode_turn(msg,self.archive.blocks)
         with db.write() as (s,ws):
@@ -1018,8 +1027,15 @@ def record_query(turn,job,executed):
     if name in turn.external:
         executed.append(name)
         return dict(tool=name,success=True,data=data),""
-    if name in shop_agent.SHEETS and "dataset" not in args and ("columns" in args or "worksheets" in args):
-        turn.generated_table=dict(file_id=data["file_id"],tool=name)
+    # Only register workbooks rendered from inputs already visible to the model.
+    # Internal dataset exports and unrelated employee uploads remain excluded.
+    if (name in shop_agent.SHEETS and "dataset" not in args and ("columns" in args or "worksheets" in args)
+            or name in (agent_runtime.SCRIPT, "extend_workbook")):
+        for key in job.outputs:
+            if turn.task.verified[key]["kind"] == "xlsx":
+                grant = name if name in shop_agent.SHEETS else "create_workbook"
+                turn.generated_table = dict(file_id=key, tool=grant)
+                turn.task.workbooks.append(turn.generated_table)
     if name in turn.task.capabilities or name==table_details.TOOL:
         executed.append(name)
         return dict(tool=name,success=True,data=data),""

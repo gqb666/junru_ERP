@@ -123,7 +123,7 @@ function useChannel(shop:boolean){
     :[]
    if(request!==seq.current)return
    const picked=records.find(t=>t.id===last)
-   if(picked?.project)rememberFolder(d.identity.id,picked.folder||'')
+   if(picked?.folder!==undefined)rememberFolder(d.identity.id,picked.folder)
    if(legacy&&legacy!==openedLegacy.current){
     const old=records.find(t=>t.project===legacy)
     let directory=old?.folder
@@ -188,7 +188,7 @@ function useChannel(shop:boolean){
  function select(id:string,refresh=false){
   if(locked)return
   const picked=threads.find(t=>t.id===id)
-  if(picked?.project)rememberFolder(d.identity.id,picked.folder||'')
+  if(picked?.folder!==undefined)rememberFolder(d.identity.id,picked.folder)
   pin(undefined);remember(id);setAttempt(undefined)
   if(id&&(!picked||refresh)){openThread('');load('refresh')}
   else openThread(id)

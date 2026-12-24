@@ -45,6 +45,10 @@ def read(s, u, thread, *, shop, profile, policy, scope, kb, stamp, history_stamp
             need(docs and docs[0].id in visible, "该会话不可用，请新建对话。", 404)
             history.last=docs[0].id
             last=visible[history.last]
+            if folder is None and last.get("folder"):
+                from . import workspace_files
+                workspace_files.resolve(s, u, last["folder"])
+                history.folder = last["folder"]
             if inherit_project and last.get("project") and (folder is None or folder==last.get("folder")):
                 history.project=last["project"]
                 history.folder=last.get("folder","")
@@ -54,6 +58,8 @@ def read(s, u, thread, *, shop, profile, policy, scope, kb, stamp, history_stamp
             msg=visible.get(doc.id)
             # Do not jump over an inaccessible message to an earlier disclosure.
             if not msg or msg.get("binding")!=policy or "masked" not in msg:
+                return history
+            if msg.get("folder", "") != (history.folder or ""):
                 return history
             if msg.get("project") and msg["project"]!=history.project:
                 return history
@@ -69,7 +75,7 @@ def read(s, u, thread, *, shop, profile, policy, scope, kb, stamp, history_stamp
                 history.templates.append((doc,msg))
             if msg.get("batch") or msg.get("generated_table") or any(
                     x.get("file_kind")=="xlsx" for x in msg.get("sources",())):
-                metadata = {k:msg[k] for k in ("batch","generated_table","sources","steps") if k in msg}
+                metadata = {k:msg[k] for k in ("batch","generated_table","generated_tables","sources","steps") if k in msg}
                 history.tables.append((doc,metadata))
             pair=[dict(role="user",content=msg["question"]),dict(role="assistant",content=msg["masked"])]
             history.messages[0:0]=pair
@@ -128,6 +134,7 @@ def excerpt(turn, args, records):
             message = next((m for _,m in chat.visible_messages(session,user,[doc],turn.scope,turn.shop)),None)
             need(message and message.get("binding")==turn.policy and "masked" in message
                  and same_grants(message, turn.profile_stamp, turn.profile.get("history_stamp", turn.profile_stamp))
+                 and message.get("folder", "") == turn.directory_id
                  and message.get("project","") in ("",turn.project_id),invalid,403,"FORBIDDEN")
             if turn.knowledge and turn.knowledge.public:
                 need(message.get("knowledge",{}).get("stamp")==turn.profile_stamp,invalid,403,"FORBIDDEN")

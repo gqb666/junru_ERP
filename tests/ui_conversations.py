@@ -50,7 +50,23 @@ def test_conversations(web, provider, platform, service, monkeypatch, tmp_path):
     async def model(p,m,messages,tools=None,streaming=True):
         text=next(v["content"] for v in reversed(messages) if v["role"]=="user")
         replies=[json.loads(x["content"]) for x in messages if x["role"]=="tool"]
-        if "公开" in text:
+        if "保留原有数值" in text:
+            if not replies:
+                yield fn("extend_workbook", version=1, title="五表复核附地区",
+                         columns=[dict(sheet=4, header="地区", values=["华东"]*15)])
+            else:
+                assert replies[-1]["success"]
+                yield "text", "第四张表已补充地区，原工作簿仍可下载。"
+        elif "离线报告" in text:
+            skill = "1688-common-html-report-generator"
+            if not replies:
+                yield fn("load_skill", id=skill)
+            elif len(replies)==1:
+                yield fn("run_skill_script", skill_name=skill, script_path="scripts/generate.py")
+            else:
+                assert replies[-1]["success"]
+                yield "text","本地报告已生成，可直接预览。"
+        elif "公开" in text:
             if not replies:
                 yield fn("web_search", query="产品选型手册")
             else:
@@ -117,6 +133,15 @@ def test_conversations(web, provider, platform, service, monkeypatch, tmp_path):
                 assert wb.worksheets[0]["A33"].value == "明细32"
             finally:
                 wb.close()
+            wb = load_workbook(folder / "五表复核附地区-模拟数据.xlsx", read_only=True, data_only=True)
+            try:
+                assert sum(sheet.max_row for sheet in wb) == 161
+                assert wb.worksheets[3]["B16"].value == 15
+                assert wb.worksheets[3]["C16"].value == "华东"
+                assert wb.worksheets[3]["C1"].value == "地区"
+            finally:
+                wb.close()
+            assert "验证报告" in (folder / "本地报告-模拟数据.html").read_text("utf8")
             assert len(service)==1
             assert not platform.calls
         finally:

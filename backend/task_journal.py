@@ -202,6 +202,7 @@ def checkpoint_data(ctx):
         blocks={k:v for k,v in turn.archive.blocks.items() if k.startswith("s")},
         executed=ctx.executed,records=ctx.records,items=turn.task.items,required=turn.task.required,
         updates=turn.task.updates,file_gaps=turn.task.file_gaps,queued=turn.task.queued,tables=turn.task.tables,focus=turn.task.focus,generated=turn.generated_table,
+        workbooks=turn.task.workbooks,
         team_done=turn.task.team_done,team_failed=turn.task.team_failed,team_pending=turn.task.team_pending,team_grants=turn.task.team_grants,
         evidence=dict(values=ev.values,sources=ev.sources,refs=sorted(ev.refs),used=sorted(ev.used),
                       rows=ev.rows,windows=sorted(ev.store_windows),formats=ev.store_formats),
@@ -346,6 +347,7 @@ def restore(ctx):
     turn.task.queued=data.get("queued",[])
     turn.task.focus=data["focus"]
     turn.generated_table=data["generated"]
+    turn.task.workbooks = data.get("workbooks", [turn.generated_table] if turn.generated_table else [])
     turn.archive.blocks.update(data["blocks"])
     ctx.log.steps.extend(data["steps"])
     ctx.executed.extend(data["executed"])
