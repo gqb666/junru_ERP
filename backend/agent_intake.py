@@ -13,7 +13,7 @@ def kinds(u):
 
 
 def configure(u,turn):
-    if turn.shop or turn.skill or not turn.allowed:return
+    if turn.shop or not turn.allowed or "query" not in ai_access.flags(u):return
     available=kinds(u)
     if not available:return
     from .agent_runtime import tool

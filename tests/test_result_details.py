@@ -49,7 +49,9 @@ def test_all_repeated_buyers_saved_in_history_search_and_export(web,platform,pro
     src=reply["sources"][0]
     book=load_workbook(BytesIO(web.c.get("/api/work/files/"+src["file_id"]).content),data_only=True)
     assert list(book["跨店买家"].iter_rows(min_row=4,values_only=True))==list(map(tuple,full["rows"]))
-    assert len(platform.calls)==before and len(provider.requests)==1
+    # One model selection followed by the reply. Opening and searching the
+    # saved result must trigger neither connector reads nor a new model call.
+    assert len(platform.calls)==before and len(provider.requests)==2
     for extra in ({"index":-1},{"page":True},{"search":{}},{"page":3},{"session":reply["thread_id"]}):
         web.post(URL,args|extra,422)
     web.use("P01")
@@ -114,7 +116,7 @@ def test_chat_only_incomplete_text_and_crm_are_unioned(web,platform,provider,mon
         return {n:("10:11:12",stamp) for n in values},True
     monkeypatch.setattr(mi,"batch_data",page)
     monkeypatch.setattr(mi,"customers",crm)
-    reply=readonly_report(web,provider,monkeypatch,"2026-11-03 三店询盘重复率，导出 Excel")
+    reply=readonly_report(web,provider,monkeypatch,"2026-11-03 三店询盘重复率，导出 Excel",start="2026-11-03",end="2026-11-03")
     info=reply["details"]
     tab=web.post(URL,dict(turn=info["turn"],index=info["index"]))
     assert {r[0] for r in tab["rows"]}=={"chatOnly","headerOnly","crmOnly"}

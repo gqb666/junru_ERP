@@ -60,15 +60,16 @@ def test_model_designs_computation_checks_account_set_repairs_then_delivers(web,
     monkeypatch.setattr(overlap,"read_day",sample)
     wrong=GROUP.replace("rows=rows)","rows=rows[:-1])")
     jobs=local_worker(monkeypatch,wrong,GROUP)
-    provider.reply("只给一个数字就好了。")
-    provider.reply(fn(batch.NAME,source="inputs",code=wrong,export="错误文件"))
+    from test_inquiry_overlap import compare
+    provider.reply(fn("list_1688_stores"))
+    provider.reply(fn(batch.NAME,inquiries=compare(),code=wrong,export="错误文件"))
     provider.reply(fn(batch.NAME,source="inputs",code=GROUP))
     provider.reply("已经全部做完。")
     provider.reply(fn(batch.NAME,source="current",export="按需整理"))
     provider.reply("已核样本中有 51 位买家跨店询盘，重复率 94.44%。")
     out=shop(web,"帮我查一下上个月，三个店询盘重复率，就是同一个客户在其他店也询盘了。和买家详情，制作一个excel")
     answer=body(out)
-    assert "只给一个数字" not in answer and "已经全部做完" not in answer
+    assert "已经全部做完" not in answer and provider.facts(1)[0]["tool"]=="list_1688_stores"
     assert "Demo_000" in answer and "Demo_050" not in answer and "多店询价清单" in answer
     assert len(calls)==len(set(calls))==90 and len(jobs)==2 and jobs[0]["data"]==jobs[1]["data"]
     assert "询盘底表" not in str(provider.requests[0]) and batch.NAME in provider.tools(0)
@@ -132,12 +133,12 @@ def test_no_sources_cannot_become_successful_computation():
     with pytest.raises(Rule):agent_tasks.with_results(dict(use_results=True),[])
     with pytest.raises(Rule):agent_tasks.with_results(dict(use_results=True,data_json="[]"),[])
     a,b=STORES[:2]
-    report=overlap.Report(overlap.Request((a,b),date(2026,11,1),date(2026,11,1),True),
+    report=overlap.Report(overlap.Request((a,b),date(2026,11,1),date(2026,11,1),True,buyers="shared"),
         [overlap.Sample(a,"2026-11-01",{"demo"},set(),True,True),overlap.Sample(b,"2026-11-01",set(),{"demo"},True,True)])
     with pytest.raises(Rule,match="重复率"):
-        report.check([dict(columns=["重复率"],rows=[[0]])],"重复率")
+        report.check([dict(columns=["重复率"],rows=[[0]])])
     with pytest.raises(Rule,match="买家详情"):
-        report.check([dict(columns=["重复率"],rows=[[1]])],"重复率和详情")
+        report.check([dict(columns=["重复率"],rows=[[1]])])
 
 
 def test_only_error_type_and_line_reach_repair(monkeypatch):

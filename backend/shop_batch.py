@@ -51,6 +51,9 @@ def definition(turn):
         "progress":dict(type="string",maxLength=28),
     }
     if DETAIL in turn.allowed:
+        from .inquiry_overlap import parameters
+        if turn.shop_names:
+            fields["inquiries"] = parameters(turn.shop_names)
         fields["merchant_ids"]=dict(type="boolean",description="按店铺补商家ID。买家使用旺旺账号。")
     if BOOK in turn.allowed:
         fields["export"]=dict(type="string",minLength=1,maxLength=70,description="需要 Excel 时给出文件标题。")
@@ -59,7 +62,7 @@ def definition(turn):
         fields["source"]["description"]+=" 处理本轮已返回的普通查询或附件用 results。只用用户提供的数据写脚本时用 provided，数据写入脚本。"
         fields["code"]=dict(type="string",minLength=1,maxLength=12000,
             description="隔离 Python 3 标准库。data 为表列表，每表 title、columns、rows。用 print(json.dumps(...,ensure_ascii=False)) 输出 {title,columns,rows} 或这些对象的列表，可附与列等长的 formats，取值 s、#、¥、%（0 到 1 的小数）。禁止文件和网络操作。")
-    return dict(type="function",function=dict(name=NAME,description="跨天、跨店、追问补列和二次计算优先用此工具。传 source 或 queries，自动读取全量数据。禁止逐日逐店调用。",
+    return dict(type="function",function=dict(name=NAME,description="全量读取多店、跨日数据，复用或计算已有表格。选 queries 批量查询，inquiries 逐日合并账号，或 source 复用结果。可写 code 自定义处理或直接导出。",
         parameters=dict(type="object",properties=fields,additionalProperties=False)))
 
 
@@ -68,15 +71,12 @@ def validate(turn, args):
     shape=definition(turn)["function"]["parameters"]
     need(set(args)<=set(shape["properties"]),"批处理参数未开放。",403)
     check(NAME,args,catalog={NAME:dict(inputSchema=shape)})
-    need(args.get("source") or args.get("queries"),"请指定数据来源或查询范围。")
+    need(args.get("source") or args.get("queries") or args.get("inquiries"),"请指定数据来源或查询范围。")
+    if "inquiries" in args:
+        need(not ({"source", "queries"} & args.keys()),
+             "inquiries 本身已指定本期来源，不需要再传 source 或 queries。", 422, "BATCH_INPUT")
     if args.get("source") in ("provided","results"):
         need(args.get("code") and not args.get("queries"),"通用计算请提供代码，单独执行取数。",422,"BATCH_INPUT")
-    if turn.batch.planned:
-        need(args.get("source") in ("inputs","current"),"本轮询盘范围可直接用 source=inputs 批量读取。",422,"BATCH_INPUT")
-    if turn.batch.audit:
-        need(not any(q["tool"]==DETAIL for q in args.get("queries",[])),"本轮区间询盘已读全，请使用 inputs 中的询盘底表。",422,"BATCH_INPUT")
-        if turn.batch.compute and not turn.batch.calculated:
-            need(not args.get("export") or args.get("code"),"请先根据需求写脚本计算，再导出核对后的结果。",422,"BATCH_INPUT")
     if "offset" in args or "limit" in args:
         need(args.get("source") and len(args.get("tables",[]))==1 and not ({"queries","merchant_ids","export","code"}&args.keys()),
              "翻页时只传数据来源、单张表名和分页参数。")
@@ -99,7 +99,8 @@ class Workspace:
     def __init__(self, u, allowed, history):
         self.compute = ai_access.permitted(u,"run_python")
         self.calculated=False
-        self.planned=None
+        self.request = None
+        self.samples = {}
         self.audit=None
         self.results=[]
         self.tables=[]
@@ -134,11 +135,10 @@ class Workspace:
         self.focus=0
 
     def hint(self):
-        if self.planned:return self.planned.describe()
         if self.audit:
             text=self.audit.instruction()
             if self.compute:
-                text+=" 直接用 batch_shop_data，source=inputs 对底表写 code，禁止重查。"
+                text+=" 可用 source=inputs 自编脚本处理完整底表，或用 current 继续处理结果。"
                 if self.calculated:text+=" 脚本已通过核对，导出或翻阅用 current，不要重复计算。"
                 if self.exported:text+=" 已生成工作簿。"
             return text+" inputs 列定义："+config.serialize(manifest(self.inputs))+" current："+config.serialize(manifest(self.tables))
@@ -464,13 +464,34 @@ def export(turn,tables,title,partial,focus):
         return artifacts.save(u,title.removesuffix(".xlsx")+".xlsx",payload)
 
 
-async def execute(turn,args,progress):
+async def execute(turn,args,progress,*,context=None):
     validate(turn,args)
     batch=turn.batch
     before=set(batch.fetched)
     known_ids=set()
     source=args.get("source")
     tables=[]
+    reports = []
+    reads = 0
+    comparison = ""
+    if "inquiries" in args:
+        from . import chat, inquiry_overlap
+        spec = inquiry_overlap.request(turn, args["inquiries"], args.get("export"), date.fromisoformat(chat.day()))
+        report, reads = await inquiry_overlap.collect(turn, spec, progress, context)
+        batch.inputs = [dataset(t) for t in report.inputs()]
+        batch.tables = batch.inputs
+        batch.focus = 0
+        batch.exported = False
+        if spec.view == "overlap":
+            comparison = report.answer()
+            if not args.get("code"):
+                batch.tables = [dataset(t) for t in report.sheets()]
+                batch.focus = 4 if spec.buyers == "all" else 3 if report.repeated else 0
+        tables.extend(batch.tables)
+        reports = [dict(store=store, start=str(spec.start), end=str(spec.end)) for store in spec.stores]
+    elif args.get("queries") or source in ("provided", "results", "previous"):
+        # An unrelated result in this turn does not inherit a prior comparison.
+        batch.audit = None
     if source=="results":
         facts=agent_tasks.results(batch.results)
         batch.tools.update(f["tool"] for f in facts if f["tool"] in READS)
@@ -504,8 +525,8 @@ async def execute(turn,args,progress):
     focus=primary(tables,args,batch.focus)
     if args.get("code") and not batch.audit:
         focus=agent_tasks.detail_sheet(tables,focus,turn.text,"primary_table" in args)
-    if batch.audit and (args.get("export") or args.get("code")):
-        checked=batch.audit.check(tables,turn.text)
+    if batch.audit and (args.get("code") or (args.get("export") and batch.calculated)):
+        checked=batch.audit.check(tables)
         if checked is not None:focus=checked
     if args.get("code"):
         batch.script=True
@@ -515,7 +536,10 @@ async def execute(turn,args,progress):
     summary=("复用会话数据 · " if source else "")+f"{len(tables)} 张表 · {total} 行"
     if args.get("export"):
         progress("核对工作表并生成 Excel")
-        item=await anyio.to_thread.run_sync(export,turn,tables,args["export"],bool(batch.warnings),focus)
+        title = args["export"]
+        if batch.audit and batch.audit.gaps and "已核样本" not in title:
+            title = title.removesuffix(".xlsx")[:62] + " · 已核样本"
+        item=await anyio.to_thread.run_sync(export,turn,tables,title,bool(batch.warnings),focus)
         turn.evidence.sources.append(dict(title=item["name"],file_id=item["id"],file_kind="xlsx",
                                           tool=BOOK,month=turn.month))
         summary+=" · 已生成 Excel"
@@ -524,7 +548,7 @@ async def execute(turn,args,progress):
         batch.focus=focus
     if args.get("export"):batch.exported=True
     dates={a["date"] for a in plan.values() if "date" in a}
-    periods=[]
+    periods=list(reports)
     for v in sorted(plan.values(),key=lambda q:(q["store"],q.get("date") or q["start"])):
         start,end=v.get("date") or v["start"],v.get("date") or v["end"]
         if periods and periods[-1]["store"]==v["store"] and (date.fromisoformat(start)-date.fromisoformat(periods[-1]["end"])).days<=1:
@@ -532,9 +556,9 @@ async def execute(turn,args,progress):
         else:periods.append(dict(store=v["store"],start=start,end=end))
     if dates:summary+=f" · 涉及 {len(dates)} 个日期"
     if batch.warnings:summary+=" · 部分来源不全"
-    return dict(summary=summary,reads=len(set(batch.fetched)-before)+len(set(merchants)-known_ids),reused=bool(source),
+    return dict(summary=summary,comparison=comparison,reads=reads+len(set(batch.fetched)-before)+len(set(merchants)-known_ids),reused=bool(source) or bool(reports and not reads),
                 verified_periods=periods,
-                verified_stores=sorted({v["store"] for k,v in plan.items() if k in batch.fetched}),
+                verified_stores=sorted({v["store"] for k,v in plan.items() if k in batch.fetched} | {p["store"] for p in reports}),
                 script=bool(args.get("code")),exported=bool(args.get("export")),merchants=merchants,
                 primary_table=tables[focus]["title"],incomplete=len(batch.warnings),gaps=sorted(batch.warnings),
                 tables=preview(tables,args.get("offset",0),args.get("limit",100)))
@@ -572,16 +596,7 @@ def coalesce(turn,pending):
         except ValueError:return pending
         groups.setdefault((item["name"],args["store"]),set()).add(stamp)
     if not any(len(dates)>1 for dates in groups.values()):
-        # Some models start a multi-day request with just its first day.
-        from .inquiry_overlap import window
-        if not re.search(r"上个?月|本月|近\s*\d+\s*天|上周|逐日|每天|整月",turn.text):return pending
-        if re.search("对比|比较|截至|当天|单日|抽样|环比|同比|其中|仅|只查|聊天记录",turn.text):return pending
-        try:span=window(turn.text.replace(" ",""),date.fromisoformat(day()))
-        except ValueError:return pending
-        if not span or span[0]>=span[1] or any(dates!={span[0]} for dates in groups.values()):return pending
-        if any(name in ("shop_1688_traffic_trend","shop_1688_search_channel") for name,_ in groups):return pending
-        queries=[dict(tool=name,stores=[store],start=str(span[0]),end=str(span[1])) for name,store in groups]
-        return [dict(name=NAME,arguments=dict(queries=queries),caption="按完整区间批量取数")]
+        return pending
     queries=[]
     for (name,store),dates in groups.items():
         for stamp in sorted(dates):

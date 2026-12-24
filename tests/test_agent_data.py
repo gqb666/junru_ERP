@@ -77,6 +77,8 @@ def test_live_ledger_projection_repeats_scope_not_raw_ids(web,provider):
 
 def test_choose_generic_script_instead_of_special_report(web,provider,platform,worker):
     allow3(web)
+    from test_inquiry_overlap import compare
+    provider.reply(fn("batch_shop_data",inquiries=compare(end="2026-11-03")))
     provider.reply(fn("inspect_tables",source="inputs"))
     provider.reply(fn("execute_script",source="inputs",code=ACCOUNTS))
     provider.reply("已输出完整明细。")

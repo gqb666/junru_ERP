@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import aclosing
 from dataclasses import dataclass, field, replace
-from typing import Any, Literal, TypedDict
+from typing import Literal, TypedDict
 
 import anyio
 from langgraph.graph import END, START, StateGraph
@@ -32,7 +32,7 @@ class ChatState(TypedDict, total=False):
     retrying: bool
     repairing: bool
     retry_length: bool
-    decision: Literal["retry", "tools", "reply", "fallback", "inputs"]
+    decision: Literal["retry", "tools", "reply", "fallback"]
     round_no: int
     before: int
     batch: int
@@ -42,7 +42,6 @@ class ChatState(TypedDict, total=False):
     reused: bool
     covered: bool
     completed: bool
-    extension: bool
 
 
 @dataclass(repr=False)
@@ -59,10 +58,8 @@ class TurnContext:
     answer: str = ""
     verified: str = ""
     timed_out: bool = False
-    overlap: Any = None
     corrections: set[str] = field(default_factory=set)
     repair_prompts: set[str] = field(default_factory=set)
-    samples: dict = field(default_factory=dict)
 
     @property
     def labels(self):
@@ -103,21 +100,11 @@ async def authorize(state: ChatState, runtime: Runtime[TurnContext]):
     if turn.resume_state is not None:
         emit(log.begin("从最近的任务记录继续"))
         emit(log.finish(f"已保留 {len(ctx.executed)} 次成功操作"))
-    ctx.overlap=ctx.overlap or lifecycle.start_overlap(turn,chat.day())
-    direct=ctx.overlap is not None and not (turn.batch and turn.batch.audit)
-    if direct and turn.batch and turn.batch.compute:
-        # Describe the available source, not a finished report. The first model
-        # call can submit its program without waiting for any store reads.
-        turn.batch.planned=ctx.overlap
-        direct=False
     waiting = (turn.resume_state or {}).get("waiting")
-    if waiting and turn.confirmed_actions:
-        ctx.pending = waiting["calls"]
-        direct = False
-    else:
-        ctx.pending=lifecycle.initial_pending(turn,ctx.records)
-    return ChatState(extension=direct,decision="tools" if ctx.pending else "retry",stage="阅读问题",description=opening,allow_tools=True,retrying=False,
-                     repairing=False,retry_length=False,round_no=0 if ctx.pending else turn.requests+1)
+    ctx.pending = waiting["calls"] if waiting and turn.confirmed_actions else []
+    return ChatState(decision="tools" if ctx.pending else "retry",stage="阅读问题",
+                     description=opening,allow_tools=True,retrying=False,repairing=False,
+                     retry_length=False,round_no=0 if ctx.pending else turn.requests+1)
 
 
 def proposed_call(turn,value,allowed):
@@ -142,21 +129,12 @@ async def model(state: ChatState, runtime: Runtime[TurnContext]):
     if turn.task.queued and state["allow_tools"] and turn.attempts<agent_flow.MAX_CALLS:
         ctx.pending=turn.task.queued.copy()
         return ChatState(decision="tools")
-    if lifecycle.knowledge_grounded(turn) and not any(lifecycle.knowledge_content(lifecycle.knowledge_method_name(turn,k)) for k in turn.external):
+    if lifecycle.disconnected(turn):
         ctx.masked=lifecycle.knowledge_gap(turn,ctx.records)
         turn.task.incomplete="知识库正文检索未开放"
         ctx.delta(emit,turn.evidence.visible(ctx.masked,True))
         return ChatState(decision="reply")
-    if (lifecycle.knowledge_grounded(turn) and
-            any(lifecycle.knowledge_content(lifecycle.knowledge_method_name(turn,r["tool"])) and r["result"].get("success")
-                for r in ctx.records) and
-            not lifecycle.knowledge_evidence(turn,ctx.records)):
-        # A model may decide which source to read, but an empty or metadata-only
-        # result can never be promoted to a customer-facing factual answer.
-        ctx.masked=lifecycle.knowledge_gap(turn,ctx.records)
-        turn.task.incomplete="知识库正文未取得可核实内容"
-        ctx.delta(emit,turn.evidence.visible(ctx.masked,True))
-        return ChatState(decision="reply")
+    ungrounded = lifecycle.missing_evidence(turn, ctx.records)
     missing=agent_tasks.outstanding(turn,ctx.records) or turn.task.outstanding(turn,ctx.records)
     # Do not stream a premature "done" while a requested result is still missing.
     hold=bool(missing)
@@ -209,7 +187,7 @@ async def model(state: ChatState, runtime: Runtime[TurnContext]):
                     await anyio.to_thread.run_sync(turn.checkpoint)
                     last_at=clock()
                 ctx.masked+=value
-                if not hold and not retryable:ctx.delta(emit,turn.evidence.visible(value))
+                if not (hold or retryable or ungrounded):ctx.delta(emit,turn.evidence.visible(value))
     await anyio.to_thread.run_sync(turn.checkpoint)
     close_input = not ctx.pending or any(
         task_journal.effect_for(turn, call["name"], call["arguments"]) for call in ctx.pending
@@ -226,11 +204,13 @@ async def model(state: ChatState, runtime: Runtime[TurnContext]):
         return ChatState(decision="retry", stage="按补充要求继续",
                          description="沿用已有数据，核对新要求。", round_no=turn.requests+1,
                          retrying=False, repairing=False, retry_length=False)
-    directory_only=lifecycle.knowledge_grounded(turn) and ctx.records and all(
-        lifecycle.knowledge_list(turn,c["name"]) for c in ctx.pending)
-    if (not ctx.pending or directory_only) and hold and state["allow_tools"] and turn.attempts<agent_flow.MAX_CALLS and turn.requests<agent_flow.MAX_REQUESTS:
-        ctx.pending=lifecycle.knowledge_retry(turn,ctx.records) or ctx.pending
     if not ctx.pending:
+        if ungrounded:
+            ctx.masked = lifecycle.knowledge_gap(turn, ctx.records)
+            turn.task.incomplete = "知识库正文未取得可核实内容"
+            ctx.delta(emit, turn.evidence.visible(ctx.masked, True))
+            emit(log.finish("尚未取得可核实的正文"))
+            return ChatState(decision="reply")
         if retryable:
             # Keep the speculative reply private while an actionable result is missing.
             ctx.repair_prompts.update(r["id"] for r in ctx.records if tool_recovery.auto_repairable(r))
@@ -263,16 +243,12 @@ async def model(state: ChatState, runtime: Runtime[TurnContext]):
         need(ctx.answer.strip(),"模型没有返回答复，请重试。",502,"EMPTY_COMPLETION")
         emit(log.finish("仍有未完成项目" if turn.task.incomplete else "已根据本轮查询作答" if ctx.executed else "已回复"))
         return ChatState(decision="reply")
-    if hold or retryable:ctx.masked=""
+    if hold or retryable or ungrounded:ctx.masked=""
     elif ctx.masked:ctx.reset(emit)
     turn.work_pending=""
     labels=ctx.labels
     selected=dict.fromkeys(labels[item["name"]] for item in ctx.pending)
     emit(log.finish("模型选择 · "+"、".join(selected)))
-    if turn.batch and turn.batch.planned and any(item["name"] in (lifecycle.batch_name(),agent_runtime.SCRIPT,lifecycle.inspect_name(),developer.CLI) and
-            item["arguments"].get("source") in ("inputs","current") for item in ctx.pending):
-        need(turn.attempts+len(ctx.overlap.stores)<agent_flow.MAX_CALLS,"本轮剩余查询次数不足以读取指定店铺。")
-        return ChatState(decision="inputs")
     return ChatState(decision="tools")
 
 
@@ -504,7 +480,7 @@ async def dispatch(ctx,jobs,emit,*,can_retry):
         if not job.error:
             try:
                 ctx.turn.batch.results=ctx.records
-                job.data=await lifecycle.batch_execute(ctx.turn,job.args,progress)
+                job.data=await lifecycle.batch_execute(ctx,job.args,progress)
             except (ValueError,Rule) as exc:
                 if isinstance(exc,Rule) and exc.status in (401,403,409):raise
                 job.error=exc
@@ -650,10 +626,6 @@ async def save(state: ChatState, runtime: Runtime[TurnContext]):
     return ChatState(completed=True)
 
 
-async def extensions(state: ChatState, runtime: Runtime[TurnContext]):
-    return await lifecycle.on_extension(ctx=runtime.context,runtime=runtime)
-
-
 def build_chat_graph():
     """Build the generic lifecycle graph.
 
@@ -662,14 +634,12 @@ def build_chat_graph():
     contract while the model remains responsible for selecting tools.
     """
     graph=StateGraph(ChatState,context_schema=TurnContext)
-    for node in (authorize,extensions,model,plan_batches,resolve_batch,tools,retry_reads,collect,review,fallback,save):
+    for node in (authorize,model,plan_batches,resolve_batch,tools,retry_reads,collect,review,fallback,save):
         graph.add_node(node)
     graph.add_edge(START,"authorize")
-    graph.add_conditional_edges("authorize",lambda s:"extensions" if s["extension"] else s["decision"],
-                                {"extensions":"extensions","tools":"plan_batches","retry":"model"})
-    graph.add_conditional_edges("extensions",lambda s:s["decision"],{"reply":"save","tools":"plan_batches","retry":"model"})
+    graph.add_conditional_edges("authorize", lambda s:s["decision"], {"tools":"plan_batches","retry":"model"})
     graph.add_conditional_edges("model",lambda s:s["decision"],
-        {"tools":"plan_batches","inputs":"extensions","retry":"model","reply":"save","fallback":"fallback"})
+        {"tools":"plan_batches","retry":"model","reply":"save","fallback":"fallback"})
     graph.add_edge("plan_batches","resolve_batch")
     graph.add_edge("resolve_batch","tools")
     graph.add_conditional_edges("tools",lambda s:s["retry_reads"],{True:"retry_reads",False:"collect"})

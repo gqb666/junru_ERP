@@ -40,7 +40,7 @@ def test_followup_after_report_without_day_queries(web,provider,platform,monkeyp
     provider.reply("123401、123402、123403。")
     answer=shop(web,"商家id我也要",thread_id=first["thread_id"])
     assert "1234" in body(answer)
-    assert len(provider.requests)==3 and batch.NAME in provider.tools()
+    assert len(provider.requests)==4 and batch.NAME in provider.tools()
     calls=platform.calls[before:]
     assert "inquiry_data_batch_query" not in str(calls)
     assert str(calls).count("customer_list")== (3 if legacy else 0)
@@ -142,10 +142,10 @@ def test_mixed_reports_merge_all_days_and_whole_ranges(web,platform,provider):
     assert not query_runtime._stores
 
 
-def test_auto_expands_only_first_day_and_reuses_account_data(web,platform,provider,monkeypatch):
+def test_model_selects_explicit_range_and_reuses_account_data(web,platform,provider,monkeypatch):
     allow3(web)
     monkeypatch.setattr(batch,"day",lambda:"2026-12-21")
-    provider.reply(fn("shop_1688_channel_traffic",store="君如",date="2026-12-18"))
+    provider.reply(fn(batch.NAME,queries=[dict(tool="shop_1688_channel_traffic",stores=["君如"],start="2026-12-18",end="2026-12-20")]))
     provider.reply("已按天核对。")
     result=shop(web,"查君如最近3天渠道流量")
     body(result)

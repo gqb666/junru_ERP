@@ -268,6 +268,7 @@ class Turn:
     trial:bool
     model:str
     archive:chat_inspection.Archive
+    today:str=""
     requests:int=0
     transport:str="native"
     streaming:bool=True
@@ -358,13 +359,12 @@ class Turn:
         return u
 
     def resolve_sync(self,name,raw):
+        knowledge.check_source(self, name, raw)
         if name==table_details.TOOL and self.prior_book and name in self.allowed:
             check(name,raw,catalog={name:dict(inputSchema=table_details.definition()["function"]["parameters"])})
             return raw
         if name in self.task.capabilities:return agent_runtime.validate(self,name,raw)
         if name==shop_batch.NAME:return shop_batch.validate(self,raw)
-        if self.batch and (self.batch.planned or self.batch.audit) and self.batch.compute and name in (shop_batch.BOOK,shop_batch.DETAIL):
-            raise Rule("本轮已批量取得底表。请使用 batch_shop_data 计算和导出，避免抄写预览或重复查店。",422,"BATCH_INPUT")
         if name in self.external and name in self.allowed:
             args=remote_mcp.validate(self.external[name],raw)
             return knowledge.validate(self.knowledge,name,args) if self.knowledge else args
@@ -391,8 +391,6 @@ class Turn:
             if key!="id":raw.pop(key)
             check(name,raw)
             return raw
-        if self.knowledge and self.knowledge.public and name in ("create_workbook","draw_chart"):
-            need("dataset" not in raw,"请使用当前资料中的列与行。访问台账需要用户明确要求。",403,"FORBIDDEN")
         if name=="create_workbook":
             # worksheets is an independent payload. Model progress and a
             # leftover columns/layout packet must never make a valid workbook
@@ -597,9 +595,6 @@ def prepare(s,req,d,shop=False):
         shop_grants=allowed.copy()
         # A skill supplies method and schema text. It never removes other
         # tools or MCP connections already granted to this member.
-    elif selection==excel_skill.KEY:
-        # A format selection should not remove the user's authorized read tools.
-        allowed.difference_update(WRITES-shop_agent.SHEETS-{"accio_workbook_check"})
     # Published skills are progressive disclosures, never permission filters.
     # External MCP remains available when the member and current agent grant it.
     allowed.update(external)
@@ -698,7 +693,7 @@ def prepare(s,req,d,shop=False):
         allowed.add(shop_batch.NAME)
     turn=Turn(req,u.id,scope,text,base,previous,thread,last_id,key,policy,selection,skill,allowed,
         ConversationScope(text,base,previous,aliases=evidence.values),evidence,memory,ROLES[u.role],trial,model["model"],file_id=ids[0] if ids else "",documents=tuple(ids),attachments=tuple(attachments),images=tuple(images),shop=shop,
-        profile=profile,external=external,profile_stamp=stamp,knowledge=kb,
+        profile=profile,external=external,profile_stamp=stamp,knowledge=kb,today=day(),
         archive=archive,template=template,excel_method=excel_skill.auto(text,template,flags,allowed,skill,profile),
         shop_names=shop_names,plans=plans,concurrency=acl.query_concurrency(u),batch=batch,prior_book=prior_book)
     need(not d.get("approval_id"), "请从原任务确认操作。", 409, "STALE_VERSION")
@@ -707,7 +702,7 @@ def prepare(s,req,d,shop=False):
     knowledge.settle(turn)
     public=bool(kb and kb.public)
     if not public:turn.preferences=personal_memory.read(s,u,turn)
-    if shop and (not skill or skill.get("personal") or selection.startswith("guide:")):
+    if shop:
         discovery.configure(turn,shop_grants)
     agent_runtime.configure(turn)
     from . import agent_intake
@@ -715,7 +710,6 @@ def prepare(s,req,d,shop=False):
         developer.configure(s,u,turn,project,flags)
         if not kb:agent_intake.configure(u,turn)
     agent_team.configure(s,u,turn)
-    if public:knowledge.configure(turn)
     ensure_kernel(turn)
     return turn
 

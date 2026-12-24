@@ -75,7 +75,7 @@ def test_real_schema_and_workbook_in_all_chats(web,provider,platform,channel,act
     if channel=="agent1688":
         assert "shop_1688_ad_matrix" in names and not {"list_orders","run_python","read_accio_tool"}&names
         assert "dataset" not in next(t["function"]["parameters"]["properties"] for t in req["tools"] if t["function"]["name"]=="create_workbook")
-    elif manual:assert "list_orders" in names and "run_python" not in names
+    elif manual:assert {"list_orders","run_python","execute_script","batch_read_tools","write_file"} <= names
     output=provider.facts()[-1]["data"]
     assert "10 个公式" in output["layout"] and "1 个合并区域" in output["layout"]
     link=result["sources"][0]["file_id"]

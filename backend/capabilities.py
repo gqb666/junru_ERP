@@ -20,13 +20,17 @@ def run(turn,args):
     results=[]
     with db.Session() as s:
         u=turn.verify(s)
+        bound = bool(getattr(turn, "knowledge", None) and turn.knowledge.public)
         if {"search_skills","load_skill"}<=turn.allowed and "library" in ai_access.flags(u):
-            if turn.shop:guides=shop_agent.guides(u,query,limit=8)
+            if bound:
+                from . import knowledge
+                guides = knowledge.guide(turn, "search_skills", {"query":query, "limit":8})
+            elif turn.shop:guides=shop_agent.guides(u,query,limit=8)
             else:guides=playbooks.list_for(s,u,query,limit=8)
             for g in guides["items"]:
                 results.append(dict(kind="skill",name="load_skill",id=g["id"],title=g["title"],mode=g["mode"]))
             seen={x["id"] for x in results}
-            for g in skill_hub.available(s,u):
+            for g in (() if bound else skill_hub.available(s,u)):
                 line=" ".join((g["id"],g["name"],g["description"])).casefold()
                 if g["id"] not in seen and all(term in line for term in terms):
                     results.append(dict(kind="skill",name="load_skill",id=g["id"],title=g["name"],mode=g["access"],source=g["source"],status=g["status"],missing=g["missing"]))
@@ -40,8 +44,12 @@ def run(turn,args):
         match=" ".join((title,key,fn.get("description",""))).casefold()
         if not all(t in match for t in terms):continue
         schema=fn["parameters"]
-        results.append(dict(kind="mcp" if service else "tool",name=key,title=title,
-                            required=schema.get("required",[])[:32],fields=list(schema.get("properties",{}))[:40]))
+        row=dict(kind="mcp" if service else "tool",name=key,title=title,
+                 required=schema.get("required",[])[:32],fields=list(schema.get("properties",{}))[:40])
+        if query.casefold()==key.casefold():
+            results.insert(0, row | {"parameters":schema, "description":fn["description"]})
+        else:
+            results.append(row)
     if shop_registry.FIND in turn.allowed:
         try:platform=shop_registry.discover(turn.platform.keys,query)
         except Rule as exc:

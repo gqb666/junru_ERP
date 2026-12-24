@@ -90,6 +90,7 @@ READS={
 
 def authorize_scope(allowed,skill):
     if not {"search_skills","load_skill"}<=allowed:return ()
+    # Limit a guide’s display list, never the set used by the chat dispatcher.
     chosen=skill.removeprefix("guide:") if skill.startswith("guide:") else ""
     return tuple(k for k,v in READS.items() if (not v.inquiries or "shop_1688_inquiry_details" in allowed)
                  and (not v.ads or "shop_1688_ad_compare" in allowed) and (not chosen or chosen==v.guide))

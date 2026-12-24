@@ -76,8 +76,7 @@ def workspace_project(s,u,turn,*,create=False):
 
 
 def configure(s,u,turn,key,flags):
-    from . import agent_runtime,agent_data,excel_skill
-    restricted=turn.skill and not turn.skill.get("personal") and turn.skill_id!=excel_skill.KEY and turn.skill.get("tools") and "run_python" not in turn.allowed
+    from . import agent_runtime,agent_data
     if "developer" not in flags:
         need(not key,"当前账号或所选技能没有项目文件和命令权限。",403,"FORBIDDEN")
         return
@@ -85,7 +84,7 @@ def configure(s,u,turn,key,flags):
         row=projects.project(s,u,key,light=True)
         need(row.folder==turn.directory_id,"项目已移出当前工作区，请重新选择。",409,"STALE_VERSION")
         bind(turn,row)
-    if not turn.allowed or restricted:return
+    if not turn.allowed:return
     tool=agent_runtime.tool
     path=dict(type="string",maxLength=240)
     body=dict(type="string",maxLength=64000)

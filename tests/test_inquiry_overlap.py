@@ -8,7 +8,7 @@ from openpyxl import load_workbook
 
 from backend import chat, inquiry_overlap as overlap, shop_agent, query_runtime
 from backend.core import Rule
-from test_agent import provider
+from test_agent import fn, provider
 from test_commerce import platform
 from test_shop_agent import shop
 from test_store_analytics import allow3, STORES
@@ -16,12 +16,17 @@ from test_store_analytics import allow3, STORES
 QUESTION="帮我查一下上个月，三个店询盘重复率，就是同一个客户在其他店也询盘了。制作一个excel"
 
 
-def readonly_report(web,provider,monkeypatch,question):
+def compare(start="2026-11-01", end="2026-11-30", *, buyers="shared", view="overlap", stores=STORES):
+    return dict(stores=list(stores), start=start, end=end, view=view, buyers=buyers)
+
+
+def readonly_report(web,provider,monkeypatch,question,*,start="2026-11-01",end="2026-11-30"):
     """Exercise the legacy seven-tab report as a member with no script permission."""
     original=overlap.ai_access.permitted
     with monkeypatch.context() as scope:
         scope.setattr(overlap.ai_access,"permitted",lambda u,t:t!="run_python" and original(u,t))
-        provider.reply("2026-11-01 至 2026-11-30，重复率 100.00%。")
+        provider.reply(fn("batch_shop_data", inquiries=compare(start,end), export="跨店询盘重复率"))
+        provider.reply(f"{start} 至 {end}，重复率 100.00%。")
         return shop(web,question)
 
 
@@ -30,10 +35,12 @@ def test_real_graph_full_month_to_private_file(web,platform,provider,monkeypatch
     monkeypatch.setattr(chat,"day",lambda:"2026-12-23")
     result=readonly_report(web,provider,monkeypatch,QUESTION)
     assert result["type"]=="done",result["events"][-2:]
-    assert len(provider.requests)==1 and not provider.tools()
+    assert len(provider.requests)==2 and "batch_shop_data" in provider.tools(0)
+    assert "create_workbook" in provider.tools() and "execute_script" not in provider.tools()
     body="".join(x["text"] for x in result["events"] if x["type"]=="delta")
     assert "2026-11-01 至 2026-11-30" in body and "100.00%" in body and len(body)<750
-    assert len([x for x in result["steps"] if x.get("tool")])==4
+    assert [x["tool"] for x in result["steps"] if x.get("tool")]==["batch_shop_data"]
+    assert provider.facts()[0]["data"]["reads"]==90
     assert query_runtime._stores==0
     source,=result["sources"]
     assert source["tool"]=="create_workbook"
@@ -77,21 +84,30 @@ def test_denial_and_partial_sources(web,platform,provider,monkeypatch):
     assert len(web.c.get("/api/work/files").json()["items"])==1 and query_runtime._stores==0
 
 
-def test_empty_and_date_selection():
+def test_explicit_period_and_scope_are_verified():
     today=date(2027,1,3)
-    turn=SimpleNamespace(shop=True,shop_names=STORES,allowed={shop_agent.DETAIL},attachments=(),text=QUESTION)
-    req=overlap.plan(turn,today)
+    turn=SimpleNamespace(shop=True,shop_names=STORES,allowed={shop_agent.DETAIL})
+    req=overlap.request(turn,compare("2026-12-01","2026-12-31"),True,today)
     assert req.period=="2026-12-01 至 2026-12-31"
     assert "无法计算" in overlap.Report(req,[]).answer()
-    turn.text="2026-12-01 至 2026-12-16 君梦与智洁的询盘交集"
-    req=overlap.plan(turn,today)
+    req=overlap.request(turn,compare("2026-12-01","2026-12-16",stores=STORES[1:]),False,today)
     assert req.days==16 and req.stores==STORES[1:] and not req.export
-    for text in ("三家店上月询盘量","昨天查君如询盘重复率","上月三店广告询盘重复率","上个月三家店同一天重复询盘"):
-        turn.text=text
-        assert not overlap.plan(turn,today)
-    turn.text=QUESTION
+    with pytest.raises(Rule):
+        overlap.request(turn,compare(stores=(STORES[0],"其他店")),False,today)
+    with pytest.raises(Rule):
+        overlap.request(turn,compare(end="2030-02-01"),False,today)
     turn.shop=False
-    assert not overlap.plan(turn,today)
+    with pytest.raises(Rule):
+        overlap.request(turn,compare(),False,today)
+
+
+def test_even_exact_old_trigger_does_not_run_before_model(web,platform,provider):
+    allow3(web)
+    provider.reply("请确认是否使用上月数据。")
+    answer=shop(web,QUESTION)
+    assert answer["type"]=="done" and len(provider.requests)==1
+    assert not platform.calls and not answer["sources"]
+    assert "batch_shop_data" in provider.tools()
 
 
 def test_safe_source_retry():

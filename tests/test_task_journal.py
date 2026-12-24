@@ -140,6 +140,8 @@ def test_cannot_store_model_generated_instruction(web,provider):
 
 def test_restart_resumes_range_without_requery(web,provider,platform,monkeypatch):
     allow3(web)
+    from test_inquiry_overlap import compare
+    provider.reply(fn("batch_shop_data",inquiries=compare(end="2026-11-03",buyers="none")))
     provider.reply(fn("inspect_tables",source="inputs"))
     provider.reply(Rule("连接中断",503))
     prior=shop(web,"2026年11月1日至3日三个店询盘重复率")

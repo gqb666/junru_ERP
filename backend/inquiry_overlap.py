@@ -7,7 +7,7 @@ from itertools import combinations
 
 import anyio
 
-from . import (ai_access, artifacts, commerce, db, excel, merchant_inquiries as mi,
+from . import (ai_access, commerce, db, merchant_inquiries as mi,
                query_runtime, shop_agent, store_analytics as sa, tool_recovery)
 from .core import Rule, need
 from .grids import Table
@@ -19,12 +19,8 @@ class Request:
     start: date
     end: date
     export: bool
-
-    def describe(self):
-        schema="；".join(t.title+"（"+"、".join(t.columns)+"）" for t in Report(self,[]).inputs())
-        return (f"本轮可直接按需读取 {'、'.join(self.stores)} {self.period} 两张底表，尚未取数。"
-                f"通过 inspect_tables、batch_shop_data 或 execute_script 的 source=inputs 读取。按需自编脚本。无需重复 queries。表顺序和列如下。{schema}。"
-                +INPUT_RULES)
+    view: str = "overlap"
+    buyers: str = "none"
 
     @property
     def period(self):
@@ -73,42 +69,36 @@ def window(text, today):
     return None
 
 
-def plan(turn, today):
-    if not turn.shop or turn.attachments or shop_agent.DETAIL not in turn.allowed:
-        return None
-    text = re.sub(r"\s+", "", turn.text)
-    if "询盘" not in text or not re.search(r"重[复叠]|交集|同时|同一|重合|多店询盘|也询盘|串店", text):
-        return None
-    if re.search(r"广告|同店|店内重复|同一天|仅CRM|只看|不要跨店|不跨店|环比|同比|每月|公式怎么|怎么计算|如何计算|图表|聊天记录|不含|排除|联营|剔除|不包括|按商品|按地区|按客服|只统计|按天对比|跨店下单", text, re.I):
-        return None
-    names = tuple(n for n in turn.shop_names if n.removeprefix("1688") in text)
-    if len(names)<2 and not re.search(r"跨店|多店|各店|全店|所有店|其他店|其它店|别的店|[两二三23]个?家?店", text):
-        return None
-    if len(names)==1:
-        return None
-    if any(n in text and "1688"+n not in names for n in ("君如","君梦","智洁")):
-        return "指定店铺未全部授权，无法按要求计算跨店重复率。"
-    stores = names or turn.shop_names
-    if re.search("[三3]个?家?店",text) and len(stores)!=3:
-        return "需要三家店都已授权才能核对三店重复率。"
-    if len(stores)<2:
-        return "请确认要比较的已授权店铺。"
-    if not names and re.search("[两二2]个?家?店", text) and len(stores)!=2:
-        return "请说明要比较哪两家店。"
-    try:
-        period = window(text, today)
-    except ValueError:
-        period = None
-    if not period:
-        return None
-    if not period[0] <= period[1] <= today:
-        return "请核对日期，开始日不能晚于结束日，结束日不能晚于今天。"
-    export = bool(re.search("excel|xlsx|导出|工作簿|下载|做.*表|制表", text, re.I)
-                  and not re.search("不(?:用|要|需要|必)?(?:做|生成|制作)?(?:excel|导出|表格)", text, re.I))
-    from .agent_tasks import export_formats
-    kinds=export_formats(text)
-    if kinds and "xlsx" not in kinds:export=False
-    return Request(stores, *period, export)
+def parameters(stores):
+    """Structured, model-selected source. No inference from the question."""
+    return dict(
+        type="object", additionalProperties=False, required=["stores", "start", "end", "view"],
+        properties=dict(
+            stores=dict(type="array", minItems=1, uniqueItems=True,
+                        items=dict(type="string", enum=list(stores))),
+            start=dict(type="string", format="date"),
+            end=dict(type="string", format="date"),
+            view=dict(type="string", enum=["rows", "overlap"],
+                      description="rows 提供逐店逐日账号底表及覆盖范围。overlap 额外按旺旺账号对比跨店重复率。"),
+            buyers=dict(type="string", enum=["none", "shared", "all"],
+                        description="核对跨店结果中的指定买家明细。shared 跨店买家，all 所有买家。"),
+        ),
+        description=("从对话与 CRM 并集批量提取询盘账号，不含聊天原文。提供 code 时直接处理底表；"
+                     "也可先看结果，再用 source=inputs 自写脚本处理，source=current 复用本轮成表。")
+    )
+
+
+def request(turn, options, export, today):
+    need(turn.shop and shop_agent.DETAIL in turn.allowed, "当前没有询盘明细权限。", 403, "FORBIDDEN")
+    stores = tuple(options["stores"])
+    need(stores and set(stores) <= set(turn.shop_names), "店铺不可用。", 403, "FORBIDDEN")
+    start, end = (date.fromisoformat(options[k]) for k in ("start", "end"))
+    need(start <= end <= today, "请核对起止日期，结束日不能晚于今天。", 422, "BATCH_INPUT")
+    view = options["view"]
+    buyers = options.get("buyers", "none")
+    need(view != "overlap" or len(stores) >= 2, "比较跨店询盘需要至少两家店铺。", 422, "BATCH_INPUT")
+    need(view == "overlap" or buyers == "none", "跨店明细核对请使用 view=overlap。", 422, "BATCH_INPUT")
+    return Request(stores, start, end, bool(export), view, buyers)
 
 
 @dataclass(frozen=True)
@@ -206,9 +196,9 @@ class Report:
     def instruction(self):
         return f"{self.request.period} 的授权询盘已批量读取，{len(self.gaps)} 个店铺日来源不全。"+INPUT_RULES
 
-    def check(self,tables,question):
+    def check(self,tables):
         """Reconcile the full result, independent of script, order or sheet titles."""
-        from .agent_tasks import wants_detail
+        if self.request.view != "overlap":return None
         from math import isclose
         def matches(value):
             if not self.total:return value in (None,"","—")
@@ -217,13 +207,12 @@ class Report:
                 rate=float(raw.rstrip("%％"))/(100 if raw.endswith(("%","％")) else 1)
                 return isclose(rate,self.repeated/self.total,abs_tol=0.000051)
             except (TypeError,ValueError):return False
-        if "率" in question:
+        if self.total:
             need(any(matches(row[i]) for t in tables for i,col in enumerate(t["columns"])
                      if "率" in col or "占比" in col for row in t["rows"]),
                  "没有找到与底表一致的整体重复率。请核对去重分母，输出单独的比例列。",422,"BATCH_INPUT")
-        if not wants_detail(question):return None
-        all_buyers=bool(re.search("全部买家|所有买家|全量买家",question))
-        keys=set(self.visits) if all_buyers else self.shared
+        if self.request.buyers=="none":return None
+        keys=set(self.visits) if self.request.buyers=="all" else self.shared
         candidates=[]
         for i,t in enumerate(tables):
             for j,label in enumerate(t["columns"]):
@@ -320,119 +309,62 @@ class Report:
             table("取数核对","日期 店铺 对话账号 CRM账号 当日去重 核对状态","ss###s",daily),
             table("计算口径","指标 说明","ss",notes)]
 
-def save_report(turn, report):
-    incomplete = " · 已核样本" if report.gaps else ""
-    period = report.request.period
-    payload = excel.workbook(report.sheets(), period+incomplete, trial=False, focus=turn.batch.focus)
-    with db.Session() as session:
-        u = turn.verify(session)
-        need({shop_agent.DETAIL,"create_workbook"} <= turn.allowed & ai_access.allowed_tools(u),
-             "当前账号没有导出询盘明细的权限。",403,"FORBIDDEN")
-        return artifacts.save(u, "跨店询盘重复率 "+period+incomplete+".xlsx", payload)
+async def collect(turn, spec, progress, context=None):
+    """Fetch only the store-days explicitly selected. Resume completed reads."""
+    from . import task_journal
 
+    batch = turn.batch
+    cache = batch.samples
+    batch.request = spec
+    batch.audit = None
+    lock = asyncio.Lock()
+    completed = 0
+    total = len(spec.stores) * spec.days
+    reads = 0
 
-async def execute(ctx, emit):
-    from . import chat
-    turn, log, request = ctx.turn, ctx.log, ctx.overlap
-
-    def begin(name, title, args):
-        turn.attempts += 1
-        job = chat.Query(name,args,title,"",args=args)
-        frame = log.begin(title,request.period,name,inspect=turn.archive.key)
-        job.step = log.steps[-1]
-        turn.archive.capture(job,"running")
-        emit(frame)
-        return job
-
-    def finish(job, data, summary):
-        job.data = data
-        turn.archive.capture(job,"done")
-        ctx.executed.append(job.name)
-        emit(log.finish(summary,step=job.step))
-
-    lock=asyncio.Lock()
     async def read_store(store):
-        args = dict(store=store,start=str(request.start),end=str(request.end))
-        job = begin(shop_agent.DETAIL,"按天核对"+store.removeprefix("1688")+"询盘账号",args)
-        async with query_runtime.slot(turn.actor,turn.concurrency,True):
-            link = await anyio.to_thread.run_sync(sa.authorized,store,False)
-        samples = []
-        for i in range(request.days):
-            stamp = str(request.start+timedelta(days=i))
-            sample=ctx.samples.get((store,stamp))
-            if sample is None:
-                async with query_runtime.slot(turn.actor,turn.concurrency,True):
-                    sample = await anyio.to_thread.run_sync(read_day,turn,store,link,stamp)
+        nonlocal completed, reads
+        rows = []
+        link = None
+        for i in range(spec.days):
+            stamp = str(spec.start + timedelta(days=i))
+            key = (store, stamp)
+            if key not in cache:
+                async with query_runtime.slot(turn.actor, turn.concurrency, True):
+                    await anyio.to_thread.run_sync(turn.checkpoint)
+                    if link is None:
+                        link = await anyio.to_thread.run_sync(sa.authorized, store, False)
+                    row = await anyio.to_thread.run_sync(read_day, turn, store, link, stamp)
                 async with lock:
-                    ctx.samples[store,stamp]=sample
-                    if len(ctx.samples)%10==0:
-                        from . import task_journal
-                        await anyio.to_thread.run_sync(task_journal.checkpoint,ctx)
-            samples.append(sample)
-            job.step["summary"] = f"{stamp} · {i+1}/{request.days} 天"
-            emit(chat.event("step",step=job.step))
-        await anyio.to_thread.run_sync(turn.checkpoint)
-        keys = set().union(*(s.chats | s.crm for s in samples))
-        missing = sum(bool(s.missing) for s in samples)
-        rows = [[s.day,len(s.chats|s.crm) if not s.missing or s.chats or s.crm else None,
-                 s.missing+"不全" if s.missing else "已核对"] for s in samples]
-        data = dict(store=store,action="inquiry_overlap",title="询盘账号核对",window=request.period,
-                    columns=["日期","已核账号","来源"],formats=["s","#","s"],rows=rows,total=len(rows))
-        finish(job,data,f"{len(samples)} 天 · 已核 {len(keys)} 个账号"+(f" · {missing} 天来源不全" if missing else ""))
-        return samples
+                    cache[key] = row
+                    reads += 1
+                    if context and reads % 10 == 0 and not spec.export:
+                        await anyio.to_thread.run_sync(task_journal.checkpoint, context)
+            rows.append(cache[key])
+            completed += 1
+            progress(f"{store} · {stamp} · 已核 {completed}/{total} 个店铺日")
+        return rows
 
-    tasks = [asyncio.create_task(read_store(s)) for s in request.stores]
+    with db.Session() as session:
+        user = turn.verify(session)
+        need(shop_agent.DETAIL in ai_access.allowed_tools(user), "询盘明细权限已变化。", 403, "FORBIDDEN")
+    tasks = [asyncio.create_task(read_store(store)) for store in spec.stores]
     try:
         groups = await asyncio.gather(*tasks)
     finally:
         for task in tasks:
-            if not task.done():task.cancel()
-        await asyncio.gather(*tasks,return_exceptions=True)
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
     await anyio.to_thread.run_sync(turn.checkpoint)
-    emit(log.begin("合并对话和 CRM 询盘记录",purpose="逐店核对日期与账号，保留单一来源的买家。"))
-    report = Report(request,[sample for group in groups for sample in group])
-    emit(log.finish(f"{len(report.samples)} 个店铺日 · {len(report.gaps)} 个来源不全"))
-    from .shop_batch import dataset
-    turn.batch.audit=report
-    turn.batch.inputs=[dataset(t) for t in report.inputs()]
-    turn.batch.tables=turn.batch.inputs
-    turn.batch.tools.add(shop_agent.DETAIL)
-    turn.scope_state.dates.append(dict(start=str(request.start),end=str(request.end)))
-    turn.batch.warnings.update(x.store+" "+x.day for x in report.gaps)
-    for store in report.stores:
-        sellers={key for s in report.samples if s.store==store for key in s.sellers}
-        if len(sellers)==1:turn.batch.ids[store]=sellers.pop()
-    return report
-
-
-async def standard(ctx, emit, report):
-    """Preserve the verified read-only report for members without script permission."""
-    from . import chat
-    from .shop_batch import dataset
-    turn,log,request=ctx.turn,ctx.log,report.request
-    turn.batch.tables=[dataset(t) for t in report.sheets()]
-    turn.batch.focus=3 if report.repeated else 0
-    text=report.answer()
-    if request.export:
-        if "create_workbook" not in turn.allowed:
-            return text+"\n\n当前账号或技能未开放 Excel 导出，未生成文件。"
-        turn.attempts+=1
-        job=chat.Query("create_workbook",{},"生成询盘报表","",args=dict(title="跨店询盘重复率"))
-        emit(log.begin(job.title,request.period,job.name,inspect=turn.archive.key))
-        job.step=log.steps[-1]
-        turn.archive.capture(job,"running")
-        try:
-            item = await anyio.to_thread.run_sync(save_report,turn,report)
-        except Rule as exc:
-            if exc.status in (401,403,409):raise
-            turn.archive.capture(job,"error",exc.message)
-            emit(log.finish(exc.message,True,step=job.step))
-            return text+"\n\nExcel 未生成。"+exc.message
-        job.data=item
-        turn.archive.capture(job,"done")
-        ctx.executed.append(job.name)
-        emit(log.finish(item["name"],step=job.step))
-        turn.batch.exported=True
-        turn.evidence.sources.append(dict(title=item["name"],file_id=item["id"],file_kind="xlsx",
-                                          tool=job.name,month=str(request.start)[:7]))
-    return text
+    report = Report(spec, [row for group in groups for row in group])
+    batch.audit = report
+    batch.calculated = False
+    batch.tools.add(shop_agent.DETAIL)
+    turn.scope_state.dates.append(dict(start=str(spec.start), end=str(spec.end)))
+    batch.warnings = {x.store + " " + x.day for x in report.gaps}
+    for store in spec.stores:
+        sellers = {key for row in report.samples if row.store == store for key in row.sellers}
+        if len(sellers) == 1:
+            batch.ids[store] = sellers.pop()
+    return report, reads

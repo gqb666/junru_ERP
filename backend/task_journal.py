@@ -210,11 +210,13 @@ def checkpoint_data(ctx):
         checkpoint["batch"]=dict(tables=batch.tables,inputs=batch.inputs,ids=batch.ids,tools=sorted(batch.tools),
             warnings=sorted(batch.warnings),focus=batch.focus,script=batch.script,calculated=batch.calculated,
             exported=batch.exported,fetched=[[list(k),v] for k,v in batch.fetched.items()])
-        if batch.audit or ctx.samples:
-            checkpoint["overlap"]=dict(stores=ctx.overlap.stores,start=str(ctx.overlap.start),end=str(ctx.overlap.end),
-                export=ctx.overlap.export,complete=bool(batch.audit),
-                samples=[dict(**{k:v for k,v in asdict(r).items() if k not in ("crm","chats")},
-                              crm=sorted(r.crm),chats=sorted(r.chats)) for r in ctx.samples.values()])
+        if batch.request and batch.samples:
+            spec = batch.request
+            checkpoint["overlap"] = dict(
+                stores=spec.stores, start=str(spec.start), end=str(spec.end),
+                export=spec.export, view=spec.view, buyers=spec.buyers, complete=bool(batch.audit),
+                samples=[dict(**{k:v for k,v in asdict(row).items() if k not in ("crm","chats")},
+                              crm=sorted(row.crm), chats=sorted(row.chats)) for row in batch.samples.values()])
     return checkpoint
 
 
@@ -358,12 +360,16 @@ def restore(ctx):
             setattr(turn.batch,k,set(value) if k in ("tools","warnings") else value)
     if "overlap" in data and turn.batch:
         d=data["overlap"]
-        request=overlap.Request(tuple(d["stores"]),date.fromisoformat(d["start"]),date.fromisoformat(d["end"]),d["export"])
-        ctx.overlap=request
+        request=overlap.Request(tuple(d["stores"]), date.fromisoformat(d["start"]), date.fromisoformat(d["end"]),
+                                d["export"], d.get("view", "overlap"), d.get("buyers", "none"))
+        turn.batch.request=request
         for r in d["samples"]:
             row=overlap.Sample(**(r|dict(chats=set(r["chats"]),crm=set(r["crm"]))))
-            ctx.samples[row.store,row.day]=row
-        if d["complete"]:turn.batch.audit=overlap.Report(request,list(ctx.samples.values()))
+            turn.batch.samples[row.store,row.day]=row
+        if d["complete"]:
+            rows = [s for s in turn.batch.samples.values() if s.store in request.stores
+                    and d["start"] <= s.day <= d["end"]]
+            turn.batch.audit=overlap.Report(request,rows)
     turn.work_pending="从上次已核实的执行结果继续任务。已完成的外部操作和文件不得重复提交。"
 
 

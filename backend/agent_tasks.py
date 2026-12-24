@@ -84,9 +84,6 @@ def detail_sheet(tables,index,question,explicit):
 def outstanding(turn,records):
     """Only enforce obligations with observable evidence. Never reissue a write."""
     batch=turn.batch
-    if batch and batch.planned:return "请通过 inputs 获取授权范围内的底表，自行编写脚本处理用户所需结果。"
-    if batch and batch.audit and batch.compute and not batch.calculated:
-        return "已备好 inputs 中的底表，请自主编写脚本，用 emit_table 或 emit_workbook 返回可核对的结果再答复。"
     if not records:return ""
     last=records[-1]
     if (last.get("repairable") and not last["result"].get("success") and "code" in last["args"]
@@ -105,7 +102,7 @@ def unfinished(turn,records):
     batch=turn.batch
     if batch and batch.audit:
         text=batch.audit.answer()
-        if batch.compute and not batch.calculated:
+        if batch.compute and not batch.calculated and records and not records[-1]["result"]["success"]:
             text+="\n\n本次脚本未通过核对，保留已取回的询盘底表。"
     else:
         text="本次批量任务未全部完成。"
@@ -141,13 +138,13 @@ def delivery(turn,answer):
     batch=turn.batch
     if not batch or not batch.tables or not 0<=batch.focus<len(batch.tables):return ""
     if not (batch.calculated or batch.exported or batch.audit):return ""
-    if batch.audit and batch.compute and not batch.calculated:return ""
+    if batch.audit and batch.request.view=="rows" and not (batch.calculated or batch.exported):return ""
     tab=batch.tables[batch.focus]
     rows=tab["rows"]
     lines=[]
     if batch.warnings and not any(word in answer for word in ("不全","缺失","已核样本","不完整","缺口","incomplete","partial")):
         lines.append(f"> {len(batch.warnings)} 个查询范围来源不全，结果仅代表已核样本。")
-    if batch.audit and batch.audit.total and "率" in turn.text:
+    if batch.audit and batch.audit.total and batch.request.view=="overlap":
         a=batch.audit
         rate=f"{a.repeated/a.total:.2%}"
         if rate not in answer:
