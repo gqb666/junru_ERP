@@ -61,6 +61,7 @@ class TurnContext:
     timed_out: bool = False
     overlap: Any = None
     corrections: set[str] = field(default_factory=set)
+    repair_prompts: set[str] = field(default_factory=set)
     samples: dict = field(default_factory=dict)
 
     @property
@@ -201,6 +202,27 @@ async def model(state: ChatState, runtime: Runtime[TurnContext]):
     if (not ctx.pending or directory_only) and hold and state["allow_tools"] and turn.attempts<agent_flow.MAX_CALLS and turn.requests<agent_flow.MAX_REQUESTS:
         ctx.pending=lifecycle.knowledge_retry(turn,ctx.records) or ctx.pending
     if not ctx.pending:
+        # A repairable tool error is an observation in the ReAct loop.  Do not
+        # let the model end the turn with a polished apology while a safe
+        # preflight call can still be corrected.  The next model request gets
+        # the error, the failed tool name and a bounded repair instruction.
+        recent_round=ctx.records[-1]["round"] if ctx.records else None
+        failed=next((r for r in reversed(ctx.records)
+                     if r["round"]==recent_round and not r["result"].get("success")
+                     and tool_recovery.auto_repairable(r)),None)
+        if (failed and state["allow_tools"] and turn.requests<agent_flow.MAX_REQUESTS-1
+                and turn.attempts<agent_flow.MAX_CALLS
+                and failed["id"] not in ctx.repair_prompts
+                and tool_recovery.repair_attempts(failed["tool"],ctx.records)<tool_recovery.MAX_REPAIR_ATTEMPTS):
+            ctx.repair_prompts.add(failed["id"])
+            if ctx.masked:ctx.reset(emit)
+            error=failed["result"].get("error", "工具返回错误")
+            turn.work_pending=(f"工具 {failed['tool']} 返回了可修复错误：{error}。"
+                               "必须修改参数后重新调用该工具，不能直接结束本轮。")
+            emit(log.finish("工具报错，自动修复参数并重试。",True))
+            return ChatState(decision="retry",stage="修复工具错误",
+                             description="根据工具错误修改参数并再次执行。",
+                             round_no=turn.requests+1,retrying=False,repairing=True,retry_length=False)
         if hold:
             ctx.masked=""
             unavailable="compute" in turn.task.required and agent_runtime.SCRIPT not in turn.allowed and "run_python" not in turn.allowed
@@ -330,7 +352,20 @@ async def resolve_batch(state: ChatState, runtime: Runtime[TurnContext]):
             raw=agent_tasks.with_results(job.raw,ctx.records) if name=="run_python" else job.raw
             args=await anyio.to_thread.run_sync(turn.resolve_sync,name,raw)
             signature=developer.signature(name,args,turn.project_version,ctx.records)
+            previous_failure=next((r for r in reversed(ctx.records)
+                                   if r["tool"]==name and not r["result"].get("success")),None)
             if signature in ctx.seen or agent_result.covered_plan(name,args,ctx.records):
+                # Never silently swallow an identical failed write.  A
+                # repeated proposal becomes a visible repair observation,
+                # so the model must change its arguments on the next pass.
+                if (previous_failure and signature in ctx.seen
+                        and name in {"create_workbook","draw_chart","run_python",lifecycle.batch_name()}):
+                    job.args=args
+                    job.error=Rule("上一调用已失败，不能重复提交相同参数。请先修改参数后重试。",422,"REPAIR_REQUIRED")
+                    job.repair=tool_recovery.repairable(job,ctx.records)
+                    ctx.jobs.append(job)
+                    turn.attempts+=1
+                    continue
                 reused=True
                 continue
             if agent_result.covered_status(name,args,ctx.records):
@@ -485,6 +520,9 @@ async def collect(state: ChatState, runtime: Runtime[TurnContext]):
             turn.task.queued.extend(read_plan.schedule(turn,job.data))
             job.data.pop("requests")
         result,subject=chat.record_query(turn,job,ctx.executed)
+        if job.error:
+            result["error_code"]=(job.error.code if isinstance(job.error,Rule) else "INVALID_ARGUMENT")
+            result["retryable"]=bool(job.repair)
         if (job.name in developer.LABELS or job.name==developer.SHELL) and result.get("success"):
             # Lazy selection and edits can advance the bound version within a batch.
             ctx.seen.add(developer.signature(job.name,job.args,turn.project_version,ctx.records))
@@ -631,3 +669,4 @@ async def stream_turn(turn,log):
                                             turn.evidence.sources,turn.batch.focus if turn.batch else 0,
                                             bool(turn.batch and turn.batch.exported)),
                      **chat_media.public(ctx.answer,turn.archive.key,turn.shop,turn.profile.get("id")))
+
