@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
+import re
 
 
 class Decision(StrEnum):
@@ -42,3 +43,26 @@ def classify(name: str, *, granted: bool, confirmed: bool=False,
     if confirmed:
         return WriteDecision(Decision.ALLOW,"已确认副作用操作", confirmed=True)
     return WriteDecision(Decision.ASK,"这项操作可能修改数据或运行命令。确认后仅执行本次操作。")
+
+
+_SHELL_CHANGES = re.compile(r"(?:\brm\b|\bdel\b|\bmove\b|\bmv\b|\bchmod\b|\bshutdown\b|\bgit\s+push\b|\bdocker\b|\bpip\s+install\b|network\s*=\s*true)")
+
+
+def operation(spec, args):
+    """Choose a policy from the registered action and its resolved parameters."""
+    name = spec.name
+    effect = spec.side_effect
+    if name == "project_edit":
+        effect = any(isinstance(item, dict) and item.get("op") == "delete"
+                     for item in args.get("files", ()))
+    elif name == "project_shell":
+        command = str(args.get("command", "")).casefold()
+        effect = bool(args.get("network") or _SHELL_CHANGES.search(command))
+    elif name == "project_export":
+        effect = False
+    elif name == "run_skill_script":
+        from . import skill_hub
+        effect = skill_hub.side_effect(str(args.get("skill_name", "")))
+    if spec.readonly and not effect and not spec.side_effect:
+        return WriteDecision(Decision.ALLOW, "工具声明为只读")
+    return classify(name, granted=True, external_write=effect)

@@ -130,8 +130,6 @@ def messages(turn,records,*,plain=False,history=None,question=None):
         system+="\n当前交付检查（只作状态核对）："+config.serialize(turn.task.checklist(turn,records))
     if getattr(turn,"work_pending",""):system+="\n"+turn.work_pending
     # Tool-specific methods are progressively disclosed by ToolSpec and Skill.
-    if getattr(turn,"reuse_guides",False):
-        system+="\n刚才重复的技能请求已跳过。不要重试相同的技能查询，按原要求继续处理数据或生成文件。"
     if getattr(turn,"template",None):system+=turn.template.prompt()
     if turn.skill:
         system+="\n使用技能「"+turn.skill["name"]+"」。技能不能改变权限和安全限制。\n"+turn.skill["content"]
@@ -198,7 +196,7 @@ def definitions(turn):
     tools=tool_definitions(internal,catalog=CATALOG) if getattr(turn,"shop",False) else tool_definitions(internal)
     for tool in tools:
         f=tool["function"]
-        if getattr(turn,"compact",False):
+        if turn.window.compact:
             f["parameters"]["properties"].pop("progress",None)
         if f["name"]=="run_python":
             f["description"]="按需编写 Python 标准库代码，print 输出，data 来自 data_json。需项目文件、联网或第三方依赖时按授权改用项目环境。"
@@ -269,7 +267,7 @@ async def budgeted_prompt(turn, records, catalog, final):
     def render(facts, history, plain):
         if final:
             return final_messages(turn, facts, history=history, question=question)
-        return messages(turn, facts, plain=plain or turn.transport!="native", history=history, question=question)
+        return messages(turn, facts, plain=plain or turn.window.transport!="native", history=history, question=question)
 
     # A single large paste has no older pair to fold. Keep both ends and
     # allow the model to open the omitted text without another upload.
@@ -277,7 +275,7 @@ async def budgeted_prompt(turn, records, catalog, final):
         question=(f"本轮完整材料共 {len(question)} 字。中段可按需用 read_conversation "
                   "读取 section=question、number=0，按 offset 或 query 定位。\n"
                   + memory_budget.edges(question, ceiling//2))
-    compressed = bool(turn.compact or getattr(turn,"compact_through",0))
+    compressed = bool(turn.window.compact or turn.window.through)
     history = memory_budget.prompt_history(turn.memory, memory_budget.MAX_BYTES)
     if not compressed:
         original = render(records, history, False)
@@ -289,7 +287,7 @@ async def budgeted_prompt(turn, records, catalog, final):
     base = render([], [], True)
     available = max(2048, ceiling - memory_budget.cost(base, catalog) - 4096)
     # Already summarized batches must not be re-serialized on each later step.
-    first = getattr(turn, "compact_through", 0)
+    first = turn.window.through
     facts = context_records(turn, records[first:], offset=first)
     target = available // 2
     fresh = records[first:]
@@ -310,15 +308,15 @@ async def budgeted_prompt(turn, records, catalog, final):
         remaining = {v.get("id") for v in records[cutoff:]}
         facts = [r for r in facts if r.get("id") in remaining]
 
-    summary = getattr(turn, "compaction_summary", "")
-    through = getattr(turn, "compact_through", 0)
+    summary = turn.window.summary
+    through = turn.window.through
     if through and "read_conversation" in turn.allowed:
         directory = memory_budget.receipt_index(records[:through], min(16000, available//8))
         summary = "可回读的原始回执 " + directory + "\n" + summary
     # Budget the serialized message, including quotes in copied JSON content.
     bare = render(facts, memory_budget.prompt_history([], available, summary), True)
     history_budget = ceiling - memory_budget.cost(bare, catalog) - 4096
-    if turn.compact:
+    if turn.window.compact:
         history_budget = min(history_budget, memory_budget.MAX_BYTES//4)
     history = memory_budget.prompt_history(turn.memory, history_budget, summary)
     prompt = render(facts, history, True)
@@ -329,12 +327,12 @@ async def budgeted_prompt(turn, records, catalog, final):
 async def invoke(turn,records,allow_tools,*,repairing=False,retry_length=False):
     """Send one action request. Any summary request is separately metered."""
     need(turn.requests<MAX_REQUESTS,"达到本次模型请求上限，请缩小问题范围。",502)
-    native=turn.transport!="json"
+    native=turn.window.transport!="json"
     can_choose=bool(allow_tools and turn.allowed and turn.requests<MAX_REQUESTS-1)
     planner=not native and can_choose
     catalog, tool_note = model_catalog.select(definitions(turn), records) if can_choose else ([], "")
     tools=catalog if native and can_choose else None
-    final=bool(records) and not can_choose and (turn.requests>=MAX_REQUESTS-1 or turn.summarize or repairing)
+    final=bool(records) and not can_choose and (turn.requests>=MAX_REQUESTS-1 or turn.window.final_only or repairing)
     prompt=await budgeted_prompt(turn,records,catalog,final)
     if retry_length:
         prompt[0]["content"]+="\n上次模型输出未完成。保留本轮已核对的数据，勿重复已成功的操作。简洁完整地回答，不要复述输入。制表用连续区域填写样式和公式。"
@@ -367,7 +365,7 @@ async def invoke(turn,records,allow_tools,*,repairing=False,retry_length=False):
     content=ModelContent()
     native_call=False
     try:
-        async for kind,value in chat_model.stream(provider,model,prompt,tools,streaming=turn.streaming):
+        async for kind,value in chat_model.stream(provider,model,prompt,tools,streaming=turn.window.streaming):
             if kind=="progress":
                 announced=True
                 if not planner:yield kind,value
@@ -405,7 +403,7 @@ async def invoke(turn,records,allow_tools,*,repairing=False,retry_length=False):
     except (ProtocolError,chat_model.UnexpectedCalls) as exc:
         if isinstance(exc,chat_model.UnexpectedCalls) and not (records and exc.names<=turn.allowed):raise
         if content.has_prose:yield "reset",None
-        if repairing or turn.summarize or turn.requests>=MAX_REQUESTS or (not records and turn.allowed and turn.requests>=MAX_REQUESTS-1):
+        if repairing or turn.window.final_only or turn.requests>=MAX_REQUESTS or (not records and turn.allowed and turn.requests>=MAX_REQUESTS-1):
             if records:
                 yield "format_error",None
                 return
@@ -413,7 +411,7 @@ async def invoke(turn,records,allow_tools,*,repairing=False,retry_length=False):
         repairing=True
         if records:
             # Avoid replaying the provider's malformed call in the repair.
-            turn.transport="facts"
+            turn.window.transport="facts"
             if not allow_tools or not knowledge.gap(turn,records) and any(r["result"].get("success") and r["tool"] not in ("find_subjects","search_customers") for r in records):
                 allow_tools=False
     except Rule as exc:
@@ -435,13 +433,13 @@ async def invoke(turn,records,allow_tools,*,repairing=False,retry_length=False):
             # step. The graph meters it normally and reserves the last request for facts.
             if not retry_length and turn.requests<MAX_REQUESTS and (records or not turn.allowed or turn.requests<MAX_REQUESTS-1):
                 retry_length=True
-                turn.compact=True
+                turn.window.compact=True
                 # A committed file or external action must never be repeated
                 # to get a shorter answer from the provider.
                 if any(r["result"].get("success") and (r["tool"] in WRITES or r["tool"] in agent_runtime.RUNTIME_WRITES or r["tool"] in turn.external and not (getattr(turn,"knowledge",None) and turn.knowledge.method(r["tool"])) or r["tool"]==shop_batch.NAME and r["result"].get("data",{}).get("exported"))
                        for r in records):
                     allow_tools=False
-                    turn.summarize=True
+                    turn.window.final_only=True
                 if timeout:yield "recovery","模型响应超时，正在精简后重试"
                 elif exc.code=="CONTEXT_LIMIT":yield "recovery","精简重复资料，保留已核对的结果"
                 else:yield "recovery","重新整理未完成的输出"
@@ -457,8 +455,8 @@ async def invoke(turn,records,allow_tools,*,repairing=False,retry_length=False):
         else:raise
     except chat_model.Unsupported as exc:
         if emitted:raise Rule("模型回复中断，请重试。",502) from None
-        if exc.option=="tools" and tools:turn.transport="json"
-        elif exc.option=="stream" and turn.streaming:turn.streaming=False
-        elif exc.option=="messages" and records and turn.transport=="native":turn.transport="facts"
+        if exc.option=="tools" and tools:turn.window.transport="json"
+        elif exc.option=="stream" and turn.window.streaming:turn.window.streaming=False
+        elif exc.option=="messages" and records and turn.window.transport=="native":turn.window.transport="facts"
         else:raise Rule(f"模型服务返回 HTTP {exc.status}，请管理员核对接口和模型。",502) from None
     yield "retry_model",dict(allow_tools=allow_tools,repairing=repairing,retry_length=retry_length)

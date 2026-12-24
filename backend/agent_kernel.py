@@ -12,9 +12,10 @@ import inspect
 import re
 from typing import Any, Callable, Iterable
 
+import anyio
 from jsonschema import Draft202012Validator
 from .core import Rule, need
-from .write_policy import Decision, classify
+from .write_policy import Decision, WriteDecision, operation
 
 
 _PRIVATE = re.compile(r"token|secret|passw|authorization|cookie|key|credential|headers?", re.I)
@@ -59,9 +60,10 @@ class ToolSpec:
     name: str
     description: str
     schema: dict[str, Any]
-    handler: Callable[[Any, dict[str, Any]], Any]
+    handler: Callable[..., Any]
     readonly: bool = False
     side_effect: bool = False
+    coordinates: bool = False
 
 
 class ToolRegistry:
@@ -94,15 +96,22 @@ class ToolRegistry:
                        description=s.description, parameters=s.schema))
                 for s in self._tools.values()]
 
-    def execute(self, session: Any, name: str, arguments: dict[str, Any]) -> Any:
+    def invoke(self, session, name, arguments, *, resolved=False, execution=None):
         spec = self.get(name)
-        need(Draft202012Validator(spec.schema).is_valid(arguments),
-             "工具参数不符合当前工具契约。", 422, "TASK_INPUT")
+        # Resolved arguments already passed a domain schema. They may contain
+        # server-provided IDs that never appear in the model's public schema.
+        if not resolved:
+            need(Draft202012Validator(spec.schema).is_valid(arguments),
+                 "工具参数不符合当前工具契约。", 422, "TASK_INPUT")
         if self._authorize:
-            self._authorize(name)
-        # The adapter validates the complete schema and performs the final
-        # turn.verify call. The kernel never receives credentials or SQL.
+            self._authorize(spec.name)
+        if spec.coordinates:
+            need(execution is not None, "当前调用缺少调度环境。", 422, "TASK_INPUT")
+            return spec.handler(session, arguments, execution)
         return spec.handler(session, arguments)
+
+    def execute(self, session: Any, name: str, arguments: dict[str, Any]) -> Any:
+        return self.invoke(session, name, arguments)
 
 
 @dataclass
@@ -112,6 +121,7 @@ class AgentSessionContext:
     session_id: str
     actor_id: str
     requests: int = 0
+    attempts: int = 0
     tool_calls: int = 0
     records: list[dict[str, Any]] = field(default_factory=list)
     pending: list[dict[str, Any]] = field(default_factory=list)
@@ -157,27 +167,14 @@ class AgentKernel:
 
     def _policy(self, session: Any, spec: ToolSpec, name: str,
                 arguments: dict[str, Any]) -> Any:
-        approval_id=self.approval_id(session,name,arguments)
-        confirmed=approval_id in set(getattr(session,"confirmed_actions",()))
-        side_effect=spec.side_effect
-        if name=="project_edit":
-            side_effect=any(item.get("op")=="delete" for item in arguments.get("files",())
-                            if isinstance(item,dict))
-        if name=="project_shell":
-            command=str(arguments.get("command","")).casefold()
-            side_effect=bool(arguments.get("network") or re.search(r"(?:\brm\b|\bdel\b|\bmove\b|\bmv\b|\bchmod\b|\bshutdown\b|\bgit\s+push\b|\bdocker\b|\bpip\s+install\b|network\s*=\s*true)",command))
-        if name=="project_export":side_effect=False
-        if name=="run_skill_script":
-            from . import skill_hub
-            side_effect=skill_hub.side_effect(str(arguments.get("skill_name","")))
-        policy=classify(name,granted=True,confirmed=confirmed,external_write=side_effect)
-        if spec.readonly and not side_effect and not spec.side_effect and policy.decision is Decision.ASK:
-            from .write_policy import WriteDecision
-            policy=WriteDecision(Decision.ALLOW,"工具声明为只读")
+        policy = operation(spec, arguments)
         if policy.decision is Decision.DENY:
-            raise Rule(policy.reason,403,"FORBIDDEN")
-        if policy.decision is Decision.ASK and not confirmed:
-            raise ConfirmationRequired(name,arguments,policy.reason,approval_id)
+            raise Rule(policy.reason, 403, "FORBIDDEN")
+        if policy.decision is Decision.ASK:
+            approval_id = self.approval_id(session, name, arguments)
+            if approval_id not in getattr(session, "confirmed_actions", ()):
+                raise ConfirmationRequired(name, arguments, policy.reason, approval_id)
+            return WriteDecision(Decision.ALLOW, "已确认副作用操作", confirmed=True)
         return policy
 
     def _consume_approval(self, session: Any, name: str,
@@ -217,22 +214,18 @@ class AgentKernel:
         return result
 
     async def dispatch_async(self, context: AgentSessionContext, name: str,
-                             arguments: dict[str, Any], session: Any) -> Any:
-        self.authorize()
+                             arguments: dict[str, Any], session: Any, *,
+                             resolved: bool = False, execution: Any = None) -> Any:
+        # A live session check may perform database I/O. Do not block sibling
+        # streams while checking the scope of a scheduled call.
+        await anyio.to_thread.run_sync(self.authorize)
         if self.before_tool:
             self.before_tool(name, arguments)
         spec = self.registry.get(name)
-        # Chat graph nodes already passed the model proposal through the
-        # session's resolver.  That resolver adds server-side defaults and
-        # opaque display aliases, so validating the compact public schema a
-        # second time would reject legitimate resolved arguments.  Standalone
-        # registry users still get strict validation through `execute`.
-        if not hasattr(session, "resolve_sync"):
-            need(Draft202012Validator(spec.schema).is_valid(arguments),
-                 "工具参数不符合当前工具契约。", 422, "TASK_INPUT")
-        policy=self._policy(session,spec,name,arguments)
-        self._consume_approval(session,name,arguments,policy)
-        result = spec.handler(session, arguments)
+        policy = self._policy(session, spec, name, arguments)
+        self._consume_approval(session, name, arguments, policy)
+        result = self.registry.invoke(session, name, arguments, resolved=resolved,
+                                      execution=execution)
         if inspect.isawaitable(result):
             result = await result
         context.tool_calls += 1

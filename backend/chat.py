@@ -17,7 +17,8 @@ from .core import Rule,get,need,only,period,trace,txt,in_team,day
 from .models import Draft,User,Sale,Customer,Inquiry,Payment,uid
 from . import tool_scope,finance,agent_flow,shop_agent,query_runtime,chat_inspection,shop_ads,chat_templates,tool_adapters,web_tools
 from . import excel_skill,shop_batch,table_details,agent_runtime,task_journal,personal_memory,developer,knowledge,chat_model
-from .agent_kernel import ConfirmationRequired
+from .agent_kernel import AgentSessionContext, ConfirmationRequired
+from .context_compaction import ModelWindow
 from .agent_context import ConversationScope,KINDS
 from .agent_evidence import Evidence,KEYS
 from .chat_protocol import contains_packet
@@ -298,21 +299,14 @@ class Turn:
     model:str
     archive:chat_inspection.Archive
     today:str=""
-    requests:int=0
-    transport:str="native"
-    streaming:bool=True
+    window:ModelWindow=field(default_factory=ModelWindow, init=False)
     directory:Any=None
     file_id:str=""
     shop:bool=False
     shop_names:tuple=()
     plans:shop_ads.PlanReports|None=None
     concurrency:int=acl.DEFAULT_QUERY_CONCURRENCY
-    summarize:bool=False
-    compact:bool=False
-    reuse_guides:bool=False
-    reuse_reports:bool=False
     partial:bool=False
-    attempts:int=0
     documents:tuple=()
     attachments:tuple=()
     images:tuple=()
@@ -328,7 +322,6 @@ class Turn:
     work_pending:str=""
     directory_id:str=""
     task:agent_runtime.Task=field(default_factory=agent_runtime.Task)
-    task_records:list=field(default_factory=list)
     resume_state:dict|None=None
     resume_version:int=0
     journaled:bool=False
@@ -341,17 +334,35 @@ class Turn:
     platform:discovery.Context|None=None
     # One registry is built for the whole turn so local and remote adapters
     # share the same schema and authorization boundary.
-    tool_registry:Any=None
     kernel:Any=None
-    kernel_ctx:Any=None
+    kernel_ctx:AgentSessionContext=field(init=False, repr=False)
     confirmed_actions:set[str]=field(default_factory=set)
-    kernel_audit:list=field(default_factory=list)
-    compaction_summary:str=""
-    context_summarizer:Any=None
-    compact_through:int=0
     history_count:int=0
     book_versions:tuple=()
     history_handles:tuple=()
+
+    def __post_init__(self):
+        self.kernel_ctx = AgentSessionContext(self.thread, self.actor, keep_records=False)
+
+    @property
+    def task_records(self):
+        return self.kernel_ctx.records
+
+    @property
+    def requests(self):
+        return self.kernel_ctx.requests
+
+    @requests.setter
+    def requests(self, value):
+        self.kernel_ctx.requests = value
+
+    @property
+    def attempts(self):
+        return self.kernel_ctx.attempts
+
+    @attempts.setter
+    def attempts(self, value):
+        self.kernel_ctx.attempts = value
 
     @property
     def full_question(self):
@@ -727,24 +738,9 @@ def prepare(s,req,d,shop=False):
 def ensure_kernel(turn):
     """Attach one registry, kernel and session context to the whole Turn."""
     if turn.kernel is not None:return turn.kernel
-    from .agent_kernel import AgentKernel,AgentSessionContext,ToolRegistry,ToolSpec
-    registry=turn.tool_registry or ToolRegistry()
-    if not registry.names():
-        for definition in agent_flow.definitions(turn):
-            function=definition["function"]
-            tool_name=function["name"]
-            external_write=bool(turn.external.get(tool_name) and
-                                not turn.external[tool_name]["spec"].get("readonly",False))
-            registry.register(ToolSpec(tool_name,function.get("description", "当前会话已授权工具"),
-                                       function.get("parameters",{"type":"object"}),
-                                       lambda session,values,tool_name=tool_name:
-                                           tool_adapters.dispatch(session,tool_name,values),
-                                       readonly=not external_write and tool_name not in agent_runtime.RUNTIME_WRITES,
-                                       side_effect=external_write or tool_name in {developer.EDIT,developer.EXPORT,developer.SHELL}))
-    def before_tool(name,args):
-        turn.checkpoint()
-    def after_tool(name,args,result):
-        turn.kernel_audit.append(dict(tool=name,success=bool(isinstance(result,dict) and result.get("success",True))))
+    from .agent_kernel import AgentKernel
+    registry = tool_adapters.register(turn, agent_flow.definitions(turn))
+
     async def summarize_context(messages):
         """Use the configured remote model for semantic compaction when budget allows."""
         if turn.requests>=agent_flow.MAX_REQUESTS-1:
@@ -758,18 +754,20 @@ def ensure_kernel(turn):
         async for kind,value in chat_model.stream(provider,model,prompt,None,streaming=False):
             if kind=="text":parts.append(value)
         return "".join(parts).strip()
-    turn.context_summarizer=summarize_context
-    turn.tool_registry=registry
-    turn.kernel_ctx=AgentSessionContext(turn.thread,turn.actor,keep_records=False)
-    turn.kernel=AgentKernel(registry,authorize=turn.checkpoint,before_tool=before_tool,
-                            after_tool=after_tool)
+    # Children reserve model slots through their parent. Their short-lived
+    # projections can be compacted locally without a second, unmetered request.
+    if not turn.collaborator:
+        turn.window.summarizer = summarize_context
+    turn.kernel = AgentKernel(registry, authorize=turn.checkpoint)
     return turn.kernel
 
 
-async def query_one(turn,name,args):
-    """Run one model-proposed call through the generic AgentKernel registry."""
-    kernel=ensure_kernel(turn)
-    return await kernel.dispatch_async(turn.kernel_ctx,name,args,turn)
+async def query_one(turn, name, args, *, execution=None):
+    """Dispatch only arguments that passed Turn.resolve_sync."""
+    kernel = ensure_kernel(turn)
+    return await kernel.dispatch_async(turn.kernel_ctx, name, args, turn, resolved=True,
+                                       execution=execution)
+
 
 def event(kind,**data):
     return "data: "+config.serialize(dict(type=kind,**data))+"\n\n"

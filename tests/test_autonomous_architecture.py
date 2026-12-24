@@ -51,7 +51,8 @@ def test_kernel_rechecks_authorization_before_each_dispatch():
 
 def test_generic_graph_has_no_domain_symbol_coupling():
     source=Path(__file__).parents[1].joinpath("backend","agent_graph.py").read_text(encoding="utf8")
-    for token in ("PLAN_TOOLS","shop_ads","shop_agent","shop_batch","inquiry_overlap","excel_skill","knowledge."):
+    for token in ("PLAN_TOOLS","shop_ads","shop_agent","shop_batch","inquiry_overlap","excel_skill","knowledge.",
+                  "developer.", "table_details.", "agent_team."):
         assert token not in source
 
 
@@ -73,4 +74,3 @@ def test_kernel_blocks_ask_until_single_approval():
     session.confirmed_actions={approval}
     assert kernel.dispatch(ctx,"project_edit",{"files":[{"path":"a","op":"delete"}]},session)=={"ok":True}
     assert calls==[{"files":[{"path":"a","op":"delete"}]}]
-

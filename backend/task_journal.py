@@ -197,7 +197,7 @@ def checkpoint_data(ctx):
     sc=turn.scope_state
     checkpoint=dict(runtime_version=1,text=turn.text,month=turn.month,last=turn.last,policy=turn.policy,skill=turn.skill_id,
         project=turn.project_id,documents=list(turn.documents),thread=turn.thread,requests=turn.requests,attempts=turn.attempts,
-        compact_through=turn.compact_through, receipt_summary=turn.compaction_summary,
+        compact_through=turn.window.through, receipt_summary=turn.window.summary,
         steps=[s for s in ctx.log.steps if s["status"]!="running"],
         blocks={k:v for k,v in turn.archive.blocks.items() if k.startswith("s")},
         executed=ctx.executed,records=ctx.records,items=turn.task.items,required=turn.task.required,
@@ -332,8 +332,8 @@ def restore(ctx):
     turn.evidence.store_formats=ev["formats"]
     turn.scope_state.aliases=turn.evidence.values
     for k,value in data["scope"].items():setattr(turn.scope_state,k,value)
-    turn.compact_through=data.get("compact_through",0)
-    turn.compaction_summary=data.get("receipt_summary","")
+    turn.window.through=data.get("compact_through",0)
+    turn.window.summary=data.get("receipt_summary","")
     turn.requests=data["requests"]
     turn.attempts=data["attempts"]
     turn.task.team_done=data.get('team_done',{})
@@ -427,6 +427,7 @@ def prepare(s,req,key,version,approval_id=None):
     need(turn.last==data["last"] and matches(row,turn,data),"模型、权限或会话已更新，请重新发起任务。",409)
     need(data.get("requests",0)<60 and data.get("attempts",0)<60,"本轮执行额度已用完，请在会话中继续。",409)
     turn.thread=row.thread
+    turn.kernel_ctx.session_id = row.thread
     turn.archive.key=row.id
     turn.resume_state=data
     turn.resume_version=row.version

@@ -7,12 +7,64 @@ model. The Turn resolves and re-checks every argument before this boundary.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
+from typing import Any, Callable
 from uuid import uuid4
 
 import anyio
 
 from . import agent_runtime, agent_space, db, remote_mcp, table_details, tool_recovery
 from .core import Rule, need
+
+
+@dataclass(frozen=True, repr=False)
+class Execution:
+    """Live scheduler handles, never serialized into arguments or history."""
+    context: Any
+    job: Any
+    emit: Callable
+
+
+async def delegate(turn, args, execution):
+    from . import agent_team
+    return await agent_team.Group(execution.context, execution.job, execution.emit).run()
+
+
+async def batch(turn, args, execution):
+    from . import chat, shop_batch
+
+    def progress(message):
+        execution.job.step["summary"] = message
+        execution.emit(chat.event("step", step=execution.job.step))
+
+    turn.batch.results = execution.context.records
+    return await shop_batch.execute(turn, args, progress, context=execution.context)
+
+
+def register(turn, definitions):
+    """Bind each definition once, including tools which schedule nested reads."""
+    from . import agent_team, developer, shop_batch
+    from .agent_kernel import ToolRegistry, ToolSpec
+
+    coordinators = {agent_team.NAME: delegate, shop_batch.NAME: batch}
+    registry = ToolRegistry()
+    for definition in definitions:
+        spec = definition["function"]
+        name = spec["name"]
+        remote = turn.external.get(name)
+        writing = bool(remote and not remote["spec"].get("readonly", False))
+        handler = coordinators.get(name)
+        if handler is None:
+            def handler(session, values, key=name):
+                return dispatch(session, key, values)
+        registry.register(ToolSpec(
+            name, spec.get("description", "当前会话已授权工具"),
+            spec.get("parameters", {"type": "object"}), handler,
+            readonly=not writing and name not in agent_runtime.RUNTIME_WRITES,
+            side_effect=writing or name in {developer.EDIT, developer.EXPORT, developer.SHELL},
+            coordinates=name in coordinators,
+        ))
+    return registry
 
 
 def local_result(turn, name, args):

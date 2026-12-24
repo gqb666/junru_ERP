@@ -4,6 +4,8 @@ from __future__ import annotations
 import inspect
 import json
 import re
+from dataclasses import dataclass
+from typing import Callable
 from .core import Rule
 
 MAX_BYTES = 512 * 1024
@@ -11,6 +13,18 @@ KEEP_FULL = 4
 SUMMARY_BYTES = 48 * 1024
 # Image data is subject to separate byte, count, and dimension limits at upload.
 # Never spend a text budget summarizing base64 or leak it to a summary request.
+
+
+@dataclass(repr=False)
+class ModelWindow:
+    """Per-run transport negotiation and incremental projection, never shared by child agents."""
+    transport: str = "native"
+    streaming: bool = True
+    compact: bool = False
+    final_only: bool = False
+    summary: str = ""
+    through: int = 0
+    summarizer: Callable | None = None
 
 
 def encode(value):
@@ -201,7 +215,7 @@ def receipt_rows(records, excerpt_limit=2048):
 
 async def fold_receipts(turn, records, budget):
     """Incrementally condense a settled batch once, outside parallel dispatch."""
-    last = getattr(turn, "compact_through", 0)
+    last = turn.window.through
     if not records or last >= len(records):
         return
     # Give a semantic pass enough context from each page to preserve facts
@@ -209,7 +223,7 @@ async def fold_receipts(turn, records, budget):
     count = len(records)-last
     limit = max(2048, min(budget, (90*1024)//count))
     rows = receipt_rows(records[last:], limit)
-    previous = getattr(turn, "compaction_summary", "")
+    previous = turn.window.summary
     if previous:
         rows.insert(0, {"role":"assistant","content":previous})
     # Recent errors are also retained intact in the live records, independently
@@ -217,13 +231,12 @@ async def fold_receipts(turn, records, budget):
     if size(rows) <= budget:
         summary = encode(rows)
     else:
-        projected = await compact_with_model(rows, summarizer=getattr(turn,"context_summarizer",None),
+        projected = await compact_with_model(rows, summarizer=turn.window.summarizer,
                                              max_bytes=budget)
         summary = encode(projected)
-    turn.compaction_summary = summary
-    turn.compact_through = len(records)
-    if getattr(turn, "kernel_ctx", None) is not None:
-        turn.kernel_ctx.compacted = True
+    turn.window.summary = summary
+    turn.window.through = len(records)
+    turn.kernel_ctx.compacted = True
 
 
 def prompt_history(history, budget, receipt_summary=""):

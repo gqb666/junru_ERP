@@ -54,7 +54,7 @@ def test_rolling_receipt_summary_is_bounded_meterable_and_does_not_replay_ids(we
         assert "NEVER_FORWARD" not in str(messages)
         samples.append(messages)
         return "核对至最近一期。"
-    turn.context_summarizer=summarize
+    turn.window.summarizer=summarize
     records=[dict(tool="list_orders",round=i,id="row"+str(i),args={"offset":i},
                   resolved={"customer_id":"NEVER_FORWARD"},
                   result={"success":True,"data":{"text":"备料"*2000+str(i)+"结尾限制"}})
@@ -62,13 +62,13 @@ def test_rolling_receipt_summary_is_bounded_meterable_and_does_not_replay_ids(we
     records[-1]["result"]={"success":False,"error":"校验失败","location":{"cell":"B16"},"repair_ref":"x7"}
     async def check():
         before=await agent_flow.budgeted_prompt(turn, records, [], False)
-        marker=turn.compact_through
+        marker=turn.window.through
         assert marker and samples and turn.kernel_ctx.compacted
         for messages in (before,await agent_flow.budgeted_prompt(turn, records, [], False)):
             assert budget.cost(messages)<65536
             assert "B16" in str(messages) and "x7" in str(messages) and "结尾限制" in str(messages)
             assert "NEVER_FORWARD" not in str(messages)
-        assert len(samples)==1 and turn.compact_through==marker
+        assert len(samples)==1 and turn.window.through==marker
         assert len(records[0]["result"]["data"]["text"])>4000
     asyncio.run(check())
 
@@ -88,7 +88,7 @@ def test_compacted_long_receipt_remains_openable_after_the_next_batch(web, provi
     from backend import conversation_memory
     turn = prepare(web,"保留所有单位与最后的更正。")
     monkeypatch.setattr(agent_flow, "MAX_CONTEXT", 65536)
-    turn.context_summarizer = None
+    turn.window.summarizer = None
     records=[]
     async def check():
         for i in range(2):
@@ -101,7 +101,7 @@ def test_compacted_long_receipt_remains_openable_after_the_next_batch(web, provi
             assert budget.cost(prompt) < 65536
             assert "可回读的原始回执" in str(prompt)
             assert "明细" not in prompt[0]["content"]
-        assert turn.compact_through >= 4
+        assert turn.window.through >= 4
     asyncio.run(check())
     page=conversation_memory.excerpt(turn,dict(section="receipt", number=2,query="历史过期报价"),records)
     assert "排除历史过期报价" in page["text"]

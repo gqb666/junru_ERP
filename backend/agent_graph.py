@@ -16,11 +16,9 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 from langsmith import tracing_context
 
-from agent.extended_schemas import EXTRA
-from . import (call_edits,turn_updates,developer,agent_team,agent_flow,agent_result,agent_tasks,agent_runtime,
-               workspace_files,task_journal,artifacts,chat,chat_media,config,step_notes,
-               tool_recovery,lifecycle,read_plan,table_details)
-from .agent_context import KINDS
+from . import (agent_flow, agent_result, agent_runtime, agent_tasks, artifacts, call_edits,
+               chat, chat_media, config, lifecycle, step_notes, task_journal, tool_adapters,
+               tool_recovery, turn_updates, workspace_files)
 from .core import Rule, need
 
 
@@ -88,14 +86,7 @@ async def authorize(state: ChatState, runtime: Runtime[TurnContext]):
         for step in log.steps:emit(chat.event("step",step=step))
     emit(log.begin("核对会话权限"))
     await anyio.to_thread.run_sync(turn.checkpoint)
-    detail=f"衔接 {turn.history_count} 轮对话" if turn.memory else "新问题"
-    if turn.template and turn.template.mode=="reference":detail+=" · 已参考本会话的表格模板"
-    elif turn.template and turn.template.previews:detail+=" · 已附上本会话的参考图"
-    if lifecycle.knowledge_public(turn) and turn.profile.get("skills"):
-        detail+=" · 已加载"+"、".join("「"+v["name"]+"」" for v in turn.profile["skills"][:4])
-    if turn.skill:detail+=" · 已加载「"+turn.skill["name"]+"」"
-    if turn.include_excel_guide:detail+=" · 已加载「Excel 工作簿」"
-    emit(log.finish(detail))
+    emit(log.finish(lifecycle.opening(turn)))
     opening=step_notes.received(turn.attachments,step_notes.english(turn.text))
     if turn.resume_state is not None:
         emit(log.begin("从最近的任务记录继续"))
@@ -270,19 +261,12 @@ async def fallback(state: ChatState, runtime: Runtime[TurnContext]):
     need(not ctx.pending and not scope.blocked and not scope.choices,
          "未能完成查询，请补充对象或日期后重试。",502)
     count=sum(bool(src.get("file_id")) for src in turn.evidence.sources)
-    # An external result may look like an ERP table. It must not be rendered
-    # as a trusted ledger row, or suppress verified results from other tools.
-    visible=[r for r in ctx.records if r["tool"] not in turn.external and
-             r["tool"] not in lifecycle.shop_guides() and r["tool"]!="list_1688_stores"]
-    en=step_notes.english(turn.text)
-    if turn.task.team_done or turn.task.team_failed:
-        text=agent_team.summary(turn)
-    elif turn.batch and turn.batch.audit:
-        text=agent_tasks.unfinished(turn,ctx.records)
-    elif count:
+    visible, text = lifecycle.fallback_data(turn, ctx.records)
+    en = step_notes.english(turn.text)
+    if not text and count:
         text=(f"Files generated: {count}. You can download them below." if en else
               f"已生成 {count} 个文件，可在下方下载。模型未完成文字说明，请核对文件和执行记录。")
-    else:
+    elif not text:
         # Long traces already have per-call results in the expandable execution log.
         if (ctx.timed_out or turn.partial) and len(visible)>3:
             text=agent_result.execution(visible,en)
@@ -312,11 +296,8 @@ async def fallback(state: ChatState, runtime: Runtime[TurnContext]):
 async def plan_batches(state: ChatState, runtime: Runtime[TurnContext]):
     ctx=runtime.context
     turn,log,emit=ctx.turn,ctx.log,runtime.stream_writer
-    scope=turn.scope_state
-    history=scope.calls or scope.previous.get("calls",[])
     if ctx.pending and "parallel" not in ctx.pending[0]:
-        if turn.batch:ctx.pending=lifecycle.batch_coalesce(turn,ctx.pending)
-        ctx.pending=tool_recovery.split_ranges(ctx.pending,agent_flow.MAX_CALLS,history)
+        ctx.pending = lifecycle.schedule(turn, ctx.pending)
     if any(p.get("segment") for p in ctx.pending):
         emit(log.begin("核对投放日期"))
         emit(log.finish("单次最多查询 31 天，已按连续日期分段查询，不重复计算交界日。"))
@@ -340,20 +321,17 @@ async def resolve_batch(state: ChatState, runtime: Runtime[TurnContext]):
                 and r["args"]==item["arguments"] for r in ctx.records):
             reused=True
             continue
-        title="查找业务对象" if name=="find_subjects" else "查询"+labels[name]
-        if name in EXTRA or name in turn.external or name in turn.task.capabilities or name in (lifecycle.batch_name(),table_details.TOOL):title=labels[name]
-        if name==developer.SHELL:turn.task.expect("tool/"+name,"运行并核对 Shell 命令")
+        title = lifecycle.proposed_title(turn, name, labels[name])
         job=chat.Query(name,item["arguments"],title,item["caption"],segment=item.get("segment",""),span=item.get("span",()))
         try:
             job.raw = call_edits.expand(name, job.raw, ctx.records)
-            raw=agent_tasks.with_results(job.raw,ctx.records) if name=="run_python" else job.raw
-            args=await anyio.to_thread.run_sync(turn.resolve_sync,name,raw)
-            signature=developer.signature(name,args,turn.project_version,ctx.records)
+            args = await anyio.to_thread.run_sync(lifecycle.resolve, turn, name, job.raw, ctx.records)
+            signature = lifecycle.signature(ctx, name, args)
             if signature in ctx.seen or agent_result.covered_plan(name,args,ctx.records):
                 previous = next((r for r in reversed(ctx.records) if r["tool"] == name
                                  and r.get("resolved") == args), None)
                 if (previous and not previous["result"].get("success") and signature in ctx.seen
-                        and name in call_edits.EDITABLE | {lifecycle.batch_name()}):
+                        and lifecycle.supports_repair(name)):
                     job.args = args
                     previous_reason = previous["result"].get("error", "上次调用失败")
                     job.error = Rule(previous_reason if previous["result"].get("error_code") == "REPAIR_REQUIRED"
@@ -384,17 +362,7 @@ async def resolve_batch(state: ChatState, runtime: Runtime[TurnContext]):
 
 def begin_job(ctx,job,emit):
     turn,log=ctx.turn,ctx.log
-    store=job.args.get("store","")
-    hint=next((s.removeprefix("1688") for s in turn.shop_names if store in (s,s.removeprefix("1688"))),"")
-    if job.name==lifecycle.batch_name() and job.args.get("code"):
-        job.title="运行本次分析脚本"
-    if job.name==lifecycle.shop_detail() and job.args.get("view")=="messages":
-        job.title="1688 询盘聊天记录"
-    label=lifecycle.decorate_tool_label(job.name,job.args)
-    if label:job.title=label
-    if job.name in lifecycle.shop_lookups() and job.args.get("solution_id"):
-        job.title="1688 SKA 方案核对" if not job.previous_step else "重试 · 1688 SKA 方案核对"
-    if job.segment:hint=" · ".join(filter(None,(hint,job.segment)))
+    hint = lifecycle.describe_start(turn, job)
     frame=log.begin(job.title,"核对条件与可见范围",job.name,caption=job.caption,
                     summary=hint,inspect=turn.archive.key,
                     purpose=step_notes.purpose(job.name,job.args) if not job.error else "")
@@ -415,11 +383,7 @@ def fail_job(ctx,job,emit,can_retry):
         turn.attempts+=1
         emit(log.finish(reason+"正在核对授权并重试。",True,step=job.step))
         return
-    job.repair=tool_recovery.repairable(job,ctx.records)
-    if code in ("BATCH_INPUT","TASK_INPUT") or job.name in (lifecycle.batch_name(),"run_python",agent_runtime.SCRIPT,read_plan.NAME,developer.SHELL) and code in ("JOB_FAILED","INVALID_ARGUMENT"):
-        job.repair=not any(r["tool"]==job.name and r.get("repairable") and r["args"]==job.raw for r in ctx.records)
-    if lifecycle.knowledge_method(turn,job.name) and code=="INVALID_ARGUMENT":
-        job.repair=not any(r["tool"]==job.name and r.get("repairable") for r in ctx.records)
+    job.repair = lifecycle.repairable(ctx, job, code)
     if code=="AMBIGUOUS":emit(log.finish("同名对象，等待用户说明",step=job.step))
     elif job.repair:emit(log.finish(reason+"已请智能体核对条件。",True,step=job.step))
     else:emit(log.finish(reason,True,step=job.step))
@@ -429,21 +393,8 @@ def fail_job(ctx,job,emit,can_retry):
 
 def complete_job(ctx,job,emit):
     turn,log=ctx.turn,ctx.log
-    scope=turn.scope_state
-    if job.name=="find_subjects" or job.name=="search_customers" and job.args.get("query"):
-        rows=job.data["items"] if job.name=="find_subjects" else [
-            turn.directory.get("customer",row["customer_id"]) for row in job.data["items"]]
-        scope.bind_search(rows,job.data["total"])
-        job.targets=scope.targets.copy()
-        if not scope.blocked:job.detail=KINDS[scope.target["kind"]]+" · "+scope.target["label"]
-    for old in tool_recovery.corrected_steps(job, ctx.records):
-        old["recovered"]=True
-        emit(chat.event("step",step=old))
-    if job.name in lifecycle.shop_sheets():
-        for r in ctx.records:
-            if r["tool"]=="load_skill" and r.get("repairable") and not r["step"].get("recovered"):
-                r["step"]["skipped"]=True
-                emit(chat.event("step",step=r["step"]))
+    for step in lifecycle.on_success(ctx, job):
+        emit(chat.event("step", step=step))
     summary=chat.outcome(job.name,job.data)
     if job.segment:summary=job.segment+" · "+summary
     turn.archive.capture(job,"done")
@@ -464,26 +415,18 @@ async def dispatch(ctx,jobs,emit,*,can_retry):
     # The scheduler owns cross-run user and store permits. Tool completion
     # updates the timeline immediately, regardless of the eventual record order.
     # A batch is a barrier. Each internal read acquires its own user/store slot.
-    if len(jobs)==1 and jobs[0].name==agent_team.NAME:
-        job=jobs[0]
-        begin_job(ctx,job,emit)
+    if len(jobs) == 1 and ctx.turn.kernel.registry.get(jobs[0].name).coordinates:
+        job = jobs[0]
+        begin_job(ctx, job, emit)
         if not job.error:
-            job.data=await agent_team.Group(ctx,job,emit).run()
-        await finish_job(ctx, job, emit, False)
-        return
-    if len(jobs)==1 and jobs[0].name==lifecycle.batch_name():
-        job=jobs[0]
-        begin_job(ctx,job,emit)
-        def progress(message):
-            job.step["summary"]=message
-            emit(chat.event("step",step=job.step))
-        if not job.error:
+            execution = tool_adapters.Execution(ctx, job, emit)
             try:
-                ctx.turn.batch.results=ctx.records
-                job.data=await lifecycle.batch_execute(ctx,job.args,progress)
-            except (ValueError,Rule) as exc:
-                if isinstance(exc,Rule) and exc.status in (401,403,409):raise
-                job.error=exc
+                job.data = await chat.query_one(ctx.turn, job.name, job.args, execution=execution)
+                await anyio.to_thread.run_sync(ctx.turn.checkpoint)
+            except (ValueError, Rule) as exc:
+                if isinstance(exc, Rule) and exc.status in (401, 403, 409):
+                    raise
+                job.error = exc
         await finish_job(ctx, job, emit, False)
         return
     async with aclosing(chat.dispatch_queries(ctx.turn,jobs)) as stream:
@@ -498,7 +441,7 @@ async def tools(state: ChatState, runtime: Runtime[TurnContext]):
         # Ask before the write-ahead marker. An unapproved proposal has no
         # effect and can be resumed from its original inputs without replanning.
         for job in ctx.jobs:
-            if job.error or job.name == lifecycle.batch_name():
+            if job.error:
                 continue
             try:
                 await anyio.to_thread.run_sync(ctx.turn.kernel.check_policy, ctx.turn, job.name, job.args)
@@ -527,11 +470,7 @@ async def collect(state: ChatState, runtime: Runtime[TurnContext]):
     ctx=runtime.context
     turn=ctx.turn
     for job in ctx.jobs:
-        if job.name in turn.external and not lifecycle.read_only(turn,job.name) and job.error and not lifecycle.knowledge_method(turn,job.name):
-            turn.unknown_effect=True
-        if job.name==read_plan.NAME and not job.error:
-            turn.task.queued.extend(read_plan.schedule(turn,job.data))
-            job.data.pop("requests")
+        lifecycle.before_record(turn, job)
         result,subject=chat.record_query(turn,job,ctx.executed)
         agent_runtime.deliverables.observe(turn, job)
         if job.error:
@@ -541,17 +480,13 @@ async def collect(state: ChatState, runtime: Runtime[TurnContext]):
                 result["location"] = job.error.location
             if job.repair and job.name in call_edits.EDITABLE and "repair" not in job.raw:
                 result["repair_ref"] = f"jr_{state['round_no']}_{len(ctx.records)}"
-        if (job.name in developer.LABELS or job.name==developer.SHELL) and result.get("success"):
-            # Lazy selection and edits can advance the bound version within a batch.
-            ctx.seen.add(developer.signature(job.name,job.args,turn.project_version,ctx.records))
         ctx.records.append(dict(tool=job.name,args=job.raw,id=f"jr_{state['round_no']}_{len(ctx.records)}",
             round=state["round_no"],result=result,resolved=job.args,subject=subject,title=job.title,
             repairable=job.repair,step=job.step,filter_label=job.args.get("status","")))
+        lifecycle.after_record(ctx, job, result)
     if ctx.pending and 'parallel' in ctx.pending[0]:
         del turn.task.queued[:len(ctx.batches[state["batch"]])]
     ctx.jobs=[]
-    if ctx.records and ctx.records[-1]["tool"]==developer.SHELL and ctx.records[-1]["result"].get("data",{}).get("passed"):
-        ctx.seen.add(developer.signature(developer.SHELL,ctx.records[-1]["resolved"],turn.project_version,ctx.records))
     if turn.task.items:
         plan=next((s for s in reversed(ctx.log.steps) if s.get("tool")==agent_runtime.PLAN and s.get("status")=="done"),None)
         if plan:
@@ -579,7 +514,7 @@ async def review(state: ChatState, runtime: Runtime[TurnContext]):
         emit(log.begin("复用已有结果"))
         emit(log.finish("已保留上次结果和其他可用工具。"))
     if turn.attempts>=agent_flow.MAX_CALLS:
-        turn.summarize=True
+        turn.window.final_only = True
         allow=False
         if turn.partial:
             emit(log.begin("汇总已完成的查询"))
@@ -655,8 +590,7 @@ CHAT_GRAPH=build_chat_graph()
 
 async def stream_turn(turn,log):
     """Expose custom SSE frames only. A done event requires a successful save and graph exit."""
-    ctx=TurnContext(turn,log)
-    turn.task_records=ctx.records
+    ctx = TurnContext(turn, log, records=turn.task_records)
     # A request can plan several batches. Internal graph steps must not replace
     # or narrow the two separate, metered limits.
     options={"recursion_limit":4*agent_flow.MAX_REQUESTS+5*agent_flow.MAX_CALLS+8}
@@ -676,7 +610,5 @@ async def stream_turn(turn,log):
                      folder=turn.directory_id, **(dict(project=turn.project_id) if turn.project_id else {}),
                      **(dict(plan=turn.task.checklist(turn,ctx.records)) if turn.task.items or turn.task.required else {}),
                      **(dict(incomplete=turn.task.incomplete) if turn.task.incomplete else {}),
-                     **table_details.public(turn.archive.key,turn.profile.get("id"),turn.batch.tables if turn.batch else [],
-                                            turn.evidence.sources,turn.batch.focus if turn.batch else 0,
-                                            bool(turn.batch and turn.batch.exported)),
+                     **lifecycle.details(turn),
                      **chat_media.public(ctx.answer,turn.archive.key,turn.shop,turn.profile.get("id")))
