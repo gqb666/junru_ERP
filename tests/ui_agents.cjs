@@ -1,6 +1,7 @@
 // Uses ui_flow.py's temporary SQLite profile and synthetic businesses only.
 const {chromium}=require('playwright')
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict')
+const waitForRoom=require('./ui_capacity.cjs')
 const {members}=JSON.parse(fs.readFileSync(0,'utf8'))
 const origin='http://127.0.0.1:17366',output=process.argv[2]
 assert(process.env.JUNRU_SQLITE==='sample'&&process.env.JUNRU_PORT==='17366')
@@ -19,6 +20,7 @@ async function login(browser,key='U0'){
  await p.goto(origin+'/')
  await p.getByPlaceholder('输入员工账号').fill(members[key].username)
  await p.getByPlaceholder('输入登录密码').fill(members[key].password)
+ await waitForRoom(p)
  await btn(p,'登录').click()
  await show(main(p))
  return p
@@ -83,6 +85,7 @@ async function checkFiles(p){
  await save(p,'手机工作目录')
  await checkOutputs()
  await visit(p,'agent1688')
+ await btn(p,'更多对话工具').click()
  await btn(p,'切换工作区').click()
  await show(picker.getByText('十二月',{exact:true}))
  await picker.getByText('十二月',{exact:true}).click()
@@ -415,6 +418,7 @@ async function checkEmployee(browser){
   await settle(p);await assertDesk()
   await save(p,'运营手机文件')
   await visit(p,'agent1688')
+  await btn(p,'更多对话工具').click()
   await btn(p,'切换工作区').click()
   await show(picker.locator('[aria-current=location]').filter({hasText:'运营周报'}))
   await save(p,'运营手机工作区')
@@ -423,16 +427,18 @@ async function checkEmployee(browser){
 }
 async function run(){
  const browser=await chromium.launch({executablePath:fs.existsSync(chrome)?chrome:undefined,headless:true})
- const p=await login(browser)
+ let p
  try{
+  p=await login(browser)
   await checkFiles(p)
   await checkTasks(p)
   await checkWorkflows(p)
   await checkCombined(p)
   await checkTeam(p)
-  await checkCustomer(p)
+  const support=await login(browser,'A01')
+  try{await checkCustomer(support)}catch(e){await save(support,'客服验收异常');throw e}finally{await support.context().close()}
   await checkEmployee(browser)
   assert.deepEqual(errors,[])
- }catch(e){await save(p,'验收异常');throw e}finally{await browser.close()}
+ }catch(e){if(p)await save(p,'验收异常');throw e}finally{await browser.close()}
 }
 run().catch(e=>{console.error(e);process.exitCode=1})

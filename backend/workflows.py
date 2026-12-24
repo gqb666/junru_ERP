@@ -31,6 +31,13 @@ STATES={"queued":"排队中","running":"执行中","done":"已完成","failed":"
         "partial":"部分完成","stopped":"已停止","review":"待核对"}
 DENIED="任务所属账号、权限或配置有变动，请检查后重新保存。"
 FILE_TOOLS={"write_file","create_workbook","draw_chart","run_python"}
+# A step can require a specific receipt, regardless of how the model gets it.
+# No inferred requirements or route selection from the instruction text.
+RECEIPTS = {
+    "auto": "", "query": "已核实的查询结果", "compute": "实际运行计算",
+    "file": "可下载文件", "file/xlsx": "可下载的 Excel 工作簿",
+    "file/png": "可下载的 PNG 图片", "file/html": "可下载的 HTML 报告",
+}
 
 
 def clock():
@@ -54,7 +61,7 @@ def spec_of(row):
 
 def validate(d):
     need(isinstance(d,dict),"请填写工作流。")
-    only(d,("name","kind","cadence","time","weekday","channel","profile","steps","inquiry","folder"))
+    only(d,("name","kind","cadence","time","weekday","channel","profile","steps","inquiry","folder","receipts"))
     spec=dict(name=txt(d.get("name"),"任务名称",80),
               kind=choice(d.get("kind"),("agent","inquiry"),"任务类型"),
               cadence=choice(d.get("cadence"),("manual","daily","weekly"),"频率"),
@@ -66,11 +73,17 @@ def validate(d):
         steps=d.get("steps")
         need(isinstance(steps,list) and 1<=len(steps)<=60,"请填写 1 至 60 步任务说明。")
         steps=[txt(x,"任务说明",12000) for x in steps]
+        if "receipts" in d:
+            receipts = d["receipts"]
+            need(isinstance(receipts, list) and len(receipts) == len(steps)
+                 and all(isinstance(v, str) and v in RECEIPTS for v in receipts), "请核对每个步骤的交付要求。")
+            if any(value != "auto" for value in receipts):
+                spec["receipts"] = receipts
         need(sum(map(len,steps))<=32000,"任务说明合计过长。")
         spec.update(steps=steps,channel=choice(d.get("channel"),("chat","agent1688"),"智能体"),
                     profile=txt(d.get("profile"),"智能体",48,False))
     else:
-        need(isinstance(d.get("inquiry"),dict),"请选择采集范围。")
+        need("receipts" not in d and isinstance(d.get("inquiry"),dict),"请选择采集范围。")
         spec["inquiry"]=workflow_inquiries.validate(d["inquiry"])
     return spec
 
@@ -313,6 +326,9 @@ def prepare_turn(identity,step):
             need(state["text"]==text and state["policy"]==d["policy"] and state.get("requests",0)<60
                  and state.get("attempts",0)<60,"任务输入已变更或额度已用完。",409)
         turn=chat.prepare(s,identity,d,spec["channel"]=="agent1688")
+        expected = spec["receipts"][step] if "receipts" in spec else "auto"
+        if expected != "auto":
+            turn.task.expect(expected, RECEIPTS[expected])
         # Unattended work may read authorized data, compute and produce personal
         # files. No memory updates, changes to external systems or developer tools.
         from . import read_plan,shop_discovery
@@ -342,7 +358,14 @@ def advance(identity,turn,total):
     with task_journal.transaction() as s:
         u,spec,job=identity.resolve(s)
         receipt=s.get(TaskRun,turn.archive.key)
-        ok=bool(receipt and receipt.actor_id==u.id and receipt.state=="done")
+        ok=bool(receipt and receipt.actor_id==u.id and receipt.state=="done" and not receipt.risk)
+        if ok and "receipts" in spec:
+            expected = spec["receipts"][job.progress]
+            if expected != "auto":
+                progress = task_journal.public(receipt)["progress"]
+                ok = any(i.get("done") and (i.get("proof")==expected or
+                         expected=="file" and i.get("proof","").startswith("file/"))
+                         for i in progress.get("plan", ()))
         if ok:job.progress+=1
         job.updated=now()
         job.result=dict(thread=turn.thread,task=turn.archive.key,

@@ -35,7 +35,7 @@ def test_skill_discovery_respects_actual_token_grant(web,monkeypatch):
     monkeypatch.setattr(playbooks,"index",lambda:{key:row})
     # Keep this legacy catalog test independent from the unified next-1688 hub.
     from backend import skill_hub
-    monkeypatch.setattr(skill_hub,"scan",lambda:[])
+    monkeypatch.setattr(skill_hub,"scan",lambda **kwargs:[])
     a=issued(web,"playbooks");b=issued(web,"shop","playbooks")
     assert not agent(web,a,"load_skill",id=key)["tools"]
     approved=agent(web,b,"load_skill",id=key)

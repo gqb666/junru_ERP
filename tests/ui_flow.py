@@ -153,19 +153,39 @@ def mock_provider(chat_only=False,roles=False):
             if roles:
                 if question=="背调合成工业设备有限公司":
                     facts=[json.loads(r["content"]) for r in body["messages"] if r["role"]=="tool"]
+                    if len(facts)<2:
+                        from backend import shop_registry as reg
+                        if not facts:
+                            op, params = reg.SEARCH, dict(query="合成工业设备有限公司",pageNo=1,pageSize=5)
+                        else:
+                            assert facts[0]["success"]
+                            code=facts[0]["data"]["candidates"][0]["code"]
+                            op, params = reg.CHECK, dict(social_credit_code=code,dimensions=["basic","enforcement"])
+                        args=dict(operation=op,store="1688君如",params=params)
+                        call=dict(id=f"check-{len(facts)}",type="function",
+                                  function=dict(name=reg.READ,arguments=json.dumps(args)))
+                        msg=dict(role="assistant",content="",tool_calls=[call])
+                        return self.reply(200,{"choices":[dict(message=msg,finish_reason="tool_calls")]})
                     assert len(facts)==2 and facts[-1]["data"]["status"]=="partial"
                     reply="**合成工业设备有限公司**\n\n已核对企业全称和统一社会信用代码。登记资料显示成立于 2018 年 1 月 1 日。\n\n尚未返回执行信息，无法据此判断有无执行风险。"
                     return self.reply(200,{"choices":[{"message":dict(role="assistant",content=reply),"finish_reason":"stop"}]})
-                if isinstance(question,str) and question in ("你们包安装吗","读取技能，回复我包安装吗","你们有哪些销售","请核对安装时长"):
+                if isinstance(question,str) and question in ("你们包安装吗","读取技能，回复我包安装吗","你们有哪些销售","我是说skill","请核对安装时长"):
                     names=[t["function"]["name"] for t in body.get("tools",[])]
                     results=[json.loads(r["content"]) for r in body["messages"] if r["role"]=="tool"]
                     assert not (set(names)&{"sales_summary","sales_targets","find_subjects","list_orders","cash_summary"})
                     search=next(t for t in names if t.endswith("_search_knowledge"))
                     if question=="请核对安装时长":return self.reply(503,{"error":"synthetic interruption"})
+                    if question=="我是说skill":
+                        assert "公司知识库查询攻略" in body["messages"][0]["content"]
+                        message=dict(role="assistant",content="当前助手已加载公司知识库查询攻略。")
+                        return self.reply(200,{"choices":[{"message":message,"finish_reason":"stop"}]})
+                    if question=="读取技能，回复我包安装吗":
+                        if not results:
+                            call=dict(name="load_skill",arguments=json.dumps(dict(id="公司知识库查询攻略")))
+                            msg=dict(role="assistant",content="",tool_calls=[dict(id="guide",type="function",function=call)])
+                            return self.reply(200,{"choices":[dict(message=msg,finish_reason="tool_calls")]})
+                        assert "先读客服问答" in results[0]["data"]["guide"]
                     if not any(r["tool"]==search for r in results):
-                        if question=="你们包安装吗":
-                            message=dict(role="assistant",content="只列目录就回答是不可靠的。")
-                            return self.reply(200,{"choices":[{"message":message,"finish_reason":"stop"}]})
                         query="销售团队" if question=="你们有哪些销售" else "现场安装与报价"
                         call=dict(name=search,arguments=json.dumps(dict(query=query)))
                         message=dict(role="assistant",content="",tool_calls=[dict(id="kb",type="function",function=call)])
@@ -255,7 +275,9 @@ def mock_provider(chat_only=False,roles=False):
                     msg=dict(role="assistant",content="")
                     if not facts:
                         args=(dict(source="previous",merchant_ids=True,export="店铺数据（含商家ID）") if extra else
-                              dict(source="inputs",code=DEMO_GROUP,primary_table="跨店买家",export="跨店询盘重复率 模拟样本"))
+                              dict(inquiries=dict(stores=["1688君如","1688君梦","1688智洁"],view="overlap",
+                                                  start="2026-11-01",end="2026-11-30",buyers="shared"),
+                                   code=DEMO_GROUP,primary_table="跨店买家",export="跨店询盘重复率 模拟样本"))
                         msg["tool_calls"]=[dict(id="calc",type="function",function=dict(name="batch_shop_data",arguments=json.dumps(args)))]
                     else:
                         assert facts[-1]["success"],facts[-1].get("error")
@@ -901,13 +923,22 @@ def main():
                     (config.HOME/"playbooks.json").write_text(json.dumps(demo_playbooks,ensure_ascii=False),encoding="utf8")
                     with db.write() as (s,ws):
                         manager=s.get(User,"U0")
+                        support=User(id="A01",name="测试管理员",username="role-admin",team="技术组",department_id="management",role="admin")
+                        s.add(support)
+                        s.flush()
                         if args.agents:
+                            # This browser case verifies a real no-ledger role. The owner
+                            # (including one-turn ERP opt-in) is tested in test_customer_knowledge.
+                            current=ws.options.get("assistants",{})
+                            users=current.get("users",{})
+                            opts=users.get(support.id,{}) | {"playbooks":True}
+                            ws.options=ws.options | {"assistants":current | {"users":users | {support.id:opts}}}
                             conn=dict(kind="mcp",name="公司知识库",url="https://example.org/faq",token="")
-                            proof=asyncio.run(remote_mcp.probe(manager.id,agent_space.connection(conn,None)))
-                            svc=agent_space.save(s,manager,dict(conn,probe=proof["probe"]))
-                            bound=agent_space.save(s,manager,dict(kind="skill",channel="chat",name="公司知识库查询攻略",auto=False,
+                            proof=asyncio.run(remote_mcp.probe(support.id,agent_space.connection(conn,None)))
+                            svc=agent_space.save(s,support,dict(conn,probe=proof["probe"]))
+                            bound=agent_space.save(s,support,dict(kind="skill",channel="chat",name="公司知识库查询攻略",auto=False,
                                 description="按公司客服资料答复。",content="先读客服问答，再补充产品资料。不要用资料清单当依据。"))
-                            agent_space.save(s,manager,dict(kind="agent",channel="chat",name="客服问答助手",description="客户咨询",
+                            agent_space.save(s,support,dict(kind="agent",channel="chat",name="客服问答助手",description="客户咨询",
                                 content="基于公司知识库的客服问答智能体",skills=[bound["id"]],
                                 connections={svc["id"]:["list_knowledge_bases","search_knowledge"]}))
                         demo=dict(name="1688 投放方案核对",channel="agent1688",auto=True,tools=[],
@@ -918,8 +949,6 @@ def main():
                                                     "先列工具、消耗、点击次数、点击成本、询盘量、询盘转化率和询盘成本，再给建议。\n"
                                                     "按编号区分同名方案，不含联营。未能核对的日期请单列，不把缺失当零。")
                         agent_space.save(s,manager,dict(demo,kind="skill",global_item=True,roles=["ops","manager","owner"]))
-                        s.add(User(id="A01",name="测试管理员",username="role-admin",team="技术组",department_id="management",role="admin"))
-                        s.flush()
                         for key in ("S01","S02","P01","L01","F01","B01","A01","U0"):
                             usr=s.get(User,key)
                             if key=="U0":usr.username="admin"

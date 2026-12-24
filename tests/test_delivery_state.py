@@ -49,6 +49,56 @@ def test_plan_distinguishes_table_and_empty_template(web, provider):
         assert tasks(web)[0]["progress"]["delivery"] == result["delivery"]
 
 
+def test_details_cannot_borrow_column_or_row_counts_from_a_different_sheet(web, provider):
+    from io import BytesIO
+    from openpyxl import load_workbook
+
+    goal = dict(title="客户明细", proof="file", file="xlsx", columns=["账号", "地区"],
+                sheets=["客户"], min_rows=12)
+    rows = [[f"采购{i+1}", ["华东","华南","华北"][i%3]] for i in range(12)]
+    totals = [["地区", "人数"], ["华东", 4], ["华南", 4], ["华北", 4]]
+    for body, done in (
+        ([["账号"], *[[r[0]] for r in rows]], False),
+        ([["十二月明细"], ["账号", "地区"], *rows[:11]], False),
+        ([["十二月明细"], ["账号", "地区"], *rows], True),
+    ):
+        provider.reply(fn("task_plan", items=[goal]))
+        provider.reply(fn("create_workbook", title="客户清单", worksheets=[
+            dict(name="客户", cells=body), dict(name="地区合计", cells=totals)]))
+        provider.reply("已生成。")
+        if not done:
+            provider.reply("需继续补充。")
+        result = ask(web, "交付十二名客户的明细和三地合计。")
+        assert result["plan"][0]["done"] is done
+        assert result["delivery"]["status"] == ("delivered" if done else "partial")
+    file = next(s["file_id"] for s in result["sources"] if s.get("file_id"))
+    book = load_workbook(BytesIO(web.c.get("/api/work/files/"+file).content), read_only=True)
+    try:
+        assert [list(v) for v in book["客户"].values][2:] == rows
+        assert [list(v) for v in book["地区合计"].values] == totals
+    finally:
+        book.close()
+
+
+def test_only_a_verified_product_survives_a_partial_failure(web, provider, monkeypatch):
+    original = artifacts.read
+    def read(user, key, *args, **kw):
+        result = original(user, key, *args, **kw)
+        if isinstance(result, tuple) and result[0]["name"] == "地区表.xlsx":
+            return result[0], b"!" * len(result[1])
+        return result
+
+    monkeypatch.setattr(artifacts, "read", read)
+    for title in ["明细", "地区表"]:
+        provider.reply(fn("create_workbook", title=title, columns=["区域"], rows=[["华东"]]))
+    provider.reply("已保存第一份。")
+    provider.reply("第二份需要补齐。")
+    answer = ask(web,"分开交付两份报表。")
+    assert answer["delivery"] == {"status": "partial", "files": 1}
+    assert [row["title"] for row in answer["sources"] if row.get("file_id")] == ["明细.xlsx"]
+    assert tasks(web)[0]["status"] == "incomplete"
+
+
 def test_replan_changes_means_and_keeps_explicit_goals(web, provider):
     goal = dict(title="实际回款", proof="query")
     temporary = dict(title="工作底稿", proof="file", temporary=True)

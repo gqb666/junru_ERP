@@ -1,4 +1,7 @@
 .wf-form{gap:15px}
+.wf-requirements summary{cursor:pointer;width:fit-content;color:var(--teal-dark);font-size:13px}
+.wf-requirements[open] summary,.wf-requirements small{margin-bottom:8px}
+.wf-requirements small{display:block}
 .wf-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px}
 .wf-options .field,.wf-stores>label,.wf-date .field,.wf-steps .field{min-width:0}
 .wf-form .control{width:100%;max-width:100%}

@@ -1,4 +1,4 @@
-import {ReactNode,useState,useEffect,useRef} from 'react'
+import {createContext,useContext,ReactNode,useState,useEffect,useRef} from 'react'
 import {motion,AnimatePresence} from 'motion/react'
 import {ExportButton} from './WorkChart'
 import {ListChecks,Sun,Moon,Bot,Megaphone,ChartNoAxesCombined,Store,FolderClosed,MessagesSquare,Blocks,Shield,BookOpen,BriefcaseBusiness,ChartColumn,Check,ChevronDown,ChevronRight,ClipboardCheck,Coins,Command,Database,FileClock,Files,FolderOpen,History,KeyRound,Layers,LogOut,Menu,MessageSquareText,Network,PanelLeft,Plug,Plus,RefreshCw,Search,ShieldCheck,Settings2,SlidersHorizontal,Table2,Target,UserRoundCog,Users,Wallet,X,type LucideIcon} from 'lucide-react'
@@ -46,8 +46,6 @@ export function firstPage(d:Snapshot):Route{
 }
 function Sidebar({close}:{close:()=>void}){
  const {data:d,route,tab,go,can,busy}=useApp()
- const agents=d.personal.filter(s=>s.kind==='agent'&&s.global_item&&usableAsset(s)&&can(s.channel==='agent1688'?'shop_chat':'chat'))
- const selected=agents.find(s=>tab==='profile:'+s.id)
  const active=collections.find(g=>g.pages.some(x=>x.id===route||(route==='agent1688'&&x.id==='chat')))?.id||'sales'
  const [expanded,set]=useState<string[]>(Array.from(new Set(['sales','management',...(d.identity.role==='ops'?['marketing']:[]),active])))
  useEffect(()=>{set(prev=>Array.from(new Set([...prev,active])))},[active,route])
@@ -73,7 +71,7 @@ function Sidebar({close}:{close:()=>void}){
  return <aside className="sidebar">
   <div className="brand"><Mark size={37}/>君如协同<IconBtn className="mobile-show" label="收起导航" onClick={close}><X size={20}/></IconBtn></div>
   <nav ref={nav} aria-label="工作区导航">{collections.map(g=>{
-   const entries=g.pages.filter(p=>can(p.right))
+   const entries=g.pages.filter(p=>can(p.right)||p.id==='chat'&&can('shop_chat'))
    if(!entries.length)return null
    const open=expanded.includes(g.id)
    const count=entries.reduce((s,i)=>s+(counts[i.id]||0),0)
@@ -82,17 +80,13 @@ function Sidebar({close}:{close:()=>void}){
       <g.icon size={17}/><span>{g.title}</span>{!open&&count>0&&<b>{count}</b>}<ChevronDown className="turn" size={15}/>
     </button>
     <AnimatePresence initial={false}>{open&&<motion.div initial={{height:0,opacity:0}} animate={{height:'auto',opacity:1}} exit={{height:0,opacity:0}} transition={{duration:.2,ease:[.2,.8,.3,1]}} className="links">
-    {entries.flatMap(i=>{
-      const active=(i.id===route||(i.id==='chat'&&route==='agent1688'))&&!selected&&!tab.startsWith('profile:')||i.id==='studio'&&!selected&&tab.startsWith('profile:')
-      const link=<button type="button" key={i.id} aria-current={active?'page':undefined} onClick={()=>{go(i.id);close()}}>
+    {entries.map(i=>{
+      const target=i.id==='chat'&&!can('chat')?'agent1688':i.id
+      const active=i.id===route||(i.id==='chat'&&route==='agent1688')
+      return <button type="button" key={i.id} aria-current={active?'page':undefined} onClick={()=>{go(target);close()}}>
        {active&&<span className="active-bg"/>}
        <i.icon size={16}/><span>{i.title}</span>{!!counts[i.id]&&<b>{counts[i.id]}</b>}
       </button>
-      if(i.id!=='studio')return [link]
-      return [...agents.map(a=><button key={a.id} className="global-agent" type="button" title={a.name} aria-current={selected?.id===a.id?'page':undefined}
-          onClick={()=>{go(a.channel||'chat','profile:'+a.id);close()}}>
-        {selected?.id===a.id&&<span className="active-bg"/>}<Bot size={16}/><span>{a.name}</span>
-       </button>),link]
     })}</motion.div>}</AnimatePresence>
    </section>
   })}</nav>
@@ -109,7 +103,7 @@ function colorScheme():Theme{
  return matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'
 }
 document.documentElement.dataset.theme=colorScheme()
-function ThemeToggle({menu=false}:{menu?:boolean}){
+export function ThemeToggle({menu=false}:{menu?:boolean}){
  const [theme,setTheme]=useState<Theme>(colorScheme)
  const label=theme==='dark'?'切换浅色模式':'切换深色模式'
  const icon=theme==='dark'?<Sun size={17}/>:<Moon size={16}/>
@@ -131,7 +125,7 @@ function ThemeToggle({menu=false}:{menu?:boolean}){
  return menu?<button type="button" className="theme-menu" onClick={switchMode}>{icon}{label}</button>:
   <IconBtn label={label} className="theme-toggle" onClick={switchMode}>{icon}</IconBtn>
 }
-function Profile(){
+export function Profile({workspace=false}:{workspace?:boolean}={}){
  const {data:d,show,logout}=useApp(),[visible,set]=useState(false),ref=useAway(visible,()=>set(false))
  const me=d.identity
  const display=me.name
@@ -140,7 +134,7 @@ function Profile(){
  const assistants=(['entry','chat','shop_chat'] as const).filter(id=>d.assistant_rights.includes(id)).length
  return <div className="profile" ref={ref}>
    <button type="button" className="profile-btn" aria-label="个人菜单" aria-expanded={visible} onClick={()=>set(!visible)}>
-    <span className="avatar">{me.role==='owner'?'管':me.name[0]}</span><span>{display}</span><ChevronDown size={13}/>
+    <span className="avatar">{me.role==='owner'?'管':me.name[0]}</span><span>{display}{workspace&&<small>{d.workspace.name}</small>}</span><ChevronDown size={13}/>
    </button>
    {visible&&<div className="popover profile-card">
     <strong>{display}</strong><small>{display===d.roles[me.role]?'登录名':d.roles[me.role]} · {me.username}</small>
@@ -156,6 +150,9 @@ function Profile(){
    </div>}
  </div>
 }
+const WorkspaceMenu=createContext<()=>void>(()=>{})
+export const useWorkspaceMenu=()=>useContext(WorkspaceMenu)
+
 export function Shell({children,online,aiOpen,panels}:{children:ReactNode;online:boolean;aiOpen:boolean;panels:ReactNode}){
  const {data:d,go,show,can,route,tab,refresh,busy,assistant}=useApp()
  const [hidden,setHidden]=useState(false),[drawer,slide]=useState(false)
@@ -167,12 +164,13 @@ export function Shell({children,online,aiOpen,panels}:{children:ReactNode;online
   window.addEventListener('keydown',esc)
   return()=>window.removeEventListener('keydown',esc)
  },[])
- function toggle(){if(window.innerWidth<=880)slide(!drawer);else setHidden(!hidden)}
- return <div className={'frame'+(hidden?' compact':'')+(drawer?' nav-open':'')+(aiOpen?' ai-open':'')}>
+ const chatView=route==='chat'||route==='agent1688'
+ function toggle(){if(chatView||window.innerWidth<=880)slide(!drawer);else setHidden(!hidden)}
+ return <WorkspaceMenu.Provider value={toggle}><div className={'frame'+(chatView?' chat-frame':hidden?' compact':'')+(drawer?' nav-open':'')+(aiOpen?' ai-open':'')}>
    {drawer&&<button type="button" aria-label="关闭菜单" className="mobile-mask" onClick={()=>slide(false)}/>}
-   <Sidebar close={()=>slide(false)}/>
+   {(!chatView||drawer)&&<Sidebar close={()=>slide(false)}/>}
    <div className="workspace">
-    <header className="top">
+    {!chatView&&<header className="top">
       <div className="crumb">
        <IconBtn label="切换侧边栏" onClick={toggle}><PanelLeft size={18}/></IconBtn>
        <span className="crumb-org">{d.workspace.name}</span><ChevronRight className="crumb-org" size={14}/><b>{group.title}</b><ChevronRight className="crumb-next" size={14}/><strong>{name}</strong>
@@ -187,14 +185,14 @@ export function Shell({children,online,aiOpen,panels}:{children:ReactNode;online
        <Profile/>
       </div>
       {busy&&<div className="busy-line"/>}
-    </header>
+    </header>}
     <main id="main-view">
      {!online&&<Notice kind="warn">暂时无法刷新服务器数据，当前仍显示上次读取的内容。请检查连接后重试。</Notice>}
      <div className="slide-view" key={route}>{children}</div>
     </main>
     {panels}
    </div>
- </div>
+ </div></WorkspaceMenu.Provider>
 }
 export function Palette(){
  const {can,close,go,show,data:d}=useApp()

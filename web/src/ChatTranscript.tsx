@@ -1,7 +1,7 @@
 import {lazy,Suspense,useRef,useState} from 'react'
 import {MessageBody} from './ReplyMarkdown'
 import Bubble from '@ant-design/x/es/bubble/Bubble'
-import {ArrowUpRight,ChevronDown,Copy,FilePenLine,Globe2,RotateCcw,Table2} from 'lucide-react'
+import {ArrowUpRight,ChevronDown,Copy,FilePenLine,Globe2,PanelsTopLeft,RotateCcw,Table2} from 'lucide-react'
 import {FileCard} from './WorkChart'
 import {copy,noFilter,useApp,type ChatSource} from './domain'
 import {Btn,Mark,Notice} from './ui'
@@ -11,6 +11,7 @@ import {FileStrip} from './Attachments'
 import {InquiryHistory} from './InquiryHistory'
 import type {Attempt,Message} from './useConversation'
 
+const AnswerEditor=lazy(()=>import('./AnswerEditor'))
 const ResultTables=lazy(()=>import('./ResultTables'))
 
 function approvalSummary(value:Attempt['approval']):string{
@@ -31,7 +32,7 @@ function SourceLink({source:s}:{source:ChatSource}){
    if(['http:','https:'].includes(page.protocol)&&!page.username&&!page.password){
     const subtitle=[page.hostname,s.published_at?.slice(0,10)].filter(Boolean).join(' · ')
     return <a className="chat-source web-source" href={page.href} title={s.title} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
-     <Globe2 size={15}/><span>{s.title}<small>{subtitle}</small></span><ArrowUpRight size={14}/>
+     <Globe2 size={15}/><span>{s.title}<small>{subtitle}</small>{s.excerpt&&<small className="source-excerpt">{s.excerpt}</small>}</span><ArrowUpRight size={14}/>
     </a>
    }
   }catch{/* A malformed legacy link stays inert. */}
@@ -58,7 +59,8 @@ function SourceLink({source:s}:{source:ChatSource}){
 
 
 
-export function Answer({message:m,attempt,locked,retry,decline}:{message:Message;attempt?:Attempt;locked:boolean;retry?:()=>void;decline?:()=>void}){
+export function Answer({message:m,attempt,locked,retry,decline,onUse,profile}:{message:Message;attempt?:Attempt;locked:boolean;retry?:()=>void;decline?:()=>void;onUse?:(text:string)=>void;profile?:string}){
+ const [editing,edit]=useState(false)
  const {can,assistant,notice,go,route}=useApp()
  const fresh=useRef(!!attempt)
  const streaming=!!attempt&&!attempt.stopped&&!attempt.error
@@ -83,14 +85,19 @@ export function Answer({message:m,attempt,locked,retry,decline}:{message:Message
    classNames={{avatar:'jr-answer-avatar',body:'jr-answer-body',content:'jr-answer-content'}} avatar={<Mark size={29}/>}
    content={m.answer} contentRender={()=><div className={'chat-reply'+(fresh.current?' chat-fresh':'')}>
     {streaming&&attempt.transfer?<span role="status" className="photo-transfer">{attempt.transfer}</span>:
-     (streaming||!!steps.length)&&<AgentSteps steps={steps} delivery={m.delivery} question={m.question} live={streaming&&!answering} answering={answering}
+     (streaming||!!steps.length)&&<AgentSteps steps={steps} delivery={m.delivery} waiting={!!attempt?.approval} question={m.question} live={streaming&&!answering} answering={answering}
       startedAt={attempt?.startedAt} replyMs={attempt?.replyMs} stopped={!!attempt?.stopped} error={!!attempt?.error}/>}
     {m.answer&&<MessageBody text={m.answer} media={m.media} streaming={streaming} buyers={buyers} onBuyer={buyers?.length?openBuyer:undefined}/>}
     {m.details&&can('query')&&(m.details.books?can('files'):route==='agent1688'&&can('shop'))&&<Suspense fallback={null}><ResultTables key={m.details.turn} details={m.details}/></Suspense>}
     {m.incomplete&&!streaming&&!m.answer.includes(m.incomplete)&&<Notice kind="warn">{m.incomplete}</Notice>}
-    {products.map(s=><FileCard key={s.file_id} item={{file_id:s.file_id!,name:s.title,kind:s.file_kind||'txt',size:0}}/>)}
-    {attempt?.error&&<Notice kind={attempt.approval?'warn':'error'}>{attempt.approval?<>这项操作需要确认。工具：<b>{attempt.approval.tool_name}</b>。参数：<code>{approvalSummary(attempt.approval)}</code>{attempt.approval.reason&&<span>（{attempt.approval.reason}）</span>}</>:attempt.error}</Notice>}
-    {attempt?.stopped&&<small>已停止生成</small>}
+    {products.map(s=><FileCard key={s.file_id} onUse={onUse} item={{file_id:s.file_id!,name:s.title,kind:s.file_kind||'txt',size:0}}/>)}
+    {attempt?.approval?<section className="confirmation-review" aria-label="待确认操作">
+      <div><strong>{attempt.approval.tool_label||attempt.approval.tool_name}</strong>
+       {attempt.approval.tool_label&&<code>{attempt.approval.tool_name}</code>}</div>
+      <p>{approvalSummary(attempt.approval)}</p>
+      <small>{attempt.approval.reason||'确认后才会执行此操作。'}</small>
+     </section>:attempt?.error&&<Notice kind="error">{attempt.error}</Notice>}
+    {attempt?.stopped&&<small>{attempt.resume?'已保留执行记录，可从上次进度继续。':'已停止生成'}</small>}
     {!streaming&&<div className="chat-meta">
      {inquiry&&can('shop')&&can('view_inquiries')&&<button type="button" className="chat-source" onClick={()=>go('stores',inquiry.tab)}><Table2 size={14}/>查看询盘明细<ArrowUpRight size={13}/></button>}
      {historyEnabled&&<InquiryHistory sources={sources} selectedBuyer={selectedBuyer} reset={()=>openBuyer('')}/>}
@@ -100,12 +107,14 @@ export function Answer({message:m,attempt,locked,retry,decline}:{message:Message
      </details>}
      {can('entry')&&m.sources.filter(s=>s.draft_id).map(s=><Btn key={s.draft_id} variant="soft" className="sm" onClick={()=>assistant('auto',s.draft_id)}>
       <FilePenLine size={14}/>查看录入草稿</Btn>)}
-     {attempt?.approval?.task_id&&decline&&<Btn className="sm" variant="ghost" disabled={locked} onClick={decline}>取消操作</Btn>}
-     {retry&&<Btn className="sm" variant={attempt?.approval?'warn':'link'} disabled={locked} onClick={retry}><RotateCcw size={14}/>{attempt?.approval?'确认并继续':m.retryable?'重新查询':'重试'}</Btn>}
+     {attempt?.resume&&decline&&<Btn className="sm" variant="ghost" disabled={locked} onClick={decline}>{attempt.approval?'取消操作':'归档任务'}</Btn>}
+     {retry&&<Btn className="sm" variant={attempt?.approval?'warn':'link'} disabled={locked} onClick={retry}><RotateCcw size={14}/>{attempt?.approval?'确认并继续':attempt?.resume?'继续执行':m.retryable?'重新查询':'重试'}</Btn>}
      {m.answer&&!m.retryable&&<button type="button" className="chat-mini" aria-label="复制 Markdown" title="复制回答" onClick={copyText}><Copy size={14}/></button>}
+     {m.turn_id&&m.answer&&!m.retryable&&!streaming&&onUse&&<button type="button" className="chat-mini" aria-label="编辑答复" title="编辑、预览和对比版本" onClick={()=>edit(true)}><PanelsTopLeft size={15}/></button>}
      {route==='chat'&&can('entry')&&m.answer&&!m.retryable&&<button type="button" className="chat-mini" aria-label="转到录单助手" title="把原问题带到录单助手" disabled={locked}
        onClick={()=>assistant('auto',undefined,false,m.question)}><FilePenLine size={15}/></button>}
     </div>}
    </div>}/>
+  {editing&&onUse&&<Suspense fallback={null}><AnswerEditor message={m} profile={profile||''} onUse={onUse} close={()=>edit(false)}/></Suspense>}
  </article>
 }

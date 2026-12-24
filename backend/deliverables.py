@@ -41,7 +41,7 @@ def inspect_file(meta, body, expected):
     kind = meta["kind"]
     if kind != expected or len(body) != meta["size"] or not body:
         raise ValueError("文件类型或长度不符")
-    item = dict(kind=kind, name=meta["name"], sheets=[], fields=[], rows={})
+    item = dict(kind=kind, name=meta["name"], sheets=[], headers={}, rows={})
     if kind == "xlsx":
         book = load_workbook(BytesIO(body), read_only=True, data_only=False, keep_links=False)
         try:
@@ -50,7 +50,7 @@ def inspect_file(meta, body, expected):
             item["sheets"] = book.sheetnames
             names = {v.casefold() for v in book.sheetnames}
             for sheet in book.worksheets:
-                fields = set()
+                headings = {}
                 populated = 0
                 for row in sheet:
                     filled = False
@@ -66,12 +66,14 @@ def inspect_file(meta, body, expected):
                             if any(code in ("F_REF", "F_MISSING", "F_EXT") for code, _ in issues):
                                 raise OutputIssue(f"{sheet.title}!{cell.coordinate} 的公式引用无效。")
                         if populated < 12:
-                            fields.add(str(cell.value)[:100])
+                            # Use the exact first occurrence and its own sheet.
+                            # A title and date above a header are not detail rows.
+                            headings.setdefault(str(cell.value)[:100], populated+1)
                     populated += int(filled)
                 if not populated:
                     raise OutputIssue(f"工作表「{sheet.title}」没有内容。")
                 item["rows"][sheet.title] = populated
-                item["fields"].extend(sorted(fields)[:120])
+                item["headers"][sheet.title] = headings
         finally:
             book.close()
     elif kind == "zip":
@@ -209,6 +211,25 @@ def covers(ranges,start,end):
     return cursor>end.toordinal()
 
 
+def matches_sheet(doc, item):
+    """A detail requirement cannot borrow headers or rows from a summary sheet."""
+    sheets = item.get("sheets") or doc.get("sheets", ())
+    columns = set(item.get("columns", ()))
+    minimum = item.get("min_rows", 1 if columns else 0)
+    if not sheets and not columns and not minimum:
+        return True
+    if doc["kind"] != "xlsx" or set(sheets) - set(doc["sheets"]):
+        return False
+    for sheet in sheets:
+        positions = doc["headers"][sheet]
+        if not columns.issubset(positions):
+            continue
+        header = max((positions[key] for key in columns), default=1)
+        if doc["rows"][sheet] - header >= minimum:
+            return True
+    return False
+
+
 def checklist(turn,records,proofs):
     items=[i.copy() for i in turn.task.items]
     for proof,title in turn.task.required.items():
@@ -258,14 +279,8 @@ def checklist(turn,records,proofs):
             for key,doc in docs:
                 if key in used or ext and doc["kind"]!=ext:continue
                 if item.get("filename") and item["filename"]!=doc["name"]:continue
-                if set(item.get("sheets",()))-set(doc["sheets"]) or set(item.get("columns",()))-set(doc["fields"]):continue
-                if doc["kind"] == "xlsx":
-                    # A declared data table cannot be fulfilled with just its header.
-                    # For an empty template/verified zero rows, specify min_rows=0.
-                    minimum = item.get("min_rows", 1 if item.get("columns") else 0)
-                    names = item.get("sheets") or doc["sheets"]
-                    if minimum and not any(doc["rows"].get(s, 0) > minimum for s in names):
-                        continue
+                if not matches_sheet(doc, item):
+                    continue
                 used.add(key)
                 ok=True
                 break

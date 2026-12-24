@@ -153,12 +153,12 @@ const Activity=memo(function Activity({step:s,live,stopped}:State&{step:ChatStep
  </li>
 })
 
-type Props=State&{steps:ChatStep[];delivery?:Delivery;question:string;error:boolean;startedAt?:number;replyMs?:number}
-const AgentSteps=memo(function AgentSteps({steps,delivery,question,live,answering,stopped,error,startedAt,replyMs}:Props){
+type Props=State&{steps:ChatStep[];delivery?:Delivery;waiting?:boolean;question:string;error:boolean;startedAt?:number;replyMs?:number}
+const AgentSteps=memo(function AgentSteps({steps,delivery,waiting,question,live,answering,stopped,error,startedAt,replyMs}:Props){
  const id=useId()
  const reduce=useReducedMotion()
  const [manual,setManual]=useState<{live:boolean;open:boolean}>()
- const failed=error||steps.some(s=>s.status==='error'&&!s.recovered&&!s.skipped)
+ const failed=!waiting&&(error||steps.some(s=>s.status==='error'&&!s.recovered&&!s.skipped))
  // Manual toggles last for the current phase. The first answer token changes
  // phase and folds the live log, even if a user inspected it while waiting.
  const open=manual?.live===live?manual.open:live
@@ -183,7 +183,8 @@ const AgentSteps=memo(function AgentSteps({steps,delivery,question,live,answerin
   delivered:english?'Delivered':'已交付',partial:english?'Partially complete':'部分完成',
   unknown:english?'Needs verification':'待核实',incomplete:english?'Incomplete':'未完成'
  })[delivery.status]
- const heading=outcome||(live?(collaborating?'协作中':concurrent>1?concurrent+' 项并行查询':'思考中'):stopped?'已停止':incomplete?(english?'Incomplete':'未完成'):failed?'查看执行记录':replying?'正在回复':partial?(english?'Results saved':'已保留结果'):'已完成')
+ const kept=partial&&tools&&delivery?.status==='incomplete'?(english?'Incomplete · Results saved':'未完成 · 已保留结果'):''
+ const heading=waiting?(english?'Waiting for confirmation':'待确认'):kept||outcome||(live?(collaborating?'协作中':concurrent>1?concurrent+' 项并行查询':'思考中'):stopped?'已停止':incomplete?(english?'Incomplete':'未完成'):failed?'查看执行记录':replying?'正在回复':partial?(english?'Results saved':'已保留结果'):'已完成')
  const summary=tools&&!(live&&concurrent>1&&concurrent===tools)?tools+(steps.some(s=>s.tool&&(s.tool.startsWith('project_')||['batch_shop_data','run_python','task_plan','execute_script','prepare_business_draft','delegate_tasks'].includes(s.tool)))?' 项操作':' 次查询'):''
  return <div className={'agent-steps'+(live?' is-live':'')+(failed?' has-error':'')} data-phase={live?'processing':stopped?'stopped':failed?'failed':replying?'replying':'complete'}>
   <button type="button" className="agent-toggle" aria-expanded={open} aria-controls={id} title={open?'收起执行过程':'查看执行过程'}

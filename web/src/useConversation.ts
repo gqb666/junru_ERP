@@ -1,14 +1,17 @@
-import {createContext,createElement,useCallback,useContext,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
+import {createContext,createElement,useCallback,useContext,useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
 import type {MessageFile} from './ChatFiles'
 import {rememberFolder,useCurrentFolder} from './Folders'
 import {discardPhotos,uploadPhotos,priorSheetStyle,type PhotoFile} from './Attachments'
-import {api,asMsg,fresh,useApp,type ChatSource,type ChatStep,type ChatThread} from './domain'
+import {api,asMsg,fresh,useApp,type ChatSource,type ChatStep,type ChatThread,type Snapshot} from './domain'
 
 export type Message=ChatThread['messages'][number]
-export type Attempt=Message&{taskId?:string;sessionId?:string;transfer?:string;error:string;stopped:boolean;selection:string;files:MessageFile[];startedAt:number;replyMs?:number;approval?:Extract<Update,{type:'approval_required'}>}
+type Resume={id:string;version:number}
+type Pending=Resume&{status:'paused'|'approval';question:string;steps:ChatStep[];approval?:Extract<Update,{type:'approval_required'}>}
+type Saved=ChatThread&{pending?:Pending}
+export type Attempt=Message&{resume?:Resume;taskId?:string;sessionId?:string;transfer?:string;error:string;stopped:boolean;selection:string;files:MessageFile[];startedAt:number;replyMs?:number;approval?:Extract<Update,{type:'approval_required'}>}
 type Update=
  | {type:'session';id:string;taskId?:string}
- | {type:'approval_required';task_id?:string;version?:number;thread_id?:string;tool_name:string;arguments:Record<string,unknown>;reason:string;approval_id:string}
+ | {type:'approval_required';task_id?:string;version?:number;thread_id?:string;tool_name:string;tool_label?:string;arguments:Record<string,unknown>;reason:string;approval_id:string}
  | {type:'keepalive'}
  | {type:'step';step:ChatStep}
  | {type:'progress';id:string;text:string}
@@ -16,7 +19,7 @@ type Update=
  | {type:'delta';text:string}
  | {type:'reset'}
  | {type:'error';message:string}
- | {type:'done';thread_id:string;question?:string;delivery?:Message['delivery'];incomplete?:string;project?:string;folder?:string;details?:Message['details'];sources:ChatSource[];skill:string;model:string;month:string;steps:ChatStep[];media?:Message['media'];attachments?:Message['attachments']}
+ | {type:'done';thread_id:string;turn_id?:string;question?:string;delivery?:Message['delivery'];incomplete?:string;project?:string;folder?:string;details?:Message['details'];sources:ChatSource[];skill:string;model:string;month:string;steps:ChatStep[];media?:Message['media'];attachments?:Message['attachments']}
 
 function authError(status:number){
  if(status===401||status===428)window.dispatchEvent(new CustomEvent('auth-reset',{detail:status}))
@@ -59,6 +62,21 @@ export async function readReply(base:string,body:object,signal:AbortSignal,emit:
 }
 
 
+export type ConversationItem={
+ id:string;title:string;channel:'chat'|'agent1688';profile:string;updated_at:string;pinned_at:string;running?:boolean;pending?:Pending['status']
+}
+
+function channelKey(d:Snapshot,shop:boolean,profile:string){
+ return (shop?'junru:1688:':'junru:chat:')+d.identity.id+':'+(shop?d.shop_chat_scope:d.chat_scope)+(profile?':'+profile:'')
+}
+
+export function conversationURL(shop:boolean,profile:string,id:string){
+ const params=new URLSearchParams()
+ if(profile)params.set('profile',profile)
+ if(id){params.set('thread',id);params.set('pending','1')}
+ return (shop?'chat/1688/':'chat/')+'history'+(params.size?'?'+params.toString():'')
+}
+
 function useChannel(shop:boolean){
  const {data:d,notice,can,chatMonth,route,tab}=useApp()
  const enabled=can(shop?'shop_chat':'chat')
@@ -85,7 +103,7 @@ function useChannel(shop:boolean){
   pin({project:id,folder:directory})
  }
  const fetching=!!loading,locked=busy||deleting||fetching
- const storageKey=(shop?'junru:1688:':'junru:chat:')+d.identity.id+':'+(shop?d.shop_chat_scope:d.chat_scope)+(profile?':'+profile:'')
+ const storageKey=channelKey(d,shop,profile)
  const binding=JSON.stringify([storageKey,enabled,can('developer'),model.mode,model.id,model.version,model.provider_version,model.model])
  const lastId=useRef('')
  function remember(id:string){
@@ -97,11 +115,15 @@ function useChannel(shop:boolean){
   const request=++seq.current
   setError('')
   try{
-   const {threads:records}=await api<{threads:ChatThread[]}>(base+'history'+(profile?'?profile='+profile:''),undefined,signal)
-   if(request!==seq.current)return
    let last=lastId.current
    try{last=sessionStorage.getItem(storageKey)||''}catch{}
    if(blank){last='';remember('');setAttempt(undefined)}
+   const records=last||legacy
+    ?(await api<{threads:Saved[]}>(conversationURL(shop,profile,legacy?'':last),undefined,signal)).threads
+    :[]
+   if(request!==seq.current)return
+   const picked=records.find(t=>t.id===last)
+   if(picked?.project)rememberFolder(d.identity.id,picked.folder||'')
    if(legacy&&legacy!==openedLegacy.current){
     const old=records.find(t=>t.project===legacy)
     let directory=old?.folder
@@ -118,6 +140,12 @@ function useChannel(shop:boolean){
     openedLegacy.current=legacy
     if(location.hash.startsWith('#developer'))window.history.replaceState(null,'','#chat')
    }
+   if(picked?.pending){
+    const {id,version,question,steps,approval}=picked.pending
+    setAttempt({resume:{id,version},taskId:id,sessionId:picked.id,question,answer:'',selection:'',skill:'',
+     sources:[],files:[],startedAt:performance.now(),steps,stopped:!approval,
+     error:approval?'当前操作需要确认后才能继续。':'',approval})
+   }else if(last)setAttempt(undefined)
    setThreads(records)
    openThread(records.some(t=>t.id===last)?last:'')
   }catch(e){if(request===seq.current)setError(asMsg(e))}
@@ -157,30 +185,34 @@ function useChannel(shop:boolean){
   seq.current++
   setThreads(rows=>rows.length?[]:rows);openThread('');load('entry')
  },[active,retain])
- function select(id:string){
+ function select(id:string,refresh=false){
   if(locked)return
   const picked=threads.find(t=>t.id===id)
   if(picked?.project)rememberFolder(d.identity.id,picked.folder||'')
-  pin(undefined);openThread(id);remember(id);setAttempt(undefined)
+  pin(undefined);remember(id);setAttempt(undefined)
+  if(id&&(!picked||refresh)){openThread('');load('refresh')}
+  else openThread(id)
  }
  async function deleteThread(id:string){
   if(locked)return
   const request=++seq.current
   remove(true)
   try{
-   await api(base+'delete',{id})
+   await api(base+'delete',{id,profile})
    if(request!==seq.current)return
    setThreads(rows=>rows.filter(t=>t.id!==id))
    if(id===current)select('')
    notice('已删除会话')
+   return true
   }catch(e){if(request===seq.current)notice(asMsg(e),true)}finally{if(request===seq.current)remove(false)}
  }
  async function send(value:string,selection='',skill='',files:MessageFile[]=[],approvalId='',threadOverride=''){
   if(!active||locked||controller.current||!value.trim()||model.mode!=='remote')return
+  const resume=threadOverride&&attempt?.resume&&threadOverride===attempt.sessionId?attempt.resume:undefined
   const ac=new AbortController()
   controller.current=ac
   seq.current++
-  const photos=approvalId?[]:files.filter((f):f is PhotoFile=>'original' in f)
+  const photos=approvalId||resume?[]:files.filter((f):f is PhotoFile=>'original' in f)
   const attachments=files.map(f=>'original' in f?f:{name:f.name,kind:f.kind,size:f.size})
   const turn:Attempt={question:value,files,attachments,selection,skill,month:chatMonth,model:model.model,answer:'',sources:[],error:'',stopped:false,
     steps:[],startedAt:performance.now(),renderKey:fresh()}
@@ -213,16 +245,18 @@ function useChannel(shop:boolean){
    const prior=!refs.length&&/模板|图片格式|照片|导出|样表|版式|excel|xlsx/i.test(value)
     ?priorSheetStyle(selected?.messages.slice(-6).reverse().find(m=>m.attachments?.length)?.attachments):undefined
    const request={text:value,folder,project,profile:profile||undefined,attachments:refs.length?refs:undefined,prior_style:prior,
-     month:chatMonth,skill:selection,policy:[model.id,model.version,model.provider_version],thread_id:threadOverride||current,key,
+     month:chatMonth,skill:selection,policy:[model.id,model.version,model.provider_version],thread_id:threadOverride||(selected?.messages.length?current:''),key,
      ...(approvalId?{approval_id:approvalId}:{})}
    resetTimeout()
-   await readReply(base,request,ac.signal,event=>{
+   const path=resume?'tasks/'+resume.id+'/':base
+   const payload=resume?{version:resume.version,approval_id:approvalId||undefined}:request
+   await readReply(path,payload,ac.signal,event=>{
     if(controller.current!==ac||ac.signal.aborted)return
     resetTimeout()
     if(event.type==='keepalive')return
     if(event.type==='done'){
      finished=true
-     const message:Message={renderKey:turn.renderKey,delivery:event.delivery,incomplete:event.incomplete,details:event.details,media:event.media,attachments:event.attachments||attachments,question:event.question||value,answer:turn.answer,sources:event.sources||[],skill:event.skill||'',
+     const message:Message={turn_id:event.turn_id,renderKey:turn.renderKey,delivery:event.delivery,incomplete:event.incomplete,details:event.details,media:event.media,attachments:event.attachments||attachments,question:event.question||value,answer:turn.answer,sources:event.sources||[],skill:event.skill||'',
        model:event.model,month:event.month,steps:event.steps||turn.steps}
      const thread:ChatThread={id:event.thread_id,project:event.project,folder:event.folder,title:selected?.title||value.slice(0,60),updated_at:new Date().toISOString(),
        messages:[...(selected?.messages||[]),message]}
@@ -234,6 +268,8 @@ function useChannel(shop:boolean){
     else if(event.type==='approval_required'){
      turn.approval=event
      turn.sessionId=event.thread_id||turn.sessionId
+     if(event.task_id&&event.version)turn.resume={id:event.task_id,version:event.version}
+     if(turn.sessionId)remember(turn.sessionId)
     }
     else if(event.type==='step'){
      const prior=turn.steps||[]
@@ -244,13 +280,14 @@ function useChannel(shop:boolean){
     else if(event.type==='delta')turn.answer+=event.text
     else if(event.type==='reset'){turn.answer='';turn.replyMs=undefined}
     schedule()
-   })
+   },resume?'resume':'stream')
   }catch(e){
    if(photos.length)discardPhotos(key,channel)
    if(!ac.signal.aborted)turn.error=e instanceof TypeError?'连接中断，请重试':asMsg(e)
   }finally{
    window.cancelAnimationFrame(frame);window.clearTimeout(timeout)
    if(controller.current===ac){
+    if(!finished&&turn.sessionId&&turn.taskId)remember(turn.sessionId)
     if(!finished)setAttempt({...turn,steps:turn.steps?.map(s=>s.status==='running'&&(!ac.signal.aborted||expired)?{...s,status:'error'}:s),
       stopped:ac.signal.aborted&&!expired,error:expired?'模型响应超时，请重试。':turn.error})
     controller.current=null;run(false)
@@ -269,22 +306,130 @@ function useChannel(shop:boolean){
   finally{supplementing.current=false}
  }
  async function decline(){
-  const approval=attempt?.approval
-  if(!approval?.task_id||locked)return
+  const saved=attempt?.resume
+  if(!saved||locked)return
   try{
-   await api('tasks/'+approval.task_id+'/cancel',{version:approval.version})
-   setAttempt(prev=>prev?.approval===approval?undefined:prev)
-   notice('已取消，未执行该操作')
+   await api('tasks/'+saved.id+'/cancel',{version:saved.version})
+   setAttempt(prev=>prev?.resume===saved?undefined:prev)
+   if(!selected?.messages.length){openThread('');remember('')}
+   notice(attempt.approval?'已取消，未执行该操作':'已归档暂停的任务')
+   return true
   }catch(e){notice(asMsg(e),true)}
  }
  return {profile,folder,project,chooseProject,active,decline,supplement,threads,current,error,fetching,locked,selected,attempt,busy,select,history:()=>load('refresh'),deleteThread,send,stop:()=>controller.current?.abort()}
 }
 
-const Conversation=createContext<ReturnType<typeof useChannel>|null>(null)
+type Room=ReturnType<typeof useChannel>
+type Navigation={
+ index:ConversationItem[];loadingIndex:boolean;indexError:string;refreshIndex:()=>void
+ openItem:(item:ConversationItem)=>void;pinItem:(item:ConversationItem)=>Promise<void>
+ deleteItem:(item:ConversationItem)=>Promise<void>;returnToLive?:()=>void
+}
+const Conversation=createContext<(Room&Navigation)|null>(null)
+
+function liveRow(channel:ConversationItem['channel'],room:Room):ConversationItem|undefined{
+ const attempt=room.attempt
+ if(!room.busy||!attempt)return
+ return {channel,profile:room.profile,id:room.current||attempt.sessionId||'running-'+channel,
+  updated_at:new Date().toISOString(),pinned_at:'',running:true,
+  title:room.selected?.title||attempt.question.slice(0,60)}
+}
+
 export function ConversationProvider({children}:{children:ReactNode}){
- const {route}=useApp()
+ const {route,tab,data:d,go,notice}=useApp()
  const business=useChannel(false),shop=useChannel(true)
- const value=route==='agent1688'?shop:route==='chat'?business:null
+ const room=route==='agent1688'?shop:business
+ const visible=route==='agent1688'||route==='chat'
+ const scope=JSON.stringify([d.identity.id,d.chat_scope,d.shop_chat_scope,d.rights,
+  d.personal.filter(p=>p.kind==='agent').map(p=>[p.id,p.version,p.status])])
+ const [index,setIndex]=useState<ConversationItem[]>([])
+ const [indexError,setError]=useState(''), [loadingIndex,load]=useState(false)
+ const [revision,refresh]=useState(0)
+ const refreshIndex=()=>refresh(n=>n+1)
+ const [preview,show]=useState<{row:ConversationItem;thread?:ChatThread;error?:string}>()
+ const live=[liveRow('chat',business),liveRow('agent1688',shop)].filter((i):i is ConversationItem=>!!i)
+ const here=tab.startsWith('profile:')?tab.slice(8):''
+ const peek=preview?.row.channel===route&&preview.row.profile===here?preview:undefined
+ useLayoutEffect(()=>{setIndex([]);show(undefined);setError('')},[scope])
+ useEffect(()=>{
+  if(!visible)return
+  const abort=new AbortController()
+  // Live rows are merged locally while this authorized index refreshes.
+  load(true)
+  api<{threads:ConversationItem[]}>('chat/conversations',undefined,abort.signal).then(data=>{
+   if(!abort.signal.aborted){setIndex(data.threads);setError('')}
+  }).catch(error=>{
+   if(!abort.signal.aborted){setIndex([]);setError(asMsg(error))}
+  }).finally(()=>{if(!abort.signal.aborted)load(false)})
+  return()=>abort.abort()
+ },[scope,visible,revision,business.busy,shop.busy])
+ function openItem(item:ConversationItem){
+  const destination=item.channel==='agent1688'?shop:business
+  const same=route===item.channel&&here===item.profile
+  if(!item.running&&destination.busy){
+   // Keep the in-flight stream mounted. Other conversations are readable
+   // while this channel is running and become editable as soon as it ends.
+   show({row:item})
+  }else{
+   show(undefined)
+   if(!item.running){
+    if(same&&destination.active)destination.select(item.id,true)
+    else{
+     const key=channelKey(d,item.channel==='agent1688',item.profile)
+     try{sessionStorage.setItem(key+':open-task',item.id)}catch{
+      notice('浏览器暂时无法切换会话。',true);return
+     }
+    }
+   }
+  }
+  if(!same)go(item.channel,item.profile?'profile:'+item.profile:undefined)
+ }
+ useLayoutEffect(()=>{
+  if(!peek||room.busy||!room.active||room.locked)return
+  room.select(peek.row.id,true);show(undefined)
+ },[peek,room.busy,room.active,room.locked])
+ useEffect(()=>{
+  const row=peek?.row
+  if(!row||!room.busy)return
+  const abort=new AbortController()
+  api<{threads:ChatThread[]}>(conversationURL(row.channel==='agent1688',row.profile,row.id),undefined,abort.signal)
+   .then(({threads})=>{
+    if(abort.signal.aborted)return
+    const thread=threads.find(t=>t.id===row.id)
+    show(thread?{row,thread}:{row,error:'这段会话已不可见。'})
+   }).catch(e=>{if(!abort.signal.aborted)show({row,error:asMsg(e)})})
+  return()=>abort.abort()
+ },[peek?.row,room.busy])
+ async function pinItem(item:ConversationItem){
+  try{
+   const result=await api<{pinned_at:string}>('chat/conversations/pin',{id:item.id,channel:item.channel,pinned:!item.pinned_at})
+   setIndex(rows=>rows.map(t=>t.id===item.id?{...t,pinned_at:result.pinned_at}:t))
+   refreshIndex()
+  }catch(e){notice(asMsg(e),true)}
+ }
+ async function deleteItem(item:ConversationItem){
+  if(item.running)return
+  const target=item.channel==='agent1688'?shop:business
+  if(target.busy)return
+  if(item.channel===route&&room.active&&room.profile===item.profile){
+   if(!await room.deleteThread(item.id))return
+  }else{
+   try{
+    await api((item.channel==='agent1688'?'chat/1688/':'chat/')+'delete',{id:item.id,profile:item.profile})
+    notice('已删除会话')
+   }catch(e){notice(asMsg(e),true);return}
+  }
+  setIndex(rows=>rows.filter(t=>t.id!==item.id))
+  refreshIndex()
+ }
+ const merged=[...live.map(t=>({...t,pinned_at:index.find(r=>r.id===t.id)?.pinned_at||''})),
+  ...index.filter(t=>!live.some(r=>r.id===t.id))]
+ const nav={index:merged,loadingIndex,indexError,refreshIndex,openItem,pinItem,deleteItem,
+  decline:async()=>{if(await room.decline())refreshIndex();return undefined}}
+ const activeTask=live.find(t=>t.channel===route)
+ const value=!visible?null:peek?{...room,...nav,active:true,profile:peek.row.profile,current:peek.row.id,
+  selected:peek.thread,attempt:undefined,busy:false,locked:true,error:peek.error||'',fetching:!peek.thread&&!peek.error,
+  project:peek.thread?.project||'',returnToLive:()=>{if(activeTask)openItem(activeTask);else show(undefined)}}:{...room,...nav}
  return createElement(Conversation.Provider,{value},children)
 }
 export function useConversation(){

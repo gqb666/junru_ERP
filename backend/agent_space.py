@@ -348,7 +348,14 @@ def activate(s,u,flags,items,key,shop):
             need(spec,"MCP 工具清单已变化，请重新选择。",409)
             ident=remote_mcp.PREFIX+config.hash_body([ref,name])[:12]+"_"+re.sub("[^A-Za-z0-9_]","_",name)[:38]
             external[ident]=dict(service=server.id,version=server.version,name=meta["name"],spec=spec)
-    data=dict(id=key,name=agent["name"],content=agent["content"],skills=selected) if key else {}
+    data = {}
+    if key:
+        # A wording-only edit must not erase a conversation. Bind history to
+        # the role and its actual capabilities. A live turn still checks the
+        # complete version stamp (including the edited persona) on every call.
+        history_stamp = config.hash_body([key, channel, versions[1:], sorted(external)])
+        data = dict(id=key, name=agent["name"], content=agent["content"],
+                    skills=selected, history_stamp=history_stamp)
     return data,external,config.hash_body(versions) if versions else ""
 
 

@@ -67,6 +67,42 @@ def test_worker_orders_instructions_and_keeps_one_thread(web,provider):
     assert not web.c.get("/api/workflows").json()["items"]
 
 
+def test_a_claim_without_an_expected_workbook_cannot_advance_the_workflow(web, provider):
+    task = save(web, spec(steps=["交付核对表", "汇总上一份材料"], receipts=["file/xlsx", "auto"]))
+    provider.reply("文件已生成。")
+    provider.reply("目前未生成可下载文件。")
+    job = run(web, task)
+    assert job["status"] == "partial" and job["progress"] == 0
+    assert len(provider.requests) == 2
+    assert all("汇总上一份材料" not in str(r["messages"]) for r in provider.requests)
+    assert "可下载的 Excel 工作簿" in str(provider.requests[0]["messages"])
+    with db.Session() as session:
+        receipt = session.get(TaskRun, job["result"]["task"])
+        assert receipt.state == "incomplete"
+        assert wf.task_journal.public(receipt)["progress"]["delivery"]["files"] == 0
+
+
+def test_workflow_continues_only_after_repairing_and_checking_the_expected_output(web, provider):
+    task = save(web, spec(steps=["统计到账情况", "制表"], receipts=["query", "file/xlsx"]))
+    provider.reply(fn("cash_summary", month="2026-12"))
+    provider.reply("已核实回款。")
+    provider.reply("请手动制作。")
+    provider.reply(fn("create_workbook", title="核对表", columns=["状态"], rows=[["已核对"]]))
+    provider.reply("已生成。")
+    job = run(web, task)
+    assert job["status"] == "done" and job["progress"] == 2
+    assert len(provider.requests) == 5
+    with db.Session() as session:
+        receipt = session.get(TaskRun, job["result"]["task"])
+        assert wf.task_journal.public(receipt)["progress"]["delivery"] == {"status":"delivered","files":1}
+
+
+def test_workflow_rejects_unknown_or_misaligned_receipt_types(web, provider):
+    for answers in (["auto"], ["file/exe", "auto"], ["query", 42], "auto"):
+        web.post("workflows", dict(action="save", spec=spec(receipts=answers)), 422)
+    assert not web.c.get("/api/workflows").json()["items"]
+
+
 def test_schedule_using_business_clock_and_once_per_slot(web,provider,monkeypatch):
     frozen=datetime(2027,1,3,23,59,59,tzinfo=CST)
     monkeypatch.setattr(wf,"clock",lambda:frozen)

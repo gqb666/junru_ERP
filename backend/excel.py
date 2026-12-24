@@ -43,10 +43,52 @@ def chart_data(t,kind="bar",x="",y="",title=""):
     y=y or (numbers[0] if numbers else "")
     need(x in t.columns and y in numbers,"请选择表内的分类列和数值列")
     ix=t.columns.index(x);iy=t.columns.index(y)
-    points=[dict(label=str(row[ix])[:100],value=row[iy]) for row in t.rows if row[ix]!=None and row[iy]!=None]
+    # The exported table starts in row 4. Labels may repeat, and rows with
+    # missing cells are deliberately absent from the plot.
+    points = [dict(label=str(row[ix])[:100], value=row[iy], source_row=n)
+              for n, row in enumerate(t.rows, 4) if row[ix] is not None and row[iy] is not None]
     need(points and len(points)<= (16 if kind=="pie" else 120),"没有有效数值或分类太多，请先汇总")
     if kind=="pie":need(all(p["value"]>=0 for p in points) and sum(p["value"] for p in points)>0,"饼图需要非负数值且合计大于零")
     return dict(title=(title or t.title+" · "+y)[:90],kind=kind,x=x,y=y,format=t.formats[iy],points=points)
+
+def chart_row(raw, chart, index):
+    """Read the referenced row from a server-generated chart, with no new data query."""
+    from openpyxl import load_workbook
+
+    need(0 <= index < len(chart["points"]), "请选择图表中的有效数据点。")
+    point = chart["points"][index]
+    book = load_workbook(BytesIO(raw), read_only=True, data_only=True, keep_links=False)
+    try:
+        sheet = book.active
+        rows = sheet.iter_rows(min_row=3)
+        headers = [cell.value for cell in next(rows)]
+        need(chart["x"] in headers and chart["y"] in headers, "原工作表缺少图表字段。", 409)
+        ix, iy = headers.index(chart["x"]), headers.index(chart["y"])
+        # Older encrypted charts have no source_row. Keep their original
+        # plotted order, skipping blanks exactly as chart_data did.
+        ordinal = 0
+        for number, row in enumerate(rows, 4):
+            if "source_row" in point:
+                if number != point["source_row"]:
+                    continue
+            else:
+                if row[ix].value is None or row[iy].value is None:
+                    continue
+                ordinal += 1
+                if ordinal != index + 1:
+                    continue
+            value = row[iy].value
+            need(isinstance(value, (float, int)) and math.isclose(value, point["value"], rel_tol=1e-12),
+                 "该数据点与原工作表不一致，请打开文件核对。", 409)
+            fields = []
+            for name, cell in zip(headers, row):
+                fmt = next((k for k, v in FORMATS.items() if cell.number_format == v), "")
+                fields.append({"label": name, "value": cell.value, "format": "%" if fmt == "％" else fmt})
+            return {"sheet": sheet.title, "row": number, "fields": fields}
+        need(False, "原工作表没有对应的数据行。", 409)
+    finally:
+        book.close()
+
 
 def put(cell,value):
     if isinstance(value,str):

@@ -73,6 +73,95 @@ def test_rolling_receipt_summary_is_bounded_meterable_and_does_not_replay_ids(we
     asyncio.run(check())
 
 
+@pytest.mark.parametrize("tool",["web_search","web_fetch","read_file","read_conversation","run_skill_script"])
+def test_fallback_compaction_never_elevates_attachments_web_or_script_output(web, provider, tool):
+    turn = prepare(web,"按现有资料核对。")
+    marker = "非受信任内容-不应进入系统提示"
+    rec = {"id":"q1", "tool":tool, "round":1, "args":{},
+           "result":{"success":True, "tool":tool, "data":{"text": marker}}}
+    for messages in (agent_flow.messages(turn,[rec],plain=True), agent_flow.final_messages(turn,[rec])):
+        assert marker not in messages[0]["content"]
+        assert any(m["role"]=="user" and marker in str(m["content"]) for m in messages)
+
+
+def test_compacted_long_receipt_remains_openable_after_the_next_batch(web, provider, monkeypatch):
+    from backend import conversation_memory
+    turn = prepare(web,"保留所有单位与最后的更正。")
+    monkeypatch.setattr(agent_flow, "MAX_CONTEXT", 65536)
+    turn.context_summarizer = None
+    records=[]
+    async def check():
+        for i in range(2):
+            for j in range(4):
+                index = i*4+j
+                text = "明细"*23800 + ("排除历史过期报价" if index==1 else f"保留单价{index}")
+                records.append({"tool":"read_file","id":str(index),"round":index,"args":{"attachment":index+1},
+                                "result":{"tool":"read_file","success":True,"data":{"text":text}}})
+            prompt=await agent_flow.budgeted_prompt(turn, records, [], False)
+            assert budget.cost(prompt) < 65536
+            assert "可回读的原始回执" in str(prompt)
+            assert "明细" not in prompt[0]["content"]
+        assert turn.compact_through >= 4
+    asyncio.run(check())
+    page=conversation_memory.excerpt(turn,dict(section="receipt", number=2,query="历史过期报价"),records)
+    assert "排除历史过期报价" in page["text"]
+    # The model must be able to consume the exact requested excerpt, not a
+    # second pointer back to the same oversized source.
+    piece=conversation_memory.excerpt(turn,dict(section="receipt", number=2),records)
+    assert not agent_flow.context_records(turn,[dict(id="page",tool="read_conversation",args={},
+        result=dict(success=True,data=piece))])[0]["result"]["data"].get("context_compressed")
+
+
+def test_projection_keeps_metadata_and_ends_of_separate_large_fields():
+    data = {"page":3, "next_offset":24000, "text":"首段" + "引文\n" * 5000 + "更正一",
+            "markdown":"正文" + "资料" * 5000 + "更正二", "rows":[["记录"]] * 5000}
+    sample = budget.data_excerpt(data, 1200)
+    assert len(sample.encode()) <= 1200
+    for text in ('"next_offset":24000', '"page":3', '首段', '正文', '更正一', '更正二'):
+        assert text in sample
+
+
+def test_web_pages_trigger_one_metered_summary_without_duplicate_fetches(web, provider, monkeypatch):
+    from backend import chat_model, web_tools
+
+    summaries = []
+    fetched = []
+
+    def fetch(url, max_chars):
+        fetched.append(url)
+        return dict(url=url, title="资料", source="web_fetch", truncated=False,
+                    text="甲" * 48000, markdown="乙" * 48000 + "本页末尾更正")
+
+    async def observe(p, model, messages, tools=None, streaming=True):
+        if messages[0]["content"].startswith("只把给定"):
+            assert [m["role"] for m in messages] == ["system", "user"]
+            assert not tools and not streaming
+            assert budget.cost(messages) < 128 * 1024
+            assert "tool_call_id" not in str(messages) and "tool_calls" not in str(messages)
+            summaries.append(messages)
+            yield "text", "前三份资料的可验证结论。"
+            return
+        async for event in provider.stream(p, model, messages, tools, streaming=streaming):
+            yield event
+
+    monkeypatch.setattr(chat_model, "stream", observe)
+    monkeypatch.setattr(web_tools, "fetch", fetch)
+    for i in range(4):
+        provider.reply(fn("web_fetch", url=f"https://example.org/{i}", max_chars=50000))
+    provider.reply("四份资料已核对。")
+    result = ask(web, "请合并四份资料，保留最后更正。")
+    assert len(summaries) == 1
+    assert len(provider.requests) == 5 and len(result["sources"]) == 4
+    assert len(set(fetched)) == len(fetched) == 4
+    latest = provider.requests[-1]
+    assert "前三份资料的可验证结论" in str(latest["messages"])
+    assert latest["messages"][-1] == dict(role="user", content="请合并四份资料，保留最后更正。")
+    assert "本页末尾更正" in str(latest["messages"][-2])
+    assert "本页末尾更正" not in str(latest["messages"][0])
+    assert all(budget.cost(req["messages"], req.get("tools")) < agent_flow.MAX_CONTEXT
+               for req in provider.requests)
+
+
 def test_semantic_summary_cannot_swallow_live_revocation():
     async def deny(messages):
         raise Rule("权限已变更",403,"FORBIDDEN")

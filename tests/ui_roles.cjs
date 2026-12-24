@@ -25,6 +25,29 @@ const state=async(month='2027-09')=>{
  assert.equal(data.identity.id,id)
  return data
 }
+// The ERP menu now links to one chat workspace. Choose a channel from its
+// switcher instead of pretending the old sidebar has three chat entries.
+async function assistant(chat,name){
+ if(!await chat.locator('.chat-page').count()){
+  const rail=chat.getByRole('navigation',{name:'工作区导航'})
+  const group=rail.locator('.group-trigger').filter({hasText:/^智能体/})
+  if(await group.getAttribute('aria-expanded')!=='true')await group.click()
+  await click('智能体对话',rail)
+ }
+ await show(btn('切换助手',chat))
+ if((await btn('切换助手',chat).innerText()).trim()!==name){
+  await click('切换助手',chat)
+  await chat.getByRole('menuitem',{name,exact:true}).click()
+ }
+ await show(chat.locator('.assistant-switcher').filter({hasText:name}))
+}
+async function businessPage(chat,name){
+ await click('业务工作台',chat)
+ const nav=chat.getByRole('navigation',{name:'工作区导航'})
+ const group=nav.locator('.group-trigger').filter({hasText:/^业务工作台/})
+ if(await group.getAttribute('aria-expanded')!=='true')await group.click()
+ await click(name,nav)
+}
 async function checkComparison(chat,input,save){
  await chat.setViewportSize({width:1522,height:723})
  await input.fill('对比 12 月 19 日三家店的投放，给些建议')
@@ -101,7 +124,7 @@ async function checkShopExport(chat,input,save){
    return bar&&bar.top>=feed.top&&bar.bottom<=feed.bottom+1
  })
  await visibleDownload()
- assert.equal(await graph.getByRole('img').count(),2)
+ assert.equal(await graph.getByRole('button').and(graph.locator('[aria-pressed]')).count(),2)
  assert.match(await graph.innerText(),/君如 12 月 8 日至 14 日广告消耗/)
  assert.equal(await reply.locator('.jr-download').count(),1)
  assert.doesNotMatch(await reply.innerText(),/无权|失败/)
@@ -118,7 +141,7 @@ async function checkShopExport(chat,input,save){
  await show(graph)
  await visibleDownload()
  assert.equal(await file.getAttribute('href'),href)
- assert.equal(await graph.getByRole('img').count(),2)
+ assert.equal(await graph.getByRole('button').and(graph.locator('[aria-pressed]')).count(),2)
  assert(await reply.evaluate(el=>el.scrollWidth<=el.clientWidth+1))
  await save('手机1688投放图表与下载')
 }
@@ -622,7 +645,7 @@ async function checkShopDiagnosis(chat,input,save){
  await chat.setViewportSize(mobile)
  await show(reply.getByText('3 项并行查询',{exact:true}))
  await chat.waitForFunction(()=>document.querySelector('.chat-history').getBoundingClientRect().right<=1&&
-  document.querySelector('.sidebar').getBoundingClientRect().right<=1)
+  !document.querySelector('.sidebar'))
  assert(await chat.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
  await snap('手机执行中查看参数')
  await chat.emulateMedia({reducedMotion:'reduce'})
@@ -751,6 +774,7 @@ async function checkStudio(chat,input,save){
  const label=name=>editor.getByLabel(name,{exact:true})
  const record=name=>chat.locator('.studio-card').filter({hasText:name})
  const finish=async title=>{await click(title,editor);await editor.waitFor({state:'hidden'})}
+ if(await btn('历史会话',chat).isVisible())await click('历史会话',chat)
  await click('技能库',nav)
  await click('新建技能',chat)
  await label('技能名称').fill('项目周报')
@@ -767,7 +791,7 @@ async function checkStudio(chat,input,save){
  await click('更多操作',owned)
  await click('删除',owned)
  await finish('确认删除')
- await chat.getByRole('tab',{name:'回收站'}).click()
+ await click('回收站',chat)
  await click('恢复',owned)
  await finish('确认恢复')
  await show(btn('发布共享',owned))
@@ -822,7 +846,8 @@ async function checkStudio(chat,input,save){
  await finish('保存并发布')
  const person=record('门店运营助理')
  await show(person)
- await show(btn('门店运营助理',nav))
+ assert.equal(await btn('门店运营助理',nav).count(),0)
+ await show(btn('立即使用',person))
  await save('我的智能体')
  await chat.setViewportSize(mobile)
  await save('手机我的智能体')
@@ -929,11 +954,19 @@ async function checkStudio(chat,input,save){
  assert.equal(await md.locator('img').count(),3)
  await md.locator('img').evaluateAll(nodes=>Promise.all(nodes.map(el=>el.decode())))
  console.log('OK  Markdown links, inline and reference photos, preview, raw copy, GFM, no raw HTML, reload')
- await click('1688 智能体',nav)
+ await assistant(chat,'1688 经营助手')
  await show(chat.getByRole('heading',{name:'1688 智能体',exact:true}))
  await show(btn('新对话',chat))
  await click('新对话',chat)
- assert.doesNotMatch(await chat.locator('.chat-history').innerText(),/查产品资料库里的示例型号/)
+ if(await btn('历史会话',chat).isVisible())await click('历史会话',chat)
+ const scope=chat.locator('.rail-group').filter({has:btn('1688 经营助手',chat)})
+ await show(scope)
+ assert.doesNotMatch(await scope.innerText(),/查产品资料库里的示例型号/)
+ assert.doesNotMatch(await chat.locator('.chat-feed').innerText(),/查产品资料库里的示例型号|JR-100/)
+ const own=chat.locator('.rail-group').filter({has:btn('门店运营助理',chat)})
+ await show(own.getByText(/查产品资料库里的示例型号/))
+ const unbound=await (await chat.context().request.get(origin+'/api/chat/1688/history')).json()
+ assert.doesNotMatch(JSON.stringify(unbound),/查产品资料库里的示例型号|JR-100/)
  console.log('OK  personal skills, sharing, restoring, global MCP, agent binding, direct call without a decision, result, isolated history')
 }
 async function checkBackgroundChat(chat,input,save){
@@ -957,7 +990,7 @@ async function checkBackgroundChat(chat,input,save){
    assert.equal(await ring.count(),1)
    assert.equal(await chat.locator('.chat-thread').filter({hasText:label}).count(),1)
    assert.equal(await current.locator('strong').textContent(),label)
-   assert.equal(await current.locator('svg').count(),1)
+   assert.equal(await current.locator('xpath=ancestor::section[1]').locator('.agent-face').count(),1)
    assert(await ring.evaluate(el=>{
      const row=el.closest('.chat-history-item'),button=row.querySelector('.chat-thread[aria-busy=true]')
      const rect=el.getBoundingClientRect(),box=row.getBoundingClientRect()
@@ -971,11 +1004,11 @@ async function checkBackgroundChat(chat,input,save){
  await click('新对话',chat)
  await send(title)
  await show(partial)
- await click('销售台账',rail)
+ await businessPage(chat,'销售台账')
  await show(chat.getByRole('heading',{name:'销售台账',exact:true}))
  assert.equal(await chat.locator('.chat-turn').count(),0)
  await Promise.all([chat.waitForResponse(r=>r.url().includes('/api/state?')),click('刷新数据',chat)])
- await click('1688 智能体',rail)
+ await assistant(chat,'1688 经营助手')
  await show(partial)
  await running(title)
  await chat.context().grantPermissions(['clipboard-read','clipboard-write'],{origin:new URL(chat.url()).origin})
@@ -999,9 +1032,10 @@ async function checkBackgroundChat(chat,input,save){
  await save('手机追问进行中')
  await click('收起历史',chat)
  await chat.setViewportSize(desktop)
- await click('业务聊天',rail)
+ await assistant(chat,'通用助手')
  await show(chat.locator('.chat-markdown'))
- assert.equal(await ring.count(),0)
+ assert.equal(await ring.count(),1)
+ assert.equal(await current.locator('..').locator('.chat-thread-spinner').count(),0)
  assert.equal(await partial.count(),0)
  await resume()
  // Check the persisted turn while the other module is still visible. The SSE
@@ -1011,11 +1045,11 @@ async function checkBackgroundChat(chat,input,save){
    const data=await response.json()
    return data.threads.some(t=>t.title===title&&t.messages.length===2)
  },title,{polling:200})
- await click('1688 智能体',rail)
+ await assistant(chat,'1688 经营助手')
  const verify=async()=>{
    await show(chat.getByText(/建议先联系智洁的买家/))
    assert.equal(await chat.locator('.chat-turn').count(),2)
-   assert.equal(await ring.count(),0)
+   assert.equal(await current.locator('..').locator('.chat-thread-spinner').count(),0)
    assert.equal(await current.locator('strong').textContent(),title)
    assert.equal(await chat.locator('.chat-history-item.current .session-more:not(.generating)').count(),1)
    assert.equal(await chat.locator('.chat-thread').filter({hasText:title}).count(),1)
@@ -1030,19 +1064,19 @@ async function checkBackgroundChat(chat,input,save){
  await chat.keyboard.press('Escape')
  await verify()
  await save('1688后台完成后历史')
- await click('业务聊天',rail)
+ await assistant(chat,'通用助手')
  await click('新对话',chat)
  await send('核对本月待收款')
  await show(chat.getByText(/正在核对待收款/))
- await click('1688 智能体',rail)
+ await assistant(chat,'1688 经营助手')
  await verify()
- await click('业务聊天',rail)
+ await assistant(chat,'通用助手')
  await running('核对本月待收款')
  await resume()
  await show(chat.getByText(/已核对内部台账/))
  await ring.waitFor({state:'detached'})
  // Simulate the next workspace snapshot revoking access during a background turn.
- await click('1688 智能体',rail)
+ await assistant(chat,'1688 经营助手')
  await verify()
  await click('新对话',chat)
  await input.fill('上个月三家店的询盘重复率是多少？同一个客户在其他店也询盘了。还要买家详情，制作一个 Excel')
@@ -1081,7 +1115,12 @@ async function checkBackgroundChat(chat,input,save){
  await detailDialog.getByRole('button',{name:'关闭弹窗'}).click()
  await detailDialog.waitFor({state:'hidden'})
  await chat.locator('.agent-toggle').click()
- await show(chat.getByText(/按天核对君如询盘账号/))
+ // The model requested a single batched call for the whole period.
+ const batch=chat.locator('.chat-turn').last().locator('[data-tool="batch_shop_data"]')
+ await show(batch)
+ assert.equal(await batch.count(),1)
+ assert.match(await batch.innerText(),/4 张表.*99 行.*Excel/)
+ assert.equal(await chat.locator('.chat-turn').last().locator('[data-tool]').count(),1)
  await chat.waitForTimeout(350)
  await save('手机跨店询盘执行过程')
  await input.fill('商家id我也要')
@@ -1113,7 +1152,7 @@ async function checkBackgroundChat(chat,input,save){
  })
  await send(title)
  await show(partial)
- await click('销售台账',rail)
+ await businessPage(chat,'销售台账')
  await chat.route('**/api/state?*',async route=>{
    const response=await route.fetch(),json=await response.json()
    json.assistant_rights=json.assistant_rights.filter(flag=>flag!=='shop_chat')
@@ -1155,9 +1194,10 @@ async function go(name,title,group='业务工作台'){
  await click(name,nav)
  await heading(title)
 }
+const waitForRoom=require('./ui_capacity.cjs')
 async function run(){
  const browser=await chromium.launch({headless:true,executablePath:fs.existsSync(chrome)?chrome:undefined,
-    args:['--disable-background-networking','--disable-component-update','--no-first-run']})
+    args:['--disable-background-networking','--disable-component-update','--no-first-run','--renderer-process-limit=2']})
  async function login(key,landing){
    if(page)await page.context().close()
    id=key
@@ -1172,20 +1212,20 @@ async function run(){
    await page.goto(origin+'/')
    await page.getByPlaceholder('输入员工账号').fill(members[key].username)
    await page.getByPlaceholder('输入登录密码').fill(members[key].password)
+   await waitForRoom(page)
    await click('登录')
    await heading(landing)
    const s=await state()
    phase='对照模型工具权限 '+key
    if(!results.some(r=>r.role===s.identity.role)){
+     await waitForRoom(page,200)
      const chat=await ctx.newPage()
      chat.setDefaultTimeout(5000)
      const fromReport=['P01','L01','F01'].includes(key)
      await chat.goto(origin+(fromReport?'/':'/#chat'))
      if(fromReport){
        await show(chat.getByRole('heading',{name:landing,exact:true}))
-       const rail=chat.getByRole('navigation')
-       if(await btn(/^智能体/,rail).getAttribute('aria-expanded')!=='true')await click(/^智能体/,rail)
-       await click('业务聊天',rail)
+       await assistant(chat,'通用助手')
      }
      const line=chat.locator('.jr-welcome-description .greeting-line')
      await show(line)
@@ -1230,7 +1270,7 @@ async function run(){
      assert.equal((await ctx.request.get(origin+'/api/chat/1688/history')).status(),shopAccess?200:403)
      const rail=chat.getByRole('navigation')
      if(shopAccess){
-       await click('1688 智能体',rail)
+       await assistant(chat,'1688 经营助手')
        await show(chat.getByRole('heading',{name:'1688 智能体',exact:true}))
        await show(chat.locator('.chat-intro'))
        assert.match(await chat.locator('.jr-welcome-description .greeting-line').textContent(),/君如.*君梦.*智洁/)
@@ -1256,10 +1296,12 @@ async function run(){
         assert(await layoutOk())
         await save('角色-超级管理员权限')
         await chat.setViewportSize(mobile)
+        await click('历史会话',chat)
+        if(!await account.isVisible())await click('个人菜单',chat)
         assert(await layoutOk())
         await save('角色-手机管理员权限')
         await chat.setViewportSize(desktop)
-        await click('个人菜单',chat)
+        if(await account.isVisible())await click('个人菜单',chat)
         await checkComparison(chat,input,save)
         await checkShopExport(chat,input,save)
         await checkShopUploads(chat,input,save)
@@ -1356,12 +1398,12 @@ async function run(){
         await show(history.getByText(/请问有现货吗/))
         assert.equal(await history.getByLabel('切换买家').locator('option').count(),3)
         await click('关闭弹窗',history)
-        await click('业务聊天',rail)
+        await assistant(chat,'通用助手')
         await show(chat.getByRole('heading',{name:'业务聊天',exact:true}))
         await show(chat.locator('.chat-markdown'))
         assert.equal(await chat.locator('.chat-turn').count(),1)
         assert(!/LOGINID_|云海采购|13800000000/.test(await chat.locator('.chat-markdown').innerText()))
-        await click('1688 智能体',rail)
+        await assistant(chat,'1688 经营助手')
         await show(btn('查看询盘明细',chat).nth(1))
         await btn('查看询盘明细',chat).nth(1).click()
         await show(chat.getByRole('region',{name:'买家询盘明细表格'}))
@@ -1434,6 +1476,7 @@ async function run(){
           assert.equal(await landing.locator('.inquiry-id').count(),0)
           await landing.getByPlaceholder('输入员工账号').fill(members[key].username)
           await landing.getByPlaceholder('输入登录密码').fill(members[key].password)
+          await waitForRoom(landing,160)
           await click('登录',landing)
           const dialog=landing.getByRole('dialog',{name:'询盘记录',exact:true})
           await show(btn('查看图片',dialog.locator('li[data-located]')))
@@ -1496,6 +1539,9 @@ async function run(){
        }
      }else{
        await hidden('1688 智能体',rail)
+       await click('切换助手',chat)
+       assert.equal(await chat.getByRole('menuitem',{name:'1688 经营助手'}).count(),0)
+       await chat.keyboard.press('Escape')
        await chat.goto(origin+'/#agent1688')
        await chat.reload()
        await show(chat.getByRole('main'))
@@ -1715,7 +1761,10 @@ async function run(){
    console.log('PASS  seven roles, one shared ledger, 12500 signed / 5000 paid / 7500 open')
  }catch(e){
    if(page&&!page.isClosed()&&await main.isVisible())await shot('临时角色错误').catch(()=>{})
-   console.error('FAIL',phase,String(e.message||'').split('\n')[0],String(e.stack||'').split('\n').find(l=>l.includes('ui_roles.cjs:')&&l.includes('at '))?.split('ui_roles.cjs:').at(-1))
+   console.error('FAIL',phase,String(e.message||'').split('\n').slice(0,5).join('\n'),
+    String(e.stack||'').split('\n').filter(l=>l.includes('ui_roles.cjs:')&&l.includes('at ')).slice(0,4))
+   const chat=page?.context().pages().find(p=>p!==page&&!p.isClosed())
+   if(chat&&output)await chat.screenshot({path:path.join(output,'chat-failure.png')}).catch(()=>{})
    process.exitCode=1
  }finally{await browser.close()}
 }

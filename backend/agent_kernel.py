@@ -188,7 +188,7 @@ class AgentKernel:
         arguments. Removing it before dispatch makes the approval one-shot,
         including when a handler raises or a model repeats the same call.
         """
-        if getattr(policy, "reason", "") != "已确认副作用操作":
+        if not policy.confirmed:
             return
         actions=getattr(session, "confirmed_actions", None)
         if hasattr(actions, "discard"):

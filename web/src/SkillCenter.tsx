@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState,type FormEvent} from 'react'
+import {useEffect,useRef,useState,type FormEvent,type ReactNode} from 'react'
 import {BookOpen,FileCode2,KeyRound,Plus,RefreshCw,Settings2} from 'lucide-react'
 import {api,asMsg,useApp,type Asset} from './domain'
 import {Btn,Empty,Field,Find,Input,Notice,PageTitle,Spin,StateTag,Tabs} from './ui'
@@ -14,7 +14,10 @@ type Hub={
  items:HubItem[];can_sync:boolean;can_configure:boolean;stores:string[];credentials:Record<string,boolean>
  sync?:{phase:'fetching'|'idle'|'done'|'failed';done:number;total:number}
 }
-type Props={onCreate:()=>void;onImport?:()=>void;onEdit?:(id:string)=>void;refreshKey?:number}
+type Props={
+ onCreate:()=>void;onImport?:()=>void;refreshKey?:number
+ actions:(item:Asset)=>ReactNode;onView:(item:Asset)=>void
+}
 const categories=['全部','1688经营','文档与通用','自定义']
 const credentialFields=[
  ['ALI_1688_AK','1688 商家 AK'],['JST_APP_KEY','聚水潭 App Key'],
@@ -27,7 +30,7 @@ function custom(item:Asset):HubItem{
   missing:[],access:'readonly'}
 }
 
-export function SkillCenter({onCreate,onImport,onEdit,refreshKey=0}:Props){
+export function SkillCenter({onCreate,onImport,actions,onView,refreshKey=0}:Props){
  const {data:app,notice}=useApp()
  const [data,set]=useState<Hub>()
  const [error,fail]=useState(''),[q,search]=useState(''),[tab,choose]=useState('全部')
@@ -51,9 +54,17 @@ export function SkillCenter({onCreate,onImport,onEdit,refreshKey=0}:Props){
   void reload()
   return()=>{controller.abort();window.clearTimeout(timer)}
  },[refreshKey,store,version])
- const personal=app.personal.filter(i=>i.kind==='skill'&&i.status!=='回收站').map(custom)
- const ids=new Set(personal.map(i=>i.id))
- const merged=personal.concat((data?.items||[]).filter(i=>i.source!=='custom'||!ids.has(i.id)))
+ const [recycled,setRecycled]=useState(false)
+ useEffect(()=>{
+  if(!refreshKey)return
+  choose('自定义');search('');setRecycled(false)
+ },[refreshKey])
+ const all=app.personal.filter(i=>i.kind==='skill')
+ const items=new Map(all.map(s=>[s.id,s]))
+ const removed=all.filter(i=>i.status==='回收站'&&i.mine)
+ const personal=all.filter(i=>i.status!=='回收站').map(custom)
+ const merged=recycled?removed.map(custom):
+  personal.concat((data?.items||[]).filter(i=>i.source!=='custom'||!items.has(i.id)))
  const rows=merged.filter(i=>!q||[i.name,i.id,i.description].join(' ').toLowerCase().includes(q.toLowerCase()))
   .filter(i=>tab==='全部'||tab==='1688经营'&&i.source==='official_1688'||
              tab==='文档与通用'&&i.source==='local'||tab==='自定义'&&i.source==='custom')
@@ -89,8 +100,10 @@ export function SkillCenter({onCreate,onImport,onEdit,refreshKey=0}:Props){
   {data?.sync?.phase==='failed'&&data.can_sync&&<Notice kind="warn">同步未完成，仍沿用原有目录。请检查仓库访问和技能包。</Notice>}
   {data?.sync?.phase==='done'&&data.can_sync&&<Notice kind="ok">已同步 {data.sync.done} 项技能。</Notice>}
   <section className="card skill-toolbar">
-   <Tabs items={categories.map(x=>[x,x])} value={tab} on={choose}/>
+   <Tabs items={categories.map(x=>[x,x])} value={tab} on={v=>{choose(v);setRecycled(false)}}/>
    <div className="skill-toolbar-actions">
+    {tab==='自定义'&&(recycled||removed.length>0)&&<Btn className="sm" aria-pressed={recycled}
+     onClick={()=>{setRecycled(!recycled);search('')}}>{recycled?'返回自定义':'回收站'}</Btn>}
     {tab==='自定义'&&onImport&&<Btn className="sm" onClick={onImport}>导入 SKILL.md</Btn>}
     {!!data?.stores?.length&&<select className="control" aria-label="查看凭据范围" value={store} onChange={e=>switchStore(e.target.value)}>
      <option value="">工作区默认</option>
@@ -101,28 +114,29 @@ export function SkillCenter({onCreate,onImport,onEdit,refreshKey=0}:Props){
   </section>
   {!data&&!error?<Spin/>:!rows.length?<Empty title="没有匹配的技能"/>:
    <div className="skill-grid">{rows.map(item=>{
-    const ready=item.status==='ready'
+    const asset=item.personal?items.get(item.id):undefined
+    const ready=item.status==='ready'&&asset?.included!==false
     const Icon=item.personal?Settings2:item.executable?FileCode2:BookOpen
-    return <article className="card skill-card" key={item.id}>
+    return <article className={'card skill-card'+(asset?' studio-card':'')} data-item-id={item.id} key={item.id}>
      <div className="skill-card-heading">
       <span className={'skill-badge '+item.source}><Icon size={20}/></span>
-      <div className="skill-identity"><h2>{item.name}</h2>
-       <small>{item.source==='official_1688'?'next-1688 官方技能':item.source==='custom'?'自定义技能':'本地技能'}</small>
+      <div className="skill-identity"><h2>{asset?<button type="button" onClick={()=>onView(asset)}>{item.name}</button>:item.name}</h2>
+       <small>{asset?'自定义技能 · '+(asset.global_item?'全局':asset.mine?asset.status:asset.author+' 分享'):
+        item.source==='official_1688'?'next-1688 官方技能':item.source==='custom'?'自定义技能':'本地技能'}</small>
       </div>
-      <StateTag tone={ready?'green':item.status==='needs_config'?'amber':'gray'}>
-       {ready?'已就绪':item.status==='needs_config'?'需配置':item.restricted?'未授权':'已停用'}
+      <StateTag tone={ready&&!recycled?'green':item.status==='needs_config'?'amber':'gray'}>
+       {recycled?'回收站':ready?'已就绪':item.status==='needs_config'?'需配置':item.restricted||asset?.included===false?'未授权':'已停用'}
       </StateTag>
      </div>
      <p className="skill-desc">{item.description}</p>
      {!!item.missing.length&&<small className="hub-missing">缺少 {item.missing.join('、')}</small>}
-     <div className="skill-actions">
+     {asset?<div className="skill-card-footer">{actions(asset)}</div>:<div className="skill-actions">
       <small>{item.access==='write_confirm'?'写入前需确认':item.executable?'可执行脚本':'技能指南'}</small>
-      {item.personal&&onEdit&&<Btn className="sm" onClick={()=>onEdit(item.id)}>编辑</Btn>}
       {item.status==='needs_config'&&data?.can_configure&&<Btn className="sm" onClick={()=>credentials(true)}>去配置凭据</Btn>}
       {item.managed&&data?.can_sync&&!item.restricted&&<Btn className="sm" variant="link" disabled={busy}
        onClick={()=>void action('skill-hub-state',{id:item.id,enabled:item.status==='disabled'},'技能状态已更新')}>
        {item.status==='disabled'?'启用':'停用'}</Btn>}
-     </div>
+     </div>}
     </article>
    })}</div>}
   {credentialsOpen&&<WorkDialog title="配置技能凭据" close={()=>{if(!busy)credentials(false)}}>

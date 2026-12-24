@@ -18,7 +18,7 @@ from .core import *
 from .models import *
 
 log=logging.getLogger("junru")
-BUILD="4.3.5"
+BUILD="4.4.0"
 PUBLIC=config.ROOT/'web'/'dist'
 SITE="cloud" if os.environ.get("JUNRU_CLOUD_SITE")=="1" else "desktop"
 HOST="127.0.0.1:"+str(config.WEB_PORT)
@@ -281,6 +281,34 @@ def import_mcp(req:Request,d:dict):
         u=auth.current(req,s)
         ai_access.require_flag(u,"external")
     return {"items":mcp_import.parse(d.get("json"))}
+
+
+@app.get("/api/chat/revisions/{turn}")
+def response_revisions(req: Request, turn: str, shop: bool=False):
+    from . import response_edits
+    with db.Session() as session:
+        return response_edits.revisions(session,req,turn,shop)
+
+
+@app.post("/api/chat/revisions/{turn}")
+def revise_response(req: Request, turn: str, d: dict, shop: bool=False):
+    from . import response_edits
+    with db.write() as (session,_):
+        return response_edits.revisions(session,req,turn,shop,d)
+
+
+@app.get("/api/chat/conversations")
+def conversation_index(req: Request):
+    from . import thread_index
+    with db.Session() as s:
+        return thread_index.index(s,req)
+
+
+@app.post("/api/chat/conversations/pin")
+def pin_conversation(req: Request,d: dict):
+    from . import thread_index
+    with db.write() as (s,_):
+        return thread_index.pin(s,req,d)
 
 
 @app.get("/api/chat/history")

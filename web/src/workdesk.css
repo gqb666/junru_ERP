@@ -21,6 +21,19 @@
 .jr-footnote a{color:var(--teal-dark);text-decoration:underline}
 .card>.jr-footnote{padding-inline:20px}
 .jr-recap{background:var(--teal-lit);color:var(--teal-dark);margin-bottom:16px;padding:14px;border-radius:12px;white-space:pre-line}
+.jr-chart [role=button]{cursor:pointer}
+.jr-chart [role=button]:focus-visible{outline:2px solid var(--teal);outline-offset:-1px}
+.jr-chart [role=button][aria-pressed=true]:not(g){background:var(--surface-hover);border-radius:6px}
+.jr-point{
+ border-top:1px solid var(--line);margin-top:12px;padding-top:10px;
+ font-size:13px;overflow-wrap:anywhere;color:var(--ink)
+}
+.jr-point header{display:flex;align-items:center;gap:8px}
+.jr-point header small{color:var(--muted);font-size:12px}
+.jr-point header button{margin-left:auto}
+.jr-point dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(130px,100%),1fr));gap:12px 18px;margin:10px 0}
+.jr-point dt{color:var(--muted);font-size:12px}
+.jr-point dd{margin:2px 0;font-weight:550;font-variant-numeric:tabular-nums;max-height:9em;overflow:auto}
 .jr-chart{border-radius:12px;min-width:0;background:var(--panel);padding:16px 18px;max-width:100%}
 .jr-chart-head{color:var(--ink);font-size:14px;justify-content:space-between;flex-wrap:wrap;overflow-wrap:anywhere}
 .jr-chart-head span{font-size:13px;color:var(--teal-dark)}

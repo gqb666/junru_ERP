@@ -1,4 +1,4 @@
-"""Authenticated SSE chat. A separate in-memory MCP session is opened for each query.
+"""Authenticated SSE chat. Local and remote tools share one authorized registry.
 No credentials or raw database access are delegated to a model.
 """
 import asyncio,base64,json,re,zlib
@@ -198,8 +198,10 @@ def history(s,req,shop=False):
     u,_,_,_,scope=context(s,req,shop)
     out={}
     scopes=[scope] if shop else [scope,s.info.get("legacy_chat_scope")]
-    q=select(Draft).filter_by(actor_id=u.id,kind=shop_agent.KIND if shop else KIND).where(Draft.fingerprint.in_(scopes)).order_by(Draft.created_at.desc(),Draft.id.desc()).limit(150)
+    q=select(Draft).filter_by(actor_id=u.id,kind=shop_agent.KIND if shop else KIND).where(Draft.fingerprint.in_(scopes)).order_by(Draft.created_at.desc(),Draft.id.desc())
     profile=history_profile(s,u,req,shop)
+    key=txt(getattr(req,"query_params",{}).get("thread"),"会话",48,False)
+    q=q.where(Draft.model_name==key) if key else q.limit(150)
     project=txt(getattr(req,"query_params",{}).get("project"),"项目",48,False)
     if project:developer.projects.project(s,u,project,light=True)
     if profile:q=q.where(Draft.origin==agent_space.thread_origin(profile,shop))
@@ -209,6 +211,7 @@ def history(s,req,shop=False):
         # The newest visible turn determines the current working context.
         if not record["messages"] and msg.get("project"):record.update(project=msg["project"],folder=msg["folder"])
         message={k:msg[k] for k in ("question","answer","project","folder","sources","skill","steps","model","month","retryable","attachments","plan","incomplete","delivery") if k in msg}
+        message["turn_id"]=item.id
         meta=msg.get("batch") if shop else None
         if not meta or table_details.permitted(u,meta):
             info=meta or {}
@@ -216,15 +219,32 @@ def history(s,req,shop=False):
                                                 info.get("focus",0),info.get("snapshot_export",info.get("exported",False))))
         record["messages"].insert(0,message|chat_media.public(msg["answer"],item.id,shop,profile))
         record["title"]=msg["question"][:60]
+    if key and req.query_params.get("pending") == "1":
+        from . import thread_index
+        existing = out.get(key)
+        last = existing["messages"][-1]["turn_id"] if existing else ""
+        pending = thread_index.pending_message(s, req, u, shop, profile, key, last)
+        if pending:
+            if existing:
+                existing.update(pending=pending["pending"], updated_at=pending["updated_at"])
+            else:
+                out[key] = pending
     return dict(threads=[t for t in out.values() if not project or t.get('project')==project])
 
 
 def delete(s,req,data,shop=False):
-    only(data,("id","project"))
+    only(data,("id","project","profile"))
     u,_,_,_,scope=context(s,req,shop)
     key=txt(data.get("id"),"会话",48)
     q=select(Draft).filter_by(actor_id=u.id,kind=shop_agent.KIND if shop else KIND,model_name=key)
     if shop:q=q.where(Draft.fingerprint==scope)
+    if "profile" in data:
+        profile=txt(data["profile"],"智能体",48,False)
+        if profile:
+            agent_space.available(s,u,profile,"agent")
+            q=q.where(Draft.origin==agent_space.thread_origin(profile,shop))
+        else:
+            q=q.where(~Draft.origin.startswith("ap:"))
     if data.get("project"):developer.projects.project(s,u,data["project"],light=True)
     docs=list(s.scalars(q.options(defer(Draft.result))))
     if data.get("project"):
@@ -241,6 +261,11 @@ def delete(s,req,data,shop=False):
         doc.model_name=""
         doc.fingerprint=""
         doc.version+=1
+    from .thread_index import PIN
+    pinned=s.scalar(select(Draft).filter_by(actor_id=u.id,kind=PIN,model_name=key))
+    if pinned:
+        pinned.model_name=""
+        pinned.status="已删除"
     trace(s,u,"删除个人会话",key)
     task_journal.erase(s,u,key)
     chat_inspection.discard(u.id,shop)
@@ -504,6 +529,8 @@ class Turn:
                  skill=self.skill_name,steps=steps,
                  references=sorted(evidence.refs),prior=state_data,model=self.model,
                  binding=self.policy,masked=masked,aliases=aliases,profile_stamp=self.profile_stamp)
+        if self.profile:
+            msg["history_stamp"] = self.profile["history_stamp"]
         if self.knowledge and self.knowledge.public:
             msg["knowledge"]=self.knowledge.save(self,self.task_records)
         if self.project_id:msg.update(project=self.project_id,folder=self.directory_id)
@@ -620,6 +647,7 @@ def prepare(s,req,d,shop=False):
     thread=txt(d.get("thread_id"),"会话编号",48,False)
     from . import conversation_memory
     history=conversation_memory.read(s, u, thread, shop=shop, profile=profile_id, policy=policy,
+        history_stamp=profile.get("history_stamp",stamp),
         scope=scope, kb=kb, stamp=stamp, flags=flags, project=project, folder=folder,
         inherit_project="project" not in d)
     thread=thread or uid()

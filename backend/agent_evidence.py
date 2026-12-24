@@ -151,6 +151,7 @@ class Evidence:
                         self.sources.append(dict(title=str(row.get("title") or row["url"])[:120],
                                                  url=row["url"], tool=tool, route="web", month="",
                                                  published_at=row.get("published_at", "")[:64],
+                                                 excerpt=str(row.get("snippet") or row.get("text") or "")[:300],
                                                  provider=row.get("source", "")))
             return data
         if tool in SHOP:

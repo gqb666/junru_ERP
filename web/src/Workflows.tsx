@@ -10,8 +10,13 @@ type Directory=ReturnType<typeof useFolders>
 type Channel='chat'|'agent1688'
 type Inquiry={owner:string;stores:string[];destination:'draft'|'register'}
 type Options={owners:{id:string;name:string;team:string}[];stores:string[];draft:boolean}
+const receiptNames={
+ auto:'自动',query:'实际查询',compute:'运行计算',file:'生成文件','file/xlsx':'Excel 工作簿',
+ 'file/png':'PNG 图片','file/html':'HTML 报告',
+}
+type ReceiptKind=keyof typeof receiptNames
 type Spec={name:string;kind:'agent'|'inquiry';cadence:'manual'|'daily'|'weekly';weekday:number;time:string;
- folder:string;profile?:string;channel?:Channel;steps?:string[];inquiry?:Inquiry}
+ folder:string;profile?:string;channel?:Channel;steps?:string[];receipts?:ReceiptKind[];inquiry?:Inquiry}
 type Receipt={thread?:string;summary?:string;drafts?:string[];gaps?:string[];counts?:Record<string,number>}
 type Job={id:string;status:string;label:string;progress:number;date:string;updated:string;scheduled:boolean;result:Receipt}
 type Flow={id:string;version:number;enabled:boolean;stale:boolean;spec:Spec;runs:Job[];due:string}
@@ -33,6 +38,7 @@ function Editor({flow,options,folders,close,done}:{flow?:Flow;options:Options|nu
  const [choice,pick]=useState(spec?.profile||spec?.channel||(can('chat')?'chat':'agent1688'))
  const [folder,choose]=useState(spec?.folder??folders.directory)
  const [steps,edit]=useState(spec?.steps||[''])
+ const [requirements,requireStep]=useState<ReceiptKind[]>(spec?.receipts||[])
  const [stores,include]=useState(spec?.inquiry?.stores||[])
  const [owner,assign]=useState(spec?.inquiry?.owner||'')
  const [target,setTarget]=useState<Inquiry['destination']>(spec?.inquiry?.destination||'draft')
@@ -52,7 +58,10 @@ function Editor({flow,options,folders,close,done}:{flow?:Flow;options:Options|nu
   if(!enabled||busy)return
   const spec:Spec={name:name.trim(),kind,cadence,weekday,time:time||'09:00',folder:sync?'':folder}
   if(sync)spec.inquiry={owner,stores,destination:target}
-  else Object.assign(spec,{steps,channel:chosen?.channel||choice,profile:chosen?.id||''})
+  else{
+   Object.assign(spec,{steps,channel:chosen?.channel||choice,profile:chosen?.id||''})
+   if(requirements.some(r=>r&&r!=='auto'))spec.receipts=steps.map((_,i)=>requirements[i]||'auto')
+  }
   wait(true);fail('')
   try{
    const r=await api('workflows',{action:'save',id:flow?.id,version:flow?.version,spec})
@@ -106,11 +115,22 @@ function Editor({flow,options,folders,close,done}:{flow?:Flow;options:Options|nu
      <Field label={'步骤 '+(i+1)}><textarea className="control" rows={2} maxLength={12000} value={step}
       onChange={e=>edit(steps.map((s,j)=>i===j?e.target.value:s))}
       placeholder={i?'继续描述接下来要做的事':'例如　按 {业务日期} 核对三家店的询盘情况。'}/></Field>
-     {steps.length>1&&<IconBtn label={'移除步骤 '+(i+1)} onClick={()=>{dirty(true);edit(steps.filter((_,j)=>j!==i))}}><X size={14}/></IconBtn>}
+     {steps.length>1&&<IconBtn label={'移除步骤 '+(i+1)} onClick={()=>{dirty(true);edit(steps.filter((_,j)=>j!==i));requireStep(steps.map((_,j)=>requirements[j]||'auto').filter((_,j)=>j!==i))}}><X size={14}/></IconBtn>}
     </div>)}</div>
     <div className="wf-add-step"><Btn variant="link" className="sm" onClick={()=>{dirty(true);edit([...steps,''])}} disabled={steps.length>=60}><Plus size={14}/>增加步骤</Btn>
      <small>{'{业务日期}'} 默认是昨天，可用 {'{今天}'} 指定当天。</small>
     </div>
+    <details className="wf-requirements">
+     <summary>交付检查{requirements.some(r=>r&&r!=='auto')?' · 已设置':'（可选）'}</summary>
+     <small>指定要求后，只有拿到相应结果才会继续下一步。文件需通过回读检查。</small>
+     <div className="wf-options">{steps.map((_,i)=>
+      <Field key={i} label={'第 '+(i+1)+' 步交付'}>
+       <select className="control" value={requirements[i]||'auto'}
+        onChange={e=>requireStep(steps.map((_,j)=>i===j?e.target.value as ReceiptKind:requirements[j]||'auto'))}>
+        {Object.entries(receiptNames).map(([v,label])=><option key={v} value={v}>{label}</option>)}
+       </select>
+      </Field>)}</div>
+    </details>
     <small>每次运行开启一段对话，按顺序查数、计算或生成文件。后台不会操作外部系统或修改业务表。</small>
    </>}
    <FormError value={error}/>
@@ -188,7 +208,7 @@ export function Workflows({folders,search,revision,creating,close,open}:Props){
       {spec.inquiry?<div className="wf-date"><span>{spec.inquiry.stores.join('、')} → {target}</span>
        {row.enabled&&!active&&<Field label="采集日期"><Input type="date" max={d.today} value={dates[row.id]||data?.previous||''}
         on={v=>setDates(prev=>({...prev,[row.id]:v}))}/></Field>}</div>:
-       <ol>{spec.steps?.map((s,i)=><li key={i}>{s}</li>)}</ol>}
+       <ol>{spec.steps?.map((s,i)=><li key={i}>{s}{spec.receipts?.[i]&&spec.receipts[i]!=='auto'&&<small> · {receiptNames[spec.receipts[i]]}</small>}</li>)}</ol>}
       {!!row.runs.length&&<strong>最近运行</strong>}
       {row.runs.map(run=><div key={run.id} className="wf-history">
        <small>{when(run.updated)} · {run.scheduled?'定时':'手动'} · {run.label}</small>

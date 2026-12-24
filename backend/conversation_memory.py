@@ -24,7 +24,13 @@ class History:
     handles: list = field(default_factory=list)
 
 
-def read(s, u, thread, *, shop, profile, policy, scope, kb, stamp, flags, project, folder,
+def same_grants(message, stamp, history_stamp):
+    if "history_stamp" in message:
+        return message["history_stamp"] == history_stamp
+    return message.get("profile_stamp", stamp) == stamp
+
+
+def read(s, u, thread, *, shop, profile, policy, scope, kb, stamp, history_stamp, flags, project, folder,
          inherit_project):
     from . import chat
 
@@ -51,7 +57,7 @@ def read(s, u, thread, *, shop, profile, policy, scope, kb, stamp, flags, projec
                 return history
             if msg.get("project") and msg["project"]!=history.project:
                 return history
-            if msg.get("profile_stamp",stamp)!=stamp:
+            if not same_grants(msg, stamp, history_stamp):
                 return history
             if kb and kb.public:
                 if msg.get("knowledge",{}).get("stamp")!=stamp:
@@ -121,7 +127,7 @@ def excerpt(turn, args, records):
             need(doc and doc.origin==origin,invalid,403,"FORBIDDEN")
             message = next((m for _,m in chat.visible_messages(session,user,[doc],turn.scope,turn.shop)),None)
             need(message and message.get("binding")==turn.policy and "masked" in message
-                 and message.get("profile_stamp",turn.profile_stamp)==turn.profile_stamp
+                 and same_grants(message, turn.profile_stamp, turn.profile.get("history_stamp", turn.profile_stamp))
                  and message.get("project","") in ("",turn.project_id),invalid,403,"FORBIDDEN")
             if turn.knowledge and turn.knowledge.public:
                 need(message.get("knowledge",{}).get("stamp")==turn.profile_stamp,invalid,403,"FORBIDDEN")
@@ -134,6 +140,12 @@ def excerpt(turn, args, records):
             return dict(summary="未匹配",text="",total=len(text),more=False)
         start=max(start,hit-400)
     need(start<=len(text),"已超过正文长度。",422,"TASK_INPUT")
-    stop=min(start+6000,len(text))
+    stop = min(start+6000, len(text))
+    # A page explicitly requested by the model should never itself turn into
+    # a truncated receipt referring back to read_conversation.
+    page = text[start:stop]
+    while budget.size(page) > 9000:
+        stop = start + (stop-start)*3//4
+        page = text[start:stop]
     return dict(summary=f"已读取 {stop-start} 字",offset=start, next_offset=stop,
                 more=stop<len(text),total=len(text),text=text[start:stop])

@@ -669,7 +669,7 @@ async def stream_turn(turn,log):
                 if part["type"]=="custom":yield part["data"]
                 elif part["type"]=="values":completed=part["data"].get("completed",False)
     need(completed,"回复尚未保存，请核对会话记录。",502)
-    yield chat.event("done",thread_id=turn.thread,sources=turn.evidence.sources,skill=turn.skill_name,
+    yield chat.event("done",thread_id=turn.thread,turn_id=turn.archive.key,sources=turn.evidence.sources,skill=turn.skill_name,
                      delivery=turn.task.delivery,
                      **(dict(question=turn.full_question) if turn.task.updates else {}),
                      model=turn.model,steps=log.steps,month=turn.month,attachments=list(turn.attachments),

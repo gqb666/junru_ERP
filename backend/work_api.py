@@ -179,6 +179,20 @@ def view_output_image(req:Request,key:str):
         return Response(data,media_type="image/png")
 
 
+@router.get("/files/{key}/chart")
+def chart_preview(req: Request, key: str, point: int | None = None):
+    """Load just the chart metadata initially, and only one source row on demand."""
+    with db.Session() as session:
+        user = auth.current(req, session)
+        meta = artifacts.read(user, key, meta_only=True)
+        chart = meta.get("chart") if meta["source"] == "chart" and meta["kind"] == "xlsx" else None
+        if point is None:
+            return {"chart": chart}
+        need(chart, "找不到对应图表。", 404)
+        _, raw = artifacts.read(user, key)
+        return excel.chart_row(raw, chart, point)
+
+
 @router.get("/files/{key}/preview")
 def preview(req:Request,key:str,offset:int=0):
     with db.Session() as s:

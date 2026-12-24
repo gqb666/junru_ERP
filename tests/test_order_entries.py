@@ -101,15 +101,22 @@ def test_agent_uses_verified_entries_when_provider_cannot_finish(web,provider,la
     if last=="normal":provider.reply("名下共两笔，均为代录。")
     if last=="packet":provider.reply(*packet("list_orders",ENTRIES))
     if last=="native":provider.reply(chat_model.UnexpectedCalls({"list_orders"}))
-    if last=="empty":provider.reply(Rule("模型未返回可用内容",502,"EMPTY_COMPLETION"))
+    # Duplicate reads preserve capabilities. Invalid output can be repaired by
+    # the provider once more before the verified local fallback is needed.
+    if last!="normal":provider.reply(Rule("模型未返回可用内容",502,"EMPTY_COMPLETION"))
     result=ask(web,"林晓今天的录单信息",month="2027-09")
     assert [i["tool"] for i in result["steps"] if "tool" in i]==["find_subjects","list_orders"]
     assert all(step["status"]=="done" for step in result["steps"])
     assert {s["id"] for s in result["sources"] if s.get("kind")=="order"}==set(ids)
     assert "DSML" not in str(result)
-    assert len(provider.requests)==4 and not provider.tools()
+    assert len(provider.requests)==(5 if last in ("packet","native") else 4)
+    assert provider.tools(3)==provider.tools(0)
     final=provider.requests[-1]["messages"]
-    assert all(m["role"]!="tool" for m in final)
+    if last=="native":
+        assert not provider.tools()
+        assert all(m["role"]!="tool" for m in final)
+    else:
+        assert [fact["tool"] for fact in provider.facts()]==["find_subjects","list_orders"]
     assert "12500.00" in str(final) and "他人代录" in str(final)
     assert "ENTRY-甲" not in str(provider.requests) and "测试登记单位" not in str(provider.requests)
     if last=="normal":
@@ -126,11 +133,10 @@ def test_wrong_basis_is_sent_back_to_model_and_does_not_return_false_zero(web,pr
     provider.reply(fn("list_orders",date_basis="signed",**DATES))
     provider.reply(fn("list_orders",**ENTRIES))
     provider.reply(packet("list_orders",ENTRIES))
-    # The fourth request may now select tools. The duplicate is skipped and
-    # a separate text-only request gets the last chance to format the result.
+    # The duplicate is skipped. The model can still continue with another tool.
     provider.reply(Rule("模型未返回可用内容",502,"EMPTY_COMPLETION"))
     result=ask(web,"林晓今天的录单信息")
-    assert len(provider.requests)==5 and not provider.tools()
+    assert len(provider.requests)==5 and provider.tools()==provider.tools(0)
     assert "12,500 元" in result["body"]
     assert "date_basis=entered" in str(provider.requests[2]["messages"])
     assert not any("按签约日" in s["detail"] for s in result["steps"])
@@ -141,6 +147,7 @@ def test_real_zero_is_not_failed_and_not_requeried(web,provider):
     provider.reply(fn("list_orders",**ENTRIES))
     provider.reply(fn("list_orders",status="待审核",**ENTRIES),fn("list_orders",status="已退回",**ENTRIES))
     provider.reply(packet("list_orders",ENTRIES))
+    provider.reply(Rule("模型未返回可用内容",502,"EMPTY_COMPLETION"))
     result=ask(web,"林晓今天的录单信息")
     assert "0 笔" in result["body"] and "首次录单" in result["body"]
     assert len([s for s in result["steps"] if s.get("tool")=="list_orders"])==1
@@ -180,6 +187,7 @@ def test_exact_legacy_call_sequence_keeps_the_user_specified_basis(web,provider)
     provider.reply(fn("list_orders",**DATES))
     provider.reply(fn("list_orders",status="待审核",**DATES),fn("list_orders",status="已退回",**DATES))
     provider.reply(*packet("list_orders",DATES))
+    provider.reply(Rule("模型未返回可用内容",502,"EMPTY_COMPLETION"))
     result=ask(web,"林晓今天的录单信息")
     assert "12,500 元" in result["body"] and "他人代录 2 笔" in result["body"]
     assert [s["tool"] for s in result["steps"] if s.get("tool")]==["find_subjects","list_orders"]

@@ -248,6 +248,9 @@ def await_approval(ctx, batch, exc):
     remaining = [call for group in ctx.batches[batch:] for call in group]
     need(len(ctx.jobs) == 1 and remaining, "确认操作必须独立执行。", 409)
     state["attempts"] = max(0, turn.attempts - 1)
+    label = ctx.labels.get(exc.tool_name)
+    if label and label != exc.tool_name:
+        exc.payload["tool_label"] = label
     state["waiting"] = dict(id=exc.approval_id, action=exc.tool_name,
                             calls=remaining, preview=exc.payload.copy())
     if turn.images:
@@ -391,6 +394,16 @@ def visible(s,req,key):
     return u,row
 
 
+def require_visible_refs(session, user, data):
+    from . import chat
+
+    references = defaultdict(set)
+    for name, ident in data.get("evidence", {}).get("refs", []):
+        references[name].add(ident)
+    allowed = chat.visible_refs(session, user, references)
+    need(all((k, v) in allowed for k, ids in references.items() for v in ids), MISSING, 404)
+
+
 def prepare(s,req,key,version,approval_id=None):
     from . import chat
     u,row=visible(s,req,key)
@@ -401,10 +414,7 @@ def prepare(s,req,key,version,approval_id=None):
     if approval_id:
         need(isinstance(approval_id, str) and data.get("waiting", {}).get("id") == approval_id,
              "这项确认已失效，请查看当前任务。", 409, "STALE_VERSION")
-    references=defaultdict(set)
-    for name,ident in data.get("evidence",{}).get("refs",[]):references[name].add(ident)
-    allowed=chat.visible_refs(s,u,references)
-    need(all((k,v) in allowed for k,ids in references.items() for v in ids),MISSING,404)
+    require_visible_refs(s, u, data)
     question=dict(text=data["text"],key=row.request_key.split(":",1)[1],month=data["month"],policy=data["policy"],
                   folder=row.folder,skill=data["skill"],profile=row.profile,thread_id=row.thread if data["last"] else "",
                   file_ids=data["documents"])
@@ -530,7 +540,8 @@ async def resume(key:str,req:Request,d:dict):
     turn=await anyio.to_thread.run_sync(load)
     need(turn.run_key not in chat.RUNNING,"该智能体有任务正在运行。",409)
     return chat.ChatStream(chat.generate(turn),media_type="text/event-stream",
-                           headers={"X-Accel-Buffering":"no","X-Junru-Session-ID":turn.thread})
+                           headers={"X-Accel-Buffering":"no","X-Junru-Session-ID":turn.thread,
+                                    "X-Junru-Task-ID":turn.archive.key})
 
 
 @router.post("/{key}/cancel")

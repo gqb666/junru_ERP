@@ -46,6 +46,32 @@ def edges(value, limit):
             (raw[-right:].decode("utf8", "ignore") if right else ""))
 
 
+def data_excerpt(data, limit):
+    """Preserve short metadata and both ends of each long field, in order."""
+    raw = encode(data)
+    if not isinstance(data, dict) or not data or len(raw.encode("utf8")) <= limit:
+        return edges(raw, limit)
+    # A page may contain several long fields. Truncating the whole response
+    # loses any ending except the last one. Divide remaining space among the
+    # large fields after reserving keys, separators and short values.
+    remaining = limit - size(dict.fromkeys(data, ""))
+    if remaining < 32 * len(data):
+        return edges(raw, limit)
+    lengths = {key: size(value) for key, value in data.items()}
+    values = {}
+    for i, key in enumerate(sorted(data, key=lengths.get)):
+        allowance = remaining // (len(data) - i)
+        value = data[key]
+        if lengths[key] > allowance:
+            text = value if isinstance(value, str) else encode(value)
+            value = edges(text, allowance - 4)
+            while size(value) > allowance:
+                value = edges(value, len(value.encode("utf8")) // 2)
+        values[key] = value
+        remaining -= size(value)
+    return encode({key: values[key] for key in data})
+
+
 def references(text):
     aliases = re.findall(r"【[^】\n]{1,80}】", text)
     files = re.findall(r"(?<![\w/])[^\s/]{1,120}\.(?:xlsx?|csv|json|md|pdf|png|jpg|zip)\b", text, re.I)
@@ -119,7 +145,7 @@ async def compact_with_model(messages, *, summarizer=None, max_bytes=MAX_BYTES):
     semantic = ""
     if summarizer is not None:
         # Only one inert JSON document is sent, never unpaired tool messages.
-        body = compact(messages, max_bytes=min(96*1024, max_bytes))
+        body = compact(messages, max_bytes=min(96*1024, max_bytes*2))
         try:
             value = summarizer([dict(role="user",content=encode(body))])
             if inspect.isawaitable(value):
@@ -135,7 +161,23 @@ async def compact_with_model(messages, *, summarizer=None, max_bytes=MAX_BYTES):
     return compact(messages, max_bytes=max_bytes, semantic=semantic)
 
 
-def receipt_rows(records):
+def receipt_index(records, budget):
+    """Re-open older evidence by its original ordinal without exposing raw arguments."""
+    entries = []
+    for number, row in enumerate(records, 1):
+        if row["tool"] == "read_conversation":
+            continue
+        result = row["result"]
+        item = {"number": number, "tool": row["tool"], "success": bool(result.get("success"))}
+        if not item["success"]:
+            for field in ("error_code", "repair_ref", "location"):
+                if field in result:
+                    item[field] = result[field]
+        entries.append(item)
+    return encode(bounded_list(entries, budget))
+
+
+def receipt_rows(records, excerpt_limit=2048):
     """Only project evidence already visible to the model, never resolved IDs."""
     rows = []
     for row in records:
@@ -152,7 +194,7 @@ def receipt_rows(records):
                               "incomplete","gaps","files","verified_periods","verified_stores"):
                     if field in data:
                         content[field] = data[field]
-            content["excerpt"] = edges(encode(data),2048)
+            content["excerpt"] = data_excerpt(data, excerpt_limit)
         rows.append({"role":"tool","content":encode(content)})
     return rows
 
@@ -162,7 +204,11 @@ async def fold_receipts(turn, records, budget):
     last = getattr(turn, "compact_through", 0)
     if not records or last >= len(records):
         return
-    rows = receipt_rows(records[last:])
+    # Give a semantic pass enough context from each page to preserve facts
+    # in its body. Keep the summary input bounded even on a large batch.
+    count = len(records)-last
+    limit = max(2048, min(budget, (90*1024)//count))
+    rows = receipt_rows(records[last:], limit)
     previous = getattr(turn, "compaction_summary", "")
     if previous:
         rows.insert(0, {"role":"assistant","content":previous})

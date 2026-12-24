@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from 'react'
-import {ArrowDownToLine, FileSpreadsheet, FileText, X, Download} from 'lucide-react'
+import {ArrowDownToLine, FileSpreadsheet, FileText, X, Download, Eye} from 'lucide-react'
 import {api,useApp,asMsg,type ChartData,type AnyRow,type WorkProduct, noFilter} from './domain'
 import {IconBtn,Spin} from './ui'
 
@@ -44,9 +44,47 @@ function axisLabel(label:string,step:number){
 export function chartValue(x:number,f:string){
  return f==='%'?number(x*100)+'%':f==='¥'?'¥'+number(x):number(x)
 }
-export function Chart({chart}:{chart:ChartData}){
+type ChartRow={sheet:string;row:number;fields:{label:string;value:string|number|null;format:string}[]}
+type OnUse=(text:string)=>void
+
+function ChartDetail({file,chart,index,onUse,close}:{
+ file:string;chart:ChartData;index:number;onUse?:OnUse;close:()=>void
+}){
+ const [source,show]=useState<ChartRow>()
+ const [error,fail]=useState('')
+ const point=chart.points[index]
+ useEffect(()=>{
+  const controller=new AbortController()
+  api<ChartRow>('work/files/'+file+'/chart?point='+index,undefined,controller.signal)
+    .then(v=>{if(!controller.signal.aborted)show(v)})
+    .catch(e=>{if(!controller.signal.aborted)fail(asMsg(e))})
+  return()=>controller.abort()
+ },[file,index])
+ function follow(){
+  if(!source||!onUse)return
+  const value=chartValue(point.value,chart.format)
+  const label=point.label.replace(/[\r\n]/g,' ')
+  onUse('请核对图表「'+chart.title+'」里「'+label+'」的'+chart.y+'（'+value+'），依据是原表第 '+source.row+' 行。')
+ }
+ return <section aria-label="图表明细" className="jr-point">
+  <header>
+   <b>{point.label}</b>
+   {source&&<small>{source.sheet} · 第 {source.row} 行</small>}
+   <IconBtn label="收起图表明细" onClick={close}><X size={15}/></IconBtn>
+  </header>
+  {error?<p role="alert">{error}</p>:!source?<Spin/>:<>
+   <dl>{source.fields.map(({label,value,format},i)=>
+    <div key={i}><dt>{label}</dt><dd>{value==null?'—':typeof value==='number'?chartValue(value,format):value}</dd></div>)}</dl>
+   {onUse&&<button type="button" className="chat-source" onClick={follow}>追问此项</button>}
+  </>}
+ </section>
+}
+
+export function Chart({chart,file,onUse}:{chart:ChartData;file?:string;onUse?:OnUse}){
  const {kind,points,format}=chart
- const [highlight,focus]=useState<number|null>(null)
+ const [hover,focus]=useState<number|null>(null)
+ const [pin,select]=useState<number|null>(null)
+ const highlight=hover??pin
  const total=points.reduce((n,p)=>n+p.value,0)
  const peak=Math.max(0,...points.map(p=>p.value))
  const base=Math.min(0,...points.map(p=>p.value))
@@ -65,7 +103,17 @@ export function Chart({chart}:{chart:ChartData}){
  const step=(width-110)/Math.max(1,points.length)
  const x=(i:number)=>82+(i+.5)*step
  const y=(n:number)=>22+154*(peak-n)/range
- const at=(i:number)=>({onMouseEnter:()=>focus(i),onFocus:()=>focus(i),onBlur:()=>focus(null),onClick:()=>focus(i),tabIndex:0,role:'img','aria-label':points[i].label+' '+chartValue(points[i].value,format)})
+ function toggle(i:number){if(file)select(v=>v===i?null:i)}
+ const at=(i:number)=>({
+  onMouseEnter:()=>focus(i),onFocus:()=>focus(i),onBlur:()=>focus(null),onClick:()=>toggle(i),
+  onKeyDown:(event:React.KeyboardEvent)=>{
+   if(!file)return
+   if(event.key==='Escape')select(null)
+   if(event.key==='Enter'||event.key===' '){event.preventDefault();toggle(i)}
+  },
+  tabIndex:0,role:file?'button':'img','aria-pressed':file?pin===i:undefined,
+  'aria-label':points[i].label+' '+chartValue(points[i].value,format)
+ })
  const selected=highlight!=null?points[highlight]:undefined
  let from=0
  const stops=points.map((p,i)=>{const a=from;from+=p.value/total*100;return palette[i%palette.length]+' '+a+'% '+from+'%'}).join(',')
@@ -95,18 +143,53 @@ export function Chart({chart}:{chart:ChartData}){
      </g>})}
    </svg>}
   </div>}
+  {file&&pin!=null&&points[pin]&&<ChartDetail key={pin} file={file} chart={chart} index={pin}
+   onUse={onUse} close={()=>select(null)}/>}
  </div>
 }
 
-export function FileCard({item}:{item:WorkProduct}){
+function HtmlReport({item}:{item:WorkProduct}){
+ const ref=useRef<HTMLDialogElement>(null)
+ const [view,setView]=useState<string>()
+ const [error,setError]=useState('')
+ const request=useRef<AbortController|null>(null)
+ useEffect(()=>()=>request.current?.abort(),[item.file_id])
+ async function open(){
+  if(!ref.current)return
+  ref.current.showModal()
+  const active=request.current=new AbortController()
+  setView(undefined);setError('')
+  try{
+   const res=await fetch('/api/work/files/'+item.file_id,{credentials:'same-origin',signal:active.signal,
+    headers:{'X-Junru':'workspace'}})
+   if(!res.ok)throw new Error('文件已移除或没有查看权限。')
+   const html=await res.text()
+   if(active.signal.aborted)return
+   const policy="default-src 'none'; img-src data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'"
+   setView('<meta http-equiv="Content-Security-Policy" content="'+policy+'">'+html)
+  }catch(e){if(!active.signal.aborted)setError(asMsg(e))}
+ }
+ return <>
+  <button type="button" onClick={()=>void open()} className="chat-toolbtn preview-report"><Eye size={15}/>预览报告</button>
+  <dialog ref={ref} className="report-view" aria-label="报告预览"
+   onClose={()=>{request.current?.abort();setView(undefined)}}>
+   <header><strong>{item.name}</strong><IconBtn label="关闭预览" onClick={()=>ref.current?.close()}><X size={18}/></IconBtn></header>
+   {view?<iframe srcDoc={view} title={item.name} sandbox="" referrerPolicy="no-referrer"/>:error?<p>{error}</p>:<Spin/>}
+   <small>静态预览 · 交互内容请下载后查看</small>
+  </dialog>
+ </>
+}
+
+export function FileCard({item,onUse}:{item:WorkProduct;onUse?:OnUse}){
  const [chart,set]=useState<ChartData>(),[missing,fail]=useState(false)
  useEffect(()=>{
   let stale=false
-  if(item.kind==='xlsx')void api<AnyRow>('work/files/'+item.file_id+'/preview').then(v=>{if(!stale)set(v.chart)}).catch(()=>{if(!stale)fail(true)})
+  if(item.kind==='xlsx')void api<AnyRow>('work/files/'+item.file_id+'/chart').then(v=>{if(!stale)set(v.chart)}).catch(()=>{if(!stale)fail(true)})
   return()=>{stale=true}
  },[item.file_id,item.kind])
  return <div className="jr-product">
-  {chart&&<Chart chart={chart}/>}
+  {chart&&<Chart chart={chart} file={item.file_id} onUse={onUse}/>}
+  {item.kind==='html'&&<HtmlReport item={item}/>}
   {item.kind==='png'&&!missing&&<img className="dir-output-image" alt={item.name} src={'/api/work/files/'+item.file_id+'/image'} onError={()=>fail(true)}/>}
   {missing?<small>文件已移除或权限已变更</small>:<a className="jr-download" href={'/api/work/files/'+item.file_id} download={item.name}>
    {item.kind==='xlsx'?<FileSpreadsheet size={21}/>:<FileText size={19}/>}<span>{item.name}</span><Download size={16}/></a>}

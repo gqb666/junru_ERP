@@ -100,7 +100,8 @@ function App(){
      setIntent({seq:0})
      const target=destination()
      const desired=startProvider.current?'models':target.page
-     const page=pages.find(r=>r.id===desired&&d.rights.includes(r.right))?.id||firstPage(d)
+     const page=desired==='agent1688'&&d.rights.includes('shop_chat')?'agent1688':
+      pages.find(r=>r.id===desired&&d.rights.includes(r.right))?.id||firstPage(d)
      setRoute(page);setTab(page===target.page&&target.tab?target.tab:page==='insights'?'manager':'daily');setStack([]);setAI(false)
      if(desired&&page!==desired)history.replaceState(null,'','#'+page)
      if(startProvider.current){

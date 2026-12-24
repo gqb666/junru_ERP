@@ -15,6 +15,7 @@ class Decision(StrEnum):
 class WriteDecision:
     decision: Decision
     reason: str
+    confirmed: bool = False
 
 
 READ_PREFIXES=("read_", "list_", "search_", "get_", "inspect_","cash_","sales_","inquiry_","receivables","get_")
@@ -39,6 +40,5 @@ def classify(name: str, *, granted: bool, confirmed: bool=False,
     if readonly and not external_write:
         return WriteDecision(Decision.ALLOW,"只读或隔离计算")
     if confirmed:
-        return WriteDecision(Decision.ALLOW,"已确认副作用操作")
-    return WriteDecision(Decision.ASK,"副作用操作需要当前会话确认")
-
+        return WriteDecision(Decision.ALLOW,"已确认副作用操作", confirmed=True)
+    return WriteDecision(Decision.ASK,"这项操作可能修改数据或运行命令。确认后仅执行本次操作。")

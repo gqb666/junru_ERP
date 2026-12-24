@@ -61,11 +61,12 @@ function AssetActions({item,open}:{item:Asset;open:(mode:Mode)=>void}){
 }
 
 export function Studio(){
- const {data:d,can,route,go}=useApp()
+ const {data:d,can,route,go,tab:intent}=useApp()
  const kind:AssetKind=route==='agents'?'mcp':route==='skills'?'skill':'agent'
- const id=new URLSearchParams(location.search).get('edit')
+ const id=intent.startsWith('edit:')?intent.slice(5):new URLSearchParams(location.search).get('edit')
  const [other,switchTo]=useState('')
  const [selection,select]=useState<Picked|undefined>(()=>{
+  if(intent==='new')return {mode:'new'}
   const item=d.personal.find(s=>s.kind===kind&&s.id===id)
   if(item)return {item,mode:item.mine&&item.status!=='回收站'?'edit':'view'}
  })
@@ -89,7 +90,8 @@ export function Studio(){
  }
  if(kind==='skill')return <div className="studio skill-library unified-skill-center">
   <SkillCenter onCreate={()=>select({mode:'new'})} onImport={()=>select({mode:'import'})}
-   onEdit={skillId=>{const item=d.personal.find(s=>s.kind==='skill'&&s.id===skillId);if(item)select({mode:'edit',item})}} refreshKey={skillRefreshKey}/>
+   onView={item=>select({mode:'view',item})} refreshKey={skillRefreshKey}
+   actions={item=><AssetActions item={item} open={mode=>select({mode,item})}/>}/>
   {selection&&<StudioDialog kind="skill" picked={selection} done={done}/>}
  </div>
  if(other==='legacy'&&can('external'))return <>

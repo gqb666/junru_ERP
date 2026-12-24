@@ -1,9 +1,9 @@
 import {useId,useLayoutEffect,useRef,useState} from 'react'
-import {Copy,EllipsisVertical,Trash2} from 'lucide-react'
+import {Copy,EllipsisVertical,Pin,PinOff,Trash2} from 'lucide-react'
 import {copy,useApp} from './domain'
 
-export function SessionMenu({id,history=false,running=false,remove,onOpen}:{
- id:string;history?:boolean;running?:boolean;remove?:()=>void;onOpen?:()=>void
+export function SessionMenu({id,history=false,running=false,remove,onOpen,pinned,pin}:{
+ id:string;history?:boolean;running?:boolean;remove?:()=>void;onOpen?:()=>void;pinned?:boolean;pin?:()=>void
 }){
  const {notice}=useApp()
  const menu=useRef<HTMLDivElement>(null),trigger=useRef<HTMLButtonElement>(null)
@@ -70,6 +70,9 @@ export function SessionMenu({id,history=false,running=false,remove,onOpen}:{
     }}>
    <button type="button" role="menuitem" onClick={copyId}><Copy size={15}/>复制此对话 SessionID</button>
    {manual&&<label>请手动复制<input aria-label="此对话 SessionID" readOnly value={id} onFocus={e=>e.target.select()}/></label>}
+   {pin&&<button type="button" role="menuitem" onClick={()=>{close();pin()}}>
+    {pinned?<PinOff size={15}/>:<Pin size={15}/>}{pinned?'取消置顶':'置顶会话'}
+   </button>}
    {remove&&<button type="button" role="menuitem" className="session-remove" onClick={()=>{close();remove()}}><Trash2 size={15}/>删除会话</button>}
   </div>}
  </>

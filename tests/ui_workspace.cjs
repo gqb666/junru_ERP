@@ -1,6 +1,7 @@
 // Uses ui_flow.py's temporary SQLite profile and synthetic businesses only.
 const {chromium}=require('playwright')
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict')
+const waitForRoom=require('./ui_capacity.cjs')
 const {members}=JSON.parse(fs.readFileSync(0,'utf8'))
 const origin='http://127.0.0.1:17366',output=process.argv[2]
 assert(process.env.JUNRU_SQLITE==='sample'&&process.env.JUNRU_PORT==='17366')
@@ -16,10 +17,12 @@ async function login(browser,key='U0'){
  const p=await ctx.newPage()
  p.on('pageerror',e=>{errors.push(e.message);console.log('pageerror',e.message)})
  p.setDefaultTimeout(6000)
- await p.goto(origin+'/')
+ await p.goto(origin+'/',{waitUntil:'networkidle'})
  await p.getByPlaceholder('输入员工账号').fill(members[key].username)
  await p.getByPlaceholder('输入登录密码').fill(members[key].password)
- await btn(p,'登录').click()
+ await waitForRoom(p)
+ const login=await Promise.all([p.waitForResponse(r=>r.url().endsWith('/session/login')),btn(p,'登录').click()])
+ assert.equal(login[0].status(),200,'login did not succeed')
  await show(main(p))
  return p
 }
@@ -249,7 +252,7 @@ async function rapid(p){
   const fetch=window.fetch
   window.readLog={starts:[],aborts:[]}
   window.fetch=(url,init={})=>{
-   if(String(url).match(/\/api\/(work\/files|commerce\/state|chat\/1688\/skills|chat\/(1688\/)?history|work\/playbooks)$/)){
+   if(String(url).match(/\/api\/(work\/files|commerce\/state|chat\/1688\/skills|chat\/(1688\/)?history|chat\/conversations|work\/playbooks)$/)){
     window.readLog.starts.push(url)
     return new Promise((resolve,reject)=>{
      const id=setTimeout(()=>fetch(url,init).then(resolve,reject),3500)
@@ -261,15 +264,17 @@ async function rapid(p){
  })
  await p.reload()
  await show(main(p))
- for(const [name,test] of [['files','work/files'],['connections','commerce/state'],['agent1688','chat/1688/history'],['chat','chat/history'],['files','work/files'],['sales','']]){
+ for(const [name,test] of [['files','work/files'],['connections','commerce/state'],['agent1688','chat/conversations'],['chat',''],['files','work/files'],['sales','']]){
   const start=await p.evaluate(()=>window.readLog.starts.length)
   await p.evaluate(r=>location.hash=r,name)
+  if(name==='chat')await show(p.getByRole('heading',{name:'业务聊天',exact:true}))
   if(test)await p.waitForFunction(([n,match])=>window.readLog.starts.slice(n).some(v=>v.includes(match)),[start,test])
  }
  await show(main(p).getByRole('heading',{name:'销售台账'}))
  const log=await p.evaluate(()=>window.readLog)
  seen.push(...log.starts);cancelled.push(...log.aborts)
  assert.equal(seen.filter(x=>x.endsWith('files')).length,2)
+ assert.equal(seen.filter(x=>x.endsWith('chat/conversations')).length,1)
  assert.deepEqual(cancelled.sort(),seen.sort())
  console.log('PASS 6 rapid navigation changes, aborted '+seen.length+' obsolete reads')
 }
@@ -308,7 +313,8 @@ async function tableCheck(p,mode){
 }
 
 async function run(){
- const browser=await chromium.launch({executablePath:fs.existsSync(chrome)?chrome:undefined,headless:true})
+ const browser=await chromium.launch({executablePath:fs.existsSync(chrome)?chrome:undefined,headless:true,
+  args:['--disable-extensions','--disable-background-networking','--renderer-process-limit=2','--disable-gpu']})
  try{
   const p=await login(browser)
   try{
