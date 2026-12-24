@@ -1,8 +1,11 @@
 import {useEffect,useId,useRef,useState,type FormEvent} from 'react'
-import {ArchiveRestore,ArrowLeft,ArrowUpRight,Blocks,Bot,Check,ChevronDown,Copy,Download,FileUp,Globe2,KeyRound,LockKeyhole,MoreHorizontal,Pause,PencilLine,Play,Plug,Plus,Share2,Trash2,Users,X} from 'lucide-react'
+import {ArchiveRestore,ArrowLeft,ArrowUpRight,Check,ChevronDown,Copy,Download,FileUp,Globe2,KeyRound,LockKeyhole,MoreHorizontal,Pause,PencilLine,Play,Plug,Plus,Share2,Trash2,Users,X} from 'lucide-react'
 import {api,asMsg,fresh,isMatch,personalSkills,usableAsset,useApp,type AgentChannel,type Asset,type AssetKind,type Role,type ToolInfo} from './domain'
-import {Btn,Empty,Field,Find,IconBtn,Input,Notice,PageTitle,StateTag,Tabs,useAway} from './ui'
+import {Btn,Empty,Field,Find,IconBtn,Input,Notice,StateTag,Tabs,useAway} from './ui'
 import {SkillCenter} from './SkillCenter'
+import {WorkspaceTitle,useWorkspace} from './Workspace'
+import {useConversation} from './useConversation'
+import {AgentAvatar} from './ChatHistory'
 import {Access} from './Settings'
 import './studio.css'
 import './skills.css'
@@ -25,8 +28,10 @@ function saveMarkdown(item:Asset){
  window.setTimeout(()=>URL.revokeObjectURL(href),1000)
 }
 function AssetActions({item,open}:{item:Asset;open:(mode:Mode)=>void}){
- const {can,go}=useApp()
- const [more,expand]=useState(false)
+ const {can}=useApp()
+ const chat=useConversation()
+ const {pickSkill}=useWorkspace()
+ const [more,expand]=useState(false),[up,placeAbove]=useState(false)
  const ref=useAway(more,()=>expand(false))
  const {kind,mine,status,global_item:global}=item
  const bin=status==='回收站',paused=status==='已停用'
@@ -35,13 +40,16 @@ function AssetActions({item,open}:{item:Asset;open:(mode:Mode)=>void}){
  function pick(mode:Mode){expand(false);open(mode)}
  if(bin)return <Btn className="sm" variant="soft" onClick={()=>pick('restore')}><ArchiveRestore size={14}/>恢复</Btn>
  return <>
-  <div className="skill-actions">
+  <div className="resource-buttons">
    {mine?<Btn className="sm" variant="link" onClick={()=>pick('edit')}><PencilLine size={14}/>编辑</Btn>:
     !global&&<Btn className="sm" variant="link" onClick={()=>pick('copy')}><Copy size={14}/>复制到我的</Btn>}
    {mine&&!global&&!paused&&<Btn className="sm" variant="ghost" onClick={()=>pick(status==='已共享'?'unshare':'share')}><Share2 size={14}/>{status==='已共享'?'取消共享':'发布共享'}</Btn>}
    {(mine||kind!=='mcp')&&<div className="studio-menu" ref={ref}>
-    <IconBtn label="更多操作" aria-expanded={more} onClick={()=>expand(!more)}><MoreHorizontal size={16}/></IconBtn>
-    {more&&<div className="studio-options" onKeyDown={e=>{if(e.key==='Escape')expand(false)}}>
+    <IconBtn label="更多操作" aria-expanded={more} onClick={e=>{
+     placeAbove(innerHeight-e.currentTarget.getBoundingClientRect().bottom<210)
+     expand(!more)
+    }}><MoreHorizontal size={16}/></IconBtn>
+    {more&&<div className={'studio-options'+(up?' open-up':'')} onKeyDown={e=>{if(e.key==='Escape')expand(false)}}>
      {(mine||global)&&kind!=='mcp'&&<Btn variant="ghost" onClick={()=>pick('copy')}><Copy size={15}/>复制为个人{labels[kind]}</Btn>}
      {kind==='skill'&&<Btn variant="ghost" onClick={()=>{saveMarkdown(item);expand(false)}}><Download size={15}/>导出 SKILL.md</Btn>}
      {mine&&<>
@@ -51,39 +59,48 @@ function AssetActions({item,open}:{item:Asset;open:(mode:Mode)=>void}){
     </div>}
    </div>}
   </div>
-  <div className="skill-actions">
+  <div className="resource-buttons">
    {paused?<Btn variant="soft" className="sm" onClick={()=>pick('enable')}>启用</Btn>:
     kind==='mcp'?<Btn variant="soft" className="sm" onClick={()=>pick('view')}>查看工具</Btn>:
-    usable?<Btn className="sm" variant="soft" onClick={()=>go(channel,(kind==='agent'?'profile:':'')+item.id)}>立即使用<ArrowUpRight size={14}/></Btn>:
+    usable?<Btn className="sm" variant="soft" onClick={()=>{
+     if(kind==='skill'){pickSkill(item.id,item.name,channel);return}
+     const option=chat.assistants.find(a=>a.id==='profile:'+item.id)
+     if(option)chat.chooseAssistant(option)
+    }}>立即使用<ArrowUpRight size={14}/></Btn>:
     <small>当前未分配</small>}
   </div>
  </>
 }
 
 export function Studio(){
- const {data:d,can,route,go,tab:intent}=useApp()
+ const {data:d,can,route,tab:intent,setTab:clearIntent,show}=useApp()
+ const chat=useConversation()
  const kind:AssetKind=route==='agents'?'mcp':route==='skills'?'skill':'agent'
  const id=intent.startsWith('edit:')?intent.slice(5):new URLSearchParams(location.search).get('edit')
  const [other,switchTo]=useState('')
- const [selection,select]=useState<Picked|undefined>(()=>{
-  if(intent==='new')return {mode:'new'}
-  const item=d.personal.find(s=>s.kind===kind&&s.id===id)
-  if(item)return {item,mode:item.mine&&item.status!=='回收站'?'edit':'view'}
- })
+ const [selection,select]=useState<Picked>()
+ useEffect(()=>{
+  if(intent==='new')select({mode:'new'})
+  else if(id){
+   const item=d.personal.find(s=>s.kind===kind&&s.id===id)
+   if(item)select({item,mode:item.mine&&item.status!=='回收站'?'edit':'view'})
+   const url=new URL(location.href)
+   if(url.searchParams.has('edit')){
+    url.searchParams.delete('edit')
+    history.replaceState(null,'',url)
+   }
+  }
+  if(intent==='new'||intent.startsWith('edit:'))clearIntent('daily')
+ },[id,intent,kind])
  const [tab,setTab]=useState('全部'),[q,search]=useState('')
  const [skillRefreshKey,setSkillRefreshKey]=useState(0)
- useEffect(()=>{
-  if(id&&!other){
-   const url=new URL(location.href);url.searchParams.delete('edit')
-   history.replaceState(null,'',url)
-  }
- },[])
  const globalServices=d.personal.filter(s=>s.kind==='mcp'&&s.global_item&&usableAsset(s)).length
  const available=d.personal.filter(s=>s.kind===kind)
  const visible=available.filter(item=>(tab==='全部'?item.status!=='回收站':scope(item)===tab)
    &&isMatch(q,item.name,item.author,item.description,item.content,...(item.tools||[]).map(t=>t.name)))
  const tabs=['全部','个人','共享','全局','回收站']
- const Icon=kind==='agent'?Bot:kind==='mcp'?Plug:Blocks
+ const builtins=kind==='agent'&&tab==='全部'?chat.assistants.filter(a=>
+  !a.id.startsWith('profile:')&&isMatch(q,a.name,channels[a.route])):[]
  function done(changed=false){
   select(undefined)
   if(changed){setTab('全部');search('');if(kind==='skill')setSkillRefreshKey(value=>value+1)}
@@ -95,48 +112,73 @@ export function Studio(){
   {selection&&<StudioDialog kind="skill" picked={selection} done={done}/>}
  </div>
  if(other==='legacy'&&can('external'))return <>
-  <Btn className="studio-back" variant="link" onClick={()=>switchTo('')}><ArrowLeft size={16}/>返回 MCP 服务</Btn>
-  <Access/>
+  <WorkspaceTitle title="令牌与工具">
+   <Btn onClick={()=>switchTo('')}><ArrowLeft size={16}/>返回 MCP 接入</Btn>
+   <Btn variant="primary" onClick={()=>show('token')}><Plus size={16}/>创建令牌</Btn>
+  </WorkspaceTitle>
+  <div className="directory-body token-list"><Access/></div>
  </>
- return <div className="studio skill-library">
-  <PageTitle title={titles[kind]}>
-   {kind==='agent'&&<><Btn onClick={()=>go('skills')}><Blocks size={16}/>技能库</Btn><Btn onClick={()=>go('agents')}><Plug size={16}/>MCP 接入</Btn></>}
+ return <div className="studio">
+  <WorkspaceTitle title={titles[kind]}>
    {kind==='mcp'&&can('external')&&<Btn onClick={()=>switchTo('legacy')}><KeyRound size={15}/>令牌与工具</Btn>}
-   <Btn variant="primary" onClick={()=>select({mode:'new'})}><Plus size={16}/>{kind==='mcp'?'新建 MCP 服务':'新建'+labels[kind]}</Btn>
-  </PageTitle>
-  <section className="card skill-toolbar">
-   <Tabs value={tab} items={tabs.map(t=>[t,t])} on={setTab}/>
-   <Find value={q} on={search} placeholder={'搜索'+labels[kind]+'或创建人'}/>
-  </section>
-  {visible.length>0?<div className="skill-grid">
-   {visible.map(s=>{
-    const open=(mode:Mode)=>select({mode,item:s})
-    const area=scope(s)
-    return <article key={s.id} className="card skill-card studio-card" data-item-id={s.id}>
-     <div className="skill-card-heading">
-      <span className={'skill-badge '+kind}><Icon size={21}/></span>
-      <div className="skill-identity"><h2><button onClick={()=>open('view')}>{s.name}</button></h2>
-       <small>{s.global_item?'管理员配置':s.mine?'我创建的':s.author+' 分享'}{s.channel?' · '+channels[s.channel]:''}</small>
+   <Btn variant="primary" onClick={()=>select({mode:'new'})}><Plus size={16}/>{kind==='mcp'?'新建 MCP 服务':'新建智能体'}</Btn>
+  </WorkspaceTitle>
+  <div className="directory-body">
+   <div className="directory-tools">
+    <Tabs value={tab} items={tabs.map(t=>[t,t])} on={setTab}/>
+    <Find value={q} on={search} placeholder={'搜索'+labels[kind]+'或创建人'}/>
+   </div>
+   <section aria-label={titles[kind]+'列表'} className="resource-list">
+    {visible.map(item=>{
+     const area=scope(item)
+     const open=(mode:Mode)=>select({mode,item})
+     const available=usableAsset(item)
+     const service=kind==='mcp'
+     const tools=item.tools||[]
+     const allowed=item.global_item?item.global_tools:item.enabled_tools
+     const enabled=tools.filter(t=>!allowed||allowed.includes(t.name))
+     const privateMcp=Object.keys(item.connections||{}).length
+     const origin=item.global_item?'管理员配置':item.mine?'我创建的':item.author+' 分享'
+     const access=item.status==='已停用'?'已停用':item.included===false?'未分配':area==='个人'?'仅自己':area
+     return <article key={item.id} className="resource-row studio-card" data-item-id={item.id}>
+      <div className="resource-icon">{service?<Plug size={19}/>:<AgentAvatar role={{
+       id:'profile:'+item.id,name:item.name,route:item.channel||'chat'
+      }}/>}</div>
+      <div className="resource-info">
+       <h2><button className="resource-name" onClick={()=>open('view')}>{item.name}</button>
+        <StateTag tone={!available?'gray':area==='全局'?'green':area==='共享'?'blue':'gray'}>{access}</StateTag>
+       </h2>
+       <p>{service?[...new Set(tools.map(t=>t.description||t.name))].slice(0,3).join(' · '):item.description||item.content}</p>
+       <div className="resource-meta">
+        <span>{origin}</span>
+        {service?<><span>{enabled.length} / {tools.length} 个工具</span>
+         <span>{item.transport==='local'?'本机直连':item.protocol==='sse'?'SSE':'Streamable HTTP'}</span>
+         {item.transport==='http'&&<span>HTTP 明文</span>}
+         {item.has_token&&<span>{item.mine||item.global_item?'已配置密钥':'需个人密钥'}</span>}</>:
+         <><span>{item.channel==='agent1688'?'1688 经营助手':'通用助手'}</span>
+          {!!item.skills?.length&&<span>{item.skills.length} 项技能</span>}
+          {globalServices>0&&<span>{globalServices} 个全局 MCP</span>}
+          {privateMcp>0&&<span>{privateMcp} 个专属 MCP</span>}</>}
+       </div>
       </div>
-      <StateTag tone={s.status==='已停用'?'amber':area==='全局'?'green':area==='共享'?'blue':'gray'}>{s.status==='已停用'?'已停用':area==='个人'?'仅自己':area}</StateTag>
+      <div className="resource-actions"><AssetActions item={item} open={open}/></div>
+     </article>
+    })}
+    {!!builtins.length&&<h2 className="resource-section">系统助手</h2>}
+    {builtins.map(option=><article key={option.id} className="resource-row system-assistant">
+     <div className="resource-icon"><AgentAvatar role={option}/></div>
+     <div className="resource-info">
+      <h2><button className="resource-name" onClick={()=>chat.chooseAssistant(option)}>{option.name}</button></h2>
+      <p>{option.route==='chat'?'查阅授权台账，整理文件和日常工作。':'核对已授权店铺的询盘、投放和商品表现。'}</p>
      </div>
-     <p className="skill-desc">{kind==='mcp'?s.tools?.slice(0,3).map(t=>t.description||t.name).join(' · '):s.description||s.content}</p>
-     <div className="skill-tool-tags">
-      {kind==='mcp'&&<><span>{s.global_tools?.length??s.tools?.length} 个工具</span>
-       {s.transport==='local'?<span>本机直连</span>:s.transport==='http'?<span>HTTP 明文</span>:null}
-       {s.has_token&&<span>{s.mine?'已配置密钥':'需个人密钥'}</span>}</>}
-      {kind==='agent'&&<><span>{s.skills?.length||0} 项技能</span>{globalServices>0&&<span>{globalServices} 个全局 MCP</span>}{Object.keys(s.connections||{}).length>0&&<span>{Object.keys(s.connections||{}).length} 个专属 MCP</span>}</>}
+     <div className="resource-actions">
+      <Btn className="sm" variant="soft" onClick={()=>chat.chooseAssistant(option)}>开始对话<ArrowUpRight size={14}/></Btn>
      </div>
-     <div className="skill-card-footer"><AssetActions item={s} open={open}/></div>
-    </article>
-   })}
-  </div>:<div className="card studio-empty"><Empty title={q?'没有匹配的结果':tab==='回收站'?'回收站为空':tab==='全部'?'还没有'+labels[kind]:'暂无'+tab+labels[kind]}
-    help={q?'换个名称或创建人试试。':tab==='回收站'?'删除的项目可以在这里恢复。':kind==='agent'?'用文字描述工作方式，选好技能和 MCP 工具后即可对话。':'添加远程服务后，测试连接并选择要开放的工具。'}/></div>}
-  {kind==='agent'&&tab==='全部'&&!q&&<section className="studio-defaults">
-   <h3>系统智能体</h3>
-   {can('chat')&&<Btn variant="ghost" onClick={()=>go('chat')}>业务聊天<ArrowUpRight size={14}/></Btn>}
-   {can('shop_chat')&&<Btn variant="ghost" onClick={()=>go('agent1688')}>1688 智能体<ArrowUpRight size={14}/></Btn>}
-  </section>}
+    </article>)}
+    {!visible.length&&!builtins.length&&<Empty title={q?'没有匹配的结果':tab==='回收站'?'回收站为空':tab==='全部'?'还没有'+labels[kind]:'暂无'+tab+labels[kind]}
+     help={q?'换个名称或创建人试试。':tab==='回收站'?'删除的项目可以在这里恢复。':kind==='agent'?'写下工作要求，选好技能和 MCP 工具后即可对话。':'添加远程服务后，测试连接并选择要开放的工具。'}/>}
+   </section>
+  </div>
   {selection&&<StudioDialog kind={kind} picked={selection} done={done}/>}
  </div>
 }

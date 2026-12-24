@@ -67,8 +67,10 @@ async function picture(file:File,vision:boolean):Promise<PhotoFile>{
 // Queue successive drops/pastes, including identical clipboard filenames.
 // Cancel outstanding additions when the user leaves the composer.
 export function useAttachments<T extends AttachmentInfo>(read:(f:File)=>Promise<T>,vision:boolean,
- onError:(message:string)=>void,ready:()=>void){
- const [files,setFiles]=useState<(T|PhotoFile)[]>([])
+ onError:(message:string)=>void,ready:()=>void,
+ buffer?:{files:(T|PhotoFile)[];setFiles:React.Dispatch<React.SetStateAction<(T|PhotoFile)[]>>}){
+ const [local,setLocal]=useState<(T|PhotoFile)[]>([])
+ const files=buffer?.files??local,setFiles=buffer?.setFiles??setLocal
  const [uploading,setUploading]=useState(false)
  const generation=useRef(0)
  const tail=useRef(Promise.resolve())

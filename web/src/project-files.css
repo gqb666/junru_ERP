@@ -1,9 +1,9 @@
-.chat-page.project-open{grid-template-columns:0 minmax(0,1fr) clamp(342px,31vw,500px)}
+.chat-page.project-open{grid-template-columns:minmax(0,1fr) clamp(342px,31vw,500px)}
 .chat-page.project-open .chat-actions .chat-toolbtn span{display:none}
 .chat-page.project-open .chat-actions{gap:3px}
 .chat-page.project-open .chat-toolbtn{padding:7px 9px}
 .chat-page.project-open .project-switch{background:var(--teal-lit);color:var(--teal-dark)}
-.project-panel[open]{position:relative;inset:auto;grid-area:1/3;display:flex;flex-direction:column;min-width:0;min-height:0;max-width:none;max-height:none;width:100%;height:100%;margin:0;padding:0;border:0;border-left:1px solid var(--line);background:var(--panel);color:var(--ink);overflow:auto}
+.project-panel[open]{position:relative;inset:auto;grid-area:1/2;display:flex;flex-direction:column;min-width:0;min-height:0;max-width:none;max-height:none;width:100%;height:100%;margin:0;padding:0;border:0;border-left:1px solid var(--line);background:var(--panel);color:var(--ink);overflow:auto}
 .project-panel::backdrop{background:#0b263745}
 .project-head,.project-location,.dev-project,.dev-section-foot,.dev-inspector-head,.dev-inspector-head button,.dev-back,.dev-command,.dev-output header,.dev-samples,.dev-file-list button{display:flex;align-items:center;gap:8px;min-width:0}
 .project-head{flex:none;min-height:var(--chat-top);padding:10px 15px 10px 20px;gap:4px}

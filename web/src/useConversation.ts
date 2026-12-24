@@ -1,8 +1,8 @@
-import {createContext,createElement,useCallback,useContext,useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
+import {createContext,createElement,useCallback,useContext,useEffect,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react'
 import type {MessageFile} from './ChatFiles'
 import {rememberFolder,useCurrentFolder} from './Folders'
 import {discardPhotos,uploadPhotos,priorSheetStyle,type PhotoFile} from './Attachments'
-import {api,asMsg,fresh,useApp,type ChatSource,type ChatStep,type ChatThread,type Snapshot} from './domain'
+import {api,asMsg,fresh,useApp,type ChatSource,type ChatStep,type ChatThread,type Snapshot,usableAsset,type AgentChannel} from './domain'
 
 export type Message=ChatThread['messages'][number]
 type Resume={id:string;version:number}
@@ -102,10 +102,11 @@ function useChannel(shop:boolean){
   rememberFolder(d.identity.id,directory)
   pin({project:id,folder:directory})
  }
- const fetching=!!loading,locked=busy||deleting||fetching
+ const fetching=!!loading,locked=busy||deleting||active&&fetching
  const storageKey=channelKey(d,shop,profile)
  const binding=JSON.stringify([storageKey,enabled,can('developer'),model.mode,model.id,model.version,model.provider_version,model.model])
- const lastId=useRef('')
+ const lastId=useRef(''),openedThread=useRef('')
+ const [selectionVersion,advanceSelection]=useState(0)
  function remember(id:string){
   lastId.current=id
   try{if(id)sessionStorage.setItem(storageKey,id);else sessionStorage.removeItem(storageKey)}catch{}
@@ -123,7 +124,8 @@ function useChannel(shop:boolean){
     :[]
    if(request!==seq.current)return
    const picked=records.find(t=>t.id===last)
-   if(picked?.folder!==undefined)rememberFolder(d.identity.id,picked.folder)
+   if(picked?.folder!==undefined&&openedThread.current!==picked.id)rememberFolder(d.identity.id,picked.folder)
+   openedThread.current=picked?.id||''
    if(legacy&&legacy!==openedLegacy.current){
     const old=records.find(t=>t.project===legacy)
     let directory=old?.folder
@@ -154,7 +156,7 @@ function useChannel(shop:boolean){
  // The stream belongs to the signed-in user and channel, not the visible page.
  // A change of scope or model invalidates both requests and displayed data.
  useLayoutEffect(()=>{
-  lastId.current='';openedLegacy.current='';pin(undefined)
+  lastId.current='';openedThread.current='';openedLegacy.current='';pin(undefined)
   setThreads([]);openThread('');setAttempt(undefined);setError('')
   run(false);remove(false);load('entry')
   return()=>{seq.current++;controller.current?.abort();controller.current=null}
@@ -178,7 +180,7 @@ function useChannel(shop:boolean){
   const request=new AbortController()
   void history(loading==='entry'&&tab.startsWith('guide:'),request.signal)
   return()=>request.abort()
- },[active,binding,history,loading])
+ },[active,binding,history,loading,selectionVersion])
  // A stream can disappear after a successful operation but before its final
  // event. Always reconcile the original task before offering another action.
  const interrupted=attempt?.recovery==='checking'?attempt.taskId:undefined
@@ -224,15 +226,23 @@ function useChannel(shop:boolean){
  useLayoutEffect(()=>{
   if(active||retain)return
   seq.current++
-  setThreads(rows=>rows.length?[]:rows);openThread('');load('entry')
+  // Keep the selected ID for return navigation. Re-authorize the body on entry.
+  setThreads(rows=>rows.length?[]:rows);load('entry')
  },[active,retain])
  function select(id:string,refresh=false){
-  if(locked)return
+  if(busy||deleting)return
+  // A newer click supersedes only a pending history read. The delete
+  // response also clears its selection and still owns the pending request.
+  if(fetching)seq.current++
   const picked=threads.find(t=>t.id===id)
-  if(picked?.folder!==undefined)rememberFolder(d.identity.id,picked.folder)
+  if(picked?.folder!==undefined&&openedThread.current!==id)rememberFolder(d.identity.id,picked.folder)
   pin(undefined);remember(id);setAttempt(undefined)
-  if(id&&(!picked||refresh)){openThread('');load('refresh')}
-  else openThread(id)
+  if(id&&(!picked||refresh)){
+   openThread('');load('refresh');advanceSelection(v=>v+1)
+  }else{
+   openedThread.current=id
+   openThread(id);load('')
+  }
  }
  async function deleteThread(id:string){
   if(locked)return
@@ -302,6 +312,7 @@ function useChannel(shop:boolean){
      const thread:ChatThread={id:event.thread_id,project:event.project,folder:event.folder,title:selected?.title||value.slice(0,60),updated_at:new Date().toISOString(),
        messages:[...(selected?.messages||[]),message]}
      setThreads(rows=>[thread,...rows.filter(row=>row.id!==thread.id)])
+     openedThread.current=thread.id
      pin(undefined);openThread(thread.id);remember(thread.id);setAttempt(undefined);setError('')
      return
     }
@@ -362,10 +373,30 @@ function useChannel(shop:boolean){
 }
 
 type Room=ReturnType<typeof useChannel>
+export type AssistantOption={id:string;name:string;route:AgentChannel}
+export function assistantId(channel:AgentChannel,profile:string){
+ return profile?'profile:'+profile:channel
+}
+
+function availableAssistants(d:Snapshot):AssistantOption[]{
+ const list:AssistantOption[]=[]
+ const allowed=(route:AgentChannel)=>d.rights.includes(route==='agent1688'?'shop_chat':'chat')
+ if(allowed('chat'))list.push({id:'chat',name:'通用助手',route:'chat'})
+ if(allowed('agent1688'))list.push({id:'agent1688',name:'1688 经营助手',route:'agent1688'})
+ for(const item of d.personal){
+  if(item.kind!=='agent'||!usableAsset(item)||!allowed(item.channel||'chat'))continue
+  list.push({id:'profile:'+item.id,name:item.name,route:item.channel||'chat'})
+ }
+ return list
+}
+
 type Navigation={
+ visible:boolean;assistants:AssistantOption[];assistant?:AssistantOption
+ returnToChat:(onEnter?:()=>void)=>void;chooseAssistant:(a:AssistantOption)=>void;draftId:string
+ startBlank:()=>void
  index:ConversationItem[];loadingIndex:boolean;indexError:string;refreshIndex:()=>void
  openItem:(item:ConversationItem)=>void;pinItem:(item:ConversationItem)=>Promise<void>
- deleteItem:(item:ConversationItem)=>Promise<void>;returnToLive?:()=>void
+ deleteItem:(item:ConversationItem)=>Promise<boolean|undefined>;returnToLive?:()=>void
 }
 const Conversation=createContext<(Room&Navigation)|null>(null)
 
@@ -380,8 +411,22 @@ function liveRow(channel:ConversationItem['channel'],room:Room):ConversationItem
 export function ConversationProvider({children}:{children:ReactNode}){
  const {route,tab,data:d,go,notice}=useApp()
  const business=useChannel(false),shop=useChannel(true)
- const room=route==='agent1688'?shop:business
  const visible=route==='agent1688'||route==='chat'
+ const assistants=useMemo(()=>availableAssistants(d),[d])
+ const placeKey='junru:last-assistant:'+d.identity.id
+ const [previous,savePrevious]=useState(()=>{
+  try{return sessionStorage.getItem(placeKey)||''}catch{return ''}
+ })
+ const requestedRole=visible?assistantId(route,tab.startsWith('profile:')?tab.slice(8):''):previous
+ const assistant=assistants.find(a=>a.id===requestedRole)||assistants[0]
+ const channel=visible?route:assistant?.route||'chat'
+ const room=channel==='agent1688'?shop:business
+ const profileId=requestedRole.startsWith('profile:')&&(visible||requestedRole===assistant?.id)?requestedRole.slice(8):''
+ useLayoutEffect(()=>{
+  if(!visible||assistant?.id!==requestedRole)return
+  savePrevious(requestedRole)
+  try{sessionStorage.setItem(placeKey,requestedRole)}catch{/* Keep in memory in private browsing. */}
+ },[visible,requestedRole,assistant?.id,placeKey])
  const scope=JSON.stringify([d.identity.id,d.chat_scope,d.shop_chat_scope,d.rights,
   d.personal.filter(p=>p.kind==='agent').map(p=>[p.id,p.version,p.status])])
  const [index,setIndex]=useState<ConversationItem[]>([])
@@ -390,11 +435,10 @@ export function ConversationProvider({children}:{children:ReactNode}){
  const refreshIndex=()=>refresh(n=>n+1)
  const [preview,show]=useState<{row:ConversationItem;thread?:ChatThread;error?:string}>()
  const live=[liveRow('chat',business),liveRow('agent1688',shop)].filter((i):i is ConversationItem=>!!i)
- const here=tab.startsWith('profile:')?tab.slice(8):''
- const peek=preview?.row.channel===route&&preview.row.profile===here?preview:undefined
+ const peek=preview?.row.channel===channel&&preview.row.profile===profileId?preview:undefined
  useLayoutEffect(()=>{setIndex([]);show(undefined);setError('')},[scope])
  useEffect(()=>{
-  if(!visible)return
+  if(!assistants.length)return
   const abort=new AbortController()
   // Live rows are merged locally while this authorized index refreshes.
   load(true)
@@ -404,35 +448,34 @@ export function ConversationProvider({children}:{children:ReactNode}){
    if(!abort.signal.aborted){setIndex([]);setError(asMsg(error))}
   }).finally(()=>{if(!abort.signal.aborted)load(false)})
   return()=>abort.abort()
- },[scope,visible,revision,business.busy,shop.busy,business.attempt?.resume?.id,shop.attempt?.resume?.id])
+ },[scope,revision,business.busy,shop.busy,business.attempt?.resume?.id,shop.attempt?.resume?.id])
  function openItem(item:ConversationItem){
   const destination=item.channel==='agent1688'?shop:business
-  const same=route===item.channel&&here===item.profile
-  if(!item.running&&destination.busy){
-   // Keep the in-flight stream mounted. Other conversations are readable
-   // while this channel is running and become editable as soon as it ends.
-   show({row:item})
-  }else{
+  const same=route===item.channel&&profileId===item.profile
+  function select(){
+   if(!item.running&&destination.busy){
+    // The live stream is still running. A second thread is initially read-only.
+    show({row:item})
+    return
+   }
    show(undefined)
-   if(!item.running){
-    if(same&&destination.active)destination.select(item.id,true)
-    else{
-     const key=channelKey(d,item.channel==='agent1688',item.profile)
-     try{sessionStorage.setItem(key+':open-task',item.id)}catch{
-      notice('浏览器暂时无法切换会话。',true);return
-     }
-    }
+   if(item.running)return
+   if(same&&destination.active)return destination.select(item.id,true)
+   const key=channelKey(d,item.channel==='agent1688',item.profile)
+   try{sessionStorage.setItem(key+':open-task',item.id)}catch{
+    notice('浏览器暂时无法切换会话。',true);return false
    }
   }
-  if(!same)go(item.channel,item.profile?'profile:'+item.profile:undefined)
+  if(same)select()
+  else go(item.channel,item.profile?'profile:'+item.profile:undefined,select)
  }
  useLayoutEffect(()=>{
-  if(!peek||room.busy||!room.active||room.locked)return
+  if(!visible||!peek||room.busy||!room.active||room.locked)return
   room.select(peek.row.id,true);show(undefined)
- },[peek,room.busy,room.active,room.locked])
+ },[visible,peek,room.busy,room.active,room.locked])
  useEffect(()=>{
   const row=peek?.row
-  if(!row||!room.busy)return
+  if(!visible||!row||!room.busy)return
   const abort=new AbortController()
   api<{threads:ChatThread[]}>(conversationURL(row.channel==='agent1688',row.profile,row.id),undefined,abort.signal)
    .then(({threads})=>{
@@ -441,7 +484,7 @@ export function ConversationProvider({children}:{children:ReactNode}){
     show(thread?{row,thread}:{row,error:'这段会话已不可见。'})
    }).catch(e=>{if(!abort.signal.aborted)show({row,error:asMsg(e)})})
   return()=>abort.abort()
- },[peek?.row,room.busy])
+ },[visible,peek?.row,room.busy])
  async function pinItem(item:ConversationItem){
   try{
    const result=await api<{pinned_at:string}>('chat/conversations/pin',{id:item.id,channel:item.channel,pinned:!item.pinned_at})
@@ -461,15 +504,54 @@ export function ConversationProvider({children}:{children:ReactNode}){
     notice('已删除会话')
    }catch(e){notice(asMsg(e),true);return}
   }
+  const key=channelKey(d,item.channel==='agent1688',item.profile)
+  try{
+   if(sessionStorage.getItem(key)===item.id)sessionStorage.removeItem(key)
+   if(sessionStorage.getItem(key+':open-task')===item.id)sessionStorage.removeItem(key+':open-task')
+  }catch{/* Nothing persisted in this browser. */}
   setIndex(rows=>rows.filter(t=>t.id!==item.id))
   refreshIndex()
+  return true
  }
  const merged=[...live.map(t=>({...t,pinned_at:index.find(r=>r.id===t.id)?.pinned_at||''})),
   ...index.filter(t=>!live.some(r=>r.id===t.id))]
- const nav={index:merged,loadingIndex,indexError,refreshIndex,openItem,pinItem,deleteItem,
+ function returnToChat(onEnter?:()=>void){
+  if(assistant)go(assistant.route,assistant.id.startsWith('profile:')?assistant.id:undefined,onEnter)
+ }
+ function startBlank(){
+  const key=channelKey(d,channel==='agent1688',profileId)
+  try{
+   sessionStorage.removeItem(key+':open-task')
+   sessionStorage.removeItem(key)
+  }catch{/* An active tab can still start a fresh thread. */}
+  if(room.profile===profileId)room.select('')
+  show(undefined)
+ }
+ function chooseAssistant(next:AssistantOption){
+  const profile=next.id.startsWith('profile:')?next.id.slice(8):''
+  const current=merged.filter(t=>t.channel===next.route&&t.profile===profile)
+  const running=current.find(t=>t.running)
+  if(running)return openItem(running)
+  if(merged.some(t=>t.channel===next.route&&t.running)){
+   if(current.length)return openItem(current[0])
+   notice('当前有任务正在执行，可先查看已有对话。')
+   return
+  }
+  show(undefined)
+  go(next.route,profile?next.id:undefined)
+ }
+ // Pending navigation can change the profile before its transcript arrives.
+ // The compose buffer must already be keyed to the destination at that point.
+ let draftId=peek?.row.id||room.current||room.attempt?.sessionId||''
+ if(!peek&&(!room.active||room.fetching)&&!room.busy){
+  const key=channelKey(d,channel==='agent1688',profileId)
+  try{draftId=sessionStorage.getItem(key+':open-task')||sessionStorage.getItem(key)||''}catch{}
+ }
+ const nav={visible,assistants,assistant,returnToChat,startBlank,chooseAssistant,draftId:assistantId(channel,profileId)+'/'+draftId,
+  index:merged,loadingIndex,indexError,refreshIndex,openItem,pinItem,deleteItem,
   decline:async()=>{if(await room.decline())refreshIndex();return undefined}}
- const activeTask=live.find(t=>t.channel===route)
- const value=!visible?null:peek?{...room,...nav,active:true,profile:peek.row.profile,current:peek.row.id,
+ const activeTask=live.find(t=>t.channel===channel)
+ const value=peek?{...room,...nav,active:true,profile:peek.row.profile,current:peek.row.id,
   selected:peek.thread,attempt:undefined,busy:false,locked:true,error:peek.error||'',fetching:!peek.thread&&!peek.error,
   project:peek.thread?.project||'',returnToLive:()=>{if(activeTask)openItem(activeTask);else show(undefined)}}:{...room,...nav}
  return createElement(Conversation.Provider,{value},children)

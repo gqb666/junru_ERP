@@ -265,7 +265,10 @@ async function rapid(p){
  })
  await p.reload()
  await show(main(p))
- for(const [name,test] of [['files','work/files'],['connections','commerce/state'],['agent1688','chat/conversations'],['chat',''],['files','work/files'],['sales','']]){
+ // The title index belongs to the persistent rail and must be reused across all routes.
+ // All route-bound fetches must still abort immediately when their page unmounts.
+ await p.waitForFunction(()=>window.readLog.starts.some(u=>u.endsWith('chat/conversations')))
+ for(const [name,test] of [['files','work/files'],['connections','commerce/state'],['agent1688','chat/1688/skills'],['chat',''],['files','work/files'],['sales','']]){
   const start=await p.evaluate(()=>window.readLog.starts.length)
   await p.evaluate(r=>location.hash=r,name)
   if(name==='chat')await show(p.getByRole('heading',{name:'业务聊天',exact:true}))
@@ -276,8 +279,13 @@ async function rapid(p){
  seen.push(...log.starts);cancelled.push(...log.aborts)
  assert.equal(seen.filter(x=>x.endsWith('files')).length,2)
  assert.equal(seen.filter(x=>x.endsWith('chat/conversations')).length,1)
- assert.deepEqual(cancelled.sort(),seen.sort())
- console.log('PASS 6 rapid navigation changes, aborted '+seen.length+' obsolete reads')
+ const owned=seen.filter(u=>!u.endsWith('chat/conversations'))
+ assert(owned.includes('/api/chat/1688/skills'))
+ assert.deepEqual(cancelled.sort(),owned.sort())
+ await p.waitForFunction(()=>!document.querySelector('.unified-history .chat-progress'))
+ assert.equal(await p.locator('.unified-history').count(),1)
+ assert.equal(await p.locator('.unified-history [role=alert]').count(),0)
+ console.log('PASS 6 rapid navigation changes, shared index requested once, aborted '+owned.length+' obsolete reads')
 }
 
 async function tableCheck(p,mode){

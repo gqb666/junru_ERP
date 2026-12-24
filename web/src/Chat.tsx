@@ -1,25 +1,22 @@
 import {lazy,Suspense,useEffect,useLayoutEffect,useRef,useState} from 'react'
-import Sender,{type SenderRef} from '@ant-design/x/es/sender'
+import Sender from '@ant-design/x/es/sender'
 import Welcome from '@ant-design/x/es/welcome'
 import {
- ArrowDown,ArrowUp,Blocks,ChevronDown,Ellipsis,Info,PanelLeftOpen,Settings2,ShieldAlert,
+ ArrowDown,ArrowUp,Blocks,ChevronDown,Ellipsis,Info,Settings2,ShieldAlert,
  FileCode2,FolderOpen,Square,SquarePen,X,
 } from 'lucide-react'
 import {api,type Skill,useApp,personalSkills,usableAsset} from './domain'
 import {Btn,IconBtn,Mark,Notice,Spin,useAway} from './ui'
-import {useConversation,type ConversationItem} from './useConversation'
+import {useConversation} from './useConversation'
 import {Answer} from './ChatTranscript'
-import './chat.css'
 
 import {SessionMenu} from './SessionMenu'
-import {ThemeToggle} from './Shell'
-import {AgentAvatar,ChatHistory,type AssistantOption} from './ChatHistory'
+import {AgentAvatar} from './ChatHistory'
+import {RailButton,useWorkspace} from './Workspace'
 import {ExportButton} from './WorkChart'
-import {useChatFiles} from './ChatFiles'
 import {ChatWelcome} from './ChatWelcome'
 
 const ProjectFiles=lazy(()=>import('./ProjectFiles'))
-const overlayWidth='(max-width: 1080px)'
 
 function AboutChat(){
  const {data,chatMonth:month,can,route}=useApp()
@@ -72,55 +69,23 @@ export function Chat(){
  const {current,selected,attempt,locked,busy}=chat
  const sessionId=current||attempt?.sessionId||''
  const profile=d.personal.find(s=>s.kind==='agent'&&s.id===chat.profile&&usableAsset(s))
- const assistantOptions:AssistantOption[]=[...(can('chat')?[{id:'chat',name:'通用助手',route:'chat' as const}]:[]),...(can('shop_chat')?[{id:'agent1688',name:'1688 经营助手',route:'agent1688' as const}]:[]),...d.personal.filter(s=>s.kind==='agent'&&usableAsset(s)&&can(s.channel==='agent1688'?'shop_chat':'chat')).map(s=>({id:'profile:'+s.id,name:s.name,route:(s.channel||'chat') as 'chat'|'agent1688'}))]
+ const {assistants:assistantOptions,assistant:currentAssistant}=chat
+ const {small,focus,input,newChat,newId,uploads,draft,launchEditor}=useWorkspace()
+ const {text:question,skill:selection,write,selectSkill,positions}=draft
  const [assistantOpen,setAssistantOpen]=useState(false)
  const assistantMenu=useAway(assistantOpen,()=>setAssistantOpen(false))
  const [actionOpen,toggleActions]=useState(false)
  const actionMenu=useAway(actionOpen,()=>toggleActions(false))
- const currentAssistant=assistantOptions.find(item=>item.id===(profile?'profile:'+profile.id:shop?'agent1688':'chat'))||assistantOptions[0]
  const {model}=d
  const ready=model.mode==='remote'
- const historyKey='junru:conversations:hide-history:'+d.identity.id
- const [desktopHistory,setDesktopHistory]=useState<'auto'|'open'|'hidden'>(()=>{
-  try{if(localStorage.getItem(historyKey)==='1')return 'hidden'}catch{}
-  return 'open'
- })
- const [drawerOpen,setDrawerOpen]=useState(false)
- const [small,resize]=useState(()=>window.matchMedia(overlayWidth).matches)
  const [inspecting,inspect]=useState(tab.startsWith('legacy-project:'))
  useEffect(()=>{if(tab.startsWith('legacy-project:'))inspect(true)},[tab])
  const projectOpen=can('developer')&&inspecting
- const historyOpen=!projectOpen&&(small?drawerOpen:desktopHistory==='open')
- const historyAction=historyOpen&&!small?'隐藏侧边栏':'历史会话'
- const started=!!current||!!attempt
- const [welcome,restartWelcome]=useState(0)
- // Open once on the first accepted message or a restored thread. Streaming
- // updates must never override a deliberate close.
- useLayoutEffect(()=>{
-  if(started&&!small)setDesktopHistory(state=>state==='auto'?'open':state)
- },[started,small])
- function setHistoryOpen(open:boolean){
-  if(open)inspect(false)
-  if(small){setDrawerOpen(open);return}
-  setDesktopHistory(open?'open':'hidden')
-  try{
-   if(open)localStorage.removeItem(historyKey)
-   else localStorage.setItem(historyKey,'1')
-  }catch{}
- }
- useEffect(()=>{
-  const size=window.matchMedia(overlayWidth)
-  const change=()=>{resize(size.matches);setDrawerOpen(false)}
-  size.addEventListener('change',change)
-  return()=>size.removeEventListener('change',change)
- },[])
- const [question,write]=useState(''),[selection,selectSkill]=useState('')
  const [below,more]=useState(false)
  const [menuIndex,highlight]=useState(0)
- const uploads=useChatFiles(locked,()=>focus())
  const {uploading}=uploads
- const input=useRef<SenderRef>(null),feed=useRef<HTMLDivElement>(null)
- const follow=useRef<'reply'|'end'|'manual'>('reply'),historyButton=useRef<HTMLButtonElement>(null)
+ const feed=useRef<HTMLDivElement>(null)
+ const follow=useRef<'reply'|'end'|'manual'>('reply')
  const userScroll=useRef(false)
  function reading(){userScroll.current=true}
  const messages=selected?.messages||[]
@@ -144,16 +109,20 @@ export function Chat(){
  const names=(s:Option)=>s.id==='guide:xlsx'?[s.name,s.id,'excel','xlsx','表格']: [s.name,s.id]
  const trial=can('library')&&can('admin')&&tab.startsWith('test:')?d.skills.find(s=>(s.channel==='agent1688')===shop&&s.id===tab.slice(5)&&s.can_manage&&['草稿','已停用'].includes(s.status)):undefined
  const [guide,loadGuide]=useState<{id:string;name:string;description:string}>()
- const skill=trial&&selection===tab?trial:guide?.id===selection?guide:skills.find(s=>s.id===selection)
+ const skill=trial&&selection===tab?trial:guide?.id===selection?guide:
+  selection.startsWith('hub:')&&can('playbooks')&&draft.skillName?
+   {id:selection,name:draft.skillName,description:'写下本次要求，发送后由当前助手调用。'}:
+   skills.find(s=>s.id===selection)
  const slash=question.match(/^\/([^\s]*)$/)
  const options=slash?skills.filter(s=>names(s).some(name=>shop?name.toLowerCase().includes(slash[1].toLowerCase()):name.toLowerCase().startsWith(slash[1].toLowerCase()))).slice(0,shop?skills.length:7):[]
  useEffect(()=>{
   if(!slash||!options.length)return
   document.querySelector<HTMLElement>('.chat-slash [aria-selected="true"]')?.scrollIntoView({block:'nearest'})
  },[menuIndex,question,options.length])
- function focus(){window.requestAnimationFrame(()=>input.current?.focus())}
  function useSkill(s:Option){
-  selectSkill(s===trial?tab:s.id);write(skillText(s));highlight(0);focus()
+  selectSkill(s===trial?tab:s.id)
+  write(text=>!text||text.startsWith('/')?skillText(s):text)
+  highlight(0);focus()
  }
  useEffect(()=>{
   if(tab==='daily')return
@@ -176,18 +145,24 @@ export function Chat(){
   const picked=trial||skills.find(s=>s.id===tab)
   if(picked)useSkill(picked)
  },[tab,storeSkills])
- useEffect(()=>{
-  if(!historyOpen)return
-  const close=(e:KeyboardEvent)=>{
-   if(e.key!=='Escape'||e.defaultPrevented||document.querySelector('dialog[open],.session-menu,.chat-about[open],.chat-frame.nav-open'))return
-   if(assistantOpen||actionOpen){setAssistantOpen(false);toggleActions(false);return}
-   if(small)setDrawerOpen(false)
-   else setDesktopHistory(started?'hidden':'auto')
-   historyButton.current?.focus({preventScroll:true})
+ useLayoutEffect(()=>{
+  follow.current='reply';userScroll.current=false;more(false)
+ },[chat.draftId,newId])
+ // Restore an employee's reading position only after the authorized transcript arrives.
+ useLayoutEffect(()=>{
+  if(!selected||chat.fetching)return
+  const host=feed.current
+  if(!host)return
+  const id=chat.draftId
+  const top=positions.get(id)
+  if(top!==undefined){
+   userScroll.current=true;follow.current='manual';host.scrollTop=top
   }
-  document.addEventListener('keydown',close)
-  return()=>document.removeEventListener('keydown',close)
- },[historyOpen,small,started,assistantOpen,actionOpen])
+  return()=>{
+   if(follow.current==='manual')positions.set(id,host.scrollTop)
+   else positions.delete(id)
+  }
+ },[chat.draftId,chat.fetching,selected?.id,positions])
  // Follow short replies, but let a long analysis grow below its opening.
  // Scrolling by hand or choosing the down arrow takes precedence.
  function positionReply(){
@@ -225,35 +200,6 @@ export function Chat(){
   userScroll.current=false;follow.current='end';more(false)
   if(feed.current)feed.current.scrollTo({top:feed.current.scrollHeight,behavior:busy||window.matchMedia('(prefers-reduced-motion:reduce)').matches?'instant':'smooth'})
  }
- function switchThread(id:string){
-  if(locked||uploading)return
-  uploads.clear()
-  chat.select(id);write('');selectSkill('')
-  if(!id)restartWelcome(n=>n+1)
-  if(small)setDrawerOpen(false)
-  userScroll.current=false;follow.current='reply';more(false);focus()
- }
- function visit(row:ConversationItem){
-  if(uploading)return
-  if(row.id!==current||chat.returnToLive){uploads.clear();write('');selectSkill('')}
-  chat.openItem(row)
-  if(small)setDrawerOpen(false)
-  userScroll.current=false;follow.current='reply';more(false)
- }
- function chooseAssistant(role:AssistantOption){
-  if(uploading)return
-  setAssistantOpen(false)
-  if(small)setDrawerOpen(false)
-  const target=role.id.startsWith('profile:')?role.id.slice(8):''
-  const existing=chat.index.filter(t=>t.channel===role.route&&t.profile===target)
-  const live=existing.find(t=>t.running)
-  if(live)return visit(live)
-  if(role.id===currentAssistant?.id&&!chat.returnToLive){focus();return}
-  const activeElsewhere=chat.index.some(t=>t.channel===role.route&&t.running)
-  if(activeElsewhere&&existing.length)return visit(existing[0])
-  if(activeElsewhere){notice('该助手组有任务正在执行，可先查看历史会话。');return}
-  go(role.route,target?role.id:undefined)
- }
  function send(value=question,choice=selection,skillName='',files=uploads.files,approvalId='',threadOverride=''){
   if(busy&&value.trim()&&attempt?.taskId){
    void chat.supplement(value).then(ok=>{if(ok)write(current=>current===value?'':current)})
@@ -271,8 +217,8 @@ export function Chat(){
    if(!text){useSkill(named);return}
    id=named.id
   }
-  const chosen=trial&&id===tab?trial:guide?.id===id?guide:skills.find(s=>s.id===id)
-  if(id&&!chosen){notice('此技能已停用或未授权。',true);return}
+  const chosen=skill&&id===selection?skill:skills.find(s=>s.id===id)
+  if(id&&!chosen){selectSkill('');notice('此技能已停用或未授权，已移除选择。',true);return}
   userScroll.current=false;follow.current='reply';more(false);write('');selectSkill('');highlight(0)
   void chat.send(text,id,skillName||chosen?.name,files,approvalId,threadOverride)
   uploads.clear()
@@ -283,21 +229,11 @@ export function Chat(){
   <Btn onClick={()=>go(shop?'agent1688':'chat',chat.profile?'profile:'+chat.profile:undefined)}>查看正在执行的对话</Btn></>:<Spin/>}</section>
  if(chat.profile&&(!profile||profile.channel!==route))return <section className="chat-empty"><p>此智能体已停用、取消共享或不在你的使用范围。</p><Btn onClick={()=>go('studio')}>返回我的智能体</Btn></section>
  const jump=below&&<IconBtn label="滚动到最新回复" className="chat-latest" onClick={bottom}><ArrowDown size={16}/></IconBtn>
- function closeHistory(){
-  setHistoryOpen(false)
-  window.requestAnimationFrame(()=>historyButton.current?.focus({preventScroll:true}))
- }
- return <section className={'chat-page'+(historyOpen?' history-open':'')+(projectOpen?' project-open':'')}>
-  {historyOpen&&small&&<button type="button" className="chat-shade" tabIndex={-1} aria-label="关闭历史会话" onClick={closeHistory}/>}
-  <ChatHistory assistants={assistantOptions} activeRole={currentAssistant?.id||''}
-   newChat={()=>switchThread('')} choose={chooseAssistant} visit={visit} disabled={uploading}
-   close={closeHistory} open={historyOpen} small={small}/>
-  <div className="chat-stage" inert={small&&historyOpen} {...uploads.events}>
+ return <section className={'chat-page'+(projectOpen?' project-open':'')}>
+  <div className="chat-stage" {...uploads.events}>
    <div className="chat-title">
     <div className="chat-heading">
-     <button type="button" ref={historyButton} className="chat-toolbtn history-reveal" hidden={historyOpen&&!small}
-      aria-label={historyAction} title={historyAction} aria-expanded={historyOpen} aria-controls="chat-history-panel"
-      onClick={()=>setHistoryOpen(!historyOpen)}><PanelLeftOpen size={18}/></button>
+     <RailButton label="历史会话"/>
      <div className="assistant-switcher-wrap" ref={assistantMenu}>
       <h1 aria-label={profile?.name||(shop?'1688 智能体':'业务聊天')}>
        <button type="button" className="assistant-switcher" aria-label="切换助手" aria-haspopup="menu"
@@ -309,11 +245,11 @@ export function Chat(){
        if(e.key==='Escape'){e.stopPropagation();setAssistantOpen(false)}
       }}>
        {assistantOptions.map(item=><button type="button" role="menuitem" key={item.id}
-        className={item.id===currentAssistant?.id?'selected':''} disabled={uploading} onClick={()=>chooseAssistant(item)}>
+        className={item.id===currentAssistant?.id?'selected':''} disabled={uploading} onClick={()=>{setAssistantOpen(false);chat.chooseAssistant(item)}}>
         <AgentAvatar role={item}/><span>{item.name}</span>
        </button>)}
        {can('personal')&&<div className="assistant-settings">
-        <button type="button" role="menuitem" onClick={()=>go('studio',profile?'edit:'+profile.id:'new')}>
+        <button type="button" role="menuitem" onClick={()=>{setAssistantOpen(false);launchEditor(profile)}}>
          <Settings2 size={16}/>{profile?(profile.mine?'编辑智能体':'查看智能体'):'新建智能体'}
         </button>
        </div>}
@@ -331,13 +267,12 @@ export function Chat(){
         disabled={locked||uploading} onClick={uploads.switchFolder}><FolderOpen size={17}/><span>切换工作区</span></button>
        {can('developer')&&<button type="button" className="chat-toolbtn project-switch"
         aria-label="项目文件" title="项目文件、差异与终端" aria-expanded={projectOpen} aria-controls="chat-project"
-        onClick={()=>{setDrawerOpen(false);inspect(!inspecting)}}><FileCode2 size={17}/><span>项目文件</span></button>}
+        onClick={()=>inspect(!inspecting)}><FileCode2 size={17}/><span>项目文件</span></button>}
        {!!current&&!!messages.length&&<ExportButton thread={current}/>}
-       {projectOpen&&!small&&<ThemeToggle/>}
       </div>
      </div>
      <button type="button" className="chat-toolbtn new-chat" disabled={locked||uploading}
-      aria-label="新对话" onClick={()=>switchThread('')}><SquarePen size={16}/>新对话</button>
+      aria-label="新对话" onClick={newChat}><SquarePen size={16}/>新对话</button>
     </div>
    </div>
 
@@ -354,7 +289,7 @@ export function Chat(){
      <div className="chat-wrap">
       {empty?<section className="chat-empty">
        {chat.fetching?<Spin/>:<>
-        {ready&&!skill&&!profile?<ChatWelcome key={welcome}/>:<Welcome variant="borderless" className="jr-welcome" classNames={{title:'jr-welcome-title',description:'jr-welcome-description'}}
+        {ready&&!skill&&!profile?<ChatWelcome key={newId}/>:<Welcome variant="borderless" className="jr-welcome" classNames={{title:'jr-welcome-title',description:'jr-welcome-description'}}
          icon={<Mark size={48}/>} title={ready?skill?.name||profile?.name:'还没有分配聊天模型'}
          description={ready?skill?.description||profile?.description||'告诉我这次要处理什么。':can('admin')?'添加模型服务并分配给成员，之后就能在这里直接聊天。':'请联系管理员为你的账号分配模型。'}/>}
         {!ready&&can('admin')&&<Btn variant="primary" onClick={()=>go('models')}>配置模型</Btn>}

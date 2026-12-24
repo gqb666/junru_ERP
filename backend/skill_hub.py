@@ -88,6 +88,22 @@ def get(skill_name, *, user=None):
     return item
 
 
+def selection(user, flags, sid):
+    """Resolve a user's explicit choice, without promoting SKILL.md into system instructions."""
+    item = get(sid, user=user)
+    need(not item["credentials"] or "shop" in flags, "当前账号无法使用这项店铺技能。", 403, "FORBIDDEN")
+    # Resolve by registered identifier every time, including after an approval.
+    # The actual document remains a normal load_skill result. Script access,
+    # merchant scope, credentials and confirmation stay with their own tools.
+    doc = Path(item["path"]) / "SKILL.md"
+    version = config.hash_body([sid, item["access"], item["credentials"],
+                                doc.read_text(encoding="utf-8-sig", errors="replace")])
+    reference = config.serialize({"id": sid})
+    return dict(id="hub:" + sid, name=item["name"][:50],
+                content="用户在技能库中选择了这项技能。按需调用 load_skill 读取方法，参数为 " + reference,
+                tools=[], builtin=False, status="已发布", version=version)
+
+
 def guide(item):
     return dict(id=item["id"], title=item["name"][:80], summary=item["description"][:240],
                 category=item["category"][:60], mode="mapped" if item["side_effect"] else "guide",

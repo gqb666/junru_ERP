@@ -1,10 +1,11 @@
 import {useEffect,useRef,useState} from 'react'
 import {ArrowUpRight,BookOpen,CalendarClock,Check,ChevronRight,Clock3,FolderClosed,ListChecks,Pause,Play,Plus,RefreshCw,Trash2} from 'lucide-react'
 import {api,asMsg,useApp,when} from './domain'
-import {Btn,Empty,Field,Find,FormError,IconBtn,PageTitle,Spin} from './ui'
+import {Btn,Empty,Field,Find,FormError,IconBtn,Spin} from './ui'
 import {rememberFolder,folderPath,useFolders} from './Folders'
 import {WorkDialog} from './Operations'
-import {readReply} from './useConversation'
+import {readReply,useConversation} from './useConversation'
+import {WorkspaceTitle,useWorkspace} from './Workspace'
 import './task-center.css'
 import {StudioDialog} from './Studio'
 import {Workflows} from './Workflows'
@@ -70,7 +71,9 @@ function skillDraft(run:Run){
 
 export function TaskCenter(){
  const [source,makeSkill]=useState<Run>()
- const {data:d,go,notice,can}=useApp()
+ const {data:d,notice,can}=useApp()
+ const chat=useConversation()
+ const {visit}=useWorkspace()
  const [section,pick]=useState<Section>('runs'),[runs,setRuns]=useState<Run[]>([])
  const [memories,setMemory]=useState<Memo[]>([]),[editor,edit]=useState<{item?:Memo}>()
  const [revision,revise]=useState(0),[busy,wait]=useState(false),[error,fail]=useState('')
@@ -104,11 +107,9 @@ export function TaskCenter(){
   return()=>{abort.abort();clearTimeout(timer)}
  },[section,revision,d.identity.id])
  function open(item:Pick<Run,'channel'|'thread'|'folder'|'profile'>){
-  const shop=item.channel==='agent1688'
-  const key=(shop?'junru:1688:':'junru:chat:')+d.identity.id+':'+(shop?d.shop_chat_scope:d.chat_scope)+(item.profile?':'+item.profile:'')
-  sessionStorage.setItem(key+':open-task',item.thread)
-  rememberFolder(d.identity.id,item.folder)
-  go(item.channel,item.profile?'profile:'+item.profile:undefined)
+  const current=chat.index.find(t=>t.id===item.thread&&t.channel===item.channel&&t.profile===item.profile)
+  if(!current?.running)rememberFolder(d.identity.id,item.folder)
+  visit(current||{id:item.thread,channel:item.channel,profile:item.profile,title:'',updated_at:'',pinned_at:''})
  }
  async function showAction(item:Run){
   try{
@@ -129,10 +130,10 @@ export function TaskCenter(){
    },'resume')
    if(!ac.signal.aborted)notice('任务已处理，可打开原对话查看。')
   }catch(e){if(!ac.signal.aborted)fail(asMsg(e))}
-  finally{controller.current=null;run('');refresh()}
+  finally{controller.current=null;run('');refresh();chat.refreshIndex()}
  }
  async function archive(item:Run){
-  try{await api('tasks/'+item.id+'/cancel',{version:item.version});refresh()}
+  try{await api('tasks/'+item.id+'/cancel',{version:item.version});refresh();chat.refreshIndex()}
   catch(e){fail(asMsg(e))}
  }
  async function adjust(item:Memo,action:string){
@@ -147,12 +148,12 @@ export function TaskCenter(){
  const matches=memories.filter(m=>[m.text,name(m)].join(' ').toLowerCase().includes(terms))
  const count=runs.filter(r=>r.status==='paused'||r.status==='approval').length
  return <>
-  <PageTitle title="任务中心" sub="仅本人可见">
+  <WorkspaceTitle title="任务中心">
    <IconBtn label="刷新任务" onClick={refresh}><RefreshCw size={16}/></IconBtn>
    {section==='workflows'&&<Btn variant="primary" onClick={()=>create(true)}><Plus size={16}/>新建工作流</Btn>}
    {section==='memory'&&(can('chat')||can('shop_chat'))&&<Btn variant="primary" onClick={()=>edit({})}><Plus size={16}/>新增记忆</Btn>}
-  </PageTitle>
-  <div className="card tasks-board">
+  </WorkspaceTitle>
+  <div className="directory-body tasks-board">
    <div className="tasks-top">
     <div className="tasks-tabs">
      <button aria-pressed={section==='runs'} onClick={()=>{pick('runs');filter('')}}><ListChecks size={16}/>任务记录{!!count&&<span>{count}</span>}</button>

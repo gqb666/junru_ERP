@@ -1,0 +1,287 @@
+// The same signed-in tab visits the actual pages. No outbound calls or live merchant data.
+const fs=require('node:fs')
+const path=require('node:path')
+const assert=require('node:assert/strict')
+const {chromium}=require('playwright')
+const {origin,ticket,output,reviewer,ids}=JSON.parse(fs.readFileSync(0,'utf8'))
+const waitForRoom=require('./ui_capacity.cjs')
+const button=(root,name)=>root.getByRole('button',{name,exact:true})
+const see=locator=>locator.first().waitFor({state:'visible'})
+const screens=[],errors=[]
+
+async function check(){
+ const browser=await chromium.launch({headless:true,
+  executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  args:['--disable-background-networking','--renderer-process-limit=2']})
+ const context=await browser.newContext({viewport:{width:1440,height:900},locale:'zh-CN',
+  timezoneId:'Asia/Shanghai',colorScheme:'dark',reducedMotion:'reduce',serviceWorkers:'block'})
+ await context.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort())
+ const page=await context.newPage()
+ page.on('response',r=>{if(r.status()>=400&&r.status()!==401)errors.push(r.status()+' '+new URL(r.url()).pathname)})
+ page.on('pageerror',e=>errors.push(e.message))
+ page.setDefaultTimeout(7200)
+ const main=page.locator('#main-view')
+ const rail=page.locator('.unified-history')
+ const nav=rail.getByRole('navigation',{name:'工作区导航'})
+ const compose=main.locator('.chat-compose textarea')
+ const thread=name=>rail.locator('.chat-thread').filter({hasText:name}).first()
+ const hash=()=>new URL(page.url()).hash
+ const click=(name,root=page)=>button(root,name).click()
+ const dialog=page.locator('dialog[open]').last()
+ const userText='请核对第二批交货时间，保留之前的报价。'
+ const original='#chat/'+reviewer
+ const routes=[
+  ['我的智能体','studio'],['技能库','skills'],['MCP 接入','agents'],['任务中心','tasks'],['我的文件','files']
+ ]
+ let initial
+ async function shot(name){
+  await page.evaluate(()=>document.fonts.ready)
+  await page.waitForTimeout(170)
+  await page.screenshot({path:path.join(output,name+'.png'),animations:'disabled',caret:'hide'})
+ }
+ async function openRail(){
+  if(await rail.isVisible())return
+  const label=await button(main,'历史会话').isVisible()?'历史会话':await button(main,'打开导航').isVisible()?'打开导航':'切换侧边栏'
+  await click(label)
+  await see(nav)
+ }
+ async function navigate(name){
+  await openRail()
+  await click(name,nav)
+ }
+ async function checkSurface(name){
+  await see(main.getByRole('heading',{level:1,name,exact:true}))
+  await page.waitForTimeout(130)
+  assert(await rail.evaluate((node,original)=>node===original,initial),'replaced rail '+name)
+  assert.equal(await page.locator('.sidebar,.mobile-mask').count(),0)
+  assert.equal(await main.locator('.card,.skill-grid').count(),0,name)
+  const metrics=await page.evaluate(()=>{
+   const nodes=[...document.querySelectorAll('body,#main-view,.workspace-title,.directory-body,.resource-row,.resource-actions,.tasks-top,.file-directory,.directory-options,.rail-content,.chat-history-item')]
+   const clipped=nodes.filter(n=>n.clientWidth&&n.scrollWidth>n.clientWidth+2)
+   const controls=[...document.querySelectorAll('main .workspace-title button,main .resource-actions button,main .directory-tools button,main .tasks-top button')]
+     .filter(n=>n.getClientRects().length)
+   const rects=controls.map(n=>n.getBoundingClientRect())
+   const crosses=rects.some((a,i)=>rects.some((b,j)=>i<j&&Math.min(a.right,b.right)-Math.max(a.left,b.left)>1
+     &&Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>1))
+   return {theme:document.documentElement.dataset.theme,width:innerWidth,controls:controls.length,
+    over:rects.some(b=>b.left< -1||b.right>innerWidth+1),crosses,
+    clipped:clipped.map(n=>[n.className,n.scrollWidth,n.clientWidth])}
+  })
+  screens.push({...metrics,name})
+  assert(!metrics.over&&!metrics.crosses&&!metrics.clipped.length, name+' '+JSON.stringify(metrics))
+ }
+ async function checkDraft(){
+  await see(main.locator('.chat-markdown').filter({hasText:'合同约定分两批交货'}))
+  assert.equal(hash(),original)
+  assert.equal(await compose.inputValue(),userText)
+  await see(main.locator('.chat-file-well').getByText('合同附件.txt',{exact:true}))
+  const result=await compose.evaluate(n=>[getComputedStyle(n).color,getComputedStyle(n).webkitTextFillColor,
+   getComputedStyle(document.querySelector('.chat-stage')).color])
+  assert.equal(result[0],result[2])
+  assert.equal(result[1],result[2])
+ }
+ try{
+  await waitForRoom(page,190)
+  await page.goto(origin+'/#launch='+ticket)
+  await see(main)
+  await see(nav)
+  initial=await rail.elementHandle()
+  await shot('01-业务主界面')
+  await navigate('智能体对话')
+  await see(thread('核对交货'))
+  await thread('核对交货').click()
+  await see(main.getByText('合同约定分两批交货。',{exact:false}))
+  await compose.fill(userText)
+  await main.locator('input[type=file]').first().setInputFiles({name:'合同附件.txt',mimeType:'text/plain',buffer:Buffer.from('交货单')})
+  await checkDraft()
+  await shot('02-对话草稿')
+  await click('快速新建智能体',nav)
+  await see(dialog)
+  assert.equal(hash(),original)
+  await click('取消',dialog)
+  await checkDraft()
+  await navigate('我的智能体')
+  await see(button(main,'新建智能体'))
+  await see(thread('核对交货').getByText('草稿',{exact:true}))
+  await navigate('技能库')
+  await see(button(main,'新建技能'))
+  await page.goBack()
+  await see(button(main,'新建智能体'))
+  await page.goBack()
+  await checkDraft()
+  await page.goForward()
+  await see(main.getByRole('heading',{name:'我的智能体',exact:true}))
+  await click('返回对话',main)
+  await checkDraft()
+  console.log('PASS native Back and Forward, quick creation stays in place, correct draft marker')
+  for(const [i,[name,key]] of routes.entries()){
+   await navigate(name)
+   await checkSurface(name)
+   assert.equal(hash(),'#'+key)
+   assert.equal(await button(nav,name).getAttribute('aria-current'),'page')
+   await shot('0'+(3+i)+'-'+key)
+   await click('返回对话',main)
+   await checkDraft()
+  }
+  await navigate('业务工作台')
+  await see(button(nav,'销售台账'))
+  await shot('08-展开业务')
+  assert.equal(hash(),original)
+  assert.equal(await page.locator('.sidebar,.mobile-mask,[aria-modal=true]:visible').count(),0)
+  await navigate('销售台账')
+  await see(main.getByRole('heading',{name:'销售台账'}))
+  await navigate('智能体对话')
+  await checkDraft()
+  await click('新任务',nav)
+  await see(main.locator('.chat-empty'))
+  assert.equal(await compose.inputValue(),'')
+  await thread('核对交货').click()
+  await checkDraft()
+  await thread('保温管规格').click()
+  await see(main.getByText('先确认保温厚度。'))
+  assert.equal(await compose.inputValue(),'')
+  assert.equal(await main.locator('.chat-file-well').count(),0)
+  await compose.fill('这条仅属于客服')
+  await thread('核对交货').click()
+  await checkDraft()
+  await navigate('我的文件')
+  const fileRow=main.getByRole('row').filter({hasText:'交货计划.md'})
+  await click('用于对话',fileRow)
+  await checkDraft()
+  await see(main.locator('.chat-file-well').getByText('交货计划.md',{exact:true}))
+  await navigate('技能库')
+  const custom=main.locator('.resource-row').filter({hasText:'周报整理'})
+  await click('立即使用',custom)
+  await checkDraft()
+  await see(main.locator('.chat-skill-pill').filter({hasText:'周报整理'}))
+  await navigate('任务中心')
+  const run=main.locator('.task-row').filter({hasText:'核对交货时间'})
+  await click('查看对话',run)
+  await checkDraft()
+  await see(main.locator('.chat-skill-pill').filter({hasText:'周报整理'}))
+  await shot('09-带回原对话')
+  const posted=page.waitForRequest(r=>r.method()==='POST'&&r.url().endsWith('/chat/stream'))
+  await click('发送',main)
+  const payload=(await posted).postDataJSON()
+  assert.equal(payload.thread_id,ids[6])
+  assert.equal(payload.profile,reviewer)
+  assert.equal(payload.attachments.length,2)
+  assert.equal(payload.text,userText)
+  assert(payload.skill)
+  await see(main.getByText('已接续原会话，排期已核对。'))
+  assert.equal(await compose.inputValue(),'')
+  await navigate('技能库')
+  await click('立即使用',main.locator('[data-item-id="1688-common-html-report-generator"]'))
+  await see(main.locator('.chat-skill-pill'))
+  await compose.fill('生成交付页')
+  await click('发送',main)
+  await see(main.getByText('已加载所选技能。'))
+  await navigate('我的智能体')
+  await click('快速新建智能体',nav)
+  await see(dialog)
+  await click('取消',dialog)
+  await click('快速新建智能体',nav)
+  await see(dialog)
+  await click('取消',dialog)
+  await navigate('MCP 接入')
+  await click('令牌与工具',main)
+  await see(button(main,'创建令牌'))
+  assert.equal(await main.locator('.card').count(),0)
+  await click('返回 MCP 接入',main)
+  await click('查看工具',main)
+  await see(page.getByText('query_project',{exact:true}))
+  await page.keyboard.press('Escape')
+  await navigate('智能体对话')
+  await see(compose)
+  await compose.fill('等候核对本周排期')
+  await click('发送',main)
+  await see(rail.locator('.chat-thread-spinner'))
+  await navigate('我的文件')
+  await see(rail.locator('.chat-thread-spinner'))
+  await shot('10-文件与后台任务')
+  await navigate('任务中心')
+  await click('返回对话',main)
+  await see(main.locator('.chat-turn').last().getByText('已接续原会话，排期已核对。'))
+  await rail.locator('.chat-thread-spinner').waitFor({state:'detached'})
+  await thread('保温管规格').click()
+  await see(main.getByText('先确认保温厚度。'))
+  assert.equal(await compose.inputValue(),'这条仅属于客服')
+  // Delay a thread body. A fast follow-up click must win even before the first GET returns.
+  const slow='**/api/chat/history?*thread='+ids[0]+'*'
+  let entered
+  const started=new Promise(resolve=>{entered=resolve})
+  let release
+  const gate=new Promise(resolve=>{release=resolve})
+  await page.route(slow,async r=>{entered();await gate;await r.continue().catch(()=>{})})
+  await thread('十二月跨部门').click()
+  await Promise.race([started,page.waitForTimeout(3500).then(()=>{throw Error('first history click did not start')})])
+  await thread('发货清单与备货').click()
+  release()
+  await see(main.getByText('请复核清单。'))
+  await page.unroute(slow)
+  assert.equal(await main.getByText('已核对日程。').count(),0)
+  await thread('保温管规格').click()
+  await see(main.getByText('先确认保温厚度。'))
+  assert.equal(await compose.inputValue(),'这条仅属于客服')
+  console.log('PASS most recent click wins over delayed transcript reads')
+  await thread('发货清单与备货').click()
+  await see(main.getByText('请复核清单。'))
+  const row=thread('发货清单与备货').locator('..')
+  await row.hover()
+  await click('会话操作',row)
+  await page.getByRole('menuitem',{name:'删除会话',exact:true}).click()
+  await click('确认删除',row)
+  await row.waitFor({state:'detached'})
+  await see(main.locator('.chat-empty'))
+  assert(await button(nav,'新任务').isEnabled())
+  await compose.fill('删除一条模拟会话后继续提问')
+  await click('发送',main)
+  await see(main.getByText('已接续原会话，排期已核对。'))
+  await thread('保温管规格').click()
+  await see(main.getByText('先确认保温厚度。'))
+  assert.equal(await compose.inputValue(),'这条仅属于客服')
+  console.log('PASS deleting the active thread unlocks a new task without mixing drafts')
+  console.log('PASS real navigation, retained rail node, drafts, different profiles, two file handles, skills, task and background stream')
+  for(const theme of ['dark','light']){
+   await page.setViewportSize({width:1440,height:900})
+   if(theme!==await page.locator('html').getAttribute('data-theme'))await click('切换浅色模式')
+   for(const width of [1366,1081,1024,768,414,390,360,320]){
+    await page.setViewportSize({width,height:width>730?900:844})
+    await page.waitForTimeout(160)
+    for(const [name,key] of routes){
+     await navigate(name)
+     await checkSurface(name)
+     if(key==='files'){
+      const use=button(main.getByRole('row').filter({hasText:'交货计划.md'}),'用于对话')
+      await see(use)
+      assert(await use.evaluate(el=>el.getBoundingClientRect().right<=innerWidth))
+     }
+     if(width===390||width===1366&&theme==='light')await shot([width,theme,key].join('-'))
+    }
+    await navigate('智能体对话')
+    await see(compose)
+    assert.equal(await compose.inputValue(),'这条仅属于客服')
+    if(width===390){
+     await openRail()
+     await shot(width+'-'+theme+'-rail')
+     await navigate('业务工作台')
+     await see(button(nav,'销售台账'))
+     await navigate('销售台账')
+     await see(main.getByRole('heading',{name:'销售台账'}))
+     await navigate('智能体对话')
+     await see(compose)
+    }
+   }
+  }
+  assert.deepEqual(errors,[])
+  console.log('PASS directory checks',screens.length)
+ }catch(e){
+  console.error('Unexpected responses',errors)
+  await shot('failed')
+  throw e
+ }finally{
+  fs.writeFileSync(path.join(output,'navigation.json'),JSON.stringify(screens,null,2))
+  await browser.close()
+ }
+}
+check().catch(e=>{console.error(e);process.exitCode=1})

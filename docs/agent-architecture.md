@@ -1,4 +1,4 @@
-# 君如协同 4.4.0 · 对话与执行
+# 君如协同 4.4.1 · 对话与执行
 
 ## 4.3.5 的调用路径
 
@@ -17,7 +17,7 @@ flowchart LR
 
 已观察到三类问题。首次确认时尚无会话记录，旧流程可能找不到原任务。重复查询可能连同其他工具一起关闭。保存一条回复也可能让没有生成文件的任务显示为完成。
 
-## 4.4.0 的调用路径
+## 4.4.1 的调用路径
 
 ```mermaid
 flowchart TD
@@ -37,6 +37,12 @@ flowchart TD
   D --> B[聊天、任务中心和工作流]
 ```
 
+### 一套导航如何承接不同工作
+
+`Shell` 在每个页面使用同一个侧栏。页面切换只替换右侧内容，业务分组在原位展开。会话状态由 `ConversationProvider` 管理，`WorkspaceProvider` 管理草稿、附件和侧栏开关。组件按登录身份与权限范围重建。标题索引在切页时复用，进入具体会话时仍重新鉴权，已过期的页面请求和较早的会话读取会被取消。
+
+技能库的目录选择仅传递注册编号。服务端检查用户能否读取对应技能，在后续执行前复核版本。模型通过现有 `load_skill` 按需读取文档，写操作继续使用原工具的确认策略。文件页只向当前草稿加入本人可用的文件引用。
+
 ### 员工看到的变化
 
 - [会话导航](../backend/thread_index.py)只汇总当前用户能打开的标题、状态和归属。点击后按原来的助手、店铺范围和会话号取正文。按助手分组和按最近时间排列共用数据。历史正文不跨角色拼接。
@@ -53,6 +59,7 @@ flowchart TD
 
 ### 复现方法
 
+- [跨页面导航流程](../tests/ui_navigation.py)使用同一份模拟会话，在业务表、对话和五个工具页之间逐个点击并返回。检查草稿和附件隔离、任务所属会话、浏览器前进后退、延迟回执、窄屏按钮和两种主题。构建完成后运行 `python -B -m pytest -q -p no:cacheprovider tests/ui_navigation.py`。
 - [端到端会话流程](../tests/ui_conversations.py)在临时 SQLite 上用浏览器点击与下载，覆盖混排历史、置顶、切换、运行时补充、停止续做、确认、工作簿版本和隔离预览。先构建 web，再显式运行 `python -B -m pytest -q -p no:cacheprovider tests/ui_conversations.py`。本机需有 Node.js、Playwright 和 Chrome。可通过 `JUNRU_EVIDENCE` 指定截图输出目录。
 - [五类模拟任务](../tests/agent_observations.py)可用 `python -B -m pytest -q -s -p no:cacheprovider tests/agent_observations.py` 复测。每类三种表述，固定模型事件和数据，记录模型请求及工具调用次数、请求字节、进度、第一份可用结果、首段正文、可下载时间和结束时间。只测本地运行时行为，不能据此评估真实模型决策、计费或公网速度。
 - [工作簿版本](../backend/workbook_revisions.py)按本会话、工作区和成员授权选择已有成品。补列时另存，重新核对原表结构和公式缓存。[文件架](../backend/artifacts.py)在校验通过前隐藏新成品，失败的文件不会出现在下载列表。

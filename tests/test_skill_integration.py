@@ -61,6 +61,28 @@ def test_skill_script_required_parameters_and_write_confirmation(web, provider, 
     assert not calls
 
 
+@pytest.mark.parametrize("as_shop", [False, True])
+def test_direct_selection_uses_registered_id_and_existing_grants(web, provider, platform, as_shop):
+    allow3(web)
+    provider.reply(fn("load_skill", id=HTML))
+    provider.reply("已读取报告说明。")
+    result = (shop if as_shop else ask)(web, "按选择的技能处理", skill="hub:" + HTML)
+    assert result["skill"] == skill_hub.get(HTML)["name"][:50]
+    request = provider.requests[0]
+    assert HTML in request["messages"][0]["content"]
+    assert any(t["function"]["name"] == "web_search" for t in request["tools"])
+    assert provider.facts()[0]["data"]["id"] == HTML and not platform.calls
+
+
+def test_selection_cannot_restore_disabled_or_inaccessible_skill(web, provider):
+    post(web, skill="hub:../arbitrary", status=404)
+    web.post("work/skill-hub-state", dict(id=HTML, enabled=False))
+    post(web, skill="hub:" + HTML, status=404)
+    web.use("S01")
+    post(web, skill="hub:" + HTML, status=403)
+    assert not provider.requests
+
+
 def test_reference_must_belong_to_current_skill():
     with pytest.raises(Rule):
         skill_hub.load(HTML, reference="../1688-item-select/SKILL.md")

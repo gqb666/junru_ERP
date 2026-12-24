@@ -25,13 +25,12 @@ const state=async(month='2027-09')=>{
  assert.equal(data.identity.id,id)
  return data
 }
-// The ERP menu now links to one chat workspace. Choose a channel from its
-// switcher instead of pretending the old sidebar has three chat entries.
+// Use the shared rail to resume the last assistant, then choose a different
+// channel only when this particular exercise needs it.
 async function assistant(chat,name){
  if(!await chat.locator('.chat-page').count()){
   const rail=chat.getByRole('navigation',{name:'工作区导航'})
-  const group=rail.locator('.group-trigger').filter({hasText:/^智能体/})
-  if(await group.getAttribute('aria-expanded')!=='true')await group.click()
+  if(!await rail.isVisible())await click('切换侧边栏',chat)
   await click('智能体对话',rail)
  }
  await show(btn('切换助手',chat))
@@ -42,8 +41,8 @@ async function assistant(chat,name){
  await show(chat.locator('.assistant-switcher').filter({hasText:name}))
 }
 async function businessPage(chat,name){
- await click('业务工作台',chat)
  const nav=chat.getByRole('navigation',{name:'工作区导航'})
+ if(!await nav.isVisible())await click('历史会话',chat)
  const group=nav.locator('.group-trigger').filter({hasText:/^业务工作台/})
  if(await group.getAttribute('aria-expanded')!=='true')await group.click()
  await click(name,nav)

@@ -1,10 +1,12 @@
 import {useEffect,useRef,useState} from 'react'
-import {FolderInput,ArrowDownToLine,FileSpreadsheet,FileText,Trash2} from 'lucide-react'
+import {FolderInput,ArrowDownToLine,FileSpreadsheet,FileText,MessageSquarePlus,Trash2} from 'lucide-react'
 import {api,asMsg,when,useApp,type AnyRow,type OutputFile,type ChartData,type WorkProduct} from './domain'
-import {Btn,Empty,Field,Find,FormError,IconBtn,Notice,PageTitle,Spin,Table} from './ui'
+import {Btn,Empty,Field,Find,FormError,IconBtn,Notice,Spin,Table} from './ui'
 import {Chart,FileCard} from './WorkChart'
 import {WorkDialog} from './Operations'
 import {FolderBar,OrganizeFile,useFolders,folderPath} from './Folders'
+import {WorkspaceTitle,useWorkspace} from './Workspace'
+import {useConversation} from './useConversation'
 
 const formats:Record<string,string>={accio:'云端技能',chart:'图表',workbook:'工作簿',uploaded:'上传',assistant:'智能体生成',program:'脚本输出',project:'开发项目'}
 const toolCall=<T=AnyRow,>(tool:string,args:AnyRow)=>api<T>('work/tool',{tool,args})
@@ -66,6 +68,17 @@ function Preview({item,close,remove,refresh}:{item:OutputFile;close:()=>void;rem
 }
 export function FileDesk(){
  const {can,data:d,notice}=useApp()
+ const {attach,uploads}=useWorkspace()
+ const chat=useConversation()
+ const mayAttach=can('query')&&!!chat.assistant&&d.model.mode==='remote'
+ const usable=(file:OutputFile)=>mayAttach&&['pdf','xlsx','txt','md','csv','tsv','json'].includes(file.kind)
+ function attachButton(file:OutputFile){
+  if(!usable(file))return null
+  return <Btn className="sm use-in-chat" variant="link" disabled={chat.locked||uploads.uploading}
+   title="附加到当前对话" onClick={e=>{e.stopPropagation();attach(file)}}>
+   <MessageSquarePlus size={15}/>用于对话
+  </Btn>
+ }
  const browser=useFolders(false)
  const [editing,edit]=useState<OutputFile>()
  const [items,set]=useState<OutputFile[]>([]),[err,fail]=useState(''),[loading,wait]=useState(true)
@@ -89,11 +102,13 @@ export function FileDesk(){
  }
  const term=filter.trim().toLowerCase()
  const rows=items.filter(f=>term?f.name.toLowerCase().includes(term):f.folder===browser.directory)
- if(!can('files'))return <><PageTitle title="我的文件" sub="个人工作目录"/><section className="card"><FolderBar browser={browser} items={[]}/>
+ if(!can('files'))return <><WorkspaceTitle title="我的文件"/><section className="directory-body file-directory"><FolderBar browser={browser} items={[]}/>
   <Empty title="工作目录已分配" help="可在智能体中切换工作区。保存成果需开启个人文件权限。"/></section></>
  return <>
-  <PageTitle title="我的文件" sub="仅本人可见"/>
-  <section className="card">
+  <WorkspaceTitle title="我的文件">
+   <small>仅本人可见</small>
+  </WorkspaceTitle>
+  <section className="directory-body file-directory">
    <FolderBar browser={browser} items={items}/>
    <div className="table-tools">
     <Find value={filter} on={search} placeholder="搜索全部文件"/>
@@ -101,10 +116,18 @@ export function FileDesk(){
    </div>
    <FormError value={err}/>
    <Table rows={rows} rowKey={r=>r.id} onRow={preview} columns={[
-    {title:'文件名',sort:r=>r.name,render:r=><div><button className="jr-filename" onClick={()=>preview(r)}>{r.kind==='xlsx'?<FileSpreadsheet size={17}/>:<FileText size={17}/>}{r.name}</button>{term&&<button className="dir-target" onClick={e=>{e.stopPropagation();browser.select(r.folder);search('')}}><FolderInput size={13}/><span>{folderPath(browser.tree,r.folder)}</span></button>}</div>},
+    {title:'文件名',cl:'file-name-cell',priority:0,sort:r=>r.name,render:r=><div>
+     <button type="button" className="jr-filename" onClick={e=>{e.stopPropagation();preview(r)}}>
+      {r.kind==='xlsx'?<FileSpreadsheet size={17}/>:<FileText size={17}/>}<span>{r.name}</span>
+     </button>
+     {term&&<button type="button" className="dir-target" onClick={e=>{e.stopPropagation();browser.select(r.folder);search('')}}>
+      <FolderInput size={13}/><span>{folderPath(browser.tree,r.folder)}</span></button>}
+    </div>},
+    ...(mayAttach?[{title:'对话',cl:'file-attach-cell',priority:1,render:(r:OutputFile)=>attachButton(r)||'—'}]:[]),
     {title:'来源',render:r=>formats[r.source]||r.source},{title:'文件大小',sort:r=>r.size,render:r=>r.size<1024?r.size+' B':(r.size/1024).toFixed(1)+' KB'},
     {title:'保存时间',sort:r=>r.created,render:r=>when(r.created)},
-    {title:'操作',render:r=><div className="actions" onClick={e=>e.stopPropagation()}><a href={'/api/work/files/'+r.id} className="btn link sm" download><ArrowDownToLine size={15}/>下载</a>
+    {title:'操作',render:r=><div className="actions" onClick={e=>e.stopPropagation()}>
+     <a href={'/api/work/files/'+r.id} className="btn link sm" download><ArrowDownToLine size={15}/>下载</a>
      <IconBtn label="整理文件" onClick={()=>edit(r)}><FolderInput size={15}/></IconBtn>
      <IconBtn label="删除文件" onClick={()=>confirm(r)}><Trash2 size={15}/></IconBtn></div>},
    ]} empty={loading?<Spin/>:<Empty title={filter?'没有匹配的文件':'暂无文件'} help="聊天生成的图表、工作簿和文档会保存在这里。"/>}/>

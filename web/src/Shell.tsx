@@ -1,5 +1,7 @@
-import {createContext,useContext,ReactNode,useState,useEffect,useRef} from 'react'
-import {motion,AnimatePresence} from 'motion/react'
+import {ReactNode,useState,useEffect,useRef} from 'react'
+import {ChatHistory} from './ChatHistory'
+import {StudioDialog} from './Studio'
+import {isConversation,isDirectory,useWorkspace} from './Workspace'
 import {ExportButton} from './WorkChart'
 import {ListChecks,Sun,Moon,Bot,Megaphone,ChartNoAxesCombined,Store,FolderClosed,MessagesSquare,Blocks,Shield,BookOpen,BriefcaseBusiness,ChartColumn,Check,ChevronDown,ChevronRight,ClipboardCheck,Coins,Command,Database,FileClock,Files,FolderOpen,History,KeyRound,Layers,LogOut,Menu,MessageSquareText,Network,PanelLeft,Plug,Plus,RefreshCw,Search,ShieldCheck,Settings2,SlidersHorizontal,Table2,Target,UserRoundCog,Users,Wallet,X,type LucideIcon} from 'lucide-react'
 import {usableAsset,Route,Right,useApp,Snapshot,Panel,isMatch,Staff,asMsg,api,cash} from './domain'
@@ -44,55 +46,65 @@ export function firstPage(d:Snapshot):Route{
  const visible=pages.filter(p=>d.rights.includes(p.right))
  return visible.find(p=>p.id===initial)?.id||visible[0]?.id||'empty'
 }
-function Sidebar({close}:{close:()=>void}){
- const {data:d,route,tab,go,can,busy}=useApp()
- const active=collections.find(g=>g.pages.some(x=>x.id===route||(route==='agent1688'&&x.id==='chat')))?.id||'sales'
- const [expanded,set]=useState<string[]>(Array.from(new Set(['sales','management',...(d.identity.role==='ops'?['marketing']:[]),active])))
- useEffect(()=>{set(prev=>Array.from(new Set([...prev,active])))},[active,route])
- const nav=useRef<HTMLElement>(null)
+function BusinessLinks(){
+ const {data:d,route,go,can}=useApp()
+ const groups=collections.filter(group=>group.id!=='agent')
+ const active=groups.find(group=>group.pages.some(p=>p.id===route))?.id||(route==='drafts'?'sales':'')
+ const [open,setOpen]=useState(!!active)
+ const [expanded,setExpanded]=useState<string[]>(active?[active]:[])
+ const root=useRef<HTMLElement>(null)
+ const {setDrawer}=useWorkspace()
  useEffect(()=>{
-   const timer=window.setTimeout(()=>{
-     const host=nav.current,item=host?.querySelector<HTMLElement>('[aria-current="page"]')
-     if(!host||!item)return
-     const outer=host.getBoundingClientRect(),inner=item.getBoundingClientRect()
-     if(inner.bottom>outer.bottom-8||inner.top<outer.top+8){
-       host.scrollTo({top:host.scrollTop+inner.top-outer.top-(outer.height-inner.height)/2,
-         behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})
-     }
-   },225)
-   return()=>clearTimeout(timer)
- },[route,tab])
+  setOpen(!!active)
+  if(active)setExpanded(prev=>prev.includes(active)?prev:[...prev,active])
+ },[active])
+ useEffect(()=>{
+  if(!open||!active)return
+  const id=requestAnimationFrame(()=>root.current?.querySelector('[aria-current="page"]')?.scrollIntoView({block:'nearest'}))
+  return()=>cancelAnimationFrame(id)
+ },[route,open,active])
  const counts:Partial<Record<Route,number>>={
    deals:d.identity.role==='ops'&&can('verify_contracts')?d.contract_orders.filter(o=>o.signed_on.startsWith(d.month)&&!o.deal?.match?.verified).length:0,
    approval:d.review_orders.filter(o=>o.status==='待审核').length,
    drafts:d.drafts.filter(i=>i.status==='待确认').length,
-   clients:d.customers.filter(i=>i.stage==='待接收').length,inquiries:d.inquiries.filter(i=>i.status==='待核').length,
+   clients:d.customers.filter(i=>i.stage==='待接收').length,
+   inquiries:d.inquiries.filter(i=>i.status==='待核').length,
  }
- return <aside className="sidebar">
-  <div className="brand"><Mark size={37}/>君如协同<IconBtn className="mobile-show" label="收起导航" onClick={close}><X size={20}/></IconBtn></div>
-  <nav ref={nav} aria-label="工作区导航">{collections.map(g=>{
-   const entries=g.pages.filter(p=>can(p.right)||p.id==='chat'&&can('shop_chat'))
-   if(!entries.length)return null
-   const open=expanded.includes(g.id)
-   const count=entries.reduce((s,i)=>s+(counts[i.id]||0),0)
-   return <section className={'collection'+(open?' expanded':'')+(active===g.id?' current':'')} key={g.id}>
-    <button type="button" aria-expanded={open} className="group-trigger" onClick={()=>set(p=>p.includes(g.id)?p.filter(v=>v!==g.id):[...p,g.id])}>
-      <g.icon size={17}/><span>{g.title}</span>{!open&&count>0&&<b>{count}</b>}<ChevronDown className="turn" size={15}/>
-    </button>
-    <AnimatePresence initial={false}>{open&&<motion.div initial={{height:0,opacity:0}} animate={{height:'auto',opacity:1}} exit={{height:0,opacity:0}} transition={{duration:.2,ease:[.2,.8,.3,1]}} className="links">
-    {entries.map(i=>{
-      const target=i.id==='chat'&&!can('chat')?'agent1688':i.id
-      const active=i.id===route||(i.id==='chat'&&route==='agent1688')
-      return <button type="button" key={i.id} aria-current={active?'page':undefined} onClick={()=>{go(target);close()}}>
-       {active&&<span className="active-bg"/>}
-       <i.icon size={16}/><span>{i.title}</span>{!!counts[i.id]&&<b>{counts[i.id]}</b>}
-      </button>
-    })}</motion.div>}</AnimatePresence>
-   </section>
-  })}</nav>
-  <div className="plant"><img src="/plant.svg" alt=""/></div>
-  <div className="org"><span className="org-icon"><Layers size={19}/></span><div>{d.workspace.name}<small>JINCHENG 02</small></div></div>
- </aside>
+ function links(items:Page[]){
+  return <div className="workspace-links">{items.map(item=>
+   <button type="button" key={item.id} aria-current={item.id===route?'page':undefined}
+    onClick={()=>{go(item.id);setDrawer(false)}}>
+    <item.icon size={15}/><span>{item.title}</span>
+    {!!counts[item.id]&&<b>{counts[item.id]}</b>}
+   </button>)}</div>
+ }
+ const sales=pages.filter(p=>(p.id==='drafts'||groups[0].pages.includes(p))&&can(p.right))
+ const rest=groups.slice(1).map(g=>({...g,pages:g.pages.filter(p=>can(p.right))})).filter(g=>g.pages.length)
+ if(!sales.length&&!rest.length)return null
+ const badge=(items:Page[])=>items.reduce((sum,p)=>sum+(counts[p.id]||0),0)
+ const todo=badge([...sales,...rest.flatMap(g=>g.pages)])
+ return <section className="business-tree" ref={root}>
+  <button type="button" className="group-trigger" aria-expanded={open} aria-label="业务工作台"
+   aria-controls="workspace-business" onClick={()=>setOpen(x=>!x)}>
+   <BriefcaseBusiness size={17}/><span>业务工作台</span>
+   {!open&&todo>0&&<b>{todo}</b>}<ChevronDown className="turn" size={14}/>
+  </button>
+  <div id="workspace-business" hidden={!open}>
+   {links(sales)}
+   {rest.map(group=>{
+    const expandedNow=expanded.includes(group.id)
+    const count=badge(group.pages)
+    return <section className="business-group" key={group.id}>
+     <button type="button" className="group-trigger" aria-expanded={expandedNow}
+      onClick={()=>setExpanded(current=>expandedNow?current.filter(id=>id!==group.id):[...current,group.id])}>
+      <group.icon size={16}/><span>{group.title}</span>
+      {!expandedNow&&count>0&&<b>{count}</b>}<ChevronDown className="turn" size={14}/>
+     </button>
+     {expandedNow&&links(group.pages)}
+    </section>
+   })}
+  </div>
+ </section>
 }
 type Theme='dark'|'light'
 function colorScheme():Theme{
@@ -150,39 +162,33 @@ export function Profile({workspace=false}:{workspace?:boolean}={}){
    </div>}
  </div>
 }
-const WorkspaceMenu=createContext<()=>void>(()=>{})
-export const useWorkspaceMenu=()=>useContext(WorkspaceMenu)
-
 export function Shell({children,online,aiOpen,panels}:{children:ReactNode;online:boolean;aiOpen:boolean;panels:ReactNode}){
  const {data:d,go,show,can,route,tab,refresh,busy,assistant}=useApp()
- const [hidden,setHidden]=useState(false),[drawer,slide]=useState(false)
+ const {small,open,setOpen,close,quick,closeEditor}=useWorkspace()
  const group=collections.find(g=>g.pages.some(p=>p.id===route||(route==='agent1688'&&p.id==='chat')))||{title:'工作区'}
  const name=d.personal.find(s=>s.kind==='agent'&&tab==='profile:'+s.id&&usableAsset(s))?.name||(route==='agent1688'?'1688 智能体':pages.find(i=>i.id===route)?.title||'暂无页面')
  useEffect(()=>{document.title=name+' · 君如协同'},[name])
- useEffect(()=>{
-  const esc=(e:KeyboardEvent)=>{if(e.key==='Escape')slide(false)}
-  window.addEventListener('keydown',esc)
-  return()=>window.removeEventListener('keydown',esc)
- },[])
- const chatView=route==='chat'||route==='agent1688'
- function toggle(){if(chatView||window.innerWidth<=880)slide(!drawer);else setHidden(!hidden)}
- return <WorkspaceMenu.Provider value={toggle}><div className={'frame'+(chatView?' chat-frame':hidden?' compact':'')+(drawer?' nav-open':'')+(aiOpen?' ai-open':'')}>
-   {drawer&&<button type="button" aria-label="关闭菜单" className="mobile-mask" onClick={()=>slide(false)}/>}
-   {(!chatView||drawer)&&<Sidebar close={()=>slide(false)}/>}
-   <div className="workspace">
-    {!chatView&&<header className="top">
+ const chatView=isConversation(route)
+ const directory=isDirectory(route)
+ const layout='frame unified-frame'+(chatView?' chat-frame':directory?' directory-frame':' business-frame')+
+  (open?' history-open':'')+(aiOpen?' ai-open':'')
+ return <div className={layout}>
+   {open&&small&&<button type="button" aria-label="关闭菜单" tabIndex={-1} className="workspace-mask" onClick={close}/>}
+   <ChatHistory business={<BusinessLinks/>} footer={<><Profile workspace/><ThemeToggle/></>}/>
+   <div className="workspace" inert={small&&open}>
+    {!chatView&&!directory&&<header className="top">
       <div className="crumb">
-       <IconBtn label="切换侧边栏" onClick={toggle}><PanelLeft size={18}/></IconBtn>
+       <IconBtn label="切换侧边栏" onClick={()=>setOpen(!open)}><PanelLeft size={18}/></IconBtn>
        <span className="crumb-org">{d.workspace.name}</span><ChevronRight className="crumb-org" size={14}/><b>{group.title}</b><ChevronRight className="crumb-next" size={14}/><strong>{name}</strong>
       </div>
       <div className="tools">
        <button type="button" title="搜索与快速跳转" aria-label="全局搜索" className="global-search" onClick={()=>show('palette')}><Search size={15}/><span>搜索</span> <kbd>Ctrl K</kbd></button>
        <span className={'status-dot'+(!online?' offline':'')} title={online?(d.site==='cloud'?'云服务器运行 · 独立 MySQL 测试库':d.storage==='mysql-test'?'本机运行 · 远程 MySQL 测试库':'本地 SQLite · 模拟数据'):'连接暂时中断，请刷新'}><i/>{!online?'连接中断':d.site==='cloud'?'云端试用':d.storage==='mysql-test'?'本机试用':'本地演示'}</span>
        {!['empty','chat','agent1688','studio','skills','agents','files','tasks'].includes(route)&&<ExportButton/>}
-       <ThemeToggle/>
+       {!open&&<ThemeToggle/>}
        <IconBtn label="刷新数据" onClick={()=>void refresh()} disabled={busy}><RefreshCw size={15} className={busy?'spin':''}/></IconBtn>
        {can('entry')&&<Btn className={'ai-trigger'+(aiOpen?' pressed':'')} aria-label="打开智能录单助手" onClick={()=>assistant()}><AssistantMark size={18}/><span>智能录单助手</span></Btn>}
-       <Profile/>
+       {!open&&<Profile/>}
       </div>
       {busy&&<div className="busy-line"/>}
     </header>}
@@ -191,8 +197,11 @@ export function Shell({children,online,aiOpen,panels}:{children:ReactNode;online
      <div className="slide-view" key={route}>{children}</div>
     </main>
     {panels}
+    {quick&&can('personal')&&<StudioDialog kind="agent"
+      picked={quick==='new'?{mode:'new'}:{mode:quick.mine?'edit':'view',item:quick}}
+      done={closeEditor}/>}
    </div>
- </div></WorkspaceMenu.Provider>
+ </div>
 }
 export function Palette(){
  const {can,close,go,show,data:d}=useApp()

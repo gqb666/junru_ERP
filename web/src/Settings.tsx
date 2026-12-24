@@ -118,7 +118,7 @@ function ToolCatalog(){
  if(!catalog.length)return null
  const rows=catalog.filter(t=>(!category||category===t.category)&&[t.title,t.id,t.description,t.category,...t.fields.flatMap(f=>[f,queryField[f]])]
   .some(v=>v?.toLowerCase().includes(q.trim().toLowerCase())))
- return <section className="card spaced mcp-directory">
+ return <section className="mcp-directory">
   <div className="card-heading"><h3>可用工具 · {rows.length} 项</h3>
    <div className="actions"><Select aria-label="按业务模块筛选工具" placeholder="全部模块" value={category} on={group} items={[...new Set(catalog.map(x=>x.category||'其他'))]}/>
     <Find value={q} on={search} placeholder="查工具或条件"/></div>
@@ -143,8 +143,7 @@ export function Access(){
  }
  return <>
  {!Object.values(d.access).some(v=>v!=='hidden')&&<Notice>当前角色没有可查看的业务表，请联系管理员分配权限。</Notice>}
- <PageTitle title="MCP 接入"><Btn variant="primary" onClick={()=>show('token')}><Plus size={17}/>创建令牌</Btn></PageTitle>
- <section className="card"><div className="card-heading"><h3>我的接入令牌</h3><span>仅继承本人权限</span></div>
+ <section><div className="card-heading"><h3>我的接入令牌</h3><span>仅继承本人权限</span></div>
  {d.tokens.length?<Table rows={d.tokens} rowKey={r=>r.id} columns={[
  {title:'名称',render:t=><Pair head={t.label} sub={'创建于 '+when(t.created_at)}/>},
  {title:'权限',render:t=>[t.allow_draft&&can('order')&&can('draft')?'查询和起草订单':'查询',...(t.scopes||[]).map(k=>({accio:'平台工具',native:'云端技能',playbooks:'技能指南',files:'文件',shop:'店铺',intake:'运营草稿',compute:'云端计算'} as Record<string,string>)[k])].join(' · ')},
@@ -153,7 +152,7 @@ export function Access(){
  {title:'操作',render:t=>t.enabled&&t.expires_at*1000>Date.now()?pending===t.id?<div className="inline"><Btn variant="danger" className="sm" busy={busy} onClick={()=>revoke(t.id)}>确认撤销</Btn><Btn variant="ghost" onClick={()=>set('')}>取消</Btn></div>:<Btn variant="link" onClick={()=>set(t.id)}>撤销</Btn>:'—'}]}/>:
  <Empty title="还没有接入智能体" help="为每个客户端单独创建令牌，随时可以撤销。"/>}
  </section>
- <section className="card spaced info-card"><div className="card-heading"><h3>接入{d.site==='cloud'?'云端':'本机'}工作区</h3><Plug size={18}/></div>
+ <section className="info-card"><div className="card-heading"><h3>接入{d.site==='cloud'?'云端':'本机'}工作区</h3><Plug size={18}/></div>
  <div className="info-body">
  <p>用项目内的 <code>agent/server.py --backend api</code> 启动标准输入输出服务。为客户端设置以下环境变量。</p>
  <div className="codebox"><code>JUNRU_API_BASE={location.origin}/api/v1<br/>JUNRU_API_TOKEN=填写创建后显示的令牌</code><Btn variant="ghost" onClick={()=>copy(location.origin+'/api/v1').then(()=>notice('已复制 API 地址')).catch(()=>notice('请手动复制地址',true))}><Clipboard size={15}/>复制地址</Btn></div>

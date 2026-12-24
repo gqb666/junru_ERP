@@ -9,13 +9,14 @@ import {FileStrip,imageExtensions,useAttachments,type PhotoFile} from './Attachm
 export type MessageFile=WorkProduct|PhotoFile
 const documents='.xlsx,.pdf,.csv,.txt,.md,.tsv,.json'
 
-export function useChatFiles(locked:boolean,focus:()=>void){
+export function useChatFiles(locked:boolean,focus:()=>void,
+ buffer:{files:MessageFile[];setFiles:React.Dispatch<React.SetStateAction<MessageFile[]>>}){
  const {can,notice,data:{model}}=useApp()
  const [folderOpen,pickFolder]=useState(false)
  const enabled=can('files')&&can('query')
  const picker=useRef<HTMLInputElement>(null)
  const vision=!!model.vision
- const {files,uploading,clear,add,remove,include}=useAttachments(uploadFile,vision,msg=>notice(msg,true),focus)
+ const {files,uploading,clear,add,remove,include}=useAttachments<WorkProduct>(uploadFile,vision,msg=>notice(msg,true),focus,buffer)
  const choose=(list:FileList|null)=>{if(enabled&&!locked)add(list)}
  const input=enabled&&<input hidden type="file" multiple ref={picker} accept={documents+(vision?','+imageExtensions:'')}
    onChange={e=>{choose(e.target.files);e.target.value=''}}/>
