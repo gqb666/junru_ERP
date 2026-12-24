@@ -218,6 +218,10 @@ export function Chat(){
   userScroll.current=false;follow.current='reply';more(false);focus()
  }
  function send(value=question,choice=selection,skillName='',files=uploads.files,approvalId='',threadOverride=''){
+  if(busy&&value.trim()&&attempt?.taskId){
+   void chat.supplement(value).then(ok=>{if(ok)write(current=>current===value?'':current)})
+   return
+  }
   if(!ready||locked||uploading||(!value.trim()&&!files.length))return
   let text=value.trim()||'请概括附件的主要内容。',id=choice
   if(text.startsWith('/')){
@@ -287,7 +291,7 @@ export function Chat(){
        </>}
       </section>:<>
        {(attempt?[...messages,attempt]:messages).map((m,index)=><Answer key={m.renderKey||current+'-'+index}
-        message={m} attempt={m===attempt?attempt:undefined} locked={locked}
+        message={m} attempt={m===attempt?attempt:undefined} locked={locked} decline={chat.decline}
         retry={m===attempt?()=>send(m.question,attempt.selection,attempt.skill,attempt.files,attempt.approval?.approval_id,attempt.approval?attempt.sessionId:''):
          m.retryable&&ready&&index===messages.length-1&&!attempt?()=>send(m.question,'','',[]):undefined}/>)}
       </>}
@@ -305,7 +309,7 @@ export function Chat(){
      {uploads.strip}
      {uploads.input}
      <Sender prefix={uploads.button||undefined} ref={input} className="chat-compose" aria-label="输入问题" value={question} onChange={s=>{write(s);highlight(0)}}
-      autoSize={{minRows:1,maxRows:6}} placeholder={uploads.files.length?'写下要求，或直接发送…':skill?'使用「'+skill.name+'」提问':empty?shop?can('playbooks')?'问询盘、投放或流量，输入 / 选技能':'问询盘、投放或流量…':'输入问题…':'继续追问…'}
+      autoSize={{minRows:1,maxRows:6}} placeholder={busy?'补充要求，按回车发送…':uploads.files.length?'写下要求，或直接发送…':skill?'使用「'+skill.name+'」提问':empty?shop?can('playbooks')?'问询盘、投放或流量，输入 / 选技能':'问询盘、投放或流量…':'输入问题…':'继续追问…'}
       submitType="enter" loading={busy} onSubmit={v=>send(v)} onCancel={chat.stop}
       onKeyDown={e=>{
        if(e.nativeEvent.isComposing||e.keyCode===229)return false
@@ -321,7 +325,9 @@ export function Chat(){
        if(e.key==='Escape'){write('');return false}
        if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();useSkill(options[menuIndex]||options[0]);return false}
       }}
-      suffix={<>{small&&jump}{busy?<button type="button" className="chat-send" aria-label="停止生成" title="停止生成" onClick={chat.stop}><Square size={14} fill="currentColor"/></button>:
+      suffix={<>{small&&jump}
+       {busy&&question.trim()&&attempt?.taskId&&<button type="button" className="chat-send" aria-label="补充要求" title="补充要求" onClick={()=>send()}><ArrowUp size={20}/></button>}
+       {busy?<button type="button" className="chat-send" aria-label="停止生成" title="停止生成" onClick={chat.stop}><Square size={14} fill="currentColor"/></button>:
        <button type="button" className="chat-send" aria-label="发送" title="发送" disabled={locked||uploading||(!question.trim()&&!uploads.files.length)} onClick={()=>send()}><ArrowUp size={20} strokeWidth={2.3}/></button>}</>}
      />
     </div>:!empty&&<div className="chat-wrap chat-bottom"><Notice>当前账号尚未分配聊天模型。</Notice></div>}

@@ -47,7 +47,7 @@ function SourceLink({source:s}:{source:ChatSource}){
 
 
 
-export function Answer({message:m,attempt,locked,retry}:{message:Message;attempt?:Attempt;locked:boolean;retry?:()=>void}){
+export function Answer({message:m,attempt,locked,retry,decline}:{message:Message;attempt?:Attempt;locked:boolean;retry?:()=>void;decline?:()=>void}){
  const {can,assistant,notice,go,route}=useApp()
  const fresh=useRef(!!attempt)
  const streaming=!!attempt&&!attempt.stopped&&!attempt.error
@@ -89,6 +89,7 @@ export function Answer({message:m,attempt,locked,retry}:{message:Message;attempt
      </details>}
      {can('entry')&&m.sources.filter(s=>s.draft_id).map(s=><Btn key={s.draft_id} variant="soft" className="sm" onClick={()=>assistant('auto',s.draft_id)}>
       <FilePenLine size={14}/>查看录入草稿</Btn>)}
+     {attempt?.approval?.task_id&&decline&&<Btn className="sm" variant="ghost" disabled={locked} onClick={decline}>取消操作</Btn>}
      {retry&&<Btn className="sm" variant={attempt?.approval?'warn':'link'} disabled={locked} onClick={retry}><RotateCcw size={14}/>{attempt?.approval?'确认并继续':m.retryable?'重新查询':'重试'}</Btn>}
      {m.answer&&!m.retryable&&<button type="button" className="chat-mini" aria-label="复制 Markdown" title="复制回答" onClick={copyText}><Copy size={14}/></button>}
      {route==='chat'&&can('entry')&&m.answer&&!m.retryable&&<button type="button" className="chat-mini" aria-label="转到录单助手" title="把原问题带到录单助手" disabled={locked}

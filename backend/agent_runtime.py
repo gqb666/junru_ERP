@@ -96,6 +96,7 @@ class Task:
     verified:dict=field(default_factory=dict)
     file_gaps:dict=field(default_factory=dict)
     delivery:dict=field(default_factory=dict)
+    updates:list=field(default_factory=list)
     queued:list=field(default_factory=list)
 
     def expect(self,proof,title):

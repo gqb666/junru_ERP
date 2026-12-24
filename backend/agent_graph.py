@@ -17,7 +17,7 @@ from langgraph.runtime import Runtime
 from langsmith import tracing_context
 
 from agent.extended_schemas import EXTRA
-from . import (call_edits,developer,agent_team,agent_flow,agent_result,agent_tasks,agent_runtime,
+from . import (call_edits,turn_updates,developer,agent_team,agent_flow,agent_result,agent_tasks,agent_runtime,
                workspace_files,task_journal,ai_access,chat,chat_media,config,step_notes,
                tool_recovery,lifecycle,read_plan,table_details)
 from .agent_context import KINDS
@@ -110,7 +110,12 @@ async def authorize(state: ChatState, runtime: Runtime[TurnContext]):
         # call can submit its program without waiting for any store reads.
         turn.batch.planned=ctx.overlap
         direct=False
-    ctx.pending=lifecycle.initial_pending(turn,ctx.records)
+    waiting = (turn.resume_state or {}).get("waiting")
+    if waiting and turn.confirmed_actions:
+        ctx.pending = waiting["calls"]
+        direct = False
+    else:
+        ctx.pending=lifecycle.initial_pending(turn,ctx.records)
     return ChatState(extension=direct,decision="tools" if ctx.pending else "retry",stage="阅读问题",description=opening,allow_tools=True,retrying=False,
                      repairing=False,retry_length=False,round_no=0 if ctx.pending else turn.requests+1)
 
@@ -130,6 +135,10 @@ async def model(state: ChatState, runtime: Runtime[TurnContext]):
     """A node runs exactly one metered request, including on capability retries."""
     ctx=runtime.context
     turn,log,emit=ctx.turn,ctx.log,runtime.stream_writer
+    edits = turn_updates.consume(turn)
+    if edits:
+        emit(log.begin("收到补充要求"))
+        emit(log.finish("继续使用已核实的数据。"))
     if turn.task.queued and state["allow_tools"] and turn.attempts<agent_flow.MAX_CALLS:
         ctx.pending=turn.task.queued.copy()
         return ChatState(decision="tools")
@@ -202,6 +211,21 @@ async def model(state: ChatState, runtime: Runtime[TurnContext]):
                 ctx.masked+=value
                 if not hold and not retryable:ctx.delta(emit,turn.evidence.visible(value))
     await anyio.to_thread.run_sync(turn.checkpoint)
+    close_input = not ctx.pending or any(
+        task_journal.effect_for(turn, call["name"], call["arguments"]) for call in ctx.pending
+    )
+    if turn_updates.consume(turn, close=close_input):
+        # A new instruction arrived while generating the previous proposal.
+        # Discard the unexecuted proposal, never an already completed action.
+        ctx.pending.clear()
+        if ctx.answer:
+            ctx.reset(emit)
+        else:
+            ctx.masked = ""
+        emit(log.finish("收到补充要求，已调整下一步。"))
+        return ChatState(decision="retry", stage="按补充要求继续",
+                         description="沿用已有数据，核对新要求。", round_no=turn.requests+1,
+                         retrying=False, repairing=False, retry_length=False)
     directory_only=lifecycle.knowledge_grounded(turn) and ctx.records and all(
         lifecycle.knowledge_list(turn,c["name"]) for c in ctx.pending)
     if (not ctx.pending or directory_only) and hold and state["allow_tools"] and turn.attempts<agent_flow.MAX_CALLS and turn.requests<agent_flow.MAX_REQUESTS:
@@ -257,6 +281,8 @@ async def fallback(state: ChatState, runtime: Runtime[TurnContext]):
     ctx=runtime.context
     turn,log,emit=ctx.turn,ctx.log,runtime.stream_writer
     scope=turn.scope_state
+    if turn_updates.consume(turn, close=True):
+        turn.task.incomplete = "本次补充尚未处理"
     gap=lifecycle.knowledge_gap(turn,ctx.records)
     if gap:
         if ctx.masked:ctx.reset(emit)
@@ -493,6 +519,16 @@ async def dispatch(ctx,jobs,emit,*,can_retry):
 async def tools(state: ChatState, runtime: Runtime[TurnContext]):
     ctx=runtime.context
     if any(task_journal.side_effect(ctx.turn,j) for j in ctx.jobs):
+        # Ask before the write-ahead marker. An unapproved proposal has no
+        # effect and can be resumed from its original inputs without replanning.
+        for job in ctx.jobs:
+            if job.error or job.name == lifecycle.batch_name():
+                continue
+            try:
+                await anyio.to_thread.run_sync(ctx.turn.kernel.check_policy, ctx.turn, job.name, job.args)
+            except chat.ConfirmationRequired as exc:
+                await anyio.to_thread.run_sync(task_journal.await_approval, ctx, state["batch"], exc)
+                raise
         await anyio.to_thread.run_sync(task_journal.before_effect,ctx.turn)
     await dispatch(ctx,ctx.jobs,runtime.stream_writer,can_retry=True)
     return ChatState(retry_reads=any(j.retry for j in ctx.jobs))
@@ -661,6 +697,7 @@ async def stream_turn(turn,log):
     need(completed,"回复尚未保存，请核对会话记录。",502)
     yield chat.event("done",thread_id=turn.thread,sources=turn.evidence.sources,skill=turn.skill_name,
                      delivery=turn.task.delivery,
+                     **(dict(question=turn.full_question) if turn.task.updates else {}),
                      model=turn.model,steps=log.steps,month=turn.month,attachments=list(turn.attachments),
                      **(dict(project=turn.project_id,folder=turn.directory_id) if turn.project_id else {}),
                      **(dict(plan=turn.task.checklist(turn,ctx.records)) if turn.task.items or turn.task.required else {}),

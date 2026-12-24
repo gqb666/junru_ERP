@@ -20,7 +20,7 @@ from sqlalchemy import func,select
 from sqlalchemy.orm import defer
 
 from agent.extended_schemas import WRITES
-from . import agent_space,auth,config,db
+from . import agent_space,auth,config,db,turn_updates
 from .core import Rule,need,only,trace
 from .models import CodeProject,Draft,TaskRun,now,uid
 
@@ -83,7 +83,7 @@ def project_of(row,progress=None):
 
 
 def stage(state):
-    return {"running":"进行中","paused":"已暂停","blocked":"待核对","done":"已完成",
+    return {"running":"进行中","paused":"已暂停","approval":"待确认","blocked":"待核对","done":"已完成",
             "incomplete":"未完成","cancelled":"已取消","image":"需重新附图"}.get(state,"已停止")
 
 
@@ -92,9 +92,15 @@ def start(turn):
         u=turn.verify(s)
         if turn.resume_state is not None:
             row=s.get(TaskRun,turn.archive.key,with_for_update=True)
-            need(row and row.actor_id==u.id and row.version==turn.resume_version and row.state=="paused"
+            expected = "approval" if turn.confirmed_actions else "paused"
+            need(row and row.actor_id==u.id and row.version==turn.resume_version and row.state==expected
                  and not row.risk and matches(row,turn,turn.resume_state),"任务状态已变化，请刷新。",409)
             row.state="running"
+            # A confirmed write is claimed atomically by this version.
+            # A crash after the claim must not create an executable retry.
+            if expected == "approval":
+                row.risk = True
+                row.checkpoint = None
             row.control=stamp(turn)
             row.lease=INSTANCE
             row.updated=now()
@@ -114,6 +120,7 @@ def start(turn):
             s.add(row)
             turn.lease_version=1
     turn.journaled=True
+    turn_updates.register(turn)
 
 
 def active(s,turn,light=False):
@@ -193,7 +200,7 @@ def checkpoint_data(ctx):
         steps=[s for s in ctx.log.steps if s["status"]!="running"],
         blocks={k:v for k,v in turn.archive.blocks.items() if k.startswith("s")},
         executed=ctx.executed,records=ctx.records,items=turn.task.items,required=turn.task.required,
-        file_gaps=turn.task.file_gaps,queued=turn.task.queued,tables=turn.task.tables,focus=turn.task.focus,generated=turn.generated_table,
+        updates=turn.task.updates,file_gaps=turn.task.file_gaps,queued=turn.task.queued,tables=turn.task.tables,focus=turn.task.focus,generated=turn.generated_table,
         team_done=turn.task.team_done,team_failed=turn.task.team_failed,team_pending=turn.task.team_pending,team_grants=turn.task.team_grants,
         evidence=dict(values=ev.values,sources=ev.sources,refs=sorted(ev.refs),used=sorted(ev.used),
                       rows=ev.rows,windows=sorted(ev.store_windows),formats=ev.store_formats),
@@ -214,15 +221,50 @@ def checkpoint_data(ctx):
 def checkpoint(ctx):
     turn=ctx.turn
     if not turn.journaled:return
-    value=seal(checkpoint_data(ctx))
+    data = checkpoint_data(ctx)
+    value = seal(data)
     brief=summary(turn,ctx.records,ctx.log.steps)
     with transaction() as s:
         row=active(s,turn,True)
         row.updated=now()
         row.progress_enc=brief
+        edits = turn_updates.pending(turn)
+        if edits:
+            data["updates"] = turn.task.updates + edits
+            value = seal(data)
         row.checkpoint=value
         if turn.project_id:row.control=stamp(turn)
         row.risk=turn.unknown_effect
+
+
+def await_approval(ctx, batch, exc):
+    """Freeze the exact unexecuted action and continuation, never model credentials."""
+    turn = ctx.turn
+    need(turn.journaled and not turn.unknown_effect, "上一步结果待核实。", 409)
+    state = checkpoint_data(ctx)
+    remaining = [call for group in ctx.batches[batch:] for call in group]
+    need(len(ctx.jobs) == 1 and remaining, "确认操作必须独立执行。", 409)
+    state["attempts"] = max(0, turn.attempts - 1)
+    state["waiting"] = dict(id=exc.approval_id, action=exc.tool_name,
+                            calls=remaining, preview=exc.payload.copy())
+    if turn.images:
+        # Never persist original image bytes. Keep only the same encrypted
+        # previews and metadata allowed in a normal conversation.
+        state["attachments"] = list(turn.attachments)
+        state["blocks"].update({k:v for k,v in turn.archive.blocks.items() if k.startswith("p")})
+    checkpoint = seal(state)
+    with transaction() as session:
+        user = turn.verify(session)
+        row = active(session, turn, True)
+        need(not row.risk, "上一步操作仍待核实。", 409)
+        row.state = "approval"
+        row.control = stamp(turn)
+        row.checkpoint = checkpoint
+        row.progress_enc = summary(turn, ctx.records, ctx.log.steps)
+        row.updated = now()
+        row.version += 1
+        exc.payload.update(task_id=row.id, version=row.version, thread_id=row.thread)
+        trace(session, user, "等待确认智能体操作", row.id)
 
 
 def before_effect(turn):
@@ -234,12 +276,22 @@ def before_effect(turn):
         row.updated=now()
 
 
-def side_effect(turn,job):
+def effect_for(turn, name, args):
     from . import agent_runtime,shop_batch
-    if job.error:return False
-    if job.name in turn.external:return not agent_runtime.read_plan.readonly(turn,job.name)
-    if job.name==shop_batch.NAME:return bool(job.args.get("export"))
-    return job.name in WRITES-{"run_python"} or job.name in agent_runtime.RUNTIME_WRITES
+    if name in turn.external:
+        return not agent_runtime.read_plan.readonly(turn, name)
+    if name == shop_batch.NAME:
+        return bool(args.get("export"))
+    return name in WRITES-{"run_python"} or name in agent_runtime.RUNTIME_WRITES
+
+
+def side_effect(turn, job):
+    return not job.error and effect_for(turn, job.name, job.args)
+
+
+@router.post("/{key}/updates")
+def update_task(key: str, req: Request, d: dict):
+    return turn_updates.submit(req, key, d)
 
 
 def finish(s,turn,steps):
@@ -258,7 +310,11 @@ def restore(ctx):
     from . import inquiry_overlap as overlap
     turn=ctx.turn
     data=turn.resume_state
-    if not data or "evidence" not in data:return
+    if not data:
+        return
+    turn.task.updates = list(data.get("updates", ()))
+    if "evidence" not in data:
+        return
     ev=data["evidence"]
     turn.evidence=Evidence(ev["values"])
     turn.evidence.sources=ev["sources"]
@@ -326,12 +382,16 @@ def visible(s,req,key):
     return u,row
 
 
-def prepare(s,req,key,version):
+def prepare(s,req,key,version,approval_id=None):
     from . import chat
     u,row=visible(s,req,key)
-    need(row.version==version and row.state=="paused" and not row.risk and row.checkpoint,
+    expected = "approval" if approval_id else "paused"
+    need(row.version==version and row.state==expected and not row.risk and row.checkpoint,
          "任务已变更或不能自动继续，请检查执行记录。",409)
     data=unseal(row.checkpoint)
+    if approval_id:
+        need(isinstance(approval_id, str) and data.get("waiting", {}).get("id") == approval_id,
+             "这项确认已失效，请查看当前任务。", 409, "STALE_VERSION")
     references=defaultdict(set)
     for name,ident in data.get("evidence",{}).get("refs",[]):references[name].add(ident)
     allowed=chat.visible_refs(s,u,references)
@@ -349,7 +409,33 @@ def prepare(s,req,key,version):
     turn.archive.key=row.id
     turn.resume_state=data
     turn.resume_version=row.version
+    if approval_id:
+        turn.confirmed_actions.add(approval_id)
+        turn.attachments = tuple(data.get("attachments", turn.attachments))
     return turn
+
+
+def continue_approval(s, req, request, shop):
+    """Compatibility path for older clients that confirm on /chat/.../stream."""
+    user = auth.current(req, s)
+    thread = request.get("thread_id")
+    token = request.get("approval_id")
+    need(isinstance(thread, str) and isinstance(token, str) and len(token) == 32,
+         "确认信息不完整。", 409, "STALE_VERSION")
+    rows = s.scalars(select(TaskRun).filter_by(actor_id=user.id, state="approval", thread=thread,
+                                             channel="agent1688" if shop else "chat"))
+    for row in rows:
+        if not row.checkpoint or unseal(row.checkpoint)["waiting"]["id"] != token:
+            continue
+        turn = prepare(s, req, row.id, row.version, token)
+        need(request.get("text") == turn.text and request.get("policy") == turn.policy
+             and (request.get("profile") or "") == row.profile and (request.get("skill") or "") == turn.skill_id
+             and request.get("month") == turn.month and (request.get("folder") or "") == row.folder
+             and (not request.get("project") or request["project"] == turn.project_id)
+             and not any(request.get(k) for k in ("image", "file_id", "file_ids", "attachments")),
+             "任务内容或工作区已变化，请重新发起操作。", 409, "STALE_VERSION")
+        return turn
+    raise Rule("操作已处理或当前会话已变化，请查看任务记录。", 409, "STALE_VERSION")
 
 
 def erase(s,u,thread):
@@ -414,6 +500,10 @@ def detail(key:str,req:Request):
     from . import chat
     with db.Session() as s:
         u,row=visible(s,req,key)
+        if row.state == "approval" and row.checkpoint:
+            pending = unseal(row.checkpoint)["waiting"]
+            prepare(s, req, key, row.version, pending["id"])
+            return public(row) | {"approval": pending["preview"]}
         doc=s.scalar(select(Draft).filter_by(id=row.id,actor_id=u.id).options(defer(Draft.result)))
         if doc:
             result=next((m for _,m in chat.visible_messages(s,u,[doc],row.fingerprint,row.channel=="agent1688")),None)
@@ -425,9 +515,9 @@ def detail(key:str,req:Request):
 @router.post("/{key}/resume")
 async def resume(key:str,req:Request,d:dict):
     from . import chat
-    only(d,("version",))
+    only(d,("version","approval_id"))
     def load():
-        with db.Session() as s:return prepare(s,req,key,d.get("version"))
+        with db.Session() as s:return prepare(s,req,key,d.get("version"),d.get("approval_id"))
     turn=await anyio.to_thread.run_sync(load)
     need(turn.run_key not in chat.RUNNING,"该智能体有任务正在运行。",409)
     return chat.ChatStream(chat.generate(turn),media_type="text/event-stream",
@@ -439,7 +529,7 @@ def cancel(key:str,req:Request,d:dict):
     only(d,("version",))
     with db.write() as (s,_):
         u,row=visible(s,req,key)
-        need(row.version==d.get("version") and row.state in ("paused","image","blocked","incomplete"),
+        need(row.version==d.get("version") and row.state in ("paused","image","blocked","incomplete","approval"),
              "任务状态已变化，请刷新。",409)
         row.state="cancelled"
         row.version+=1

@@ -16,7 +16,8 @@ type Memo={id:string;text:string;updated:string;version:number;channel:Channel;p
 type Directory=ReturnType<typeof useFolders>
 type Section='runs'|'memory'|'workflows'
 const labels={chat:'业务聊天',agent1688:'1688 智能体'}
-const unfinished=['paused','image','blocked','incomplete','advanced']
+type Approval={approval_id:string;tool_name:string;reason:string;arguments:Record<string,unknown>}
+const unfinished=['paused','approval','image','blocked','incomplete','advanced']
 
 function EditMemory({item,folders,close,refresh}:{item?:Memo;folders:Directory;close:()=>void;refresh:()=>void}){
  const {can,data:d}=useApp()
@@ -77,6 +78,7 @@ export function TaskCenter(){
  const [live,run]=useState(''),[step,update]=useState('')
  const [creating,create]=useState(false)
  const [details,expand]=useState('')
+ const [proposal,showProposal]=useState<{id:string;version:number;value:Approval}>()
  const controller=useRef<AbortController|null>(null)
  const folders=useFolders(false)
  const refresh=()=>revise(i=>i+1)
@@ -108,13 +110,21 @@ export function TaskCenter(){
   rememberFolder(d.identity.id,item.folder)
   go(item.channel,item.profile?'profile:'+item.profile:undefined)
  }
- async function resume(item:Run){
+ async function showAction(item:Run){
+  try{
+   const detail=await api<{version:number;approval?:Approval}>('tasks/'+item.id+'/detail')
+   if(!detail.approval||detail.version!==item.version){refresh();return}
+   showProposal({id:item.id,version:item.version,value:detail.approval})
+   expand(item.id)
+  }catch(e){fail(asMsg(e))}
+ }
+ async function resume(item:Run,approval_id?:string){
   if(controller.current)return
   const ac=new AbortController()
   controller.current=ac
   run(item.id);update('正在恢复上次进度');fail('')
   try{
-   await readReply('tasks/'+item.id+'/',{version:item.version},ac.signal,event=>{
+   await readReply('tasks/'+item.id+'/',{version:item.version,approval_id},ac.signal,event=>{
     if(event.type==='step')update(event.step.caption||event.step.title)
    },'resume')
    if(!ac.signal.aborted)notice('任务已处理，可打开原对话查看。')
@@ -135,7 +145,7 @@ export function TaskCenter(){
  const visible=runs.filter(r=>(status==='all'||(status==='unfinished'?unfinished.includes(r.status):r.status===status))
     &&[r.title,name(r),location(r)].join(' ').toLowerCase().includes(terms))
  const matches=memories.filter(m=>[m.text,name(m)].join(' ').toLowerCase().includes(terms))
- const count=runs.filter(r=>r.status==='paused').length
+ const count=runs.filter(r=>r.status==='paused'||r.status==='approval').length
  return <>
   <PageTitle title="任务中心" sub="仅本人可见">
    <IconBtn label="刷新任务" onClick={refresh}><RefreshCw size={16}/></IconBtn>
@@ -161,6 +171,7 @@ export function TaskCenter(){
     {visible.map(r=>{
      const active=live===r.id
      const full=details===r.id
+     const action=r.status==='approval'&&proposal?.id===r.id&&proposal.version===r.version?proposal.value:null
      return <article className="task-row" key={r.id}>
       <div className="task-summary">
        <button className="task-open" type="button" aria-expanded={full} onClick={()=>expand(full?'':r.id)}>
@@ -170,13 +181,19 @@ export function TaskCenter(){
       </div>
       <span className="task-status" data-tone={active?'running':r.status}>{active?'恢复中':r.label}</span>
       <div className="task-actions">
+       {r.status==='approval'&&!active&&<Btn className="sm" variant="soft" disabled={!!live} onClick={()=>void showAction(r)}>查看待确认操作</Btn>}
        {r.status==='paused'&&<Btn variant="soft" className="sm" busy={active} disabled={!!live} onClick={()=>void resume(r)}><Play size={14}/>继续执行</Btn>}
        {active&&<Btn className="sm" onClick={()=>controller.current?.abort()}><Pause size={14}/>暂停</Btn>}
        {['done','incomplete','running','advanced'].includes(r.status)&&<Btn variant="link" className="sm" onClick={()=>open(r)}>查看对话<ArrowUpRight size={14}/></Btn>}
-       {unfinished.includes(r.status)&&!active&&<Btn variant="ghost" className="sm" onClick={()=>void archive(r)}>归档</Btn>}
+       {unfinished.includes(r.status)&&!active&&<Btn variant="ghost" className="sm" onClick={()=>void archive(r)}>{r.status==='approval'?'取消操作':'归档'}</Btn>}
       </div>
       {(active||full)&&<div className="task-details">
        <p>{active?step:r.status==='blocked'?'上次写入缺少回执，请先核对业务记录，系统不会自动重试。':r.status==='image'?'原图只供当轮读取。继续时请在原智能体重新附图。':r.progress.stage||'等待开始'}</p>
+       {action&&!active&&<div className="task-approval">
+        <b>{action.tool_name}</b> · {action.reason}
+        <p><code>{JSON.stringify(action.arguments)}</code></p>
+        <Btn variant="warn" className="sm" disabled={!!live} onClick={()=>void resume(r,action.approval_id)}>确认并继续</Btn>
+       </div>}
        {(r.progress.plan||[]).map((i,k)=><p key={k}>{i.done?<Check size={14}/>:'○'} {i.title}</p>)}
        {r.status==='done'&&!!r.progress.recipe?.actions.length&&can('library')&&
         <Btn className="sm" variant="soft" onClick={()=>makeSkill(r)}><BookOpen size={14}/>存为个人技能</Btn>}

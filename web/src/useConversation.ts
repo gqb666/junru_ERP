@@ -5,10 +5,10 @@ import {discardPhotos,uploadPhotos,priorSheetStyle,type PhotoFile} from './Attac
 import {api,asMsg,fresh,useApp,type ChatSource,type ChatStep,type ChatThread} from './domain'
 
 export type Message=ChatThread['messages'][number]
-export type Attempt=Message&{sessionId?:string;transfer?:string;error:string;stopped:boolean;selection:string;files:MessageFile[];startedAt:number;replyMs?:number;approval?:Extract<Update,{type:'approval_required'}>}
+export type Attempt=Message&{taskId?:string;sessionId?:string;transfer?:string;error:string;stopped:boolean;selection:string;files:MessageFile[];startedAt:number;replyMs?:number;approval?:Extract<Update,{type:'approval_required'}>}
 type Update=
- | {type:'session';id:string}
- | {type:'approval_required';tool_name:string;arguments:Record<string,unknown>;reason:string;approval_id:string}
+ | {type:'session';id:string;taskId?:string}
+ | {type:'approval_required';task_id?:string;version?:number;thread_id?:string;tool_name:string;arguments:Record<string,unknown>;reason:string;approval_id:string}
  | {type:'keepalive'}
  | {type:'step';step:ChatStep}
  | {type:'progress';id:string;text:string}
@@ -16,7 +16,7 @@ type Update=
  | {type:'delta';text:string}
  | {type:'reset'}
  | {type:'error';message:string}
- | {type:'done';thread_id:string;delivery?:Message['delivery'];incomplete?:string;project?:string;folder?:string;details?:Message['details'];sources:ChatSource[];skill:string;model:string;month:string;steps:ChatStep[];media?:Message['media'];attachments?:Message['attachments']}
+ | {type:'done';thread_id:string;question?:string;delivery?:Message['delivery'];incomplete?:string;project?:string;folder?:string;details?:Message['details'];sources:ChatSource[];skill:string;model:string;month:string;steps:ChatStep[];media?:Message['media'];attachments?:Message['attachments']}
 
 function authError(status:number){
  if(status===401||status===428)window.dispatchEvent(new CustomEvent('auth-reset',{detail:status}))
@@ -33,7 +33,7 @@ export async function readReply(base:string,body:object,signal:AbortSignal,emit:
   throw new Error(result?.error||'暂时无法发送，请稍后重试')
  }
  const id=response.headers.get('X-Junru-Session-ID')
- if(id&&/^[0-9a-f]{32}$/.test(id))emit({type:'session',id})
+ if(id&&/^[0-9a-f]{32}$/.test(id))emit({type:'session',id,taskId:response.headers.get('X-Junru-Task-ID')||undefined})
  if(!response.body)throw new Error('没有收到回复，请重试')
  const reader=response.body.getReader(),decoder=new TextDecoder()
  let buffered=''
@@ -180,7 +180,7 @@ function useChannel(shop:boolean){
   const ac=new AbortController()
   controller.current=ac
   seq.current++
-  const photos=files.filter((f):f is PhotoFile=>'original' in f)
+  const photos=approvalId?[]:files.filter((f):f is PhotoFile=>'original' in f)
   const attachments=files.map(f=>'original' in f?f:{name:f.name,kind:f.kind,size:f.size})
   const turn:Attempt={question:value,files,attachments,selection,skill,month:chatMonth,model:model.model,answer:'',sources:[],error:'',stopped:false,
     steps:[],startedAt:performance.now(),renderKey:fresh()}
@@ -209,7 +209,7 @@ function useChannel(shop:boolean){
    turn.transfer=undefined
    ac.signal.throwIfAborted()
    let photo=0
-   const refs=files.map(f=>'file_id' in f?{file_id:f.file_id}:{image_id:ids[photo++]})
+   const refs=approvalId?[]:files.map(f=>'file_id' in f?{file_id:f.file_id}:{image_id:ids[photo++]})
    const prior=!refs.length&&/模板|图片格式|照片|导出|样表|版式|excel|xlsx/i.test(value)
     ?priorSheetStyle(selected?.messages.slice(-6).reverse().find(m=>m.attachments?.length)?.attachments):undefined
    const request={text:value,folder,project,profile:profile||undefined,attachments:refs.length?refs:undefined,prior_style:prior,
@@ -222,7 +222,7 @@ function useChannel(shop:boolean){
     if(event.type==='keepalive')return
     if(event.type==='done'){
      finished=true
-     const message:Message={renderKey:turn.renderKey,delivery:event.delivery,incomplete:event.incomplete,details:event.details,media:event.media,attachments:event.attachments||attachments,question:value,answer:turn.answer,sources:event.sources||[],skill:event.skill||'',
+     const message:Message={renderKey:turn.renderKey,delivery:event.delivery,incomplete:event.incomplete,details:event.details,media:event.media,attachments:event.attachments||attachments,question:event.question||value,answer:turn.answer,sources:event.sources||[],skill:event.skill||'',
        model:event.model,month:event.month,steps:event.steps||turn.steps}
      const thread:ChatThread={id:event.thread_id,project:event.project,folder:event.folder,title:selected?.title||value.slice(0,60),updated_at:new Date().toISOString(),
        messages:[...(selected?.messages||[]),message]}
@@ -230,8 +230,11 @@ function useChannel(shop:boolean){
      pin(undefined);openThread(thread.id);remember(thread.id);setAttempt(undefined);setError('')
      return
     }
-    if(event.type==='session')turn.sessionId=event.id
-    else if(event.type==='approval_required')turn.approval=event
+    if(event.type==='session'){turn.sessionId=event.id;turn.taskId=event.taskId}
+    else if(event.type==='approval_required'){
+     turn.approval=event
+     turn.sessionId=event.thread_id||turn.sessionId
+    }
     else if(event.type==='step'){
      const prior=turn.steps||[]
      turn.steps=prior.some(s=>s.id===event.step.id)?prior.map(s=>s.id===event.step.id?event.step:s):[...prior,event.step]
@@ -254,7 +257,27 @@ function useChannel(shop:boolean){
    }
   }
  }
- return {profile,folder,project,chooseProject,active,threads,current,error,fetching,locked,selected,attempt,busy,select,history:()=>load('refresh'),deleteThread,send,stop:()=>controller.current?.abort()}
+ const supplementing=useRef(false)
+ async function supplement(text:string){
+  if(!busy||!attempt?.taskId||!attempt.sessionId||!text.trim()||supplementing.current)return false
+  supplementing.current=true
+  try{
+   await api('tasks/'+attempt.taskId+'/updates',{thread:attempt.sessionId,key:fresh(),text:text.trim()})
+   notice('已收到，接下来按补充要求处理')
+   return true
+  }catch(e){notice(asMsg(e),true);return false}
+  finally{supplementing.current=false}
+ }
+ async function decline(){
+  const approval=attempt?.approval
+  if(!approval?.task_id||locked)return
+  try{
+   await api('tasks/'+approval.task_id+'/cancel',{version:approval.version})
+   setAttempt(prev=>prev?.approval===approval?undefined:prev)
+   notice('已取消，未执行该操作')
+  }catch(e){notice(asMsg(e),true)}
+ }
+ return {profile,folder,project,chooseProject,active,decline,supplement,threads,current,error,fetching,locked,selected,attempt,busy,select,history:()=>load('refresh'),deleteThread,send,stop:()=>controller.current?.abort()}
 }
 
 const Conversation=createContext<ReturnType<typeof useChannel>|null>(null)

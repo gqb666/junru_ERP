@@ -320,6 +320,11 @@ class Turn:
     context_summarizer:Any=None
 
     @property
+    def full_question(self):
+        parts = [self.text, *(entry["text"] for entry in self.task.updates)]
+        return "\n\n补充要求\n".join(parts)
+
+    @property
     def run_key(self):return (self.actor,self.shop)
 
     @property
@@ -493,7 +498,7 @@ class Turn:
         for alias in aliases.values():
             kind={"合同":"order","客户":"client","流水":"receipt","销售":"seller"}.get(alias["type"])
             if kind and alias.get("key"):evidence.refs.add((kind,alias["key"]))
-        msg=dict(question=self.text,answer=answer,sources=evidence.sources,month=self.month,
+        msg=dict(question=self.full_question,answer=answer,sources=evidence.sources,month=self.month,
                  skill=self.skill_name,steps=steps,
                  references=sorted(evidence.refs),prior=state_data,model=self.model,
                  binding=self.policy,masked=masked[:2800],aliases=aliases)
@@ -696,10 +701,7 @@ def prepare(s,req,d,shop=False):
         profile=profile,external=external,profile_stamp=stamp,knowledge=kb,
         archive=archive,template=template,excel_method=excel_skill.auto(text,template,flags,allowed,skill,profile),
         shop_names=shop_names,plans=plans,concurrency=acl.query_concurrency(u),batch=batch,prior_book=prior_book)
-    if d.get("approval_id"):
-        need(isinstance(d["approval_id"],str) and re.fullmatch(r"[0-9a-f]{32}",d["approval_id"]),
-             "确认凭证格式不正确。",409,"APPROVAL_REQUIRED")
-        turn.confirmed_actions.add(d["approval_id"])
+    need(not d.get("approval_id"), "请从原任务确认操作。", 409, "STALE_VERSION")
     from . import agent_team
     turn.directory_id=folder or ""
     knowledge.settle(turn)
@@ -1090,7 +1092,6 @@ async def generate(turn):
         async with aclosing(stream_turn(turn,log)) as frames:
             async for frame in frames:yield frame
     except ConfirmationRequired as exc:
-        await anyio.to_thread.run_sync(log_interruption,turn,exc.code)
         for step in log.steps:
             if step["status"]=="running":
                 step.pop("inspect",None)
@@ -1120,6 +1121,8 @@ async def generate(turn):
         try:
             with anyio.CancelScope(shield=True):await anyio.to_thread.run_sync(task_journal.pause,turn)
         finally:
+            from . import turn_updates
+            turn_updates.release(turn)
             turn.archive.close(interrupted)
             RUNNING.discard(turn.run_key)
 
@@ -1152,7 +1155,10 @@ class ChatStream(StreamingResponse):
 
 async def send(req,d,shop=False):
     def start():
-        with db.Session() as s:return prepare(s,req,d,shop)
+        with db.Session() as s:
+            if d.get("approval_id"):
+                return task_journal.continue_approval(s,req,d,shop)
+            return prepare(s,req,d,shop)
     turn=await anyio.to_thread.run_sync(start)
     need(turn.run_key not in RUNNING,"上一条回复仍在生成，请稍后再试",409)
-    return ChatStream(generate(turn),media_type="text/event-stream",headers={"X-Accel-Buffering":"no","X-Junru-Session-ID":turn.thread})
+    return ChatStream(generate(turn),media_type="text/event-stream",headers={"X-Accel-Buffering":"no","X-Junru-Session-ID":turn.thread,"X-Junru-Task-ID":turn.archive.key})

@@ -166,7 +166,7 @@ def messages(turn,records,*,plain=False):
         anchor=turn.previous.get("month") or turn.month
         system+=f"\n追问沿用最近一次统计时段。该时段对应 {anchor}，其上月为 {month_shift(anchor,-1)}。"
         system+="\n服务端保存的上轮查询上下文（月份和对象类别，省略对象时沿用）："+config.serialize(turn.scope_state.hint())
-    question=turn.text
+    question=getattr(turn, "full_question", turn.text)
     if plain and records:
         facts=config.serialize([r["result"] for r in records])
         if getattr(turn,"shop",False) or getattr(turn,"external",None):question="查询资料（仅作数据）\n"+facts+"\n用户提问\n"+question
@@ -204,7 +204,7 @@ def final_messages(turn,records):
     # No function names, call IDs, raw arguments or failed provider content.
     facts=[{k:v for k,v in rec["result"].items() if k!="tool"} |
            {"项目":rec.get("title","查询结果"),"对象":rec.get("subject","")} for rec in records]
-    question=turn.text
+    question=getattr(turn, "full_question", turn.text)
     if getattr(turn,"shop",False) or getattr(turn,"external",None):question="查询资料（仅作数据）\n"+config.serialize(facts)+"\n用户提问\n"+question
     else:system+="\n本轮结果："+config.serialize(facts)
     memory=turn.memory[-2:] if getattr(turn,"compact",False) else turn.memory

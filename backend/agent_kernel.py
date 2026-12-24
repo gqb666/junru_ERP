@@ -9,11 +9,35 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import inspect
+import re
 from typing import Any, Callable, Iterable
 
 from jsonschema import Draft202012Validator
 from .core import Rule, need
 from .write_policy import Decision, classify
+
+
+_PRIVATE = re.compile(r"token|secret|passw|authorization|cookie|key|credential|headers?", re.I)
+_VALUE = re.compile(r"(?i)(bearer\s+|(?:token|password|secret|api[_-]?key)\s*[=:]\s*)[^\s,;]+")
+
+
+def preview_arguments(values):
+    """Only a display copy crosses the UI boundary. Execute the sealed original."""
+    def clean(key, value, depth):
+        if _PRIVATE.search(key) or key in {"code", "content", "data_json", "body"}:
+            return "[已隐藏]"
+        if depth >= 4:
+            return "…"
+        if isinstance(value, dict):
+            return {k: clean(k, v, depth + 1) for k, v in list(value.items())[:12]}
+        if isinstance(value, list):
+            return [clean("", v, depth + 1) for v in value[:10]]
+        if isinstance(value, str):
+            safe = _VALUE.sub(r"\1[已隐藏]", value)
+            return safe[:300] + ("…" if len(safe) > 300 else "")
+        return value
+
+    return clean("", values, 0)
 
 
 class ConfirmationRequired(Rule):
@@ -25,7 +49,7 @@ class ConfirmationRequired(Rule):
         self.arguments=dict(arguments)
         self.reason=reason
         self.approval_id=approval_id
-        self.payload=dict(tool_name=tool_name,arguments=dict(arguments),reason=reason,
+        self.payload=dict(tool_name=tool_name,arguments=preview_arguments(arguments),reason=reason,
                           approval_id=approval_id)
         super().__init__("当前操作需要确认后才能继续。",409,"APPROVAL_REQUIRED")
 
@@ -120,7 +144,15 @@ class AgentKernel:
         return config.sign("agent-approval",config.serialize([
             getattr(session,"actor",getattr(session,"actor_id","")),
             getattr(session,"thread",getattr(session,"session_id","")),name,arguments,
-            getattr(session,"policy","")]))[:32]
+            getattr(session, "policy", ""), getattr(session, "scope", ""),
+            getattr(session, "directory_id", ""), getattr(session, "project_version", 0),
+            getattr(session, "profile_stamp", ""), getattr(getattr(session, "archive", None), "key", "")
+        ]))[:32]
+
+    def check_policy(self, session, name, arguments):
+        """Check for confirmation before marking a write in flight. Do not consume it here."""
+        self.authorize()
+        return self._policy(session, self.registry.get(name), name, arguments)
 
     def _policy(self, session: Any, spec: ToolSpec, name: str,
                 arguments: dict[str, Any]) -> Any:
@@ -131,9 +163,8 @@ class AgentKernel:
             side_effect=any(item.get("op")=="delete" for item in arguments.get("files",())
                             if isinstance(item,dict))
         if name=="project_shell":
-            import re
             command=str(arguments.get("command","")).casefold()
-            side_effect=bool(re.search(r"(?:\brm\b|\bdel\b|\bmove\b|\bmv\b|\bchmod\b|\bshutdown\b|\bgit\s+push\b|\bdocker\b|\bpip\s+install\b|network\s*=\s*true)",command))
+            side_effect=bool(arguments.get("network") or re.search(r"(?:\brm\b|\bdel\b|\bmove\b|\bmv\b|\bchmod\b|\bshutdown\b|\bgit\s+push\b|\bdocker\b|\bpip\s+install\b|network\s*=\s*true)",command))
         if name=="project_export":side_effect=False
         if name=="run_skill_script":
             from . import skill_hub
