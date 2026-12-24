@@ -65,12 +65,12 @@ def ad_template(table,layout,windows):
     return excel.custom(columns,rows,table.title)
 
 
-def number(value):
+def number(value, *, location=""):
     if value is None or isinstance(value,str) and value.strip() in MISSING:return None
     if isinstance(value,str):
         raw=value.strip().replace("，",",")
         require(re.fullmatch(r"[¥￥]?-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%?",raw),
-                "计算列请传数字，缺少数据传 null。")
+                "计算列请传数字，缺少数据传 null。"+(f" 位置 {location}。" if location else ""))
         value=Decimal(raw.lstrip("¥￥").rstrip("%").replace(",",""))/(100 if raw.endswith("%") else 1)
     require(abs(value)<10**15,"计算列金额过大，请检查单位。")
     return Decimal(str(value))
@@ -162,12 +162,12 @@ def prepare(headers,rows,layout):
             rows.append(row)
             total=True
     require(not total or len(rows)>1,"请补充合计对应的明细行。")
-    for row in rows:
+    for row_index,row in enumerate(rows,1):
         if ad and isinstance(row[label],str):
             row[label]=re.sub(r"[（(](?:本期)?(?:未返回|无投放|暂无)(?:记录|数据)?[）)]$","",row[label])
         for i in (sums|divisors|amounts|rates)-calculated:
             if total and row is rows[-1] and i in sums:continue
-            row[i]=number(row[i])
+            row[i]=number(row[i],location=f"第{row_index}行「{headers[i]}」列")
     return ad,label,merge,sums,amounts,rates,ratios,total
 
 
@@ -321,3 +321,4 @@ def render(table,layout,trial=False):
     raw=excel.checked_template(book,caches)
     summary=f"已生成并复核 {len(caches)} 张工作表。"+"。".join(descriptions)
     return raw,summary[:800]
+
