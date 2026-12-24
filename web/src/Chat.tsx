@@ -213,7 +213,7 @@ export function Chat(){
   if(small)setDrawerOpen(false)
   userScroll.current=false;follow.current='reply';more(false);focus()
  }
- function send(value=question,choice=selection,files=uploads.files,approvalId='',threadOverride=''){
+ function send(value=question,choice=selection,skillName='',files=uploads.files,approvalId='',threadOverride=''){
   if(!ready||locked||uploading||(!value.trim()&&!files.length))return
   let text=value.trim()||'请概括附件的主要内容。',id=choice
   if(text.startsWith('/')){
@@ -229,7 +229,7 @@ export function Chat(){
   const chosen=trial&&id===tab?trial:guide?.id===id?guide:skills.find(s=>s.id===id)
   if(id&&!chosen){notice('此技能已停用或未授权。',true);return}
   userScroll.current=false;follow.current='reply';more(false);write('');selectSkill('');highlight(0)
-  void chat.send(text,id,chosen?.name,files,approvalId,threadOverride)
+  void chat.send(text,id,skillName||chosen?.name,files,approvalId,threadOverride)
   uploads.clear()
   focus()
  }
