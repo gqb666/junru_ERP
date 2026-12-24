@@ -282,10 +282,12 @@ def test_no_save_or_further_writes_after_two_preflight_errors(web,provider):
     provider.reply(fn("create_workbook",**table,layout={"sheets":[{"header_fill":"红色"}]}))
     provider.reply(fn("create_workbook",**table,layout={"merge":["不存在"]}))
     provider.reply("格式未核对通过，文件未生成。")
+    provider.reply("已达到安全修复次数，文件未生成。")
     reply=ask(web,"按模板导出工作表")
     assert reply["sources"]==[] and not web.c.get("/api/work/files").json()["items"]
     assert "六位十六进制" in provider.facts(1)[0]["error"]
-    assert provider.requests[-1]["tools"] is None
+    assert "create_workbook" in provider.tools(-2)
+    assert "create_workbook" in provider.tools(-1)
 
 
 @pytest.mark.parametrize("channel",["chat","agent1688"])
@@ -372,3 +374,4 @@ def test_explicit_comparison_keeps_store_column_and_requested_metrics():
     assert sheet.max_row==4 and not sheet.merged_cells.ranges
     assert tuple(sheet.values)[1]==("君如",PERIOD,"SKA-个性化解决方案",20,5,4,1,.2,20)
     assert sheet["H2"].number_format=="0.00%"
+
