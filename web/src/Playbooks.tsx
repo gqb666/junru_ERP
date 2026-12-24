@@ -9,7 +9,7 @@ import {WorkbookCheck} from './WorkDesk'
 type Progress={phase:string;total?:number;completed?:number;changed?:number;checked?:string;message?:string}
 type Catalog={items:Guide[];installed:number;cloud:number;overlap:number;can_sync:boolean;sources:Record<string,{version:string;origin:string;scripts:boolean}>;sync:Progress}
 type Mode='guide'|'mapped'|'dependency'
-const modes:Record<Mode|'program',string>={program:'可直接运行',guide:'文字方法',mapped:'已对接部分工具',dependency:'需外部环境'}
+const modes:Record<Mode|'program',string>={program:'可直接运行',guide:'文字方法',mapped:'可用工具',dependency:'待配置能力'}
 type Method={name:string;title:string;mode:'read'|'review';scoped:boolean}
 function ProviderMethods({rows}:{rows:Method[]}){
  const [term,filter]=useState('')

@@ -97,9 +97,21 @@ def run(s,u,tool,args):
         return native_jobs.run(s,u,tool,args)
     if tool in REPORTS:return report(s,u,tool,args)
     if tool in ("search_skills","load_skill"):
-        from . import playbooks
-        if tool=="search_skills":return playbooks.list_for(s,u,args.get("query",""),args.get("offset",0),args.get("limit",10))
-        return playbooks.read_page(s,u,args["id"],args.get("offset",0))
+        from . import playbooks,skill_hub
+        if tool=="search_skills":
+            query=args.get("query","").casefold().strip()
+            rows=[]
+            for item in skill_hub.scan():
+                line=" ".join((item["id"],item["name"],item["description"])).casefold()
+                if not query or all(word in line for word in query.split()):
+                    rows.append(dict(id=item["id"],title=item["name"],summary=item["description"],mode=item["access"],source=item["source"]))
+            legacy=playbooks.list_for(s,u,query,args.get("offset",0),args.get("limit",10))
+            rows.extend(legacy.get("items",[]))
+            return dict(items=rows[:args.get("limit",10)],total=len(rows))
+        try:
+            return skill_hub.load(args["id"],args.get("offset",0))
+        except Rule:
+            return playbooks.read_page(s,u,args["id"],args.get("offset",0))
     if tool=="list_files":
         files=artifacts.listing(u);i=args.get("offset",0)
         return dict(items=[artifacts.public(x) for x in files[i:i+args.get("limit",10)]],total=len(files))

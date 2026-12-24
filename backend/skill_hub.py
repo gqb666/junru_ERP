@@ -79,7 +79,10 @@ def load(skill_name,offset=0):
     need(path.is_file(),"技能正文不存在，请重新同步。",404,"SKILL_NOT_FOUND")
     body=path.read_text(encoding="utf8",errors="replace"); need(0<=offset<=len(body),"技能段落位置无效。",422,"SKILL_OFFSET")
     chunk=body[offset:offset+8000]
-    return dict(id=skill_name,name=item["name"],description=item["description"],guide=chunk,offset=offset,total=len(body),more=offset+len(chunk)<len(body),status=item["status"],source=item["source"])
+    return dict(id=skill_name,title=item["name"],summary=item["description"],
+                category="1688 经营" if item.get("source")=="official_1688" else "文档与通用",
+                guide=chunk,offset=offset,total=len(body),more=offset+len(chunk)<len(body),
+                mode="mapped" if item.get("side_effect") else "guide",tools=[],provider_tools=[])
 
 def side_effect(skill_name):return bool(get(skill_name).get("side_effect"))
 

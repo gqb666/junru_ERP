@@ -365,7 +365,7 @@ class Turn:
             return knowledge.validate(self.knowledge,name,args) if self.knowledge else args
         need(name in self.allowed and name in acl.TOOL_RIGHTS,"当前账号或技能不能使用此工具。",403,"FORBIDDEN")
         if name=="load_skill":
-            from . import playbooks
+            from . import playbooks,skill_hub
             # Keep the public MCP strict. A chat model can echo a slash command,
             # the UI's guide: key or the display title instead of the catalog ID.
             keys=set(raw)&{"id","name","skill_id"}
@@ -377,7 +377,11 @@ class Turn:
                 need(not (self.knowledge and self.knowledge.public),"请按本助手已绑定的技能名称或编号读取。",422,"GUIDE_LOOKUP")
                 with db.Session() as s:
                     u=self.verify(s)
-                    code=playbooks.chat_guide_id(s,u,raw[key],self.shop)
+                    candidate=str(raw[key]).strip()
+                    try:
+                        code=skill_hub.get(candidate)["id"]
+                    except Rule:
+                        code=playbooks.chat_guide_id(s,u,candidate,self.shop)
             raw={**raw,"id":code}
             if key!="id":raw.pop(key)
             check(name,raw)
