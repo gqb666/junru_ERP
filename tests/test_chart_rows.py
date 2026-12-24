@@ -29,6 +29,24 @@ def test_chart_points_reference_the_file_not_the_first_matching_label(web, provi
     assert web.c.get(url, params={"point": 1}).status_code == 404
 
 
+def test_chart_error_is_local_and_correctable_after_an_independent_read(web, provider):
+    provider.reply(fn("draw_chart", columns=["季度","金额"], rows=[["一",5],["二","待复核"]],
+                      title="季度对照", x="季度", y="金额"))
+    provider.reply(fn("cash_summary", month="2027-09"))
+    provider.reply(fn("draw_chart", repair={"ref":"jr_1_0","edits":[
+        {"path":"/rows/1/1","value_json":"8"}]}))
+    provider.reply("已修正。")
+    out = ask(web, "两季分别是 5 和 8，画出对照图，另核对九月回款。")
+    error, read, fixed = provider.facts()
+    assert error["error_code"] == "CHART_DATA"
+    assert error["location"] == {"path":"/rows/1/1", "actual":"string", "expected":"number|null"}
+    assert error["repair_ref"] == "jr_1_0" and read["success"] and fixed["success"]
+    assert out["delivery"] == {"status":"delivered", "files":1}
+    source, = [s for s in out["sources"] if s.get("file_id")]
+    data = web.c.get("/api/work/files/" + source["file_id"] + "/chart").raise_for_status().json()
+    assert [p["value"] for p in data["chart"]["points"]] == [5,8]
+
+
 def test_legacy_charts_skip_blanks_by_original_order():
     table = excel.custom(COLUMNS, ROWS, "历史图表")
     chart = excel.chart_data(table)

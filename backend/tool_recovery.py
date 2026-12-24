@@ -74,6 +74,7 @@ def stops_scope(turn, job, code):
 def safe_failure(name,err):
     if name=="run_python" and err.code=="JOB_FAILED":return err
     if name=="create_workbook" and err.code=="WORKBOOK_LAYOUT":return err
+    if name=="draw_chart" and err.code=="CHART_DATA":return err
     if name=="load_skill" and err.code=="GUIDE_LOOKUP" and err.status==422:return err
     if err.status in (401,403):
         return Rule("账号或查询权限已变化，请刷新后重试。",err.status,"FORBIDDEN")
@@ -108,7 +109,7 @@ def readonly(name):
 def repairable(job,records):
     exc=job.error
     code=exc.code if isinstance(exc,Rule) else str(exc)
-    if job.name in {"create_workbook","extend_workbook","draw_chart"} and code in {"WORKBOOK_LAYOUT","REPAIR_REQUIRED","OUTPUT_INVALID","INVALID_ARGUMENT"}:
+    if job.name in {"create_workbook","extend_workbook","draw_chart"} and code in {"WORKBOOK_LAYOUT","CHART_DATA","REPAIR_REQUIRED","OUTPUT_INVALID","INVALID_ARGUMENT"}:
         # These tools validate everything before saving.  A failed preflight
         # has no side effect, so the ReAct loop may ask the model to repair it.
         return repair_attempts(job.name,records)<MAX_REPAIR_ATTEMPTS

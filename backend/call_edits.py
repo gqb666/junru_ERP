@@ -9,7 +9,7 @@ from . import config
 EDITABLE = frozenset({"create_workbook", "extend_workbook", "draw_chart", "run_python", "execute_script"})
 SCHEMA = {
     "type": "object",
-    "description": "只改本轮同一工具的失败请求，省去重传整张表。ref 取错误回执的 repair_ref，path 为从零起的 JSON 路径，如 /worksheets/3/cells/15/1。value_json 写 JSON 值，例如 15 或 null。仅传 repair 即可。",
+    "description": "只改本轮同一工具的失败请求。ref 取错误回执的 repair_ref，path 优先使用 location.path（JSON 指针，数组下标从零起）。value_json 写更正值的 JSON 字符串。只传 repair 即可。",
     "properties": {
         "ref": {"type": "string", "maxLength": 64},
         "edits": {"type": "array", "minItems": 1, "maxItems": 80, "items": {

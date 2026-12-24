@@ -12,7 +12,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.dimensions import ColumnDimension
 from openpyxl.worksheet.page import PageMargins
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
-from .core import need
+from .core import Rule, need
 from .grids import Table
 
 MIME="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -41,6 +41,22 @@ def chart_data(t,kind="bar",x="",y="",title=""):
     x=x or t.columns[0]
     numbers=[col for col,form in zip(t.columns,t.formats) if form!="s" and col!=x]
     y=y or (numbers[0] if numbers else "")
+    if t.key == "custom" and x in t.columns and y in t.columns and y != x and y not in numbers:
+        col = t.columns.index(y)
+        for row, values in enumerate(t.rows):
+            value = values[col]
+            if value is None or type(value) in (int, float):
+                continue
+            error = Rule(f"绘图数据第 {row+1} 行、第 {col+1} 列需要数值或 null。"
+                         "请根据原始资料改值或更换数值列。", 422, "CHART_DATA")
+            error.location = dict(path=f"/rows/{row}/{col}", actual="string", expected="number|null")
+            raise error
+    if t.key == "custom" and (x not in t.columns or y not in numbers):
+        field = "x" if x not in t.columns else "y"
+        error = Rule("请用 x 指定表内的分类列，y 指定不同的数值列，列名须与表头一致。",
+                     422, "CHART_DATA")
+        error.location = dict(path="/"+field, expected="column" if field=="x" else "numeric_column")
+        raise error
     need(x in t.columns and y in numbers,"请选择表内的分类列和数值列")
     ix=t.columns.index(x);iy=t.columns.index(y)
     # The exported table starts in row 4. Labels may repeat, and rows with
