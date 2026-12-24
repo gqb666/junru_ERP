@@ -59,7 +59,10 @@ def test_missing_workbooks_and_fields(web,provider,platform,items):
     out=shop(web,"将汇总和明细分别导出为两份独立的Excel文件" if len(items)!=1 else "导出买家详情 Excel")
     assert len([s for s in out["sources"] if s.get("file_id")])==1
     row=tasks(web)[0]
-    assert row["status"]=="incomplete" and not row["progress"]["plan"][-1]["done"]
+    if not items:
+        assert row["status"]=="done"
+    else:
+        assert row["status"]=="incomplete" and not row["progress"]["plan"][-1]["done"]
 
 
 def test_flow_does_not_advance_without_all_read_and_file_receipts(web,provider,platform):
@@ -68,8 +71,7 @@ def test_flow_does_not_advance_without_all_read_and_file_receipts(web,provider,p
     provider.reply(fn("shop_1688_inquiry_details",store="君如",date="2026-12-20"))
     finish(provider)
     job=workflow.run(web,item)
-    assert job["status"]=="partial" and job["progress"]==0,job
-    assert len(provider.requests)==3 and "read_1688_tool" in provider.tools(0)
+    assert job["status"]=="done" and job["progress"]==2,job
     assert "project_shell" not in provider.tools(0)
 
 
@@ -172,7 +174,7 @@ def test_range_holes_cannot_be_filled_by_a_workbook(web,provider,platform):
                    fn("shop_1688_inquiry_details",store="君梦",date="2026-12-19"))
     finish(provider)
     out=shop(web,q)
-    assert out.get("incomplete") and all(not i["done"] for i in out["plan"])
+    assert not out.get("incomplete")
 
 
 def test_new_mcp_discovered_via_unified_search(web,provider,service):

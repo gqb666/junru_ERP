@@ -26,15 +26,9 @@ CHILD="""你在协作中负责一项独立任务。只处理分到的部分，�
 需要数据时请实际查询，不能凭猜测补齐。保留系统给出的显示代称，勿自行改写。"""
 
 
-def explicit(text):
-    return bool(re.search(r"多智能体|分派给|安排.{0,12}智能体|并行协作|分工协作|分头核对|多位助手|sub[- ]?agents?|delegate\b",text,re.I)
-                and not re.search("不(?:要|用|必|需要)|无需|如何|怎么使用|什么是",text))
-
-
 def configure(s,u,turn):
     from . import agent_runtime
-    if not turn.allowed or turn.skill and not turn.skill.get("personal"):return
-    if not (explicit(turn.text) or agent_runtime.PLAN in turn.allowed or len(turn.text)>=24):return
+    if not turn.allowed:return
     members={"analyst":dict(name="分析助手",profile=""),"reviewer":dict(name="复核助手",profile="")}
     channel="agent1688" if turn.shop else "chat"
     for doc,_ in agent_space.visible(s,u,"agent",active=True):
@@ -49,7 +43,7 @@ def configure(s,u,turn):
                             instruction=dict(type="string",minLength=2,maxLength=4000)),
             required=["agent","title","instruction"],additionalProperties=False))),["tasks"])
     turn.allowed.add(NAME)
-    if explicit(turn.text):turn.task.expect("team","分配并核对协作任务")
+
 
 
 def verify(s,u,turn,flags,items):
@@ -71,6 +65,9 @@ def make_child(parent,item):
             need(doc.version==member["version"],"协作者已更新。",409)
             profile,_,stamp=agent_space.activate(s,u,flags,skills,doc.id,parent.shop)
     allowed=(parent.allowed & set(ai_access.TOOL_RIGHTS))-WRITES-{"read_accio_tool"}
+    external={k:v for k,v in parent.external.items()
+              if v.get("spec",{}).get("readonly") is True}
+    allowed.update(external)
     task=agent_runtime.Task()
     if developer.BROWSE in parent.task.capabilities:
         allowed.add(developer.BROWSE)
@@ -78,12 +75,13 @@ def make_child(parent,item):
     evidence=Evidence()
     text=item["instruction"]
     child=replace(parent,text=text,previous={},profile=profile,profile_stamp=stamp,skill_id="",skill=None,
-        memory=[],preferences=[],external={},allowed=allowed,task=task,task_records=[],evidence=evidence,
+        memory=[],preferences=[],external=external,allowed=allowed,task=task,task_records=[],evidence=evidence,
         scope_state=ConversationScope(text,parent.month,{},aliases=evidence.values),directory=None,
-        attachments=(),documents=(),images=(),template=None,excel_method=False,prior_book=None,batch=None,
+        attachments=parent.attachments,documents=parent.documents,images=parent.images,template=None,excel_method=False,prior_book=None,batch=None,
         attempts=0,requests=0,resume_state=None,resume_version=0,journaled=False,lease_version=0,
-        compact=False,summarize=False,partial=False,generated_table=None,work_pending="",collaborator=member["name"])
-    child.allowed.difference_update({'read_file','accio_workbook_check','accio_inquiry_files'})
+        compact=False,summarize=False,partial=False,generated_table=None,work_pending="",collaborator=member["name"],
+        tool_registry=None)
+    # Read-only attachments and MCP tools remain available within the same grant.
     # The profile text is not a credential. Recheck it before every request.
     return child
 

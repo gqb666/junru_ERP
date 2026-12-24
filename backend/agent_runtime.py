@@ -30,13 +30,6 @@ def tool(name,description,properties,required=()):
                         required=list(required),additionalProperties=False)))
 
 
-def needs_python(text):
-    """An explicit execution request is a hard requirement even if the model omitted it."""
-    text=re.sub(r"\s+","",text.lower())
-    if re.search(r"不(?:用|要|必|需要)(?:运行|执行|python)|无需运行|只(?:写|给|需)(?:代码|脚本|示例)|示例代码|怎么用|如何用|don'?t(?:run|execute)|codeonly",text):return False
-    return bool(re.search(r"python(?:3)?(?:帮我|给我|来|实际|先|再|直接|脚本|代码|去|一下|把|做个|做一个|做|写个|写一个){0,3}(?:运行|执行|算|计算|统计|生成|绘制|画|导出|提取|处理|分析|验证|求|制作|转换|测)|(?:执行|运行|跑一下|run|execute)(?:这段|这份|一下|这个|个|我的|the|this|a)?python|(?:calculate|compute|plot|draw).{0,100}(?:in|using|with)python|(?:use|using)python(?:to)?(?:calculate|compute|plot|draw|run)",text))
-
-
 def receipts(turn,records):
     result=set()
     if getattr(turn,"knowledge",None) and knowledge.evidence(turn,records):result.add("knowledge")
@@ -73,7 +66,9 @@ def receipts(turn,records):
         elif name not in ("create_workbook","write_file","draw_chart","search_skills","load_skill"):
             result.add("query")
         if name=="batch_shop_data" and data.get("reads"):result.add("query")
-    if not turn.task.team_failed and len(turn.task.team_done)>=(2 if re.search(r"多智能体|多位助手|分工|分头",turn.text) else 1):result.add("team")
+    # Delegation is a model-selected operation.  Receipt validity depends on
+    # completed assignments, never on keywords in the original question.
+    if not turn.task.team_failed and turn.task.team_done:result.add("team")
     if turn.batch and turn.batch.audit:result.add("query")
     for source in turn.evidence.sources:
         if source.get("file_id") and (source.get('tool')!=developer.EXPORT or source.get('revision')==turn.project_version):
@@ -123,26 +118,13 @@ class Task:
 
 def configure(turn):
     task=turn.task
-    deliverables.targets(turn)
     compute="run_python" in turn.allowed or bool(turn.batch and turn.batch.compute)
-    if needs_python(turn.text):task.expect("compute","运行 Python")
-    formats=agent_tasks.export_formats(turn.text)
-    for ext in sorted(formats-{"xlsx","png"}):
-        task.expect("file/"+ext,"导出 "+ext.upper()+" 文件")
-    if len(formats)>1 and "xlsx" in formats:task.expect("file/xlsx","导出 Excel 工作簿")
-    if "png" in formats and (re.search(r"png",turn.text,re.I) or
-            not turn.attachments and not re.search(r"按.{0,3}图片|图片格式|图像格式|图片里的|图像中的",turn.text)):
-        task.expect("file/png","导出 PNG 图片")
-    if (re.search(r"(?:导出|生成|保存|下载|输出|export|save).{0,14}(?:png|图片|图像)|(?:png|图片|图像)(?:文件)?(?:给我|下载)",turn.text,re.I)
-            and not re.search(r"(?:只要|仅需)(?:脚本|代码)|不(?:要|用|必)(?:导出|图片)|图片格式.{0,5}(?:表|excel)",turn.text,re.I)
-            and not turn.attachments and not agent_tasks.wants_file(turn.text.replace("导出",""))):
-        task.expect("file/png","导出 PNG 图片")
     if not turn.allowed:return
     if turn.external or discovery.FIND in turn.allowed or "search_skills" in turn.allowed:
         task.capabilities[capabilities.NAME]=capabilities.definition(tool)
-    if personal_memory.wants_save(turn.text):
+    if turn.allowed:
         task.capabilities[personal_memory.REMEMBER]=tool(personal_memory.REMEMBER,
-            "仅在明确授权时保存本人下次仍需使用的偏好或业务口径，逐字引用当前提问的原文。禁止保存凭证。",dict(
+            "按本轮上下文自主判断是否保存本人下次仍需使用的偏好或业务口径。只保存简洁、安全的偏好，禁止保存凭证。",dict(
                 text=dict(type="string",minLength=1,maxLength=1000)),["text"])
     if compute:
         if read_plan.choices(turn):task.capabilities[read_plan.NAME]=read_plan.capability(tool,turn)
@@ -163,7 +145,7 @@ def configure(turn):
             task.capabilities[SCRIPT]["function"]["parameters"]["properties"]["attachments"]=dict(
                 type="array",uniqueItems=True,items=dict(type="integer",minimum=1,maximum=len(turn.documents)),
                 description="要交给脚本的本轮文档编号，从 1 起，不计图片。")
-    if compute or not turn.skill and len(turn.text)>=16:
+    if turn.allowed:
         task.capabilities[PLAN]=tool(PLAN,"列出交付项及完成凭据，可按执行结果更新。proof 填证据类型，tool 填指定工具名，file 填扩展名。计划不会自动执行业务。",dict(
             items=dict(type="array",minItems=1,maxItems=20,items=dict(type="object",
                 properties=dict(title=dict(type="string",minLength=2,maxLength=48),

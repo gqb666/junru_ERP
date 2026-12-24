@@ -92,11 +92,11 @@ def outstanding(turn,records):
     if (last.get("repairable") and not last["result"].get("success") and "code" in last["args"]
             and last["tool"] in ("batch_shop_data","run_python") and not (batch and batch.exported)):
         return "上次计算未通过。根据错误修正脚本，复用已取数据。"
+    # File obligations are model-authored task-plan items or a concrete batch
+    # export request.  The runtime no longer guesses a required workbook from
+    # words in the user message.
     if ("create_workbook" in turn.allowed and not any(s.get("file_kind")=="xlsx" for s in turn.evidence.sources)
-            and (batch and batch.audit and batch.audit.request.export or
-                 wants_file(turn.text) and not ("file/png" in turn.task.required and not re.search("excel|xlsx|工作簿",turn.text,re.I)) and any(r["tool"] in ("run_python","batch_shop_data","execute_script","project_command") and
-                    r["result"].get("success") and (r["result"]["data"].get("script") or r["tool"] in ("run_python","execute_script")
-                    or r["tool"]=="project_command" and r["result"]["data"].get("tables")) for r in records))):
+            and batch and batch.audit and batch.audit.request.export):
         return "用户要求的 Excel 尚未生成。沿用本轮结果生成文件，不重复查询或重算。"
     return ""
 

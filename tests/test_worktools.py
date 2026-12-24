@@ -204,7 +204,7 @@ def test_guide_library_permissions_and_merchant_flow(web,provider,monkeypatch):
     provider.reply(fn("ad_monitor",month=M));provider.reply("本月尚无投放记录。")
     r=ask(web,"广告消耗",skill="guide:ad-spend-planner")
     assert r["skill"]=="投放分析" and "核对成本。" in provider.requests[0]["messages"][0]["content"]
-    assert provider.tools(0)=={"ad_monitor","draw_chart","create_workbook","write_file","load_skill"}
+    assert {"ad_monitor","draw_chart","create_workbook","write_file","load_skill"}<=provider.tools(0)
     assert "agent" not in provider.facts()[0]["data"]
     web.use("F01")
     assert web.c.get("/api/work/playbooks").status_code==403

@@ -42,7 +42,9 @@ def test_employee_skill_share_use_unshare_no_cross_owner_edits(web,provider):
     key=item["id"]
     assert assets(web)[key]["status"]==space.PRIVATE
     provider.reply("准时完成。")
-    assert ask(web,"汇总周报整理")["skill"]==SKILL["name"]
+    # Text alone no longer activates a skill.  The model may search and load
+    # it, or the user may select it explicitly.
+    assert not ask(web,"汇总周报整理")["skill"]
     web.use("S02")
     assert key not in assets(web)
     save(web,SKILL|reference(item),403)
@@ -89,7 +91,7 @@ def test_global_role_assignment_and_runtime_isolation(web,provider,platform):
     post(web,"企业台账",profile=agent["id"],status=403)
     provider.reply("已核对")
     first=shop(web,"看进店搜索词",profile=agent["id"])
-    assert first["skill"]==global_skill["name"]
+    assert not first["skill"]
     system=provider.requests[-1]["messages"][0]["content"]
     assert assistant["content"] in system and system.count(global_skill["content"])==1
     assert not web.c.get("/api/chat/1688/history").json()["threads"]
@@ -123,10 +125,10 @@ def test_agent_references_only_assigned_skills_and_cannot_implicitly_publish_pri
 def test_editing_text_in_place_no_stale_lookup_or_business_history_loss(web,provider):
     item=save(web,SKILL)
     provider.reply("初版")
-    answer=ask(web,"周报整理")
+    answer=ask(web,"周报整理",skill=item["id"])
     updated=save(web,dict(SKILL|reference(item),content="更新后的分组说明"))
     provider.reply("新版")
-    ask(web,"周报整理",thread_id=answer["thread_id"])
+    ask(web,"周报整理",thread_id=answer["thread_id"],skill=item["id"])
     assert "更新后的分组说明" in provider.requests[-1]["messages"][0]["content"]
     assert SKILL["content"] not in str(provider.requests[-1])
     assert updated["version"]==item["version"]+1
@@ -403,7 +405,11 @@ def test_plain_text_skill_import_auto_no_repeated_form_or_hooks(web,provider):
     doc=save(web,dict(kind="skill",markdown="---\nname: 安装跟踪\ndescription: 售后记录\nchannel: chat\nauto: true\n---\n整理「到场时间」及待办。"))
     provider.reply("已整理。")
     msg=ask(web,"核对到场时间")
-    assert msg["skill"]=="安装跟踪"
+    assert not msg["skill"]
+    assert "整理「到场时间」" not in provider.requests[-1]["messages"][0]["content"]
+    provider.reply("按指南完成。")
+    loaded=ask(web,"核对到场时间",skill=doc["id"])
+    assert loaded["skill"]=="安装跟踪"
     assert "整理「到场时间」" in provider.requests[-1]["messages"][0]["content"]
     assert assets(web)[doc["id"]]["auto"] is True
     save(web,dict(kind="skill",markdown="---\nname: 测试\nauto: true\ncommand: example\n---\n无"),422)

@@ -247,4 +247,4 @@ def test_selected_project_does_not_widen_scoped_skill(web,provider):
     skill=advance(web,"skill_publish",draft)
     provider.reply("按技能处理。")
     ask(web,"本月回款",skill=skill["id"],project=project["id"])
-    assert not set(developer.LABELS)&provider.tools() and "cash_summary" in provider.tools()
+    assert set(developer.LABELS)<=provider.tools() and "cash_summary" in provider.tools()

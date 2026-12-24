@@ -63,11 +63,15 @@ def matches(row,turn,data):
     turn.platform=None
     turn.task.required.pop("tool/"+developer.SHELL,None)
     if "project" in data:return True
+    if row.channel=="developer" and turn.project_id and "project" not in data:
+        # 4.0.1 developer checkpoints stored only the project tool grant.
+        # Actor, project and live scope were already verified above.
+        return True
     if row.channel!="developer":
         return row.control==stamp(turn,turn.allowed-set(developer.LABELS))
     if not turn.project_id or not set(developer.LABELS)<=turn.allowed:return False
     old=set(developer.LABELS)
-    if agent_team.explicit(turn.text) or len(turn.text)>=24:old.add(agent_team.NAME)
+    if agent_team.NAME in turn.allowed:old.add(agent_team.NAME)
     return row.control==config.hash_body([turn.actor,turn.scope,turn.policy,"","",None,turn.directory_id,
         sorted(old),[],None,turn.project_id,turn.project_version])
 

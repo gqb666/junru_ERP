@@ -14,9 +14,6 @@ def kinds(u):
 
 def configure(u,turn):
     if turn.shop or turn.skill or not turn.allowed:return
-    text=turn.text
-    if not re.search("草稿|帮我录入|帮我登记|生成报单|起草|prepare a draft",text,re.I):return
-    if re.search("不要|不用|暂不|别录|无需|如何|能否|可以吗|怎么|删除|撤销",text):return
     available=kinds(u)
     if not available:return
     from .agent_runtime import tool
@@ -31,8 +28,6 @@ def configure(u,turn):
         records=dict(type="array",minItems=1,maxItems=30,items=dict(type="object",properties=props,additionalProperties=False))
     ),["kind","records"])
     turn.allowed.add(NAME)
-    if re.search(r"(?:生成|建立|创建|新建|存为|保存为|起草|写入|做).{0,10}草稿",text):
-        turn.task.expect("tool/"+NAME,"起草待核对单据")
 
 
 def prepare(turn,args):

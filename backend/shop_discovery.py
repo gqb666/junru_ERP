@@ -22,6 +22,8 @@ class Context:
     company:str=""
     selected:dict|None=None
     store:str=""
+    # The context records verified choices only.  It is never a classifier for
+    # the user's request.  The model decides whether discovery is useful.
     required:bool=False
 
 
@@ -34,7 +36,10 @@ def configure(turn,allowed):
     if not turn.shop or not turn.shop_names:return
     keys=registry.authorize_scope(allowed,turn.skill_id)
     if not keys:return
-    ctx=turn.platform=Context(keys)
+    # Expose the authorized discovery tools for every shop turn.  Previous
+    # versions parsed the question here and only exposed them for words such
+    # as “背调”.  That made new platform tasks impossible to discover.
+    ctx=turn.platform=Context(keys,store=turn.shop_names[0])
     text=turn.text.strip()
     old=turn.previous.get("company_choices",{})
     saved=turn.previous.get("company_context",{})
@@ -46,26 +51,15 @@ def configure(turn,allowed):
                 ctx.selected=old["rows"][i]
                 ctx.company=ctx.selected["name"]
                 ctx.store=old["store"]
-    if not ctx.selected and SEARCH in keys and COMPANY.search(text) and not SKIP.search(text):
-        match=FULL.fullmatch(text) if len(text)<160 else None
-        if match:
-            phrase=match[1].strip()
-            # Only pass a company name, never forward a free-form user message.
-            phrase=re.sub(r"^(?:请你|请|帮我|麻烦你|给我|帮忙|做一下|做个|查一下|查询|查看|核查|企业背调|公司背调|背调|一下|对|查| )++","",phrase)
-            if CLEAN.fullmatch(phrase) and not re.search(r"电话|手机|密码|密钥|联系|内部|[0-9]{7}|公司.+公司",phrase):
-                ctx.company=phrase
     if not ctx.selected and isinstance(saved,dict) and saved.get("store") in turn.shop_names:
         selected=saved.get("selected")
         if isinstance(selected,dict) and selected.get("name") and selected.get("code"):
             ctx.selected=dict(selected)
             ctx.company=ctx.selected["name"]
             ctx.store=saved["store"]
-    ctx.required=bool(ctx.company)
-    if ctx.required or SEARCH in keys and COMPANY.search(text) and not SKIP.search(text):
-        ctx.store=ctx.store or turn.shop_names[0]
-        # A pure registry lookup must not leak company names to unrelated MCPs.
-        turn.allowed.difference_update(turn.external)
-        turn.external={}
+    # No external MCP is removed here.  Tool descriptions and live ACLs are
+    # the only capability boundary.  Company names are validated in `run`
+    # after the model has explicitly selected the discovery operation.
     turn.task.capabilities[FIND]=tool(FIND,"根据关键词检索平台只读工具及可用参数。无结果不代表业务记录不存在。",
              dict(query=dict(type="string",minLength=1,maxLength=80)),["query"])
     turn.task.capabilities[READ]=tool(READ,"执行已开放的只读查询，参数字段以工具发现结果为准。企业信用代码取自同店确认的候选。",
@@ -125,13 +119,8 @@ def step(op,store,params):
 
 def next_step(turn,records):
     ctx=getattr(turn,"platform",None)
-    if not ctx or not ctx.required or turn.partial or turn.unknown_effect:return []
-    if any(r["tool"]==READ and not r["result"]["success"] for r in records):return []
-    if not ctx.selected and not successful(records,SEARCH):
-        return [step(SEARCH,ctx.store,dict(query=ctx.company,pageNo=1,pageSize=registry.MAX_PAGE))]
-    row=subject(turn,ctx.store,records)
-    if row and row["code"] and not successful(records,CHECK):
-        return [step(CHECK,ctx.store,dict(social_credit_code=row["code"],dimensions=list(registry.RISK)))]
+    # Discovery is a normal model-selected tool.  Never inject a search or a
+    # risk check merely because text matched a regular expression.
     return []
 
 
@@ -144,21 +133,7 @@ def choices(turn,records):
 
 
 def notice(turn,records):
-    ctx=getattr(turn,"platform",None)
-    if not ctx or not ctx.required:return ""
-    checked=successful(records,CHECK)
-    if checked and checked[-1]["status"] in ("ok","partial"):return ""
-    hits=successful(records,SEARCH)
-    row=subject(turn,ctx.store,records)
-    if row and not row["code"]:return "已匹配企业，但平台未返回可核验的统一社会信用代码，暂时无法进一步查风险。"
-    if not row and hits and hits[-1]["status"]!="unavailable":
-        rows=hits[-1]["candidates"]
-        if not rows:return "平台企业搜索本次没有匹配结果。请核对企业全称，暂时无法判断其登记或风险情况。"
-        lines=[str(i)+". "+r["name"]+"　"+(r["code"] or "未提供信用代码")+"　"+r["status"] for i,r in enumerate(rows,1)]
-        return "请确认要核查的企业，回复序号即可。\n\n"+"\n".join(lines)
-    reason=next((r["result"].get("data",{}).get("summary") or r["result"].get("error")
-                 for r in reversed(records) if r["tool"]==READ),"")
-    return "本轮未完成企业核验。"+(reason or "请检查平台授权和查询条件。")
+    return ""
 
 
 def run(turn,name,args):

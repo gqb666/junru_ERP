@@ -112,21 +112,8 @@ def configure(s,u,turn,key,flags):
         from .project_shell import capability
         turn.task.capabilities[SHELL]=capability(tool)
         turn.allowed.add(SHELL)
-    if re.search(r"只(?:需|要|看).{0,6}分析|不要修改|不要执行|如何|怎么做|仅解释|不用运行|不要运行|仅示例|示例代码|只要示例",turn.text):return
-    short=re.sub(r"\s+","",turn.text)
-    if SHELL in turn.allowed and re.search(r"运行.{0,5}shell|执行.{0,5}shell|pip3?\s+install|安装.{0,8}依赖",turn.text,re.I):
-        turn.task.expect("tool/"+SHELL,"运行并核对 Shell 命令")
-    writing=re.search(r"修复|修好|修正|修改|重构|新增|新建|创建|实现|编写|写一|fix\b|implement\b|refactor\b",turn.text,re.I)
-    testing=re.search(r"跑.{0,5}测试|执行.{0,5}测试|运行.{0,5}测试|并测试|run.{0,15}tests?|pytest|unittest|node --test",turn.text,re.I)
-    # A customer or product code and a packaging instruction are ordinary business terms.
-    context=re.sub(r"(?:信用|机构|客户|产品|商品|订单|商家|企业|统一|地区|业务|行业|海关|岗位|部门|合同|物料|员工|项目)代码(?!库)","",short)
-    code=re.search(r"源码|代码库|项目文件|代码|单元测试|自动化测试|\.(?:py|js|mjs|ts)\b|\bgit\b|repository",context,re.I)
-    if writing and (code or testing):turn.task.expect("tool/"+EDIT,"修改代码")
-    if testing:turn.task.expect("tests","通过当前版本的测试")
-    if re.search(r"执行.{0,4}命令|运行.{0,10}\.(py|js|mjs)\b|git (status|diff|log)",turn.text,re.I):
-        turn.task.expect("tool/"+CLI,"执行项目命令")
-    if re.search(r"(?:打包|导出|下载).{0,12}(?:项目|源码|代码|zip)|(?:项目|源码|代码).{0,8}打包|打包.{0,3}交付",context,re.I) or (testing or code) and "打包" in short:
-        turn.task.expect("file/zip","交付项目压缩包")
+    # Role and project scope grant tools. The model decides whether to browse, edit, run, test, package or stop.
+
 
 
 def verify(s,u,turn):
@@ -179,9 +166,6 @@ def run(turn,name,args,records):
             row=projects.project(s,turn.verify(s),key)
             return projects.read(row,args["op"],args.get("path",""),args.get("term",""),args.get("offset",0))
     if name==EDIT:
-        if any(f["op"]=="delete" for f in args["files"]):
-            need(re.search(r"删除|移除|清理|去掉|delete|remove",turn.text,re.I),
-                 "未要求移除项目文件，请保留原文件。",422,"TASK_INPUT")
         with db.write() as (s,_):
             user=turn.verify(s)
             row=workspace_project(s,user,turn,create=True)

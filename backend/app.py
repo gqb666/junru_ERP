@@ -18,7 +18,7 @@ from .core import *
 from .models import *
 
 log=logging.getLogger("junru")
-BUILD="4.1.2"
+BUILD="4.2.0"
 PUBLIC=config.ROOT/'web'/'dist'
 SITE="cloud" if os.environ.get("JUNRU_CLOUD_SITE")=="1" else "desktop"
 HOST="127.0.0.1:"+str(config.WEB_PORT)

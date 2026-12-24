@@ -71,7 +71,7 @@ def test_model_designs_computation_checks_account_set_repairs_then_delivers(web,
     assert "只给一个数字" not in answer and "已经全部做完" not in answer
     assert "Demo_000" in answer and "Demo_050" not in answer and "多店询价清单" in answer
     assert len(calls)==len(set(calls))==90 and len(jobs)==2 and jobs[0]["data"]==jobs[1]["data"]
-    assert "询盘底表" in str(provider.requests[0]) and "运行本次分析脚本" in str(out["steps"])
+    assert "询盘底表" not in str(provider.requests[0]) and batch.NAME in provider.tools(0)
     assert "买家详情与底表不一致" in str(provider.facts(2))
     assert "尚未生成" in str(provider.requests[4]["messages"][0])
     assert "Demo_" not in str(provider.requests[0]) and GROUP not in str(provider.requests[0])

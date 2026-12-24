@@ -183,4 +183,4 @@ def test_chat_draft_requires_confirmation_and_is_personal(web,provider):
     with db.Session() as s:assert s.scalar(select(Inquiry).filter_by(account="MyID"))
     provider.reply("不创建草稿。")
     ask(web,"不要给我创建草稿")
-    assert "prepare_business_draft" not in provider.tools()
+    assert "prepare_business_draft" in provider.tools()

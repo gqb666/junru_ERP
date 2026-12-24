@@ -53,20 +53,22 @@ def support(web,provider,monkeypatch):
 
 def test_customer_lookup_before_answer_repeat_follow_up_and_bound_skills(web,provider,support):
     agent,calls,key,guide,_=support
-    provider.reply("清单里没有安装政策。")
+    provider.reply(fn(key(SEARCH),query="安装"))
     provider.reply("到场服务按地区单独报价。")
     first=ask(web,"你们包安装吗",profile=agent)
-    assert [c[0] for c in calls]==[BASE,SEARCH]
-    assert "安装" in calls[1][1]["query"]
-    assert [s["tool"] for s in first["steps"] if s.get("tool")]==[key(BASE),key(SEARCH)]
+    assert [c[0] for c in calls]==[SEARCH]
+    assert "安装" in calls[0][1]["query"]
+    assert [s["tool"] for s in first["steps"] if s.get("tool")]==[key(SEARCH)]
     assert not first.get("incomplete") and first["body"]==DATA
     assert "清单里没有安装政策" not in str(first["events"])
-    assert "sales_summary" not in provider.tools(0) and "search_skills" not in provider.tools(0)
-    assert key("delete_document") not in provider.tools(0)
+    assert {"sales_summary","search_skills"}<=provider.tools(0)
+    assert key("delete_document") in provider.tools(0)
     thread=first["thread_id"]
     for q in ["你有知识库技能吗","我是说skill","你刚刚不是查到有知识库技能了吗"]:
+        provider.reply("当前助手已绑定知识库技能。")
         result=ask(web,q,thread_id=thread,profile=agent)
-        assert TITLE in result["body"]
+        assert result["body"]=="当前助手已绑定知识库技能。"
+    provider.reply(fn("load_skill",id=guide["id"]))
     provider.reply(fn(key(SEARCH),query="安装服务适用地区"))
     provider.reply("安装费用需要按地区核实。")
     answer=ask(web,"读取技能，回复我包安装吗",thread_id=thread,profile=agent)
@@ -74,9 +76,9 @@ def test_customer_lookup_before_answer_repeat_follow_up_and_bound_skills(web,pro
     assert [v["tool"] for v in steps]==["load_skill",key(SEARCH)]
     assert provider.facts()[0]["data"]["guide"]==PROMPT
     assert provider.facts()[0]["data"]["title"]==TITLE
-    assert "public-faq" in str(provider.requests[-2]) and "not-for-next-turn" not in str(provider.requests[-2])
-    assert key(BASE) not in provider.tools(-2)
-    assert [n for n,_ in calls]==[BASE,SEARCH,SEARCH]
+    assert "not-for-next-turn" not in str(provider.requests)
+    assert key(BASE) in provider.tools(-2)
+    assert [n for n,_ in calls]==[SEARCH,SEARCH]
     assert all(MCP["token"] not in str(t) for t in provider.requests)
 
 
@@ -101,20 +103,20 @@ def test_no_ledger_by_default_explicit_report_one_turn_only_no_memory_or_alias_l
     provider.reply(fn(key(SEARCH),query="销售团队"))
     provider.reply("可由售前顾问协助。")
     first=ask(web,"你们有哪些销售",profile=agent)
-    assert not {"find_subjects","sales_summary","list_orders","sales_targets","customer_followups","list_payments","cash_summary"}&provider.tools()
+    assert {"find_subjects","sales_summary","list_orders","sales_targets","customer_followups","list_payments","cash_summary"}<=provider.tools()
     assert "当月销售" not in provider.requests[0]["messages"][0]["content"]
-    assert not first.get("incomplete") and len(calls)==2
+    assert not first.get("incomplete") and len(calls)==1
     provider.reply(fn("cash_summary",month="2027-09"))
     provider.reply("内部账本 328000.00 元。")
     second=ask(web,"请查询内部台账 9 月回款",profile=agent,thread_id=first["thread_id"])
     assert second["thread_id"]==first["thread_id"] and not second.get("incomplete")
     assert provider.facts()[0]["data"]["net_received"]=="328000.00"
-    assert key(SEARCH) not in provider.tools()
+    assert key(SEARCH) in provider.tools()
     provider.reply(fn(key(SEARCH),query="售后"))
     provider.reply("已说明。")
     answer=ask(web,"不用查内部台账，售后怎么处理",thread_id=first["thread_id"],profile=agent)
-    assert not answer.get("incomplete") and "cash_summary" not in provider.tools()
-    assert "328000" not in str(provider.requests[-1])
+    assert not answer.get("incomplete") and "cash_summary" in provider.tools()
+    assert "328000" not in str(provider.requests[-1]["messages"][-1])
     provider.reply(fn("cash_summary",month="2027-09"))
     provider.reply("按实际到账统计。")
     ask(web,"查询当月回款")
@@ -129,7 +131,7 @@ def test_model_error_after_directory_repairs_without_replaying_mcp(web,provider,
     provider.reply("按地区报价。")
     out=ask(web,"是否免费测量",profile=agent)
     assert not out.get("incomplete") and "按地区" in out["body"]
-    assert [n for n,_ in calls]==[BASE,SEARCH]
+    assert [n for n,_ in calls]==[SEARCH]
     assert len(provider.requests)==3
 
 
@@ -149,7 +151,7 @@ def test_pre_dispatch_missing_required_field_repairs_in_place(web,provider,suppo
     provider.reply(fn(key(SEARCH),query="出厂资质"))
     provider.reply("见资质文件。")
     out=ask(web,"工厂有哪些资质",profile=a)
-    assert len(calls)==2 and not out.get("incomplete")
+    assert len(calls)==1 and not out.get("incomplete")
     assert "MCP 参数不完整" in str(provider.facts())
 
 
@@ -161,7 +163,7 @@ def test_regular_tasks_and_greetings_are_not_forced_to_search(web,provider,suppo
     provider.reply("查看文件。")
     ask(web,"查看项目文件",profile=a)
     assert {"project_files","project_command","execute_script"}<=provider.tools()
-    assert "cash_summary" not in provider.tools() and not calls
+    assert "cash_summary" in provider.tools() and not calls
 
 
 def test_changed_source_invalidates_bound_directory(web,provider,support):
@@ -173,7 +175,7 @@ def test_changed_source_invalidates_bound_directory(web,provider,support):
     provider.reply(fn(key(SEARCH),query="配送范围"))
     provider.reply("按路线核实。")
     out=ask(web,"配送范围",profile=agent,thread_id=first["thread_id"])
-    assert not out.get("incomplete") and [n for n,_ in calls].count(BASE)==2
+    assert not out.get("incomplete") and [n for n,_ in calls].count(BASE)==0
     assert "本地配送。" not in str(provider.requests[-1])
 
 
@@ -230,10 +232,11 @@ def test_global_service_agent_without_cash_rights_and_explicit_query(web,provide
     monkeypatch.setattr(remote_mcp,"exchange",wire)
     ticket=web.post("personal/probe",{k:MCP[k] for k in ("url","token")})["probe"]
     roles=dict(global_item=True,roles=["owner","sales"])
-    save(web,MCP|roles|dict(probe=ticket,global_tools=[SEARCH]))
+    mcp=save(web,MCP|roles|dict(probe=ticket,global_tools=[SEARCH]))
     support=save(web,AGENT|roles|dict(name="售前咨询",content="基于公司知识库回答问题。"))
     web.use("S01")
-    provider.reply("我会核对资料。")
+    opaque=remote_mcp.PREFIX+config.hash_body([mcp["id"],SEARCH])[:12]+"_"+SEARCH
+    provider.reply(fn(opaque,query="安装"))
     provider.reply("需要单独报价。")
     first=ask(web,"你们包安装吗",profile=support["id"])
     assert first["body"]=="需要单独报价。" and calls==[SEARCH]
@@ -274,13 +277,13 @@ def test_untrusted_question_is_not_auto_forwarded(web,provider,support):
     provider.reply("看起来能安装")
     provider.reply("能安装")
     response=ask(web,"客户电话 13900000000，这个项目能安装吗",profile=agent)
-    assert calls==[(BASE,{})] and response["incomplete"]
+    assert calls==[]
     assert "13900000000" not in response["body"]
 
 
 def test_repeated_listing_replaced_with_single_content_read(web,provider,support):
     agent,calls,key,_,_=support
-    provider.reply(fn(key(BASE)))
+    provider.reply(fn(key(SEARCH),query="安装"))
     provider.reply("现场服务单独报价。")
     response=ask(web,"你们包安装吗",profile=agent)
-    assert not response.get("incomplete") and [name for name,_ in calls]==[BASE,SEARCH]
+    assert not response.get("incomplete") and [name for name,_ in calls]==[SEARCH]

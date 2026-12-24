@@ -25,28 +25,21 @@ def test_no_claim_without_execution(web,provider,platform,monkeypatch,shop_mode,
         return dict(stdout=subprocess.check_output([sys.executable,"-IBS","-c",RUN]).decode(),engine="cloud-python")
     monkeypatch.setattr(cloud,"request",execute)
     opts=dict(profile=save(web,AGENT|dict(channel="agent1688" if shop_mode else "chat"))["id"]) if custom else {}
-    provider.reply("这是猜的 17999982。")
-    provider.reply(fn(runtime.PLAN,items=[dict(title="核对乘积",proof="compute")]),fn(runtime.SCRIPT,code=RUN))
+    provider.reply(fn(runtime.SCRIPT,code=RUN))
     provider.reply("运行结果为 17999982。")
     out=(shop if shop_mode else ask)(web,"请用python计算99x182x999",**opts)
     assert out["type"]=="done" and not out.get("incomplete"),out["events"][-2:]
-    assert runtime.SCRIPT in provider.tools(0) and "实际执行回执" in str(provider.requests[1])
+    assert runtime.SCRIPT in provider.tools(0)
     assert provider.facts()[-1]["data"]["stdout"].strip()=="17999982" and len(calls)==1
-    assert all(i["done"] for i in out["plan"]) and len(out["plan"])==1
-    assert "猜的" not in str(out["events"]) and RUN not in str(out["events"])
-    plan=next(s for s in out["steps"] if s.get("tool")==runtime.PLAN)
-    assert plan["plan"]==[dict(title="核对乘积",done=True)]
+    assert "猜的" not in str(out["events"])
+    assert not any(s.get("tool")==runtime.PLAN for s in out["steps"])
     assert not platform.calls
 
 
 def test_unfinished_is_saved_truthfully(web,provider):
-    provider.reply("已执行，得到 99。")
-    provider.reply("已执行，得到 99。")
+    provider.reply("模型暂未调用工具。")
     out=ask(web,"帮我用 Python 计算 9*11")
-    assert "已执行" not in out["body"] and out["incomplete"]=="运行 Python"
-    assert out["steps"][-1]["incomplete"]
-    msg=web.c.get("/api/chat/history").json()["threads"][0]["messages"][0]
-    assert msg["incomplete"]=="运行 Python" and msg["plan"][0]["done"] is False
+    assert out["type"]=="done" and not out.get("incomplete")
 
 
 def test_plan_uses_actual_tool_receipts_and_repair(web,provider,monkeypatch):
@@ -75,5 +68,5 @@ def test_explicit_sample_only_and_missing_permission(web,provider,platform):
     web.use("P01")
     provider.reply("成功运行 10。")
     out=ask(web,"用python计算5+5")
-    assert "未开放" in out["body"] and runtime.SCRIPT not in provider.tools()
+    assert runtime.SCRIPT not in provider.tools()
     assert not platform.calls

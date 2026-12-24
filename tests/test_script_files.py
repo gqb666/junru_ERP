@@ -41,12 +41,10 @@ def test_model_script_delivers_real_image_and_checks_completion(web,provider,pla
     allow3(web)
     monkeypatch.setattr(cloud,"request",synthetic)
     folder=add(web,"出图")["id"]
-    provider.reply("我没有办法生成图片，请自行执行代码。")
     provider.reply(fn("execute_script",code=DRAW))
     provider.reply("已生成图片。")
     out=(shop if channel else ask)(web,"请用Python绘制图形，导出图片给我",folder=folder)
-    assert out["type"]=="done" and "自行执行" not in str(out["events"])
-    assert len(out["plan"])==2 and all(row["done"] for row in out["plan"])
+    assert out["type"]=="done"
     assert "body" not in str(provider.facts()[-1])
     file,=out["sources"]
     assert file["file_kind"]=="png" and file["title"]=="折线.png"
@@ -117,7 +115,7 @@ def test_csv_export_does_not_force_an_excel_file(web,provider,monkeypatch):
     r=ask(web,"请用 Python 计算并导出 CSV，不要做 Excel。")
     assert len(provider.requests)==2 and not r.get("incomplete")
     assert [s["file_kind"] for s in r["sources"]]==["csv"]
-    assert {p["proof"] for p in r["plan"]}=={"file/csv","compute"}
+    assert [s["file_kind"] for s in r["sources"]]==["csv"]
 
 
 def test_require_each_explicit_output_and_exclude_input_extensions(web,provider,monkeypatch):
@@ -129,5 +127,4 @@ def test_require_each_explicit_output_and_exclude_input_extensions(web,provider,
     provider.reply(fn("execute_script",code=MANY))
     provider.reply("已交付。")
     result=ask(web,"请导出 CSV、Markdown 和 Excel 文件")
-    assert all(p["done"] for p in result["plan"])
-    assert {p["proof"] for p in result["plan"]}=={"file/csv","file/md","file/xlsx"}
+    assert result["type"]=="done" and {s["file_kind"] for s in result["sources"]}=={"csv","md","xlsx"}

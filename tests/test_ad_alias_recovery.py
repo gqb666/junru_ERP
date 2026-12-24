@@ -53,9 +53,10 @@ def install_alias(web,platform,monkeypatch):
 def test_ska_alias_bound_to_store_for_real_projection_and_saved_details(web,provider,platform,monkeypatch,role):
     install_alias(web,platform,monkeypatch)
     web.use(role)
+    skill_id=current_skill(web)["id"]
     provider.reply(fn(PLANS,store="君如",plan="跨境9.2",**WINDOW))
     provider.reply("按已返回日期核对。")
-    msg=shop(web,"核对君如的SKA-跨境9.2，不算联营")
+    msg=shop(web,"核对君如的SKA-跨境9.2，不算联营",skill=skill_id)
     assert msg["type"]=="done",msg
     assert "123001" in provider.requests[0]["messages"][0]["content"]
     item=provider.facts()[0]
@@ -189,7 +190,7 @@ def test_ad_skill_published_edit_next_turn_bind_and_history(web,provider,platfor
     assert initial["can_edit"] and initial["usable"] and "binding" not in initial
     provider.reply(fn(PLANS,store="君如",plan="跨境9.2",**WINDOW))
     provider.reply("核对完成。")
-    prior=shop(web,"对照君如跨境9.2")
+    prior=shop(web,"对照君如跨境9.2",skill=initial["id"])
     fields=skill_fields(initial)
     fields["content"]=fields["content"].replace("跨境9.2","海外新客")+"\n分店列出明细，单列特殊的试算口径。"
     changed=web.cmd("skill_edit",**fields)
@@ -199,7 +200,7 @@ def test_ad_skill_published_edit_next_turn_bind_and_history(web,provider,platfor
     assert prior["thread_id"] in str(web.c.get("/api/chat/1688/history").json())
     provider.reply(fn(PLANS,store="君如",plan="海外新客",**WINDOW))
     provider.reply("核对完成。")
-    res=shop(web,"重新查君如海外新客",thread_id=prior["thread_id"])
+    res=shop(web,"重新查君如海外新客",thread_id=prior["thread_id"],skill=initial["id"])
     assert res["type"]=="done" and "特殊的试算口径" in provider.requests[-1]["messages"][0]["content"]
     assert provider.facts()[0]["data"]["rows"][0][:2]==["个性模式方案","123001"]
     provider.reply(fn(PLANS,store="君如",solution_id="123001",**WINDOW))
@@ -298,11 +299,11 @@ def test_global_ad_skill_is_text_only_and_does_not_survive_deleting_its_sentence
     added=web.cmd("personal_save",**data)
     provider.reply(fn(PLANS,store="君如",plan="跨境9.2",**WINDOW))
     provider.reply("已核对。")
-    assert shop(web,"君如跨境9.2")["skill"]==data["name"]
+    assert shop(web,"君如跨境9.2",skill=added["id"])["skill"]==data["name"]
     assert provider.facts()[0]["data"]["rows"][0][1]=="123001"
     web.cmd("personal_save",**dict(data,id=added["id"],version=added["version"],publish=True,content="按实际日期核对投放。"))
     provider.reply("请补充编号。")
-    shop(web,"君如跨境9.2")
+    shop(web,"君如跨境9.2",skill=added["id"])
     assert "123001" not in str(provider.requests[-1])
 
 MATRIX="shop_1688_ad_matrix"

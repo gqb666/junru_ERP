@@ -19,11 +19,11 @@ from langsmith import tracing_context
 
 from agent.extended_schemas import EXTRA
 from agent.merchant import PLAN_TOOLS
-from . import (knowledge,developer,agent_team,agent_flow, agent_result, agent_tasks, agent_runtime, workspace_files, task_journal, ai_access, chat, chat_media, config, excel_skill,
-               shop_ads, shop_agent, step_notes, tool_recovery, inquiry_overlap, shop_batch, table_details)
+from .graph_adapters import (knowledge,developer,agent_team,agent_flow, agent_result, agent_tasks, agent_runtime, workspace_files, task_journal, ai_access, chat, chat_media, config, excel_skill,
+               shop_ads, shop_agent, step_notes, tool_recovery, inquiry_overlap, shop_batch, table_details, lifecycle)
 from .agent_context import KINDS
 from .core import Rule, need
-from . import shop_discovery as discovery,read_plan
+from .graph_adapters import discovery,read_plan
 
 
 class ChatState(TypedDict, total=False):
@@ -133,23 +133,19 @@ async def model(state: ChatState, runtime: Runtime[TurnContext]):
     if turn.task.queued and state["allow_tools"] and turn.attempts<agent_flow.MAX_CALLS:
         ctx.pending=turn.task.queued.copy()
         return ChatState(decision="tools")
-    if turn.platform and turn.platform.required:
-        if state["allow_tools"] and turn.attempts<agent_flow.MAX_CALLS:
-            ctx.pending=discovery.next_step(turn,ctx.records)
-            if ctx.pending:return ChatState(decision="tools")
-        message=discovery.notice(turn,ctx.records)
-        if message:
-            ctx.masked=message
-            turn.task.incomplete="核对企业资料"
-            ctx.delta(emit,turn.evidence.visible(message,True))
-            return ChatState(decision="reply")
-    if turn.knowledge and turn.knowledge.mode=="answer" and not any(turn.knowledge.method(k) in knowledge.CONTENT for k in turn.external):
+    if turn.knowledge and turn.knowledge.grounded and not any(turn.knowledge.method(k) in knowledge.CONTENT for k in turn.external):
         ctx.masked=knowledge.gap(turn,ctx.records)
         turn.task.incomplete="知识库正文检索未开放"
         ctx.delta(emit,turn.evidence.visible(ctx.masked,True))
         return ChatState(decision="reply")
-    if turn.knowledge and turn.knowledge.mode=="skills":
-        ctx.masked=knowledge.skill_answer(turn)
+    if (turn.knowledge and turn.knowledge.grounded and
+            any(turn.knowledge.method(r["tool"]) in knowledge.CONTENT and r["result"].get("success")
+                for r in ctx.records) and
+            not knowledge.evidence(turn,ctx.records)):
+        # A model may decide which source to read, but an empty or metadata-only
+        # result can never be promoted to a customer-facing factual answer.
+        ctx.masked=knowledge.gap(turn,ctx.records)
+        turn.task.incomplete="知识库正文未取得可核实内容"
         ctx.delta(emit,turn.evidence.visible(ctx.masked,True))
         return ChatState(decision="reply")
     missing=agent_tasks.outstanding(turn,ctx.records) or turn.task.outstanding(turn,ctx.records)
@@ -581,27 +577,16 @@ async def save(state: ChatState, runtime: Runtime[TurnContext]):
 
 
 async def cross_store(state: ChatState, runtime: Runtime[TurnContext]):
-    ctx=runtime.context
-    if isinstance(ctx.overlap,str):
-        ctx.masked=ctx.overlap
-        ctx.delta(runtime.stream_writer,ctx.masked)
-        return ChatState(decision="reply")
-    report=await inquiry_overlap.execute(ctx,runtime.stream_writer)
-    if not ctx.turn.batch.compute:
-        # Members without compute permission still receive the read-only report.
-        if report.request.export:await anyio.to_thread.run_sync(task_journal.before_effect,ctx.turn)
-        text=await inquiry_overlap.standard(ctx,runtime.stream_writer,report)
-        await anyio.to_thread.run_sync(agent_runtime.deliverables.check_files,ctx.turn)
-        ctx.records.append(dict(tool=shop_batch.NAME,id="jr_summary",args={},round=0,
-            result=dict(success=True,data=dict(summary=text,tables=shop_batch.preview(ctx.turn.batch.tables,0,6)))))
-        await anyio.to_thread.run_sync(task_journal.checkpoint,ctx)
-        return ChatState(allow_tools=False,decision="retry",stage="核对报表与本次要求")
-    ctx.turn.batch.planned=None
-    await anyio.to_thread.run_sync(task_journal.checkpoint,ctx)
-    return ChatState(decision="tools")
+    return await lifecycle.cross_store(ctx=runtime.context,runtime=runtime)
 
 
 def build_chat_graph():
+    """Build the generic lifecycle graph.
+
+    Business-specific implementations are reached through adapter modules and
+    lifecycle hooks.  Keeping the graph construction here preserves the SSE
+    contract while the model remains responsible for selecting tools.
+    """
     graph=StateGraph(ChatState,context_schema=TurnContext)
     for node in (authorize,cross_store,model,plan_batches,resolve_batch,tools,retry_reads,collect,review,fallback,save):
         graph.add_node(node)
@@ -623,7 +608,6 @@ def build_chat_graph():
 
 
 CHAT_GRAPH=build_chat_graph()
-
 
 async def stream_turn(turn,log):
     """Expose custom SSE frames only. A done event requires a successful save and graph exit."""

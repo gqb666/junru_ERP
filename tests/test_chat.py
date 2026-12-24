@@ -97,7 +97,7 @@ def test_custom_skill_lifecycle_and_retry(web,provider):
     provider.reply(fn("sales_summary"))
     provider.reply("测试回答")
     assert ask(web,"9月",skill="test:"+key)["body"]=="测试回答"
-    assert "按月列出已审合同总额" in str(provider.requests[0]) and provider.tools(0)=={"sales_summary"}
+    assert "按月列出已审合同总额" in str(provider.requests[0]) and "sales_summary" in provider.tools(0)
     web.cmd('skill_publish',id=key,version=1)
     grant(web,users={"S01":{key:True}})
     web.use("S01")

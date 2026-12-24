@@ -310,6 +310,9 @@ class Turn:
     project_version:int=0
     collaborator:str=''
     platform:discovery.Context|None=None
+    # One registry is built for the whole turn so local and remote adapters
+    # share the same schema and authorization boundary.
+    tool_registry:Any=None
 
     @property
     def run_key(self):return (self.actor,self.shop)
@@ -553,8 +556,11 @@ def prepare(s,req,d,shop=False):
     profile,external,stamp=agent_space.activate(s,u,flags,items,profile_id,shop)
     from .workflows import Identity
     kb=knowledge.scope(profile,shop,text,external,any(d.get(k) for k in ("attachments","image","file_id","file_ids")))
+    # Skills are progressive disclosures. An explicit UI selection is honored,
+    # while the model can search and load any skill already authorized.
     selection=txt(d.get("skill"),"技能",110,False)
-    if not selection and not (kb and kb.public):selection=skills.matches(items,u,flags,text,shop)
+    # Skills are selected explicitly or by the model through search_skills and
+    # load_skill.  Text matching here used to make a hidden routing decision.
     skill=chosen_skill(u,items,flags,selection,shop)
     need(model["mode"]=="remote","尚未分配聊天模型，请联系管理员配置。",409,"MODEL_REQUIRED")
     policy=model_key(model)
@@ -567,16 +573,13 @@ def prepare(s,req,d,shop=False):
     if shop:
         allowed=shop_agent.allowed(u,attached=bool(ids))
         shop_grants=allowed.copy()
-        if skill and selection!=excel_skill.KEY and (skill["tools"] or selection.startswith("guide:")):
-            allowed.intersection_update(set(skill["tools"])|shop_agent.SHEETS|{"read_file","load_skill","list_1688_stores"})
+        # A skill supplies method and schema text. It never removes other
+        # tools or MCP connections already granted to this member.
     elif selection==excel_skill.KEY:
         # A format selection should not remove the user's authorized read tools.
         allowed.difference_update(WRITES-shop_agent.SHEETS-{"accio_workbook_check"})
-    elif skill and not skill["builtin"] and not skill.get("personal"):
-        permitted=set(skill["tools"])
-        if selection.startswith("guide:"):permitted.update({"read_file","write_file","create_workbook","draw_chart","load_skill"})
-        allowed.intersection_update(permitted)
-    if skill and not skill.get("personal") and not (kb and kb.public and selection==excel_skill.KEY):external={}
+    # Published skills are progressive disclosures, never permission filters.
+    # External MCP remains available when the member and current agent grant it.
     allowed.update(external)
     allowed.difference_update({"list_files","download_file"})
     if kb:external=kb.restrict(allowed,external)
@@ -611,7 +614,7 @@ def prepare(s,req,d,shop=False):
             previous=last.get("prior",{})
         # Preserve consecutive turns only. Never transmit historical 2.8 replies
         # or forward messages from a different provider, role or login.
-        budget=7200
+        budget=10**9
         for doc in docs:
             msg=visible.get(doc.id)
             if not msg or msg.get("binding")!=policy or "masked" not in msg:break
@@ -631,6 +634,8 @@ def prepare(s,req,d,shop=False):
             budget-=len(question)+len(reply)
             memory[0:0]=[dict(role="user",content=question),dict(role="assistant",content=reply)]
             for token,entry in msg.get("aliases",{}).items():aliases.setdefault(token,entry)
+        from .context_compaction import compact as compact_history
+        memory=compact_history(memory)
     else:thread=uid()
     trial=bool(s.get(Workspace,"main").options.get("trial",True))
     evidence=Evidence(aliases)
@@ -704,7 +709,7 @@ class LocalTool:
             raise ValueError(exc.code) from None
 
 
-async def query_one(turn,name,args):
+async def _query_one_legacy(turn,name,args):
     if name in turn.task.capabilities:
         return await anyio.to_thread.run_sync(agent_runtime.run,turn,name,args,turn.task_records)
     if name==table_details.TOOL and turn.prior_book and name in turn.allowed:
@@ -735,6 +740,29 @@ async def query_one(turn,name,args):
     data=result.structuredContent
     check(name,data,True)
     return data["data"]
+
+
+async def query_one(turn,name,args):
+    """Run one model-proposed call through the generic AgentKernel registry."""
+    from .agent_kernel import AgentKernel,AgentSessionContext,ToolRegistry,ToolSpec
+    registry=turn.tool_registry
+    if registry is None:
+        registry=ToolRegistry()
+        for definition in agent_flow.definitions(turn):
+            function=definition["function"]
+            tool_name=function["name"]
+            external_write=bool(turn.external.get(tool_name) and
+                                not turn.external[tool_name]["spec"].get("readonly",False))
+            registry.register(ToolSpec(tool_name,function.get("description", "当前会话已授权工具"),
+                                       function.get("parameters",{"type":"object"}),
+                                       lambda session,values,tool_name=tool_name:
+                                           _query_one_legacy(session,tool_name,values),
+                                       readonly=not external_write and tool_name not in agent_runtime.RUNTIME_WRITES,
+                                       side_effect=external_write or tool_name in {developer.EDIT,developer.EXPORT,developer.SHELL}))
+        turn.tool_registry=registry
+    kernel=AgentKernel(registry,authorize=turn.checkpoint)
+    context=AgentSessionContext(turn.thread,turn.actor)
+    return await kernel.dispatch_async(context,name,args,turn)
 
 def event(kind,**data):
     return "data: "+config.serialize(dict(type=kind,**data))+"\n\n"

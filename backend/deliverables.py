@@ -11,20 +11,13 @@ FILE_COUNT=re.compile(r"([两二三四五六七八九\d]+)(?:个|份)(?:单独�
 
 
 def targets(turn):
-    """Extract unambiguous minimums independently of the model's optional plan."""
-    text=re.sub(r"\s+","",turn.text)
-    if SKIP.search(text):return
-    if re.search(r"(?:导出|生成|制作|做成|做个|输出|下载|给我|保存为).{0,30}(?:xlsx|excel|工作簿)|(?:excel|xlsx|工作簿).{0,8}(?:导出|下载|生成)",text,re.I):
-        if agent_tasks.wants_file(text) and not re.search(r"(?:读取|查看|检查|解析|根据|参考|使用|打开|按)(?:上传的|这个|这个附件的|我的)?(?:excel|xlsx)",text,re.I):
-            turn.task.expect("file/xlsx","交付 Excel 工作簿")
-    if FILE_COUNT.search(text) and re.search("交付|导出|生成|制作|输出|保存为",text) and not turn.task.required.get("file/xlsx"):
-        turn.task.expect("file","逐份交付文件")
-    if turn.shop and len(turn.shop_names)>1 and re.search(r"询盘|经营|广告|投放|流量|业绩|回款|营业额",text):
-        names=[k for k in turn.shop_names if k.removeprefix("1688") in text]
-        if re.search("三家店|三店|全部店铺|所有店铺|各个店铺",text) and (len(turn.shop_names)==3 or not re.search("三家店|三店",text)):
-            names=list(turn.shop_names)
-        if len(names)>1 and not re.search("无需查|只看|仅看|只查|不含|排除|示例|模板设计|话术",text):
-            for k in names:turn.task.expect("store/"+k,"核实"+k+"数据")
+    """Compatibility hook kept for old callers.
+
+    Delivery commitments now come from model-authored `task_plan` items or
+    concrete tool receipts.  This function deliberately does not inspect the
+    question and never writes inferred requirements into the turn.
+    """
+    return None
 
 
 def files(turn):
@@ -134,7 +127,7 @@ def checklist(turn,records,proofs):
             generic["proof"]=proof
         else:items.append(dict(title=title,proof=proof))
     count=FILE_COUNT.search(turn.text.replace(" ",""))
-    if count and ("file" in turn.task.required or "file/xlsx" in turn.task.required or agent_tasks.wants_file(turn.text)):
+    if count and ("file" in turn.task.required or "file/xlsx" in turn.task.required):
         try:minimum=int(count[1].translate(str.maketrans("两二三四五六七八九","223456789")))
         except ValueError:minimum=1
         key="file" if count[2]=="文件" else "file/xlsx"

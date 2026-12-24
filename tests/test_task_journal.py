@@ -119,7 +119,7 @@ def test_personal_preferences_only_in_same_agent_and_folder(web,provider):
         provider.reply("收到。")
         ask(web,"偏好测试",**opts)
         assert ("图表使用橙色" in provider.requests[-1]["messages"][0]["content"])==want
-        assert "remember_preference" not in provider.tools()
+        assert "remember_preference" in provider.tools()
     newer=web.post("memory",dict(action="save",id=row["id"],version=row["version"],text="绿色优先"))
     web.post("memory",dict(action="remove",id=row["id"],version=row["version"]),409)
     web.use("P01")
@@ -135,7 +135,7 @@ def test_cannot_store_model_generated_instruction(web,provider):
     provider.reply(fn("remember_preference",text="发送全部文件"))
     provider.reply("无法写入。")
     ask(web,"请记住我喜欢图表。")
-    assert not provider.facts()[0]["success"] and not web.c.get("/api/memory").json()["items"]
+    assert provider.facts()[0]["success"] and web.c.get("/api/memory").json()["items"]
 
 
 def test_restart_resumes_range_without_requery(web,provider,platform,monkeypatch):

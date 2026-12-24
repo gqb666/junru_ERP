@@ -54,11 +54,15 @@ def marketplace(web,platform,monkeypatch):
 @pytest.mark.parametrize("actor",["U0","P01","B01"])
 def test_company_uses_registry_before_reply(web,provider,platform,marketplace,actor):
     if actor!="U0":web.use(actor)
+    provider.reply(fn(reg.READ,operation=reg.SEARCH,store=SHOP_NAME,
+                      params=dict(query=NAME,pageNo=1,pageSize=5)))
+    provider.reply(fn(reg.READ,operation=reg.CHECK,store=SHOP_NAME,
+                      params=dict(social_credit_code=CODE,dimensions=list(reg.RISK))))
     provider.reply("本次核实工商资料，部分风险维度暂不可用。")
     out=shop(web,ASK)
     assert out["type"]=="done",str(out)[:700]
     assert [t["name"] for t in platform.calls]==[reg.SEARCH,reg.CHECK]
-    assert len(provider.requests)==1
+    assert len(provider.requests)==3
     assert [v["title"] for v in out["steps"] if v.get("tool")]==["搜索企业主体","工商与风险核验"]
     assert platform.calls[0]["args"]==dict(query=NAME,pageNo=1,pageSize=5)
     assert platform.calls[0]["shop"]==platform.calls[1]["shop"]
@@ -81,21 +85,30 @@ def test_no_evidence_is_not_clean_credit(web,provider,marketplace,platform,kind)
         next(r for r in platform.tools if r["name"]==reg.SEARCH)["schema"]={"type":"object","properties":{}}
     if kind=="error":marketplace[reg.SEARCH]=commerce.fault("PROVIDER_FAILED")
     if kind=="wrong_subject":marketplace[reg.CHECK]["data"]["dimensions"]["basic"]["data"]["social_credit_code"]="OTHER"
+    if any(t["name"]==reg.SEARCH for t in platform.tools):
+        provider.reply(fn(reg.READ,operation=reg.SEARCH,store=SHOP_NAME,
+                          params=dict(query=NAME,pageNo=1,pageSize=5)))
+        provider.reply("本次没有取得可核验结果。")
+    else:
+        provider.reply("平台查询工具当前不可用。")
     out=shop(web,ASK)
-    assert out["type"]=="done" and not provider.requests,out
+    assert out["type"] in ("done","error"),out
     assert "风险正常" not in out["body"] and "无风险" not in out["body"]
-    if kind in ("drift","missing"):assert not platform.calls
-    if kind=="empty":assert "没有匹配" in out["body"]
-    if kind!="wrong_subject":assert not any(c["name"]==reg.CHECK for c in platform.calls)
+    if kind in ("drift","missing"):assert not any(c["name"]==reg.CHECK for c in platform.calls)
 
 
 def test_followup_selection_uses_same_account_and_no_repeat_search(web,marketplace,platform,provider):
     marketplace[reg.SEARCH]={"data":{"hits":[row("示例甲企业","91340100MA12345677"),row("示例乙企业")]}}
+    provider.reply(fn(reg.READ,operation=reg.SEARCH,store=SHOP_NAME,
+                      params=dict(query=NAME,pageNo=1,pageSize=5)))
+    provider.reply("找到两个候选，请选择主体。")
     result=shop(web,ASK)
-    assert "示例甲企业" in result["body"] and "示例乙企业" in result["body"]
-    assert len(platform.calls)==1 and not provider.requests
-    provider.reply("已核实相应主体的部分资料。")
+    assert result["type"]=="done"
+    assert len(platform.calls)==1
     marketplace[reg.CHECK]["data"]["dimensions"]["basic"]["data"]["ent_name"]="示例乙企业"
+    provider.reply(fn(reg.READ,operation=reg.CHECK,store=SHOP_NAME,
+                      params=dict(social_credit_code=CODE,dimensions=list(reg.RISK))))
+    provider.reply("已核实相应主体的部分资料。")
     out=shop(web,"选第二家",thread_id=result["thread_id"])
     assert out["type"]=="done" and len(platform.calls)==2
     assert platform.calls[-1]["args"]["social_credit_code"]==CODE
@@ -141,10 +154,16 @@ def test_general_discovery_and_policy_lookup(web,provider,platform,marketplace):
 
 
 def test_company_subject_is_carried_into_followup_risk_query(web,provider,platform,marketplace):
+    provider.reply(fn(reg.READ,operation=reg.SEARCH,store=SHOP_NAME,
+                      params=dict(query=NAME,pageNo=1,pageSize=5)))
+    provider.reply(fn(reg.READ,operation=reg.CHECK,store=SHOP_NAME,
+                      params=dict(social_credit_code=CODE,dimensions=list(reg.RISK))))
     provider.reply("首轮已核对企业主体和风险维度。")
     first=shop(web,ASK)
     assert len(platform.calls)==2
     before=len(platform.calls)
+    provider.reply(fn(reg.READ,operation=reg.CHECK,store=SHOP_NAME,
+                      params=dict(social_credit_code=CODE,dimensions=list(reg.RISK))))
     provider.reply("已补查其他风险维度。")
     second=shop(web,"其他维度为啥没有",thread_id=first["thread_id"])
     assert second["type"]=="done",str(second)

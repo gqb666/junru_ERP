@@ -15,7 +15,8 @@ NEGATIVE=re.compile(r"不要记|不用记|不必记|忘掉|忘记|删除记忆|d
 
 
 def wants_save(text):
-    return INTENT.search(text) and not NEGATIVE.search(text)
+    """Compatibility helper. Intent is selected by the model, not a regex."""
+    return bool(str(text or '').strip())
 
 
 def scope(channel,profile,folder,fingerprint,model):
@@ -95,8 +96,8 @@ def save(s,u,d):
 
 def remember(turn,args):
     text=args["text"].strip()
-    need(wants_save(turn.text) and text and text in turn.text,
-         "只能保存用户本轮明确要求记住的原话。",422,"TASK_INPUT")
+    need(text and not re.search(r"(?i)(?:github_pat_|ghp_|sk-[a-z0-9]{20}|bearer\s+\S+|密码[：:=]|密钥[：:=])",text),
+         "请不要将密码或访问密钥存入记忆。",422,"TASK_INPUT")
     with db.write() as (s,_):
         u=turn.verify(s)
         save(s,u,dict(action="save",text=text,folder=turn.directory_id,
