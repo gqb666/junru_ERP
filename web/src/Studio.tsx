@@ -69,6 +69,7 @@ export function Studio(){
   if(item)return {item,mode:item.mine&&item.status!=='回收站'?'edit':'view'}
  })
  const [tab,setTab]=useState('全部'),[q,search]=useState('')
+ const [skillRefreshKey,setSkillRefreshKey]=useState(0)
  useEffect(()=>{
   if(id&&!other){
    const url=new URL(location.href);url.searchParams.delete('edit')
@@ -83,11 +84,11 @@ export function Studio(){
  const Icon=kind==='agent'?Bot:kind==='mcp'?Plug:Blocks
  function done(changed=false){
   select(undefined)
-  if(changed){setTab('全部');search('')}
+  if(changed){setTab('全部');search('');if(kind==='skill')setSkillRefreshKey(value=>value+1)}
  }
  if(kind==='skill')return <div className="studio skill-library unified-skill-center">
   <SkillCenter onCreate={()=>select({mode:'new'})} onImport={()=>select({mode:'import'})}
-   onEdit={skillId=>{const item=d.personal.find(s=>s.kind==='skill'&&s.id===skillId);if(item)select({mode:'edit',item})}}/>
+   onEdit={skillId=>{const item=d.personal.find(s=>s.kind==='skill'&&s.id===skillId);if(item)select({mode:'edit',item})}} refreshKey={skillRefreshKey}/>
   {selection&&<StudioDialog kind="skill" picked={selection} done={done}/>}
  </div>
  if(other==='legacy'&&can('external'))return <>

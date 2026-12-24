@@ -72,6 +72,15 @@ def test_employee_skill_share_use_unshare_no_cross_owner_edits(web,provider):
     assert key not in assets(web) and copied["id"] in assets(web)
 
 
+def test_skill_center_exposes_editable_personal_skill(web):
+    item=save(web,SKILL)
+    row=next(x for x in web.state()["personal"] if x["id"]==item["id"])
+    assert row["kind"]=="skill" and row["status"]=="仅自己" and row["name"]==SKILL["name"]
+    updated=save(web,SKILL|reference(item)|dict(description="已更新说明"))
+    row=next(x for x in web.state()["personal"] if x["id"]==updated["id"])
+    assert row["description"]=="已更新说明" and updated["version"]==item["version"]+1
+
+
 def test_global_role_assignment_and_runtime_isolation(web,provider,platform):
     allow3(web)
     global_skill=SKILL|dict(global_item=True,roles=["owner","ops"],channel="agent1688",content="今天只核对「进店搜索词」。")

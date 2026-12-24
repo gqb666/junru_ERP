@@ -6,7 +6,7 @@
 .chat-stage{min-width:0;min-height:0;display:grid;grid-template-rows:auto minmax(0,1fr);grid-template-columns:minmax(0,1fr)}
 .chat-title,.chat-heading,.chat-actions,.chat-toolbtn,.chat-progress,.chat-source,.chat-meta,.chat-private,.chat-search,.chat-confirm,.chat-sources,.chat-slash button,.chat-about summary,.chat-references summary,.chat-skill-pill{display:flex;align-items:center;gap:8px;min-width:0}
 .chat-title{justify-content:space-between;gap:12px;min-height:var(--chat-top);padding:12px var(--pad);background:var(--panel)}
-.chat-heading{gap:6px;flex:1;overflow:hidden}
+.chat-heading{gap:6px;flex:1}
 .chat-heading h1{font-size:18px;font-weight:600;letter-spacing:0}
 .chat-toolbtn{font-size:13px;gap:6px;padding:8px 12px;color:var(--quiet);border-radius:9px}
 .chat-toolbtn:hover,.chat-toolbtn[aria-expanded=true],.chat-about summary:hover{background:var(--surface-soft);color:var(--ink)}
