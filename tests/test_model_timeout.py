@@ -14,6 +14,17 @@ from test_store_analytics import allow3
 from test_workbook_layout import QUESTION,photos
 
 
+def test_model_context_compresses_near_one_megabyte_without_mutating_records():
+    record={"tool":"shop_1688_inquiry_details","round":0,"args":{"store":"君如"},
+            "resolved":{"store":"君如"},"result":{"success":True,
+            "data":{"columns":["原文"],"rows":["x"*20000]*60,"total":60}}}
+    records=[record,record|{"round":1}]
+    compact=agent_flow.context_records(None,records)
+    assert len(config.serialize(compact).encode("utf8"))<agent_flow.MAX_CONTEXT
+    assert len(records[0]["result"]["data"]["rows"][0])==20000
+    assert compact[0]["args"]=={"context_compressed":True}
+
+
 @pytest.mark.parametrize("status,error",[
     (408,{}),(504,{}),(524,{}),(200,{"code":"upstream_timeout"}),(200,{"status":504}),
     (200,{"type":"timeout_error"}),

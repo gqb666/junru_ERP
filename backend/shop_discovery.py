@@ -37,6 +37,7 @@ def configure(turn,allowed):
     ctx=turn.platform=Context(keys)
     text=turn.text.strip()
     old=turn.previous.get("company_choices",{})
+    saved=turn.previous.get("company_context",{})
     if SEARCH in keys and old and old.get("stamp")==turn.profile_stamp and old.get("store") in turn.shop_names:
         match=SELECT.fullmatch(text)
         if match:
@@ -53,6 +54,12 @@ def configure(turn,allowed):
             phrase=re.sub(r"^(?:请你|请|帮我|麻烦你|给我|帮忙|做一下|做个|查一下|查询|查看|核查|企业背调|公司背调|背调|一下|对|查| )++","",phrase)
             if CLEAN.fullmatch(phrase) and not re.search(r"电话|手机|密码|密钥|联系|内部|[0-9]{7}|公司.+公司",phrase):
                 ctx.company=phrase
+    if not ctx.selected and isinstance(saved,dict) and saved.get("store") in turn.shop_names:
+        selected=saved.get("selected")
+        if isinstance(selected,dict) and selected.get("name") and selected.get("code"):
+            ctx.selected=dict(selected)
+            ctx.company=ctx.selected["name"]
+            ctx.store=saved["store"]
     ctx.required=bool(ctx.company)
     if ctx.required or SEARCH in keys and COMPANY.search(text) and not SKIP.search(text):
         ctx.store=ctx.store or turn.shop_names[0]

@@ -2,7 +2,7 @@
 """Remote-only model adapter. Native tool selection, bounded continuation, no SQL or local answer builder."""
 import json
 import anyio
-from . import knowledge,agent_runtime,agent_tasks,chat_model,config,agent_space,chat_uploads,excel_skill,shop_batch,table_details
+from . import knowledge,agent_runtime,agent_tasks,agent_result,chat_model,config,agent_space,chat_uploads,excel_skill,shop_batch,table_details
 from .core import Rule,day,need
 from .reports import month_shift
 from .agent_context import tool_definitions
@@ -13,6 +13,10 @@ MAX_REQUESTS=60
 MAX_CALLS=60
 MAX_QUESTION=512*1024
 MAX_ANSWER=512*1024
+# Keep the provider request below the common 1 MiB context boundary. The full
+# records remain in the turn for delivery, audit and scripts. Only the copy
+# sent to the model is compressed.
+MAX_CONTEXT=900*1024
 MEMORY_TURNS=6
 REPLY_STYLE="""答复语言跟随用户本轮提问，用户指定语言时照办。中文提问用中文。先看本轮用户想得到什么，按需选择工具和步骤。追问只继承相关条件，最新更正优先，换任务时不要套用旧任务的输出、版式或步骤。简单查数、问事实或日常交流直接回答，无需标题、表格和建议。查不到时只说查询范围、具体缺口和下一步。
 分析、比较或复盘时，开头用一句话点出最值得关注的差异，可用 **短句** 单独成段。接着用一两句话交代期间、关键数字和影响。追问先答新增的问题，例如问“另两家呢”就先比较这两家。用户要建议时，在明细前说清先做什么、依据和复查条件。样本少要说明，不把推测写成原因。省略“已核对完毕”“下面为你”等过程描述，不复述问题。
@@ -101,6 +105,25 @@ def compact_records(turn,records):
         if signature in seen:continue
         seen.add(signature)
         result.append(rec|dict(result=item))
+    return result
+
+
+def context_records(turn,records):
+    """Return a bounded model view while retaining full server-side records."""
+    compacted=compact_records(turn,records)
+    result=[]
+    for record in compacted:
+        if len(config.serialize(record).encode("utf8"))<=12000:
+            result.append(record)
+            continue
+        item=dict(record)
+        result_data=record.get("result",{})
+        summary=agent_result.render([record],9000,partial=True)
+        item["args"]={"context_compressed":True}
+        item["resolved"]={"context_compressed":True}
+        item["result"]={"success":bool(result_data.get("success")),
+                         "data":{"summary":summary[:9000],"context_compressed":True}}
+        result.append(item)
     return result
 
 
@@ -267,8 +290,14 @@ async def invoke(turn,records,allow_tools,*,repairing=False,retry_length=False):
     tools=definitions(turn) if native and can_choose else None
     final=bool(records) and not can_choose and (turn.requests>=MAX_REQUESTS-1 or turn.summarize or repairing)
     compact=getattr(turn,"compact",False)
-    facts=compact_records(turn,records) if compact else records
+    facts=context_records(turn,records) if compact else records
     prompt=final_messages(turn,facts) if final else messages(turn,facts,plain=compact or turn.transport!="native")
+    if not compact and len(config.serialize(prompt).encode("utf8"))>=MAX_CONTEXT:
+        turn.compact=True
+        compact=True
+        facts=context_records(turn,records)
+        prompt=final_messages(turn,facts) if final else messages(turn,facts,plain=True)
+        prompt[0]["content"] += "\n上下文接近 1 MB，已自动压缩历史工具结果。保留已核对结论、范围和缺口，不重复成功调用。"
     if retry_length:
         prompt[0]["content"]+="\n上次模型输出未完成。保留本轮已核对的数据，勿重复已成功的操作。简洁完整地回答，不要复述输入。制表用连续区域填写样式和公式。"
     if can_choose:

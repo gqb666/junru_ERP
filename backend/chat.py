@@ -462,6 +462,12 @@ class Turn:
         if self.platform:
             candidates=discovery.choices(self,self.task_records)
             if candidates:state_data["company_choices"]=candidates
+            subject=discovery.subject(self,self.platform.store,self.task_records)
+            if subject and subject.get("code"):
+                state_data["company_context"]=dict(
+                    company=subject.get("name",""),store=self.platform.store,
+                    selected={k:subject[k] for k in ("name","code","status","representative")
+                              if subject.get(k)})
         rows=evidence.rows or (self.previous.get("rows",[]) if not results else [])
         state_data["rows"]=rows
         aliases={k:v for k,v in evidence.values.items() if (k in masked and k in evidence.used) or k in rows}

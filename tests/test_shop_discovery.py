@@ -138,3 +138,17 @@ def test_general_discovery_and_policy_lookup(web,provider,platform,marketplace):
     rows=provider.facts()[0]["data"]["items"]
     assert any(item.get("operation")==operation and item.get("available") for item in rows)
     assert [entry["name"] for entry in platform.calls]==[operation]
+
+
+def test_company_subject_is_carried_into_followup_risk_query(web,provider,platform,marketplace):
+    provider.reply("首轮已核对企业主体和风险维度。")
+    first=shop(web,ASK)
+    assert len(platform.calls)==2
+    before=len(platform.calls)
+    provider.reply("已补查其他风险维度。")
+    second=shop(web,"其他维度为啥没有",thread_id=first["thread_id"])
+    assert second["type"]=="done",str(second)
+    assert len(platform.calls)==before+1,platform.calls
+    assert platform.calls[-1]["name"]==reg.CHECK
+    assert platform.calls[-1]["args"]["social_credit_code"]==CODE
+    assert not any("校验" in str(c) for c in platform.calls[-1:])
