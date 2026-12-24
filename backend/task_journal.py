@@ -176,6 +176,10 @@ def summary(turn,records,steps):
     values=dict(requests=turn.requests,calls=done,plan=turn.task.checklist(turn,records),
                 stage=steps[-1]["title"] if steps else "准备任务")
     if records:values["recipe"]=recipe(turn,records)
+    if turn.task.delivery:
+        values["delivery"] = turn.task.delivery
+        if turn.task.incomplete:
+            values["stage"] = turn.task.incomplete
     if turn.project_id:values["project"]=turn.project_id
     return config.encrypt(config.serialize(values))
 
@@ -189,7 +193,7 @@ def checkpoint_data(ctx):
         steps=[s for s in ctx.log.steps if s["status"]!="running"],
         blocks={k:v for k,v in turn.archive.blocks.items() if k.startswith("s")},
         executed=ctx.executed,records=ctx.records,items=turn.task.items,required=turn.task.required,
-        queued=turn.task.queued,tables=turn.task.tables,focus=turn.task.focus,generated=turn.generated_table,
+        file_gaps=turn.task.file_gaps,queued=turn.task.queued,tables=turn.task.tables,focus=turn.task.focus,generated=turn.generated_table,
         team_done=turn.task.team_done,team_failed=turn.task.team_failed,team_pending=turn.task.team_pending,team_grants=turn.task.team_grants,
         evidence=dict(values=ev.values,sources=ev.sources,refs=sorted(ev.refs),used=sorted(ev.used),
                       rows=ev.rows,windows=sorted(ev.store_windows),formats=ev.store_formats),
@@ -272,6 +276,7 @@ def restore(ctx):
     turn.task.team_pending=data.get('team_pending',[])
     turn.task.team_grants=data.get('team_grants',{})
     turn.task.items=data["items"]
+    turn.task.file_gaps=data.get("file_gaps", {})
     turn.task.required.update(data["required"])
     turn.task.tables=data["tables"]
     turn.task.queued=data.get("queued",[])
@@ -361,9 +366,12 @@ def public(row):
     progress.pop("project",None)
     if row.state!="done":progress.pop("recipe",None)
     legacy=row.channel=="developer"
+    delivery = progress.get("delivery", {}).get("status")
+    labels = {"answered":"已答复", "delivered":"已交付", "partial":"部分完成", "unknown":"待核实"}
+    label = labels.get(delivery, stage(row.state)) if row.state in ("done","blocked","incomplete") else stage(row.state)
     return dict(id=row.id,version=row.version,title=config.decrypt(row.label_enc),channel="chat" if legacy else row.channel,
                 profile="" if legacy else row.profile,project=project,folder=row.folder,thread=row.thread,status=row.state,
-                label=stage(row.state),created=row.created_at,updated=row.updated,progress=progress)
+                label=label,created=row.created_at,updated=row.updated,progress=progress)
 
 
 @router.get("")

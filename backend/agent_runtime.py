@@ -94,6 +94,8 @@ class Task:
     tables:list=field(default_factory=list)
     focus:int=0
     verified:dict=field(default_factory=dict)
+    file_gaps:dict=field(default_factory=dict)
+    delivery:dict=field(default_factory=dict)
     queued:list=field(default_factory=list)
 
     def expect(self,proof,title):
@@ -150,12 +152,15 @@ def configure(turn):
             items=dict(type="array",minItems=1,maxItems=20,items=dict(type="object",
                 properties=dict(title=dict(type="string",minLength=2,maxLength=48),
                     proof=dict(type="string",enum=[*SOURCES,"tool"]),
+                    temporary=dict(type="boolean",description="仅对自己选的中间步骤填 true，用户交付要求不可标为临时"),
                     tool=dict(type="string",maxLength=128),file=dict(type="string",maxLength=10),
                     store=dict(type="string",maxLength=64),date=dict(type="string",format="date",maxLength=10),
                     operation=dict(type="string",maxLength=128),filename=dict(type="string",maxLength=160),
+                    min_rows=dict(type="integer", minimum=0, description="表头之外的最少数据行数。空白模板或已核实无数据时可填 0。"),
                     sheets=dict(type="array",maxItems=60,items=dict(type="string",maxLength=31)),
                     columns=dict(type="array",maxItems=120,items=dict(type="string",maxLength=100))),
-                required=["title","proof"],additionalProperties=False))
+                required=["title","proof"],additionalProperties=False)),
+            replace_steps=dict(type="boolean",description="仅替换先前标为临时的工作步骤，保留交付要求")
         ),["items"])
     turn.allowed.update(task.capabilities)
 
@@ -215,8 +220,10 @@ def plan(turn,args):
             suffix=item["file"].lower().strip(".")
             need(re.fullmatch("[a-z0-9]{1,9}",suffix),"请填写有效文件格式。",422,"TASK_INPUT")
             proof+="/"+suffix
-        items.append(dict(title=title,proof=proof,**{k:item[k] for k in ("store","date","operation","filename","sheets","columns") if k in item}))
+        items.append(dict(title=title,proof=proof,temporary=item.get("temporary",False),**{k:item[k] for k in ("store","date","operation","filename","sheets","columns","min_rows") if k in item}))
     # Repeating the same plan is idempotent. Preserve multiplicity within one plan.
+    if args.get("replace_steps"):
+        turn.task.items[:] = [item for item in turn.task.items if not item.get("temporary")]
     remaining=list(turn.task.items)
     for item in items:
         if item in remaining:remaining.remove(item)

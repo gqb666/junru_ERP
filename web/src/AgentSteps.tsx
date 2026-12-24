@@ -1,7 +1,7 @@
 import {memo,useEffect,useId,useState,type ReactNode} from 'react'
 import {AnimatePresence,motion,useReducedMotion} from 'motion/react'
 import {Check,ChevronRight,CircleAlert,FileSearch,Search,ShieldCheck,Sparkles,Square,Wallet} from 'lucide-react'
-import {type ChatStep} from './domain'
+import {type ChatStep,type Delivery} from './domain'
 import {ToolInspection} from './ToolInspection'
 
 const duration=(n:number)=>(Math.max(100,n)/1000).toFixed(1)+' 秒'
@@ -153,8 +153,8 @@ const Activity=memo(function Activity({step:s,live,stopped}:State&{step:ChatStep
  </li>
 })
 
-type Props=State&{steps:ChatStep[];question:string;error:boolean;startedAt?:number;replyMs?:number}
-const AgentSteps=memo(function AgentSteps({steps,question,live,answering,stopped,error,startedAt,replyMs}:Props){
+type Props=State&{steps:ChatStep[];delivery?:Delivery;question:string;error:boolean;startedAt?:number;replyMs?:number}
+const AgentSteps=memo(function AgentSteps({steps,delivery,question,live,answering,stopped,error,startedAt,replyMs}:Props){
  const id=useId()
  const reduce=useReducedMotion()
  const [manual,setManual]=useState<{live:boolean;open:boolean}>()
@@ -178,7 +178,12 @@ const AgentSteps=memo(function AgentSteps({steps,question,live,answering,stopped
  const partial=steps.some(s=>s.partial_result)
  const incomplete=steps.some(s=>s.incomplete)
  const collaborating=steps.some(s=>s.tool==='delegate_tasks'&&s.status==='running')
- const heading=live?(collaborating?'协作中':concurrent>1?concurrent+' 项并行查询':'思考中'):stopped?'已停止':incomplete?(english?'Incomplete':'未完成'):failed?'查看执行记录':replying?'正在回复':partial?(english?'Results saved':'已保留结果'):'已完成'
+ const outcome=delivery&&({
+  answered:english?'Answered':'已答复',completed:english?'Completed':'已完成',
+  delivered:english?'Delivered':'已交付',partial:english?'Partially complete':'部分完成',
+  unknown:english?'Needs verification':'待核实',incomplete:english?'Incomplete':'未完成'
+ })[delivery.status]
+ const heading=outcome||(live?(collaborating?'协作中':concurrent>1?concurrent+' 项并行查询':'思考中'):stopped?'已停止':incomplete?(english?'Incomplete':'未完成'):failed?'查看执行记录':replying?'正在回复':partial?(english?'Results saved':'已保留结果'):'已完成')
  const summary=tools&&!(live&&concurrent>1&&concurrent===tools)?tools+(steps.some(s=>s.tool&&(s.tool.startsWith('project_')||['batch_shop_data','run_python','task_plan','execute_script','prepare_business_draft','delegate_tasks'].includes(s.tool)))?' 项操作':' 次查询'):''
  return <div className={'agent-steps'+(live?' is-live':'')+(failed?' has-error':'')} data-phase={live?'processing':stopped?'stopped':failed?'failed':replying?'replying':'complete'}>
   <button type="button" className="agent-toggle" aria-expanded={open} aria-controls={id} title={open?'收起执行过程':'查看执行过程'}

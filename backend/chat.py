@@ -208,7 +208,7 @@ def history(s,req,shop=False):
         record=out.setdefault(item.model_name,dict(id=item.model_name,title="",updated_at=item.created_at,messages=[]))
         # The newest visible turn determines the current working context.
         if not record["messages"] and msg.get("project"):record.update(project=msg["project"],folder=msg["folder"])
-        message={k:msg[k] for k in ("question","answer","project","folder","sources","skill","steps","model","month","retryable","attachments","plan","incomplete") if k in msg}
+        message={k:msg[k] for k in ("question","answer","project","folder","sources","skill","steps","model","month","retryable","attachments","plan","incomplete","delivery") if k in msg}
         meta=msg.get("batch") if shop else None
         if not meta or table_details.permitted(u,meta):
             info=meta or {}
@@ -502,6 +502,7 @@ class Turn:
         if self.project_id:msg.update(project=self.project_id,folder=self.directory_id)
         if self.task.items or self.task.required:msg["plan"]=self.task.checklist(self,self.task_records)
         if self.task.incomplete:msg["incomplete"]=self.task.incomplete
+        msg["delivery"] = self.task.delivery
         if self.attachments:msg["attachments"]=list(self.attachments)
         if self.images and self.template and any(self.template.styles):
             msg["sheet_styles"]=self.template.styles
@@ -929,6 +930,7 @@ class Query:
     previous_step:dict|None=None
     segment:str=""
     span:tuple=()
+    outputs:list=field(default_factory=list)
 
 
 def independent(item):

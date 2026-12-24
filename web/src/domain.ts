@@ -54,7 +54,8 @@ export interface ChatStep {id:string;assignments?:{title:string;agent:string;sta
 export interface ChatSource {title:string;draft_id?:string;stores?:string[];buyer?:string;buyers?:string[];file_id?:string;file_kind?:string;tool:string;month:string;period?:string;route?:Route;tab?:string;id?:string;kind?:'order'|'client'|'deal'|'receipt'|'inquiry'}
 export interface AttachmentInfo{name:string;kind:string;size?:number;preview?:string}
 export interface ResultDetails {turn:string;profile:string;index:number;title:string;count?:number;books?:string[]}
-export interface ChatThread {id:string;project?:string;folder?:string;title:string;updated_at:string;messages:{renderKey?:string;details?:ResultDetails;media?:Record<string,string>;attachments?:AttachmentInfo[];question:string;answer:string;retryable?:boolean;skill:string;sources:ChatSource[];model?:string;month?:string;steps?:ChatStep[]}[]}
+export type Delivery={status:'answered'|'completed'|'delivered'|'partial'|'unknown'|'incomplete';files:number}
+export interface ChatThread {id:string;project?:string;folder?:string;title:string;updated_at:string;messages:{renderKey?:string;delivery?:Delivery;incomplete?:string;details?:ResultDetails;media?:Record<string,string>;attachments?:AttachmentInfo[];question:string;answer:string;retryable?:boolean;skill:string;sources:ChatSource[];model?:string;month?:string;steps?:ChatStep[]}[]}
 export interface Skill {channel?:'agent1688'|'chat';auto?:boolean;id:string;name:string;description:string;content?:string;tools:string[];status:'草稿'|'已发布'|'已停用'|'回收站';version:number;builtin:boolean;author:string;can_delete:boolean;can_edit:boolean;can_manage:boolean;usable:boolean;reason?:string;updated_at?:string}
 export interface OutputFile{id:string;name:string;source:string;created:string;size:number;kind:string;folder:string;version:number}
 export interface ChartData{title:string;kind:'line'|'bar'|'pie';x:string;y:string;format:string;points:{label:string;value:number}[]}

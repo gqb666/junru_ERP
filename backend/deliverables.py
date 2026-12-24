@@ -2,12 +2,15 @@
 from datetime import date
 from io import BytesIO
 import re
-from . import artifacts,agent_tasks,db
+from agent.extended_schemas import NATIVE
+from . import artifacts, db
+from .core import Rule
+
+OUTPUT_TOOLS = {**dict.fromkeys(NATIVE, "xlsx"), "write_file": "file",
+                "create_workbook": "xlsx", "draw_chart": "xlsx", "project_export": "zip"}
 
 DIRECTORY={"search_capabilities","batch_read_tools","list_1688_stores","search_skills","load_skill","search_1688_tools","inspect_tables","task_plan",
            "search_accio_tools","describe_accio_tool","remember_preference","prepare_business_draft"}
-SKIP=re.compile("如何|怎么用|不要(?:执行|查|导出|生成)|仅解释|仅举例|只要代码|示例代码|无需(?:查询|导出)")
-FILE_COUNT=re.compile(r"([两二三四五六七八九\d]+)(?:个|份)(?:单独的?|不同的?|独立的?)?(excel|xlsx|工作簿|表格文件|文件)",re.I)
 
 
 def targets(turn):
@@ -29,50 +32,138 @@ def files(turn):
         yield key,s
 
 
-def check_files(turn):
-    """Read back each generated blob with the current grant. No bytes in the journal."""
-    sources=list(files(turn))
-    if not sources:return
-    from openpyxl import load_workbook
+def inspect_file(meta, body, expected):
+    """Read the actual output, not the model's description of it."""
     from zipfile import ZipFile
-    with db.Session() as s:
-        u=turn.verify(s)
-        for key,src in sources:
-            if key in turn.task.verified:continue
+    from openpyxl import load_workbook
+    from cloud.workbook_review import formula_issues
+
+    kind = meta["kind"]
+    if kind != expected or len(body) != meta["size"] or not body:
+        raise ValueError("文件类型或长度不符")
+    item = dict(kind=kind, name=meta["name"], sheets=[], fields=[], rows={})
+    if kind == "xlsx":
+        book = load_workbook(BytesIO(body), read_only=True, data_only=False, keep_links=False)
+        try:
+            if not book.worksheets:
+                raise ValueError("没有工作表")
+            item["sheets"] = book.sheetnames
+            names = {v.casefold() for v in book.sheetnames}
+            for sheet in book.worksheets:
+                fields = set()
+                populated = 0
+                for row in sheet:
+                    filled = False
+                    for cell in row:
+                        if cell.value is None:
+                            continue
+                        filled = True
+                        if cell.data_type == "e":
+                            raise OutputIssue(f"{sheet.title}!{cell.coordinate} 含错误值，请核对公式。")
+                        if cell.data_type == "f":
+                            formula = getattr(cell.value, "text", cell.value)
+                            issues = formula_issues(formula, names, {})
+                            if any(code in ("F_REF", "F_MISSING", "F_EXT") for code, _ in issues):
+                                raise OutputIssue(f"{sheet.title}!{cell.coordinate} 的公式引用无效。")
+                        if populated < 12:
+                            fields.add(str(cell.value)[:100])
+                    populated += int(filled)
+                if not populated:
+                    raise OutputIssue(f"工作表「{sheet.title}」没有内容。")
+                item["rows"][sheet.title] = populated
+                item["fields"].extend(sorted(fields)[:120])
+        finally:
+            book.close()
+    elif kind == "zip":
+        with ZipFile(BytesIO(body)) as archive:
+            if not archive.namelist() or archive.testzip():
+                raise OutputIssue("压缩包为空或文件损坏。")
+    elif kind == "png" and not body.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise OutputIssue("图片格式无效。")
+    elif kind == "pdf" and not body.startswith(b"%PDF-"):
+        raise OutputIssue("PDF 格式无效。")
+    return item
+
+
+class OutputIssue(ValueError):
+    """Only public artifact names and locations, never raw parser exceptions."""
+
+
+def check_files(turn, pending=()):
+    """Only verified, currently accessible artifacts can become download cards."""
+    candidates = dict(files(turn))
+    candidates.update(pending)
+    candidates = {k: v for k, v in candidates.items() if k not in turn.task.verified}
+    if not candidates:
+        return []
+    errors = []
+    with db.Session() as session:
+        user = turn.verify(session)
+        for key, source in candidates.items():
             try:
-                meta,body=artifacts.read(u,key)
-                ext=meta["kind"]
-                if ext!=src["file_kind"] or len(body)!=meta["size"] or not body:continue
-                item=dict(kind=ext,name=meta["name"],sheets=[],fields=[])
-                if ext=="xlsx":
-                    from cloud.workbook_review import formula_issues
-                    book=load_workbook(BytesIO(body),read_only=True,data_only=False,keep_links=False)
-                    try:
-                        if not book.sheetnames:continue
-                        item["sheets"]=book.sheetnames
-                        names={v.casefold() for v in book.sheetnames}
-                        for sheet in book:
-                            header=set()
-                            for n,row in enumerate(sheet):
-                                if any(c.data_type=="e" for c in row):raise ValueError("invalid cached formula")
-                                for c in row:
-                                    if c.data_type=="f" and any(code in ("F_REF","F_MISSING","F_EXT") for code,_ in
-                                            formula_issues(getattr(c.value,"text",c.value),names,{})):
-                                        raise ValueError("invalid formula")
-                                if n<12:header.update(str(c.value)[:100] for c in row if c.value is not None)
-                            if not header:raise ValueError("empty sheet")
-                            item["fields"].extend(sorted(header)[:120])
-                    finally:book.close()
-                elif ext=="zip":
-                    with ZipFile(BytesIO(body)) as archive:
-                        if not archive.namelist() or archive.testzip():continue
-                elif ext=="png" and not body.startswith(b"\x89PNG\r\n\x1a\n"):continue
-                turn.task.verified[key]=item
-            except Exception as exc:
-                from .core import Rule
-                if isinstance(exc,Rule) and exc.status in (401,403):raise
-                # An unreadable output is not a successful delivery.
+                meta, body = artifacts.read(user, key)
+                turn.task.verified[key] = inspect_file(meta, body, source["file_kind"])
                 continue
+            except Rule as exc:
+                if exc.status in (401, 403, 409):
+                    raise
+                reason = "保存的文件无法重新打开。"
+            except OutputIssue as exc:
+                reason = str(exc)
+            except Exception:
+                # Parsers may include the document body or local paths in their errors.
+                reason = "文件回读失败，请重新生成并检查内容与格式。"
+            turn.evidence.sources[:] = [s for s in turn.evidence.sources if s.get("file_id") != key]
+            if (turn.generated_table or {}).get("file_id") == key:
+                turn.generated_table = None
+            errors.append(dict(kind=source["file_kind"], reason=reason))
+    return errors
+
+
+def verify_job(turn, job):
+    """Check the current call before reporting success to either consumer."""
+    pending = {}
+    data = job.data or {}
+    if job.name in OUTPUT_TOOLS and data.get("file_id"):
+        pending[data["file_id"]] = {"file_kind": data["kind"]}
+    previous = set(turn.task.verified)
+    errors = check_files(turn, pending)
+    job.outputs = [k for k in turn.task.verified if k not in previous]
+    if errors:
+        job.error = Rule(" ".join(e["reason"] for e in errors[:4]), 422, "OUTPUT_INVALID")
+        job.data = None
+        for error in errors:
+            turn.task.file_gaps[error["kind"]] = error["reason"]
+
+
+def observe(turn, job):
+    """Track actual file operations independently of whether a plan was written."""
+    kind = OUTPUT_TOOLS.get(job.name)
+    if job.name == "batch_shop_data" and job.raw.get("export"):
+        kind = "xlsx"
+    if job.error and kind:
+        turn.task.file_gaps.setdefault(kind, f"{kind.upper()} 文件未生成")
+    if not job.error:
+        for key in job.outputs:
+            item = turn.task.verified[key]
+            turn.task.file_gaps.pop(item["kind"], None)
+            turn.task.file_gaps.pop("file", None)
+
+
+def outcome(turn, records):
+    """The SSE stream can end even when the work is not complete."""
+    count = sum(key in turn.task.verified for key, _ in files(turn))
+    if turn.unknown_effect:
+        state = "unknown"
+    elif turn.task.incomplete or turn.partial:
+        state = "partial" if count else "incomplete"
+    elif count:
+        state = "delivered"
+    elif any(r["result"].get("success") and r["tool"] not in DIRECTORY for r in records):
+        state = "completed"
+    else:
+        state = "answered"
+    return {"status": state, "files": count}
 
 
 def coverage(turn,rec):
@@ -126,13 +217,6 @@ def checklist(turn,records,proofs):
         if proof.startswith("file/") and generic is not None:
             generic["proof"]=proof
         else:items.append(dict(title=title,proof=proof))
-    count=FILE_COUNT.search(turn.text.replace(" ",""))
-    if count and ("file" in turn.task.required or "file/xlsx" in turn.task.required):
-        try:minimum=int(count[1].translate(str.maketrans("两二三四五六七八九","223456789")))
-        except ValueError:minimum=1
-        key="file" if count[2]=="文件" else "file/xlsx"
-        for i in range(sum(r["proof"].split("/")[0]=="file" if key=="file" else r["proof"]==key for r in items),min(minimum,100)):
-            items.append(dict(title=f"交付第 {i+1} 份文件",proof=key))
     actual=[]
     stores=set()
     for rec in records:
@@ -156,7 +240,7 @@ def checklist(turn,records,proofs):
         else:
             for s in stores.copy():
                 if not covers([r for _,store,dates,_ in actual if store==s for r in dates],start,end):stores.discard(s)
-    docs=list(turn.task.verified.items())
+    docs=[(key, turn.task.verified[key]) for key, _ in files(turn) if key in turn.task.verified]
     claimed=set()
     used=set()
     out=[]
@@ -175,6 +259,13 @@ def checklist(turn,records,proofs):
                 if key in used or ext and doc["kind"]!=ext:continue
                 if item.get("filename") and item["filename"]!=doc["name"]:continue
                 if set(item.get("sheets",()))-set(doc["sheets"]) or set(item.get("columns",()))-set(doc["fields"]):continue
+                if doc["kind"] == "xlsx":
+                    # A declared data table cannot be fulfilled with just its header.
+                    # For an empty template/verified zero rows, specify min_rows=0.
+                    minimum = item.get("min_rows", 1 if item.get("columns") else 0)
+                    names = item.get("sheets") or doc["sheets"]
+                    if minimum and not any(doc["rows"].get(s, 0) > minimum for s in names):
+                        continue
                 used.add(key)
                 ok=True
                 break

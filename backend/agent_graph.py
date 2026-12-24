@@ -85,7 +85,9 @@ async def authorize(state: ChatState, runtime: Runtime[TurnContext]):
     turn,log,emit=ctx.turn,ctx.log,runtime.stream_writer
     if turn.resume_state is not None:
         task_journal.restore(ctx)
-        await anyio.to_thread.run_sync(agent_runtime.deliverables.check_files,turn)
+        failures = await anyio.to_thread.run_sync(agent_runtime.deliverables.check_files,turn)
+        for failure in failures:
+            turn.task.file_gaps[failure["kind"]] = failure["reason"]
         for step in log.steps:emit(chat.event("step",step=step))
     emit(log.begin("核对会话权限"))
     await anyio.to_thread.run_sync(turn.checkpoint)
@@ -454,6 +456,15 @@ def complete_job(ctx,job,emit):
     emit(log.finish(detail,summary=summary,step=job.step,finding=step_notes.finding(job.name,job.data)))
 
 
+async def finish_job(ctx, job, emit, can_retry):
+    if not job.error:
+        await anyio.to_thread.run_sync(agent_runtime.deliverables.verify_job, ctx.turn, job)
+    if job.error:
+        fail_job(ctx, job, emit, can_retry)
+    else:
+        complete_job(ctx, job, emit)
+
+
 async def dispatch(ctx,jobs,emit,*,can_retry):
     # The scheduler owns cross-run user and store permits. Tool completion
     # updates the timeline immediately, regardless of the eventual record order.
@@ -463,8 +474,7 @@ async def dispatch(ctx,jobs,emit,*,can_retry):
         begin_job(ctx,job,emit)
         if not job.error:
             job.data=await agent_team.Group(ctx,job,emit).run()
-        if job.error:fail_job(ctx,job,emit,False)
-        else:complete_job(ctx,job,emit)
+        await finish_job(ctx, job, emit, False)
         return
     if len(jobs)==1 and jobs[0].name==lifecycle.batch_name():
         job=jobs[0]
@@ -479,14 +489,12 @@ async def dispatch(ctx,jobs,emit,*,can_retry):
             except (ValueError,Rule) as exc:
                 if isinstance(exc,Rule) and exc.status in (401,403,409):raise
                 job.error=exc
-        if job.error:fail_job(ctx,job,emit,False)
-        else:complete_job(ctx,job,emit)
+        await finish_job(ctx, job, emit, False)
         return
     async with aclosing(chat.dispatch_queries(ctx.turn,jobs)) as stream:
         async for job,started in stream:
             if started:begin_job(ctx,job,emit)
-            elif job.error:fail_job(ctx,job,emit,can_retry)
-            else:complete_job(ctx,job,emit)
+            else:await finish_job(ctx, job, emit, can_retry)
 
 
 async def tools(state: ChatState, runtime: Runtime[TurnContext]):
@@ -520,6 +528,7 @@ async def collect(state: ChatState, runtime: Runtime[TurnContext]):
             turn.task.queued.extend(read_plan.schedule(turn,job.data))
             job.data.pop("requests")
         result,subject=chat.record_query(turn,job,ctx.executed)
+        agent_runtime.deliverables.observe(turn, job)
         if job.error:
             result["error_code"]=(job.error.code if isinstance(job.error,Rule) else "INVALID_ARGUMENT")
             result["retryable"]=bool(job.repair)
@@ -534,7 +543,6 @@ async def collect(state: ChatState, runtime: Runtime[TurnContext]):
     ctx.jobs=[]
     if ctx.records and ctx.records[-1]["tool"]==developer.SHELL and ctx.records[-1]["result"].get("data",{}).get("passed"):
         ctx.seen.add(developer.signature(developer.SHELL,ctx.records[-1]["resolved"],turn.project_version,ctx.records))
-    await anyio.to_thread.run_sync(agent_runtime.deliverables.check_files,turn)
     if turn.task.items:
         plan=next((s for s in reversed(ctx.log.steps) if s.get("tool")==agent_runtime.PLAN and s.get("status")=="done"),None)
         if plan:
@@ -607,6 +615,16 @@ async def save(state: ChatState, runtime: Runtime[TurnContext]):
         note=f"\n\n> 本次已执行 {turn.attempts} 次工具调用，部分请求尚未执行。以上仅涵盖已返回的数据。"
         ctx.masked+=note
         ctx.delta(runtime.stream_writer,note)
+    if not turn.task.incomplete:
+        if turn.unknown_effect:
+            turn.task.incomplete = "操作结果待核实"
+        elif turn.task.file_gaps:
+            turn.task.incomplete = "、".join(turn.task.file_gaps.values())
+        elif turn.partial:
+            turn.task.incomplete = "部分操作未执行"
+    if turn.task.incomplete:
+        ctx.log.steps[-1]["incomplete"] = True
+    turn.task.delivery = agent_runtime.deliverables.outcome(turn, ctx.records)
     await anyio.to_thread.run_sync(turn.persist,ctx.answer,ctx.masked,ctx.log.steps,ctx.executed)
     return ChatState(completed=True)
 
@@ -661,6 +679,7 @@ async def stream_turn(turn,log):
                 elif part["type"]=="values":completed=part["data"].get("completed",False)
     need(completed,"回复尚未保存，请核对会话记录。",502)
     yield chat.event("done",thread_id=turn.thread,sources=turn.evidence.sources,skill=turn.skill_name,
+                     delivery=turn.task.delivery,
                      model=turn.model,steps=log.steps,month=turn.month,attachments=list(turn.attachments),
                      **(dict(project=turn.project_id,folder=turn.directory_id) if turn.project_id else {}),
                      **(dict(plan=turn.task.checklist(turn,ctx.records)) if turn.task.items or turn.task.required else {}),

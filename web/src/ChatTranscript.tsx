@@ -72,10 +72,11 @@ export function Answer({message:m,attempt,locked,retry}:{message:Message;attempt
    classNames={{avatar:'jr-answer-avatar',body:'jr-answer-body',content:'jr-answer-content'}} avatar={<Mark size={29}/>}
    content={m.answer} contentRender={()=><div className={'chat-reply'+(fresh.current?' chat-fresh':'')}>
     {streaming&&attempt.transfer?<span role="status" className="photo-transfer">{attempt.transfer}</span>:
-     (streaming||!!steps.length)&&<AgentSteps steps={steps} question={m.question} live={streaming&&!answering} answering={answering}
+     (streaming||!!steps.length)&&<AgentSteps steps={steps} delivery={m.delivery} question={m.question} live={streaming&&!answering} answering={answering}
       startedAt={attempt?.startedAt} replyMs={attempt?.replyMs} stopped={!!attempt?.stopped} error={!!attempt?.error}/>}
     {m.answer&&<MessageBody text={m.answer} media={m.media} streaming={streaming} buyers={buyers} onBuyer={buyers?.length?openBuyer:undefined}/>}
     {m.details&&can('query')&&(m.details.books?can('files'):route==='agent1688'&&can('shop'))&&<Suspense fallback={null}><ResultTables key={m.details.turn} details={m.details}/></Suspense>}
+    {m.incomplete&&!streaming&&!m.answer.includes(m.incomplete)&&<Notice kind="warn">{m.incomplete}</Notice>}
     {products.map(s=><FileCard key={s.file_id} item={{file_id:s.file_id!,name:s.title,kind:s.file_kind||'txt',size:0}}/>)}
     {attempt?.error&&<Notice kind={attempt.approval?'warn':'error'}>{attempt.approval?<>这项操作需要确认。工具：<b>{attempt.approval.tool_name}</b>。参数：<code>{approvalSummary(attempt.approval)}</code>{attempt.approval.reason&&<span>（{attempt.approval.reason}）</span>}</>:attempt.error}</Notice>}
     {attempt?.stopped&&<small>已停止生成</small>}
