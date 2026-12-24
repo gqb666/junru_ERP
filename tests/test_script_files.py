@@ -119,12 +119,14 @@ def test_csv_export_does_not_force_an_excel_file(web,provider,monkeypatch):
 
 
 def test_require_each_explicit_output_and_exclude_input_extensions(web,provider,monkeypatch):
-    from backend import agent_tasks
-    assert not agent_tasks.wants_file("从输入.xlsx 读取，另存为文件名.csv")
-    assert agent_tasks.export_formats("按原始文件.csv 的字段导出 JSON 和 Markdown")=={"json","md"}
-    assert not agent_tasks.export_formats("不用导出 CSV，只需要一句话")
+    provider.reply("可以先检查输入格式。")
+    example=ask(web,"从输入.xlsx 读取，另存为文件名.csv 的思路怎么写？不用导出 CSV，只需要一句话。")
+    assert example["delivery"] == dict(status="answered", files=0) and len(provider.requests)==1
+    provider.reply(fn("task_plan",items=[
+        dict(title="另存为 "+kind,proof="file",file=kind) for kind in ("csv","md","xlsx")]))
     monkeypatch.setattr(cloud,"request",synthetic)
     provider.reply(fn("execute_script",code=MANY))
     provider.reply("已交付。")
     result=ask(web,"请导出 CSV、Markdown 和 Excel 文件")
     assert result["type"]=="done" and {s["file_kind"] for s in result["sources"]}=={"csv","md","xlsx"}
+    assert len(result["plan"])==3 and all(row["done"] for row in result["plan"])

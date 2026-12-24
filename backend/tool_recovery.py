@@ -61,7 +61,7 @@ def stops_scope(turn, job, code):
         return not turn.external[job.name]["spec"].get("readonly", False)
     if code == "SOURCE_SCOPE" or code in TRANSIENT or job.name in {"web_fetch", "web_search"}:
         return False
-    if job.name in {"create_workbook", "draw_chart", "run_python", "execute_script",
+    if job.name in {"create_workbook", "extend_workbook", "draw_chart", "run_python", "execute_script",
                    "load_skill", "search_skills", "inspect_tables", "batch_read_tools", "run_skill_script"}:
         return False
     # Preserve the existing protections on unresolved ledger objects, store
@@ -108,7 +108,7 @@ def readonly(name):
 def repairable(job,records):
     exc=job.error
     code=exc.code if isinstance(exc,Rule) else str(exc)
-    if job.name in {"create_workbook","draw_chart"} and code in {"WORKBOOK_LAYOUT","REPAIR_REQUIRED","OUTPUT_INVALID","INVALID_ARGUMENT"}:
+    if job.name in {"create_workbook","extend_workbook","draw_chart"} and code in {"WORKBOOK_LAYOUT","REPAIR_REQUIRED","OUTPUT_INVALID","INVALID_ARGUMENT"}:
         # These tools validate everything before saving.  A failed preflight
         # has no side effect, so the ReAct loop may ask the model to repair it.
         return repair_attempts(job.name,records)<MAX_REPAIR_ATTEMPTS
@@ -134,7 +134,7 @@ def corrected_steps(job, records):
             continue
         old = record.get("resolved") or record["args"]
         keys = ("store", "stores", "date", "start", "end", "plan", "solution", "solution_id",
-                "buyer_id", "item", "keyword", "category", "label", "dimension", "offset")
+                "buyer_id", "item", "keyword", "category", "label", "dimension", "offset", "version")
         if old.get("title") and job.args.get("title") and old["title"] != job.args["title"]:
             continue
         if all(old.get(k) == job.args.get(k) for k in keys):

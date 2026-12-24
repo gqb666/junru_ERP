@@ -96,12 +96,12 @@ def docs(turn,args):
 
 
 def choose_table(turn,tables,args):
-    from . import agent_tasks,shop_batch
+    from . import shop_batch
     focus=shop_batch.primary(tables,args,0)
     if turn.batch and turn.batch.audit:
         verified=turn.batch.audit.check(tables)
         if verified is not None:return verified
-    return agent_tasks.detail_sheet(tables,focus,turn.text,"primary_table" in args)
+    return focus
 
 
 def execute(turn,args,data):

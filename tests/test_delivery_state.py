@@ -142,6 +142,27 @@ def test_only_a_verified_product_survives_a_partial_failure(web, provider, monke
     assert tasks(web)[0]["status"] == "incomplete"
 
 
+def test_successful_unrelated_workbook_cannot_erase_an_earlier_failure(web, provider, monkeypatch):
+    original = artifacts.read
+
+    def corrupt_one(user, key, *args, **kwargs):
+        value = original(user, key, *args, **kwargs)
+        if isinstance(value, tuple) and value[0]["name"] == "未读成功.xlsx":
+            return value[0], b"!" * len(value[1])
+        return value
+
+    monkeypatch.setattr(artifacts, "read", corrupt_one)
+    for title in ["未读成功", "独立成品"]:
+        provider.reply(fn("create_workbook", title=title, columns=["区域"], rows=[["华东"]]))
+    provider.reply("只有独立成品可以下载。")
+    provider.reply("首份文件仍无法读取。")
+    answer = ask(web, "生成两份材料。")
+    assert answer["delivery"] == {"status": "partial", "files": 1}
+    assert "未读成功" in answer["incomplete"]
+    assert [s["title"] for s in answer["sources"]] == ["独立成品.xlsx"]
+    assert [item["name"] for item in web.c.get("/api/work/files").json()["items"]] == ["独立成品.xlsx"]
+
+
 def test_replan_changes_means_and_keeps_explicit_goals(web, provider):
     goal = dict(title="实际回款", proof="query")
     temporary = dict(title="工作底稿", proof="file", temporary=True)

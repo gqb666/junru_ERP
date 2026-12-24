@@ -152,13 +152,22 @@ def test_only_error_type_and_line_reach_repair(monkeypatch):
         cloud.request(dict(action="python",code="pass"))
 
 
-def test_summary_is_not_detail_or_implicit_scope_expansion():
-    sheets=[dict(title="总体汇总",rows=[[4]]),dict(title="异常设备",rows=[["X"]])]
-    with pytest.raises(Rule,match="只有汇总"):
-        agent_tasks.detail_sheet(sheets[:1],0,"报表和异常清单",False)
-    assert agent_tasks.detail_sheet(sheets,0,"汇总和明细",False)==1
-    assert agent_tasks.detail_sheet(sheets,0,"汇总和明细",True)==0
-    assert agent_tasks.detail_sheet(sheets,0,"只要汇总，不需要明细",False)==0
+def test_primary_sheet_is_a_model_choice_and_summary_alone_cannot_meet_explicit_plan(web, provider):
+    provider.reply(fn("task_plan", items=[dict(title="异常设备", proof="file", file="xlsx",
+                                               sheets=["异常设备"], columns=["编号"], min_rows=1)]))
+    provider.reply(fn("create_workbook", title="核查", worksheets=[
+        dict(name="总体汇总", cells=[["合计"],[4]])]))
+    provider.reply("已完成。")
+    provider.reply(fn("create_workbook", title="核查补充", worksheets=[
+        dict(name="异常设备", cells=[["编号"],["X"]])]))
+    provider.reply("合计和异常设备已分开交付。")
+    result=ask(web,"报表和异常清单")
+    assert "已完成。" not in result["body"]
+    assert result["plan"][0]["done"] and result["delivery"] == {"status":"delivered","files":2}
+    sheets=[dict(title="总体汇总", rows=[[4]]), dict(title="异常设备", rows=[["X"]])]
+    assert batch.primary(sheets, {}, 0) == 0
+    assert batch.primary(sheets, {"primary_table":"异常设备"}, 0) == 1
+    assert batch.primary(sheets, {"primary_table":"总体汇总"}, 1) == 0
     with pytest.raises(Rule):
         agent_tasks.results([dict(tool=batch.DETAIL,result=dict(success=True,data=dict(action="inquiry_messages")))])
 
@@ -179,7 +188,7 @@ def test_custom_shop_agent_free_form_script_without_canned_report(web,platform,p
     allow3(web)
     profile=save(web,AGENT|dict(channel="agent1688",name="采购助手"))["id"]
     jobs=local_worker(monkeypatch,PARTS)
-    provider.reply(fn(batch.NAME,source="provided",code=PARTS,export="采购表"))
+    provider.reply(fn(batch.NAME,source="provided",code=PARTS,primary_table="待采购",export="采购表"))
     provider.reply("共三件。")
     out=shop(web,"物料A一件，B两件，整理清单导出Excel",profile=profile)
     assert "待采购" in body(out) and download(web,out).active.title=="待采购"

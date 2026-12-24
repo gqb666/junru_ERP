@@ -84,7 +84,7 @@ async def authorize(state: ChatState, runtime: Runtime[TurnContext]):
         task_journal.restore(ctx)
         failures = await anyio.to_thread.run_sync(agent_runtime.deliverables.check_files,turn)
         for failure in failures:
-            turn.task.file_gaps[failure["kind"]] = failure["reason"]
+            turn.task.file_gaps[failure["target"]] = failure["reason"]
         for step in log.steps:emit(chat.event("step",step=step))
     emit(log.begin("核对会话权限"))
     await anyio.to_thread.run_sync(turn.checkpoint)

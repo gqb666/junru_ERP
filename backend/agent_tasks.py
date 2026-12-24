@@ -42,45 +42,6 @@ def with_results(args,records):
     return args
 
 
-def wants_detail(question):
-    text=re.sub(r"\s+","",question)
-    return bool(re.search(r"明细|详情|清单|名单|列出|逐条|哪些买家|details?\b|breakdown",text,re.I)
-                and not re.search(r"(?:不(?:需要|用|要|含|附)|无需|省略|去掉|别)(?:看|列出|给|显示|导出)?(?:买家|客户)?(?:明细|详情|清单|名单)|只要汇总",text))
-
-
-def export_formats(question):
-    """Read the target of an explicit export, not an input filename or a Markdown reply."""
-    text=question.casefold()
-    if re.search(r"怎么|如何|只要代码|示例代码|不用执行|无需执行|不(?:要|必|用|需要)导出|无需导出",text):return set()
-    names={"markdown":"md","excel":"xlsx","工作簿":"xlsx","图片":"png","图像":"png"}
-    targets=set()
-    for match in re.finditer(r"(?:导出|另存为|保存为|下载为|export\b|save as\b)([^。；;！?!？\n]{0,65})",text):
-        segment=re.split(r"但|不用|不要|不(?:需要|必)|无需|而非|不含|只要正文|除外|without",match[1])[0]
-        for key in re.findall(r"(?<![a-z])(?:excel|xlsx|csv|tsv|json|xml|markdown|md|txt|html|png|css|sql|js|ts|py|log|diff)(?![a-z])|工作簿|图片|图像",segment):
-            targets.add(names.get(key,key))
-    return targets
-
-
-def wants_file(question):
-    formats=export_formats(question)
-    if formats:return "xlsx" in formats
-    text=re.sub(r"\s+","",question)
-    text=re.sub(r"导出(?:为)?(?:当前|这个|该)?(?:项目|源码|代码|压缩包|zip)","",text,flags=re.I)
-    return bool(re.search(r"excel|xlsx|工作簿|导出",text,re.I)
-                and not re.search(r"不(?:用|要|需要|必)?(?:做|生成|制作)?(?:excel|导出|表格|文件)|无需导出|只要文字",text,re.I))
-
-
-def detail_sheet(tables,index,question,explicit):
-    """Reject a summary-only delivery and prefer the requested details on opening."""
-    if not wants_detail(question):return index
-    summaries=[bool(re.search("总计|汇总|合计|概览|概要|summary|totals",t["title"],re.I))
-               and len(t["rows"])<=1 for t in tables]
-    need(not all(summaries),"目前只有汇总。请按原要求保留逐项明细和表头，没有匹配行时明确注明。",422,"BATCH_INPUT")
-    if not explicit and summaries[index]:
-        return next(i for i,summary in enumerate(summaries) if not summary)
-    return index
-
-
 def outstanding(turn,records):
     """Only enforce obligations with observable evidence. Never reissue a write."""
     batch=turn.batch
@@ -108,7 +69,8 @@ def unfinished(turn,records):
         text="本次批量任务未全部完成。"
     if records and not records[-1]["result"].get("success"):
         text+="\n\n"+records[-1]["result"]["error"]
-    if wants_file(turn.text) and not any(x.get("file_kind")=="xlsx" for x in turn.evidence.sources):
+    if batch and batch.audit and batch.audit.request.export and not any(
+            s.get("file_kind") == "xlsx" for s in turn.evidence.sources):
         text+="\n\nExcel 未生成。"
     return text
 
@@ -150,7 +112,11 @@ def delivery(turn,answer):
         if rate not in answer:
             label="已核样本" if a.gaps else "全期"
             lines.append(f"{label}跨店重复率为 **{rate}**（{a.repeated} ÷ {a.total}）。")
-    if wants_detail(turn.text) and not re.search("仅导出|仅下载|只(?:给|发|要)(?:文件|表格|excel)|正文不(?:用|要)|不要展示",turn.text,re.I):
+    # The model chooses the visible table. The comparison contract can also
+    # identify a specific verified row set without reading the question.
+    primary = any(r["result"].get("success") and r["args"].get("primary_table") == tab["title"]
+                  for r in turn.task_records)
+    if primary or (batch.audit and batch.request.buyers != "none"):
         if rows:
             col=next((i for i,k in enumerate(tab["columns"]) if "旺旺" in k),0)
             shown=sum(1 for r in rows[:3] if r[col] is not None and str(r[col]) in answer)

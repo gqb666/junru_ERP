@@ -523,8 +523,6 @@ async def execute(turn,args,progress,*,context=None):
         async with query_runtime.slot(turn.actor,turn.concurrency,False):
             tables=await anyio.to_thread.run_sync(calculate,turn,args["code"],tables)
     focus=primary(tables,args,batch.focus)
-    if args.get("code") and not batch.audit:
-        focus=agent_tasks.detail_sheet(tables,focus,turn.text,"primary_table" in args)
     if batch.audit and (args.get("code") or (args.get("export") and batch.calculated)):
         checked=batch.audit.check(tables)
         if checked is not None:focus=checked

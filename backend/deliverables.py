@@ -102,8 +102,10 @@ def check_files(turn, pending=()):
     with db.Session() as session:
         user = turn.verify(session)
         for key, source in candidates.items():
+            name = source.get("title", "")
             try:
                 meta, body = artifacts.read(user, key)
+                name = meta["name"]
                 verified = inspect_file(meta, body, source["file_kind"])
                 artifacts.publish(user, key)
                 turn.task.verified[key] = verified
@@ -120,8 +122,16 @@ def check_files(turn, pending=()):
             turn.evidence.sources[:] = [s for s in turn.evidence.sources if s.get("file_id") != key]
             if (turn.generated_table or {}).get("file_id") == key:
                 turn.generated_table = None
-            errors.append(dict(kind=source["file_kind"], reason=reason))
+            identity = file_target(source["file_kind"], name)
+            errors.append(dict(kind=source["file_kind"], target=identity,
+                               reason=f"「{name}」{reason}" if name else reason))
     return errors
+
+
+def file_target(kind, name):
+    # Two deliverables may share a format. Finishing one cannot clear a
+    # read-back failure for a different file in this turn.
+    return f"{kind}/{name}" if name else kind
 
 
 def verify_job(turn, job):
@@ -129,7 +139,7 @@ def verify_job(turn, job):
     pending = {}
     data = job.data or {}
     if job.name in OUTPUT_TOOLS and data.get("file_id"):
-        pending[data["file_id"]] = {"file_kind": data["kind"]}
+        pending[data["file_id"]] = {"file_kind": data["kind"], "title": data.get("name", "")}
     previous = set(turn.task.verified)
     errors = check_files(turn, pending)
     job.outputs = [k for k in turn.task.verified if k not in previous]
@@ -137,7 +147,7 @@ def verify_job(turn, job):
         job.error = Rule(" ".join(e["reason"] for e in errors[:4]), 422, "OUTPUT_INVALID")
         job.data = None
         for error in errors:
-            turn.task.file_gaps[error["kind"]] = error["reason"]
+            turn.task.file_gaps[error["target"]] = error["reason"]
 
 
 def observe(turn, job):
@@ -145,11 +155,12 @@ def observe(turn, job):
     kind = OUTPUT_TOOLS.get(job.name)
     if job.name == "batch_shop_data" and job.raw.get("export"):
         kind = "xlsx"
-    if job.error and kind:
+    if job.error and kind and getattr(job.error, "code", "") != "OUTPUT_INVALID":
         turn.task.file_gaps.setdefault(kind, f"{kind.upper()} 文件未生成")
     if not job.error:
         for key in job.outputs:
             item = turn.task.verified[key]
+            turn.task.file_gaps.pop(file_target(item["kind"], item["name"]), None)
             turn.task.file_gaps.pop(item["kind"], None)
             turn.task.file_gaps.pop("file", None)
 
@@ -249,7 +260,7 @@ def checklist(turn,records,proofs):
         if not result.get("success") or data.get("status") in ("unavailable","failed","error"):continue
         scoped=coverage(turn,rec)
         stores.update(scoped)
-        if name in DIRECTORY or name in ("draw_chart","create_workbook","write_file","execute_script","run_python","project_command","project_shell","project_edit","project_export"):continue
+        if name in DIRECTORY or name in ("draw_chart","create_workbook","extend_workbook","write_file","execute_script","run_python","project_command","project_shell","project_edit","project_export"):continue
         if name=="batch_shop_data" and not data.get("reads") and not data.get("reused"):continue
         for store in sorted(scoped) or [""]:
             actual.append((name,store,periods(rec,store),data.get("operation","")))
