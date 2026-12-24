@@ -1,6 +1,7 @@
 import pytest
 from backend import web_tools
 from backend import project_shell
+from backend import shop_agent
 from backend.core import Rule
 
 
@@ -82,3 +83,9 @@ def test_web_tools_block_private_addresses(monkeypatch,url):
 def test_project_shell_whitelist_keeps_business_data_offline():
     assert {"pypi.org","files.pythonhosted.org","mirrors.aliyun.com","github.com"} <= set(project_shell.DOCS)
     assert project_shell.packages("pip install httpx") == ["httpx"]
+
+
+def test_shop_agent_keeps_native_web_and_skill_tools(monkeypatch):
+    native={"web_search","web_fetch","run_skill_script"}
+    monkeypatch.setattr(shop_agent.acl,"allowed_tools",lambda user:native)
+    assert native <= shop_agent.allowed(type("Owner",(),{})())

@@ -3,6 +3,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import pytest
 from backend import skill_hub
+from backend import shop_agent
 from backend.core import Rule
 
 
@@ -67,3 +68,9 @@ def test_generated_html_is_saved_and_attached_to_evidence(tmp_path,monkeypatch):
     result=skill_hub.run(turn,{"skill_name":"demo","script_path":"report.py"})
     assert result["files"] and result["files"][0]["name"].endswith("report.html")
     assert saved and turn.evidence.sources[0]["file_id"]=="a"*32
+
+
+def test_shop_agent_allowed_includes_web_and_skill_tools(monkeypatch):
+    native={"web_search","web_fetch","run_skill_script"}
+    monkeypatch.setattr(shop_agent.acl,"allowed_tools",lambda user:native)
+    assert native <= shop_agent.allowed(object())

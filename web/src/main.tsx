@@ -144,7 +144,8 @@ function App(){
  },[boot])
  const go:Store['go']=useCallback((r,tab)=>guard(()=>{
    const d=last.current
-   if(!d||!pages.some(p=>p.id===r&&d.rights.includes(p.right)))return
+   const compatible=r==='agent1688'&&!!d?.rights.includes('shop_chat')
+   if(!d||(!compatible&&!pages.some(p=>p.id===r&&d.rights.includes(p.right))))return
    if(r==='agent1688')startChatIn('')
    if(r==='chat'){
      startChatIn(['sales','inquiries','deals','cash','approval','insights','plans','ads','online'].includes(route)?d.month:'')
@@ -162,7 +163,7 @@ function App(){
   function changePage(e:HashChangeEvent){
     const target=destination()
     if(document.querySelector('[data-unsaved="true"],.write-dialog[open]'))history.replaceState(history.state,'',e.oldURL)
-    if(pages.some(p=>p.id===target.page))go(target.page as Route,target.tab||undefined)
+    if(pages.some(p=>p.id===target.page)||(target.page==='agent1688'&&pages.some(p=>p.id==='chat')))go(target.page as Route,target.tab||undefined)
   }
   window.addEventListener('hashchange',changePage)
   return()=>window.removeEventListener('hashchange',changePage)

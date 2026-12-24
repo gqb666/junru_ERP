@@ -2,11 +2,11 @@ import {lazy,Suspense,useEffect,useLayoutEffect,useRef,useState} from 'react'
 import Sender,{type SenderRef} from '@ant-design/x/es/sender'
 import Welcome from '@ant-design/x/es/welcome'
 import {
- ArrowDown,ArrowUp,Blocks,History,Info,PanelLeftClose,ShieldAlert,
+ ArrowDown,ArrowUp,Blocks,ChevronDown,History,Info,PanelLeftClose,ShieldAlert,
  FileCode2,FolderOpen,Square,SquarePen,X,
 } from 'lucide-react'
 import {api,type Skill,useApp,personalSkills,usableAsset} from './domain'
-import {Btn,IconBtn,Mark,Notice,Spin} from './ui'
+import {Btn,IconBtn,Mark,Notice,Spin,useAway} from './ui'
 import {useConversation} from './useConversation'
 import {Answer} from './ChatTranscript'
 import './chat.css'
@@ -60,6 +60,9 @@ export function Chat(){
  const sessionId=current||attempt?.sessionId||''
  const profile=d.personal.find(s=>s.kind==='agent'&&s.id===chat.profile&&usableAsset(s))
  const assistantOptions=[{id:'chat',name:'通用助手',route:'chat' as const},...(can('shop_chat')?[{id:'agent1688',name:'1688 经营助手',route:'agent1688' as const}]:[]),...d.personal.filter(s=>s.kind==='agent'&&usableAsset(s)&&can(s.channel==='agent1688'?'shop_chat':'chat')).map(s=>({id:'profile:'+s.id,name:s.name,route:(s.channel||'chat') as 'chat'|'agent1688'}))]
+ const [assistantOpen,setAssistantOpen]=useState(false)
+ const assistantMenu=useAway(assistantOpen,()=>setAssistantOpen(false))
+ const currentAssistant=assistantOptions.find(item=>item.id===(profile?'profile:'+profile.id:shop?'agent1688':'chat'))||assistantOptions[0]
  const {model}=d
  const ready=model.mode==='remote'
  const historyKey=(shop?'junru:1688:hide-history:':'junru:chat:hide-history:')+d.identity.id
@@ -249,7 +252,7 @@ export function Chat(){
    request={()=>void chat.history()} close={closeHistory} locked={locked} open={historyOpen} small={small}/>
   <div className="chat-stage" inert={small&&historyOpen} {...uploads.events}>
    <div className="chat-title">
-   <div className="chat-heading"><h1>{profile?.name||(shop?'1688 智能体':'业务聊天')}</h1><select aria-label="切换助手" className="assistant-switcher" value={profile?'profile:'+profile.id:shop?'agent1688':'chat'} onChange={e=>{const item=assistantOptions.find(x=>x.id===e.target.value);if(item)go(item.route,item.id.startsWith('profile:')?item.id:undefined)}}>{assistantOptions.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select>{ready&&<AboutChat/>}{sessionId&&<SessionMenu key={sessionId} id={sessionId}/>}</div>
+   <div className="chat-heading"><h1>{profile?.name||(shop?'1688 智能体':'业务聊天')}</h1><div className="assistant-switcher-wrap" ref={assistantMenu}><button type="button" className="assistant-switcher" aria-label="切换助手" aria-expanded={assistantOpen} onClick={()=>setAssistantOpen(value=>!value)}><span>{currentAssistant?.name||'智能体对话'}</span><ChevronDown size={14}/></button>{assistantOpen&&<div className="assistant-menu" role="menu">{assistantOptions.map(item=><button type="button" role="menuitem" key={item.id} className={item.id===currentAssistant?.id?'selected':''} onClick={()=>{setAssistantOpen(false);go(item.route,item.id.startsWith('profile:')?item.id:undefined)}}>{item.name}</button>)}</div>}</div>{ready&&<AboutChat/>}{sessionId&&<SessionMenu key={sessionId} id={sessionId}/>}</div>
    <div className="chat-actions">
     <button type="button" className="chat-toolbtn switch-workspace" aria-label="切换工作区" title="切换工作区" disabled={locked||uploading} onClick={uploads.switchFolder}><FolderOpen size={17}/><span>切换工作区</span></button>
     {can('developer')&&<button type="button" className="chat-toolbtn project-switch" aria-label="项目文件" title="项目文件、差异与终端" aria-expanded={projectOpen} aria-controls="chat-project"

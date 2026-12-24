@@ -22,8 +22,7 @@ export const collections:{id:string;title:string;icon:LucideIcon;pages:Page[]}[]
   {id:'plans',title:'目标与预算',icon:Target,right:'view_plan'},
   {id:'insights',title:'经营总览',icon:ChartColumn,right:'overview'}]},
  {id:'agent',title:'智能体',icon:Network,pages:[
-  {id:'chat',title:'业务聊天',icon:MessagesSquare,right:'chat'},
-  {id:'agent1688',title:'1688 智能体',icon:MessageSquareText,right:'shop_chat'},
+  {id:'chat',title:'智能体对话',icon:MessagesSquare,right:'chat'},
   {id:'studio',title:'我的智能体',icon:Network,right:'personal'},
   {id:'tasks',title:'任务中心',icon:ListChecks,right:'personal'},
   {id:'files',title:'我的文件',icon:FolderClosed,right:'personal'},
@@ -49,7 +48,7 @@ function Sidebar({close}:{close:()=>void}){
  const {data:d,route,tab,go,can,busy}=useApp()
  const agents=d.personal.filter(s=>s.kind==='agent'&&s.global_item&&usableAsset(s)&&can(s.channel==='agent1688'?'shop_chat':'chat'))
  const selected=agents.find(s=>tab==='profile:'+s.id)
- const active=collections.find(g=>g.pages.some(x=>x.id===route))?.id||'sales'
+ const active=collections.find(g=>g.pages.some(x=>x.id===route||(route==='agent1688'&&x.id==='chat')))?.id||'sales'
  const [expanded,set]=useState<string[]>(Array.from(new Set(['sales','management',...(d.identity.role==='ops'?['marketing']:[]),active])))
  useEffect(()=>{set(prev=>Array.from(new Set([...prev,active])))},[active,route])
  const nav=useRef<HTMLElement>(null)
@@ -84,7 +83,7 @@ function Sidebar({close}:{close:()=>void}){
     </button>
     <AnimatePresence initial={false}>{open&&<motion.div initial={{height:0,opacity:0}} animate={{height:'auto',opacity:1}} exit={{height:0,opacity:0}} transition={{duration:.2,ease:[.2,.8,.3,1]}} className="links">
     {entries.flatMap(i=>{
-      const active=i.id===route&&!selected&&!tab.startsWith('profile:')||i.id==='studio'&&!selected&&tab.startsWith('profile:')
+      const active=(i.id===route||(i.id==='chat'&&route==='agent1688'))&&!selected&&!tab.startsWith('profile:')||i.id==='studio'&&!selected&&tab.startsWith('profile:')
       const link=<button type="button" key={i.id} aria-current={active?'page':undefined} onClick={()=>{go(i.id);close()}}>
        {active&&<span className="active-bg"/>}
        <i.icon size={16}/><span>{i.title}</span>{!!counts[i.id]&&<b>{counts[i.id]}</b>}
@@ -160,8 +159,8 @@ function Profile(){
 export function Shell({children,online,aiOpen,panels}:{children:ReactNode;online:boolean;aiOpen:boolean;panels:ReactNode}){
  const {data:d,go,show,can,route,tab,refresh,busy,assistant}=useApp()
  const [hidden,setHidden]=useState(false),[drawer,slide]=useState(false)
- const group=collections.find(g=>g.pages.some(p=>p.id===route))||{title:'工作区'}
- const name=d.personal.find(s=>s.kind==='agent'&&tab==='profile:'+s.id&&usableAsset(s))?.name||pages.find(i=>i.id===route)?.title||'暂无页面'
+ const group=collections.find(g=>g.pages.some(p=>p.id===route||(route==='agent1688'&&p.id==='chat')))||{title:'工作区'}
+ const name=d.personal.find(s=>s.kind==='agent'&&tab==='profile:'+s.id&&usableAsset(s))?.name||(route==='agent1688'?'1688 智能体':pages.find(i=>i.id===route)?.title||'暂无页面')
  useEffect(()=>{document.title=name+' · 君如协同'},[name])
  useEffect(()=>{
   const esc=(e:KeyboardEvent)=>{if(e.key==='Escape')slide(false)}

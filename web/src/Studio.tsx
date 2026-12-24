@@ -3,9 +3,9 @@ import {ArchiveRestore,ArrowLeft,ArrowUpRight,Blocks,Bot,Check,ChevronDown,Copy,
 import {api,asMsg,fresh,isMatch,personalSkills,usableAsset,useApp,type AgentChannel,type Asset,type AssetKind,type Role,type ToolInfo} from './domain'
 import {Btn,Empty,Field,Find,IconBtn,Input,Notice,PageTitle,StateTag,Tabs,useAway} from './ui'
 import {SkillCenter} from './SkillCenter'
-import {Playbooks} from './Playbooks'
 import {Access} from './Settings'
 import './studio.css'
+import './skills.css'
 
 const labels={agent:'智能体',skill:'技能',mcp:'MCP 服务'}
 const titles={agent:'我的智能体',skill:'技能库',mcp:'MCP 接入'}
@@ -63,7 +63,7 @@ export function Studio(){
  const {data:d,can,route,go}=useApp()
  const kind:AssetKind=route==='agents'?'mcp':route==='skills'?'skill':'agent'
  const id=new URLSearchParams(location.search).get('edit')
- const [other,switchTo]=useState(()=>id&&kind==='skill'&&d.skills.some(s=>s.id===id)?'legacy':'')
+ const [other,switchTo]=useState('')
  const [selection,select]=useState<Picked|undefined>(()=>{
   const item=d.personal.find(s=>s.kind===kind&&s.id===id)
   if(item)return {item,mode:item.mine&&item.status!=='回收站'?'edit':'view'}
@@ -85,21 +85,19 @@ export function Studio(){
   select(undefined)
   if(changed){setTab('全部');search('')}
  }
- if(other==='extra'&&can('playbooks'))return <Playbooks back={()=>switchTo('')}
-  copy={seed=>{switchTo('');select({mode:'new',seed})}}/>
+ if(kind==='skill')return <div className="studio skill-library unified-skill-center">
+  <SkillCenter onCreate={()=>select({mode:'new'})} onImport={()=>select({mode:'import'})}
+   onEdit={skillId=>{const item=d.personal.find(s=>s.kind==='skill'&&s.id===skillId);if(item)select({mode:'edit',item})}}/>
+  {selection&&<StudioDialog kind="skill" picked={selection} done={done}/>}
+ </div>
  if(other==='legacy'&&can(kind==='skill'?'library':'external'))return <>
   <Btn className="studio-back" variant="link" onClick={()=>switchTo('')}><ArrowLeft size={16}/>返回{kind==='skill'?'我的技能':'MCP 服务'}</Btn>
-  {kind==='skill'?<SkillCenter legacy={()=>switchTo('')}/>:<Access/>}
+  <Access/>
  </>
  return <div className="studio skill-library">
   <PageTitle title={titles[kind]}>
    {kind==='agent'&&<><Btn onClick={()=>go('skills')}><Blocks size={16}/>技能库</Btn><Btn onClick={()=>go('agents')}><Plug size={16}/>MCP 接入</Btn></>}
    {kind==='mcp'&&can('external')&&<Btn onClick={()=>switchTo('legacy')}><KeyRound size={15}/>令牌与工具</Btn>}
-   {kind==='skill'&&<>
-    {can('library')&&<Btn onClick={()=>switchTo('legacy')}>企业技能</Btn>}
-    {can('playbooks')&&<Btn onClick={()=>switchTo('extra')}>扩展技能</Btn>}
-    <Btn onClick={()=>select({mode:'import'})}><FileUp size={15}/>导入</Btn>
-   </>}
    <Btn variant="primary" onClick={()=>select({mode:'new'})}><Plus size={16}/>{kind==='mcp'?'新建 MCP 服务':'新建'+labels[kind]}</Btn>
   </PageTitle>
   <section className="card skill-toolbar">
