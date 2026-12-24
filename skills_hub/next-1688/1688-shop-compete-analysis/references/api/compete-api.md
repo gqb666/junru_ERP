@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 35557)
-Total output lines: 1069
-
 # 生意参谋「竞争」大 Tab 接口文档 & 竞店分析调用流程
 
 > 站点：`https://sycm.1688.com/ms/compete/*`，所有接口均为 GET，同源 Cookie 鉴权，URL 末尾 `_` 为防缓存时间戳。指标类字段多为「指数」而非绝对值，返回结构常见 `{value, cycleCrc}`（cycleCrc = 环比变化率）。
@@ -321,7 +318,482 @@ python3 {baseDir}/cli.py customer_loss --sample_n 5
 - **上游数据两个已知口径怪癖（多账号实测，非解析错误，勿当 bug 排查）**：① `getShopMonitorCntInfo.alreadyMonitorCnt` **包含 `isDelete=y` 的已删除监控项**，会比有效监控数偏大；有效数应以 `getShopMonitorInfo` 过滤 `isDelete!=y` 后的条数为准。② `shopBuyerAnalysis` 的新老客（byr）占比合计可能略大于 1（实测 101%～102%），属上游口径/舍入问题，展示时照原值输出即可，不要强行归一化、也不要据此判定数据异常。
 - **指数字段脱敏 magic number**：当真实指数太小或样本不足以脱敏公开时，后端**不返 0** 而是回一个**固定占位常量**（避免被反推真实值）。常见 magic：`payOrdAmtIndex.value ≈ 0.9527275047730654`、`seUvIndex.value ≈ 10421.327687806566`、`ipvUvIndex.value ≈ 0.9527275047730654`（多个指标复用同一 magic）。等值判定即视为「近似 0 / 不可用」，**不要参与除法/比率/环比/排序**（否则脱敏行会被错误抬前）。适用于所有 `/ms/compete/*` 指数化字段（ipvUvIndex/seUvIndex/payOrdAmtIndex/buyerIndex 等），出现在 seachofferKey/getCompeteList/getItmRank 等**只要有 index 字段**的接口里都要防。
 - 群体侧接口有 `E` 后缀变体（如 `getShopAndGroupIndexE.json`），近 7 天用无后缀、近 30 天切 `E` 后缀，结构一致。
-- **双列/三列对比接口的入参名统一是 `memberId1` / `memberId2` / `memberId3`（或 `offerId1/2/3`）而不是 `memberId` / `offerId`**——本文档凡返回 `data.…15557 tokens truncated…hofferKey / ipvUvSourceV2 / getOfferCoreIndex / getOfferCoreIndexTrend）都要先从这里挑一个 `item.offerId` 才能调用。列表元素含商品基础信息 (`item`) + 所属店铺信息 (`shop`) + 访客/成交/买家/加购/收藏多维指数与环比。
+- **双列/三列对比接口的入参名统一是 `memberId1` / `memberId2` / `memberId3`（或 `offerId1/2/3`）而不是 `memberId` / `offerId`**——本文档凡返回 `data.myshop` + `data.firstShop`（+ `data.secondShop`）双/三列结构的接口（如 `topItmList` / `getCompeteShopCoreIndex(Trend)` / `competeOffer/shopBuyerAnalysis` 等）都遵循这个命名。传错成不带数字的 `memberId=xxx` 会被后端**默默忽略**，返回体里只有 `data.myshop`（本店那侧）而没有 `data.firstShop`（竞店/竞品那侧），容易被误判为「竞店无数据」。做对比时务必把重点竞店/竞品放到 `memberId1`/`offerId1`，选填的对比方放到 `memberId2/3`（不需要时传字符串 `"null"` 而非空串 `""`，空串在部分接口会引发 1001）。
+- **同一接口既能拉竞店维度也能拉本店维度**：`inputShopKey.json` / `shopBuyerAnalysis.json` 这类"单店 memberId 视角"接口，传竞店 memberId 得竞店数据，传本店 memberId 得本店数据，字段结构一致。做对比时不必另找"本店专用接口"（如已下线或超时的 `getMyShopWords.json`），直接两次调用（分别传竞店和本店 memberId）就够了；避免绕行找不到的姊妹接口浪费时间。
+- **浏览器控制台/自动化脚本回放接口的常见坑**：
+    - **同步/异步返回值捕获**：`javascript_tool` 类工具通常只捕获**单表达式返回值**，多语句脚本会返 undefined。正确姿势：`fetch(url,{credentials:'include'}).then(r=>r.json()).then(j=>{window.__x=j; window.__xdone=1})` 存到 `window` 全局，下一次调用**单独用一个表达式** `window.__xdone` 轮询完成态，再第三次 `window.__x` 读结果——三步分开调用而不是链式。
+    - **同源 Cookie 鉴权**：`/ms/compete/*` 全部走同源 Cookie 鉴权，在 sycm 页面内 fetch 必须加 `{credentials:'include'}` 否则会 302 到登录页并返 HTML；跨 tab 复用时先 `tabs_context` 确认落在 `sycm.1688.com/*` 之下。
+    - **`read_network_requests` 只返 URL/method/状态，没有真实 response body**——想拿完整出参必须在页面内 `fetch(url,{credentials:'include'}).then(r=>r.json())` 回放；导航前先 `clear` 请求队列避免拿到过期缓存。
+    - **SPA `get_page_text` 只返回页脚版权**（竞争 tab 是 SPA），页面数据须靠 `computer screenshot` / DOM 直读 / 接口 fetch 三选一——别用文本抓取判断"页面是否有数据"。
+
+### 访问权限前提
+
+- **`/ms/compete/*` 全量接口仅对 1688 生意参谋 SVIP 用户开放**。未订阅 SVIP 的账号访问任一竞争接口都会被后端直接拒绝（无数据返回或返回权限提示），此时无论怎么调整参数都取不到数据。**排查顺序**：先确认当前登录账号是否为 SVIP（可从 `/compete/competeShop/getMyShopInfo.json` 返回的 `identity` 字段判断，`svip` 才有竞争 tab 权限）；不是 SVIP 时先引导用户升级订阅，再谈参数与错误处理。
+
+### 常见错误提示与自愈动作
+
+- **返回「抱歉，您无权限查看该类目的信息」** —— 代表所传的 `cateId` / `cateLevel` 不在当前登录店铺的授权类目范围内（可能层级不匹配、也可能选错类目节点）。**自愈动作**：重新调 `/compete/industryCategory.json`，从返回的类目树里挑一个当前店铺授权的节点，重新配对 `cateId` + `cateLevel`（层级必须一致）后再请求；未指定业务方向时直接取 `data[0]` 一级类目（`cateLevel=1`）兜底。
+- **返回「查询失败，查询店铺不在您的监控列表中」（code=1001）** —— 语义上是"目标 memberId/offerId 不在本店监控清单"，但**不能直接假设是监控被清或 memberId 错**。正确诊断顺序：
+    1. **先调 `common/getShopMonitorInfo.json?cateId={cateId}` 拿权威监控清单**（单参数即可，多传字段反而会 1003，见下条）。查看目标 memberId 是否 `in list`。
+    2. **若 `in list` 但 shopBuyerAnalysis 仍 1001** → 极大概率是**会话瞬时态**（tab 处于 login 跨域重定向 / cookie 刚被 refresh / 参数组合不合法如 memberId2 传空串 `""` 而非字符串 `"null"`）。解法：先在浏览器 tab 内导航到一个稳定 sycm 页（如 `/ms/home/home`）刷新会话，再复打；同参数往往就通了。**这类 1001 不代表 memberId 是错的，前面同参数复打常常一次成功一次不成功。**
+    3. **若 `not in list`** → 才是真的需要到 <https://sycm.1688.com/ms/compete/shopOfferSetting?settingType=0> 「竞店竞品配置」页把目标 memberId/offerId 加入监控（竞店和竞品在页面里是两个独立 tab，`settingType=0` 是竞店 tab，`settingType=1` 是竞品 tab）。**添加保存后不要立即用刚加的 memberId 打接口**，先重新调 `getShopMonitorInfo.json` 确认新 memberId 已 in list（后端有几秒生效延迟），再回到 Step 3~4 从已监控清单继续分析。若监控配额已满（竞店 50/50 或竞品 100/100），需要在同一页面先移除低价值项腾位。
+    4. **切勿把"从 competeShop/shopList.json 榜单里挑的 memberId"或"从 competeOffer/getCompeteList.json 里取的 shop.memberId"当作"已监控竞店"来用** —— 前者是行业全量榜单（要用 `isMonitor===true` 过滤才是本店监控的），后者的 `shop.memberId` 是"已监控**竞品**"的所属店铺，跟"已监控**竞店**"是两个独立清单（配置页里也是分开的两个 tab）。
+- **`getShopMonitorInfo.json` 参数只需 `cateId`** —— 多传 dateType/dateRange/pageSize 等无关字段会触发后端严格校验返 `code=1003 请求参数非法`；正确调用是 `GET /ms/compete/common/getShopMonitorInfo.json?cateId=54&_={timestamp}`，返回 `data:[{memberId, shopName, shopUrl, tradeMedalGrade, identity, tp, realBusiness, isDelete}]` 的当前所有已监控竞店（含 `isDelete=y/n` 状态位可用于筛"存活监控"）。`getOfferMonitorInfo.json` 同理，是竞品清单权威源。
+
+---
+
+## 行业类目树（cateId / cateLevel 的核心来源接口）
+
+> **描述**：返回当前登录店铺被授权/主营的行业类目树，是所有 `/ms/compete/*` 接口填 `cateId`、`cateLevel` 参数的唯一合法来源。凡是其它接口把 `cateId`/`cateLevel` 标为「必填」的，都必须先调用此接口拿到合法节点值再传；未指定业务节点时**默认取 `cateLevel=1` 的一级类目**（即店铺主营行业根节点）。
+
+### 接口内容
+
+- **接口地址**：https://sycm.1688.com/ms/compete/industryCategory.json
+- **请求方法**：GET
+- **接口作用**：获取当前登录店铺被授权/主营的行业类目树（多级递归 children），供竞争 tab 顶部「类目筛选」渲染。同时是其它 `/ms/compete/*` 接口获取 `cateId`、`cateLevel` 的**核心/唯一合法来源**：其它接口标为必填的 `cateId`/`cateLevel` 必须从这里选一个节点取，默认取 `cateLevel=1` 的一级类目根节点。
+- **入参**：
+  - _：Long，选填，防缓存时间戳
+  - 说明：无必填参数；`dateType`/`dateRange` 传或不传均不影响返回（类目树按账号授权取，与时间粒度无关）
+- **出参核心字段**：
+  - data：数组，顶层为一级类目列表（`cateLevel=1`），每个节点结构同构，通过 `children` 递归到二三级
+  - data[].cateLevel：int，层级（1=一级 / 2=二级 / 3=三级）
+  - data[].value：String，类目ID —— **即其它接口传的 cateId**
+  - data[].text：String，类目名（如「服饰配件、饰品」「项饰」「耳钉」）
+  - data[].children：数组，同结构递归子类目；末级类目无 children 或为空
+- **出参示例**：
+  - `{"code":0,"data":[{"cateLevel":1,"text":"服饰配件、饰品","value":"54","class":"com.alibaba.b2bopen.dto.CategoryInfoDTO","children":[{"cateLevel":2,"text":"饰品保养鉴定","value":"1033987"},{"cateLevel":2,"text":"服饰配件","value":"1045423","children":[{"cateLevel":3,"text":"袖扣","value":"122388003"},{"cateLevel":3,"text":"护膝","value":"201159602"}]},{"cateLevel":2,"text":"项饰","value":"122322005","children":[{"cateLevel":3,"text":"项链","value":"1037275"},{"cateLevel":3,"text":"吊坠","value":"122708005"}]}]}]}`
+- **调用注意**：
+  - **核心定位**：这是其它 `/ms/compete/*` 接口获取 `cateId`、`cateLevel` 的**唯一合法来源**——其它接口凡把 `cateId`/`cateLevel` 标为「必填」的，都必须先调用此接口取节点值再传。调用方未指定业务类目时：返回**只有 1 个一级类目就直接取 `data[0].value`** 搭配 `cateLevel=1`；返回**多个一级类目时应把各类目名（`text`）列出来反问用户选哪个**，不要默认拿 `data[0]`。
+  - `cateId` 与 `cateLevel` 必须成对使用且**层级一致**：传一级类目 `value` 就必须搭配 `cateLevel=1`，传三级类目 `value` 就必须搭配 `cateLevel=3`；不一致会取不到数据。
+  - 类目树**按店铺授权范围返回**，并非全平台类目（示例店铺仅返回 1 个一级类目 `服饰配件、饰品`，`value:"54"`，38 个二级子类）。切勿把它当成全平台目录使用。
+  - 返回顶层是 `data:[]` 数组结构而非对象，即便只有 1 个一级类目也是长度为 1 的数组，遍历取即可。
+  - `children` 递归深度最多 3 层（level 1→2→3），末级类目无 `children`。
+
+---
+
+## 竞店-行业店铺排行列表
+
+> **描述**：按指定类目返回该类目下的行业店铺排行（含本店），每行是一个店铺，含店铺基础信息、多维度指数与环比、类目排名、类目评分对比、平台身份标识等。是竞店监控 tab / 竞店列表的核心数据源，也是店铺对标的主接口。
+
+### 接口内容
+
+- **接口地址**：https://sycm.1688.com/ms/compete/competeShop/shopList.json
+- **请求方法**：GET
+- **接口作用**：返回指定类目下的行业店铺排行数据，每行一个店铺，含店铺基础信息（shop 子对象）、多维度指数与环比（ipvUvIndex / seUvIndex / payOrdAmtIndex / buyerIndex 均带 cycleCrc）、类目排名（cateRank 带 cycleCqc）、行业均值评分（cateScoreXy/Fh/Hm）与本店评分（scorexy/scorefh/scorehm）、新品数（newItmCnt）、回购率（repeatRate），以及平台身份标签（isPm / isZgcSlr / isCjgcSlr）等，本店行会以 `isMyShop=y` 标识。
+- **入参**：
+  - dateRange：String，必填，日期区间，示例 2026-06-28|2026-07-27
+  - dateType：String，必填，时间粒度，RECENT_7/RECENT_30
+  - cateId：int，必填，类目ID，示例 54，通过/compete/industryCategory 接口获取（未指定业务类目时默认取一级根节点）
+  - cateLevel：int，必填，类目层级，需与 cateId 层级一致，示例 1
+  - device：String，必填，端别，ALL（全部）/ PC / WIRELESS
+  - orderBy：String，选填，排序字段，默认 payOrdAmtIndex，可用 ipvUvIndex/seUvIndex/buyerIndex/newItmCnt/cateRank 等
+  - order：String，选填，排序方向，asc/desc
+  - page：int，选填，页码，示例 1
+  - pageSize：int，选填，分页大小，示例 20（详见调用注意）
+  - _：Long，选填，防缓存时间戳
+- **出参核心字段**：
+  - data.data：数组，店铺行列表
+  - data.recordCount：int，总条数
+  - data.data[].shop：店铺基础信息子对象 { shopName, shopUrl, memberId, identity（如 svip）, tradeMedalGrade（如 AAAA/AAAAA）, realBusiness(bool), tp(bool), class }
+  - data.data[].memberId：{value} 店铺会员ID（与 shop.memberId 冗余）
+  - data.data[].statDate：{value} 统计日期 YYYY-MM-DD 字符串
+  - data.data[].isMyShop：y/n，是否本店
+  - 指数类字段（均含 value + cycleCrc 环比变化率）：
+    - data.data[].ipvUvIndex：访客指数
+    - data.data[].seUvIndex：搜索访客指数
+    - data.data[].payOrdAmtIndex：支付金额指数
+    - data.data[].buyerIndex：买家指数
+  - data.data[].cateRank：{value, cycleCqc} 类目排名（环比字段是 cycleCqc「变化数」，非 cycleCrc「变化率」，注意区分）
+  - data.data[].newItmCnt：{value} 新品数
+  - data.data[].repeatRate：{value} 回购率
+  - 环比比率字段（与上面 cycleCrc 语义冗余，单独出字段）：
+    - data.data[].ipvUvRate：{value} 访客环比
+    - data.data[].payOrdAmtRate：{value} 支付金额环比
+  - 行业均值评分（该类目基准，同一次请求内所有行相同）：
+    - data.data[].cateScoreXy：{value} 销量评分基准
+    - data.data[].cateScoreFh：{value} 复购评分基准
+    - data.data[].cateScoreHm：{value} 好卖评分基准
+  - 本店铺评分（各店独立）：
+    - data.data[].scorexy：{value} 销量分
+    - data.data[].scorefh：{value} 复购分
+    - data.data[].scorehm：{value} 好卖分
+  - 平台身份标签（均 {value:'Y'/'N'}）：
+    - data.data[].isPm：是否精选/精铺店铺
+    - data.data[].isZgcSlr：是否中国制造卖家
+    - data.data[].isCjgcSlr：是否超级工厂卖家
+- **出参示例**：
+  - `{"code":0,"data":{"recordCount":50,"data":[{"shop":{"shopName":"<示例竞店A名称>","tradeMedalGrade":"AAAA","identity":"svip","shopUrl":"https://<店铺标识>.1688.com","memberId":"<竞店A memberId>","realBusiness":true,"tp":true},"statDate":{"value":"2026-07-27"},"isMyShop":"n","ipvUvIndex":{"value":349373.68,"cycleCrc":-0.0281},"seUvIndex":{"value":527146.36,"cycleCrc":-0.0030},"payOrdAmtIndex":{"value":300248.28,"cycleCrc":-0.0150},"buyerIndex":{"value":1087426.71,"cycleCrc":0.0461},"cateRank":{"value":42,"cycleCqc":-7},"newItmCnt":{"value":123},"repeatRate":{"value":0.1667},"cateScoreXy":{"value":4.16},"cateScoreFh":{"value":4.35},"cateScoreHm":{"value":4.85},"scorexy":{"value":4.65},"scorefh":{"value":4.58},"scorehm":{"value":5.0},"isPm":{"value":"Y"},"isZgcSlr":{"value":"Y"},"isCjgcSlr":{"value":"Y"}},{"shop":{"shopName":"<示例本店名称>","tradeMedalGrade":"AAAAA"},"isMyShop":"y","payOrdAmtIndex":{"value":292287.22,"cycleCrc":0.0822}}]}}`
+- **调用注意**：
+  - cateId/cateLevel 必须成对且层级一致，来源 industryCategory.json；未指定业务类目时默认取一级根节点（cateLevel=1）。
+  - pageSize=20&page=1 时后端仍返回 50 条（recordCount=50 也是 50），说明该接口存在内置上限（约 50 行），前端分页可能只是本地截取；如需严格分页，建议前端按 pageSize 自行切片，不要完全依赖 page/pageSize 传参生效。
+  - 排名环比字段名是 cycleCqc（其它接口普遍是 cycleCrc）：cycleCqc 是「变化数」（如 -7 名），cycleCrc 是「变化率」（如 -0.0281 = -2.81%），别写错。
+  - 指数字段（ipvUvIndex/payOrdAmtIndex 等）为「指数」非绝对值，仅用于横向对比与环比走势。
+  - cateScoreXy/Fh/Hm 是该类目的**平均基准分**（同一次请求内所有行都相同），用于与每行的 scorexy/scorefh/scorehm（本店实际分）做对标。
+  - 结果同时包含本店（isMyShop=y）与竞店（isMyShop=n），前端可据此高亮/分组。
+  - orderBy=cateRank 时升序即「排名越小越靠前」；指数字段默认 desc 更符合业务语义。
+
+---
+
+## 竞店-客户流失 TOP 竞店排行
+
+> **描述**：按指定类目返回本店的**客户流失去向 TOP N 竞店**排行（即本店潜在流失客户去了哪些竞店），每行是一个流失竞店，含流失指数 `lossIndex`（核心指标）、店铺基础信息、多维度指数、是否已监控、平台身份标签等。是竞店识别页做「客户流失竞店」发现与一键加监控的主接口。
+
+### 接口内容
+
+- **接口地址**：https://sycm.1688.com/ms/compete/shopDiscern/lossShop/getLossTopShopList.json
+- **请求方法**：GET
+- **接口作用**：返回指定类目下本店客户流失去向的 TOP N 竞店排行，主排序字段 `lossIndex`（流失指数），并返回每个竞店的访客/搜索访客/支付金额/买家指数、回购率、是否已监控、平台身份标签等。用于竞店识别页发现流失竞店并支持一键加监控。
+- **入参**：
+    - dateRange：String，必填，日期区间（首尾同一天，示例 2026-07-26|2026-07-26）
+    - dateType：String，必填，时间粒度，此接口固定用 **RECENT_1**（日粒度）；日数据有延迟，查昨天返空数组时加 `periodsAgo=1` 回溯前一天
+    - cateId：int，必填，类目ID，示例 54，通过/compete/industryCategory 接口获取（未指定业务类目时默认取一级根节点）
+    - cateLevel：int，必填，类目层级，需与 cateId 层级一致，示例 1
+    - device：String，必填，端别，ALL（全部）/ PC / WIRELESS
+    - orderBy：String，选填，排序字段，默认 lossIndex，也支持 ipvUvIndex/seUvIndex/payOrdAmtIndex/buyerIndex
+    - order：String，选填，排序方向，asc/desc
+    - pageNo：int，选填，页码，示例 1（**注意字段名是 pageNo 而非 page**）
+    - pageSize：int，选填，分页大小，示例 10（该接口分页参数**生效**）
+    - _：Long，选填，防缓存时间戳
+- **出参核心字段**：
+    - data.data：数组，流失竞店行列表
+    - data.recordCount：int，总条数
+    - data.data[].orderNum：int，排名序号（1 起）
+    - data.data[].shop：店铺基础信息子对象 { shopName, shopUrl, memberId, identity（如 svip）, tradeMedalGrade（AAA/AAAA…）, realBusiness(bool), tp(bool), class }
+    - data.data[].memberId：{value} 冗余会员ID
+    - data.data[].statDate：{value} 统计日期，**毫秒时间戳**（如 1784995200000 → 2026-07-26；与 shopList.json 的 YYYY-MM-DD 字符串风格不同）
+    - data.data[].lossIndex：{value} **流失指数**（核心指标，值越大表示本店客户流失到该店越多）
+    - 其它维度指数（**仅 value、无 cycleCrc**，因日粒度不做环比）：
+      - data.data[].ipvUvIndex：访客指数
+      - data.data[].seUvIndex：搜索访客指数
+      - data.data[].payOrdAmtIndex：支付金额指数
+      - data.data[].buyerIndex：买家指数
+    - data.data[].repeatRate：{value} 回购率
+    - data.data[].isMonitor：**boolean**（true/false），是否已加入本店监控（注意与 shopList.json 里 isMyShop 的 y/n 字符串风格不同）
+    - 平台身份标签（均 {value:'Y'/'N'}）：
+      - data.data[].isPm：是否精铺店铺
+      - data.data[].isZgcSlr：是否中国制造卖家
+      - data.data[].isCjgcSlr：是否超级工厂卖家
+    - 评分字段占位（日粒度下**均为 0.0**，仅在 RECENT_7/RECENT_30 场景才有意义，可忽略）：cateScoreXy/cateScoreFh/cateScoreHm 行业均值基准、scorexy/scorefh/scorehm 本店评分
+- **出参示例**：
+    - `{"code":0,"data":{"recordCount":51,"data":[{"orderNum":1,"shop":{"shopName":"<示例竞店B名称>","tradeMedalGrade":"AAAA","identity":"svip","shopUrl":"https://<店铺标识>.1688.com","memberId":"<竞店B memberId>","realBusiness":true,"tp":true},"statDate":{"value":1784995200000},"lossIndex":{"value":218289.71},"ipvUvIndex":{"value":56216.39},"seUvIndex":{"value":365309.07},"payOrdAmtIndex":{"value":90451.31},"buyerIndex":{"value":1019031.68},"repeatRate":{"value":0.0},"isMonitor":true,"isPm":{"value":"Y"},"isZgcSlr":{"value":"Y"},"isCjgcSlr":{"value":"Y"}},{"orderNum":2,"shop":{"shopName":"<示例竞店C名称>","tradeMedalGrade":"AAA"},"lossIndex":{"value":54855.80},"isMonitor":true,"isCjgcSlr":{}}]}}`
+- **调用注意**：
+    - 分页参数名是 **pageNo（非 page）**、pageSize，且**生效**：pageSize=10 就真返回 10 条（不像 competeShop/shopList.json 会忽略分页返回 ~50 条）。总条数看 `recordCount`。
+    - dateType 固定用 **RECENT_1**（日粒度），dateRange 首尾同一天即可（如 2026-07-26|2026-07-26）；日数据有延迟，查昨天返空数组 `[]` 时传 `periodsAgo=1` 回溯前一天。也因此本接口所有指数字段**只有 value、没有环比 cycleCrc**。
+    - cateId/cateLevel 必须成对同层级，来源 industryCategory.json；未指定业务类目时默认取一级根节点。
+    - `statDate` 是**毫秒时间戳**（前端要 `new Date(value)` 才能格式化），和 shopList.json 里 YYYY-MM-DD 字符串风格不同，跨接口拼装数据时要做兼容。
+    - `isMonitor` 是**布尔**（不是 y/n 字符串），UI 判断/加入监控按钮的显隐直接用；返回结果中**本店有可能也出现在流失榜里**，前端如需过滤要按 `shop.memberId` 匹配当前登录店铺剔除。
+    - 榜单里可能存在字段返回**空对象 `{}`** 的情况（如示例中 rank2 的 `isCjgcSlr:{}`），代码取 `.value` 前建议做空判断。
+    - cateScoreXy/Fh/Hm 与 scorexy/scorefh/scorehm 在日粒度场景全为 0.0，不要拿来做业务判断，建议直接忽略这几个字段。
+    - 主排序字段是 lossIndex（默认 desc）；如切换 orderBy=ipvUvIndex 等其它指标，可作为「访客/搜索/支付」维度的行业竞店排行通用查询。
+
+---
+
+## 竞品-搜索流失商品清单（按本店商品维度）
+
+> **描述**：给定类目和时间周期，返回**搜索场景**下**本店哪些商品正在流失流量**——每行 = 本店的一个商品 offer，右侧同时给出「该本店商品在监控搜索词上流失去的竞品聚合表现」与「本店该商品自身表现」双列指标，方便逐个本店商品定位到底在哪些搜索场景被竞品吃走。是竞店竞品分析页「商品流失识别 → 搜索流失商品」的主接口，与店铺维度的 `shopDiscern/lossShop/getLossTopShopList.json` 互为对偶——那个按**店铺**排（流失去了哪几家竞店），本接口按**本店商品**排（本店哪些商品在被流失），流失场景固定为「搜索」。
+
+### 接口内容
+
+- **接口地址**：https://sycm.1688.com/ms/compete/offerDiscern/searchLossOffer/getOfferList.json
+- **调用方法**：GET
+- **入参说明**：
+    - cateId：int，必填，类目 ID，示例 54（来源 industryCategory.json）
+    - cateLevel：int，必填，类目层级，示例 1（须与所选 cateId 层级一致）
+    - dateType：string，必填，时间口径，示例 RECENT_7（本接口不强制日粒度，可用 7 天窗口）
+    - dateRange：string，必填，日期区间，格式 YYYY-MM-DD|YYYY-MM-DD，示例 2026-07-20|2026-07-26
+    - pageNo：int，必填，页码，示例 1（配合 pageSize 分页；参数名是 pageNo 不是 page，与 getLossTopShopList 一致）
+    - pageSize：int，必填，每页条数，示例 10
+    - orderBy：string，必填，排序字段，示例 seMonitorOfferCount（其它可选如 monitorOfferUv/myOfferUv/monitorOfferPayOrdAmtRate 等，取字段名同）
+    - order：string，必填，排序方向，desc/asc，示例 desc
+- **出参说明**：
+    - code：int，业务状态码，0 表示成功
+    - message：string，业务提示信息，示例 "操作成功"
+    - data.recordCount：int，符合条件的**本店商品**总条数（示例返回 154，即当前类目+周期下共 154 个本店商品在搜索场景发生流失）
+    - data.data：array，本页本店商品行列表
+    - data.data[].orderNum：int，本页内排名（从 1 开始，跨页需 (pageNo-1)*pageSize+orderNum 换算全局名次）
+    - data.data[].itemId：{value} **本店商品 offerId** 字符串（如 "797892274346"，注意是 string，避免精度丢失）
+    - data.data[].memberId：{value} **本店** memberId（同一份返回内所有行相同，等于当前登录店铺 memberId，可用来验证是本店视角）
+    - data.data[].cateId：{value} 回显入参，示例 54
+    - data.data[].cateLevel：{value} 回显入参，示例 1
+    - data.data[].statDate：{value} 统计日期，**毫秒时间戳**（如 1784995200000）
+    - data.data[].item：object，**本店商品**信息块（结构与 getCompeteList.json 的 item 字段完全一致，item.memberId 即等于本店 memberId）
+        - offerId / offerTitle / detailUrl / minPrice / maxPrice / basePrice / categoryID（**商品自挂叶子类目 ≠ 入参 cateId**）/ offerUpdateTime / offerExpireTime / memberId / class
+        - offerImageUrl：**相对路径**（如 "img/ibank/O1CN01...jpg"），需自行拼接 `https://cbu01.alicdn.com/` 前缀
+    - data.data[].seMonitorOfferCount：{value} 该本店商品在本类目搜索监控词库中命中的搜索热度累计（数值较大，示例 5182；本接口默认按此字段 desc 排——"越大越优先"表明该本店商品覆盖的监控词搜索露出越广、被流失面越大）
+    - data.data[].monitorOfferUv：{value} 在该本店商品覆盖的监控词上，**流失去的竞品聚合 UV 指数**（浮点，如 3.746，指数化后数值小；非原始 UV 计数）
+    - data.data[].monitorOfferBuyerCount：{value} 在同一批监控词上，**流失去的竞品聚合买家数指数**（浮点 < 1，如 0.4259）
+    - data.data[].monitorOfferPayOrdAmtRate：{value} 在同一批监控词上，**流失去的竞品聚合支付金额指数**（浮点，如 11.37）
+    - data.data[].myOfferUv：{value} 本店此商品在同一批监控词上的**原始 UV 计数**（整数，如 256；非指数）
+    - data.data[].myOfferBuyerCount：{value} 本店此商品在同一批监控词上的**原始买家数**（整数，如 2）
+    - data.data[].myOfferPayOrdAmtRate：{value} 本店此商品在同一批监控词上的支付金额相关比率（浮点，如 0.78125）
+- **出参示例**：
+    - `{"code":0,"message":"操作成功","data":{"recordCount":154,"data":[{"orderNum":1,"itemId":{"value":"797892274346"},"memberId":{"value":"<本店 memberId>"},"cateId":{"value":54},"cateLevel":{"value":1},"statDate":{"value":1784995200000},"item":{"offerId":797892274346,"offerTitle":"<示例商品标题>","offerImageUrl":"img/ibank/<图片标识>.jpg","detailUrl":"https://detail.1688.com/offer/<offerId>.html","minPrice":38.0,"maxPrice":43.0,"basePrice":"38.0","categoryID":1033155,"memberId":"<本店 memberId>"},"seMonitorOfferCount":{"value":5182},"monitorOfferUv":{"value":3.746},"monitorOfferBuyerCount":{"value":0.4259},"monitorOfferPayOrdAmtRate":{"value":11.369},"myOfferUv":{"value":256},"myOfferBuyerCount":{"value":2},"myOfferPayOrdAmtRate":{"value":0.781}}]}}`
+- **调用注意**：
+    - 分页参数是 **pageNo（不是 page）+ pageSize**，与 getLossTopShopList.json 风格一致；总量看 `recordCount`。
+    - 本接口所有指数字段**只有 value、没有环比 cycleCrc**（同 getLossTopShopList/getCompeteList）；如需环比要另调 `getOfferCoreIndexTrend.json` 拉趋势自己算。
+    - **双列语义不对称**：`monitorOfferXxx` 是**流失去的竞品聚合**指数化数值（浮点、量级小），`myOfferXxx` 是**本店此商品自身**的原始计数（整数或原始比率）——**不要**直接把 `monitorOfferUv=3.7` 与 `myOfferUv=256` 相比得出"我流量是竞品 68 倍"的错误结论。要么两侧同为指数（本店指数可查 `getOfferCoreIndex.json`），要么两侧同为原始值再做对比。
+    - `item.categoryID` 是**该商品自挂的叶子类目**（如 1033155），与入参 cateId（如 54，一级类目）不同；做类目匹配时用叶子类目。
+    - `item.offerImageUrl` 是**相对路径**，前端需拼 `https://cbu01.alicdn.com/` 前缀才能加载。
+    - 主排序默认字段 `seMonitorOfferCount desc`（"搜索命中量越大越靠前"）；如果关注"流失去的竞品跑得有多凶"，改用 `monitorOfferBuyerCount` 或 `monitorOfferPayOrdAmtRate` 降序。
+    - `statDate` 是**毫秒时间戳**（`{value:1784995200000}`），与 shopList.json 的 YYYY-MM-DD 字符串不同，跨接口拼装要做兼容。
+    - **返回的 offerId 是本店商品**（`item.memberId` = 本店 memberId），**不要**误认为是"竞品清单"——如需拿竞品 offerId 走单品对比，请用 `getCompeteList.json`（已监控竞品）。
+    - 用途：定位"本店哪些商品在搜索场景被谁抢"——拿到重点流失本店商品后，再用 `seachofferKey.json`（本店该商品的引流词）与 `inputShopKey.json`（竞店词榜）交叉，找出丢词点。
+
+---
+
+## 竞品-访问流失商品清单（按本店商品维度，全流量场景）
+
+> **描述**：给定类目和时间周期，返回**访问流失**场景下**本店哪些商品正在流失流量与订单**——每行 = 本店的一个商品 offer，右侧给出该商品的访客最终在竞店产生的成交金额、买家数、订单商品数、涉及竞店家数、流失率，以及从**收藏 / 加购**入口流失的买家数拆分。是竞店竞品分析页「商品流失识别 → 访问流失商品」的主接口，与 `searchLossOffer/getOfferList.json` 结构对偶——那个仅覆盖**搜索场景**并给双列指数对比，本接口覆盖**全流量渠道的访问流失**，字段全是**本店视角的原始金额/人数**而非指数，业务解读更直白。
+
+### 接口内容
+
+- **接口地址**：https://sycm.1688.com/ms/compete/offerDiscern/viewLossOffer/getOfferList.json
+- **调用方法**：GET
+- **入参说明**：
+    - cateId：int，必填，类目 ID，示例 54（来源 industryCategory.json）
+    - cateLevel：int，必填，类目层级，示例 1
+    - dateType：string，必填，时间口径，示例 RECENT_7
+    - dateRange：string，必填，日期区间，格式 YYYY-MM-DD|YYYY-MM-DD，示例 2026-07-20|2026-07-26
+    - pageNo：int，必填，页码，示例 1（参数名 pageNo 不是 page）
+    - pageSize：int，必填，每页条数，示例 10
+    - orderBy：string，必填，排序字段，示例 lossPayAmt（其它可选 lossBuyerCount / lossItemCount / lossShopCount / lossRate / cltLossBuyerCount / cartLossBuyerCount，字段名同）
+    - order：string，必填，排序方向，desc/asc，示例 desc
+- **出参说明**：
+    - code：int，业务状态码，0 表示成功
+    - message：string，业务提示信息，示例 "操作成功"
+    - data.recordCount：int，符合条件的**本店商品**总条数（示例返回 153）
+    - data.data：array，本页本店商品行列表
+    - data.data[].orderNum：int，本页内排名（从 1 开始，跨页需 (pageNo-1)*pageSize+orderNum 换算全局名次）
+    - data.data[].itemId：{value} **本店商品 offerId** 字符串（如 "713159000665"）
+    - data.data[].memberId：{value} **本店** memberId（同一份返回内所有行相同，等于当前登录店铺 memberId）
+    - data.data[].cateId：{value} 回显入参，示例 54
+    - data.data[].cateLevel：{value} 回显入参，示例 1
+    - data.data[].statDate：{value} 统计日期，**毫秒时间戳**（如 1784995200000）
+    - data.data[].item：object，**本店商品**信息块（结构同 getCompeteList.json / searchLossOffer 的 item，item.memberId 等于本店 memberId）
+        - offerId / offerTitle / detailUrl / minPrice / maxPrice / basePrice / categoryID（叶子类目 ≠ 入参 cateId）/ offerUpdateTime / offerExpireTime / memberId / class
+        - offerImageUrl：相对路径，需拼 `https://cbu01.alicdn.com/` 前缀
+    - data.data[].lossPayAmt：{value} **流失支付金额**，即本店该商品的访客最终在竞店成交的支付金额合计（**元，原始值**，非指数，如 148050）——本接口默认按此字段 desc 排
+    - data.data[].lossBuyerCount：{value} **流失买家数**，本店该商品访客最终在竞店下单的**唯一买家数**（整数，如 39）
+    - data.data[].lossItemCount：{value} **流失订单商品数**，被流失买家在竞店买走的商品件数（整数，如 35）
+    - data.data[].lossShopCount：{value} **涉及竞店家数**，本店该商品的访客最终流失去的**不同竞店数**（整数，如 21——数值越大说明流失越分散）
+    - data.data[].lossRate：{value} **流失率**（0~1 浮点，如 0.848 表示 84.8% 的访问最终在其它店成交；存在 = 1.0 即 100% 流失的极端商品）
+    - data.data[].cltLossBuyerCount：{value} **收藏后流失买家数**——把本店该商品加入过收藏、最终却在竞店成交的唯一买家数（整数，如 2；多数为 0）
+    - data.data[].cartLossBuyerCount：{value} **加购后流失买家数**——把本店该商品加入过购物车、最终却在竞店成交的唯一买家数（整数，如 1；多数为 0）
+- **出参示例**：
+    - `{"code":0,"message":"操作成功","data":{"recordCount":153,"data":[{"orderNum":1,"itemId":{"value":"713159000665"},"memberId":{"value":"<本店 memberId>"},"cateId":{"value":54},"cateLevel":{"value":1},"statDate":{"value":1784995200000},"item":{"offerId":713159000665,"offerTitle":"<示例商品标题>","minPrice":200.0,"maxPrice":950.0,"basePrice":"200.0","categoryID":1033153,"detailUrl":"https://detail.1688.com/offer/<offerId>.html","offerImageUrl":"img/ibank/<图片标识>.jpg","memberId":"<本店 memberId>"},"lossPayAmt":{"value":148050.0},"lossBuyerCount":{"value":39},"lossItemCount":{"value":35},"lossShopCount":{"value":21},"lossRate":{"value":0.8478260869565217},"cltLossBuyerCount":{"value":0},"cartLossBuyerCount":{"value":1}}]}}`
+- **调用注意**：
+    - **返回的 offerId 是本店商品**（同一份返回内所有 `item.memberId` = 本店 memberId），不是竞品清单；本接口不返回具体流失去了哪家竞店（只给聚合的 lossShopCount 家数），如需拿到"流失去了具体哪些竞店"要另调 `shopDiscern/lossShop/getLossTopShopList.json`（店铺维度）。
+    - 分页参数是 **pageNo（不是 page）+ pageSize**，与 searchLossOffer/getLossTopShopList 一致；总量看 `recordCount`。
+    - **字段全是原始值不是指数**：lossPayAmt 是**元**（可直接汇总求总流失金额），lossBuyerCount/lossItemCount/lossShopCount/cltLossBuyerCount/cartLossBuyerCount 全部是**整数计数**，可直接排序、聚合、SUM；lossRate 是 0~1 比率。与 searchLossOffer 的"monitor 指数 vs my 原始"混合语义不同，本接口的对比更直白。
+    - **lossRate 存在 = 1.0 的极端值**（表示 100% 访问都流失去竞店），做健康度分析时要单独看这一批异常商品——通常伴随极低 UV，可能是长尾/新品被完全截胡。
+    - **cltLossBuyerCount / cartLossBuyerCount 多为 0**（示例 10 条只有 3 条非零）——但**非零就是高风险信号**：买家都加购/收藏了、最后还是去竞店买，说明本店该 offer 存在决策临门一脚被抢的问题（价格/服务/描述被比下去）。
+    - 默认 `orderBy=lossPayAmt desc`（钱多的先看）；如果排查用户体验问题优先看 `cartLossBuyerCount desc` 或 `cltLossBuyerCount desc`；如果排查覆盖度改用 `lossShopCount desc`（涉及竞店越多越分散）。
+    - `item.categoryID` 是叶子类目（如 1033153），与入参 cateId（54，一级）不同；`item.offerImageUrl` 是相对路径需拼 `https://cbu01.alicdn.com/` 前缀。
+    - `statDate` 是**毫秒时间戳** `{value:1784995200000}`（与 shopList.json 的 YYYY-MM-DD 字符串风格不同）。
+    - 用途：与 `searchLossOffer` 组合成完整"本店商品被抢"画像——搜索流失看竞品指数、访问流失看金额/买家/涉及竞店数原始量；对同一本店 offerId 两边都上榜的即为**双通道被抢**的重灾商品，应优先加监控 / 调价 / 换主图 / 优化引流词。
+
+---
+
+## 竞品-同款商品清单（本店有同款竞品的自家商品入口）
+
+> **描述**：给定类目和时间周期，返回**本店在该类目下有可识别的同款/相似竞品**的自家商品清单——每行 = 本店的一个商品 offer，附带本店该商品的访客/搜索/成交/买家指数（value-only）与搜索页浏览环比。是竞店竞品分析页「同款商品识别」tab 的入口清单接口：用户从中挑一个本店 offer 后，再走同款竞品明细接口拿"这个本店 offer 对应的具体同款竞品们"（本接口本身**不返回竞品数据**）。**注意：接口名带 "sameProductOffer" 容易让人误以为返回的是同款竞品，所有行 item.memberId 均等于当前登录店铺 memberId，返回的是"本店有同款竞品可比对"的自家 offer 池。**
+
+### 接口内容
+
+- **接口地址**：https://sycm.1688.com/ms/compete/offerDiscern/sameProductOffer/getOfferList.json
+- **调用方法**：GET
+- **入参说明**：
+    - cateId：int，必填，类目 ID，示例 54（来源 industryCategory.json）
+    - cateLevel：int，必填，类目层级，示例 1
+    - dateType：string，必填，时间口径，示例 RECENT_7
+    - dateRange：string，必填，日期区间，格式 YYYY-MM-DD|YYYY-MM-DD，示例 2026-07-20|2026-07-26
+    - pageNo：int，必填，页码，示例 1（参数名 pageNo 不是 page；支持翻页到深页）
+    - pageSize：int，必填，每页条数，示例 10
+    - orderBy：string，必填，排序字段，示例 payOrdAmtIndex（其它可选 ipvUvIndex / seUvIndex / buyerIndex / seSpvChangeRate，字段名同）
+    - order：string，必填，排序方向，desc/asc，示例 desc
+- **出参说明**：
+    - code：int，业务状态码，0 表示成功
+    - message：string，业务提示信息，示例 "操作成功"
+    - data.recordCount：int，本店在该类目下有同款竞品可比对的商品总数（示例返回 200）
+    - data.data：array，本页本店商品行列表
+    - data.data[].orderNum：int，本页内排名（从 1 开始，跨页需 (pageNo-1)*pageSize+orderNum 换算全局名次）
+    - data.data[].itemId：{value} **本店商品 offerId** 字符串（如 "595864659430"）
+    - data.data[].memberId：{value} **本店** memberId（同一份返回内所有行相同，等于当前登录店铺 memberId）
+    - data.data[].cateId：{value} 回显入参，示例 54
+    - data.data[].cateLevel：{value} 回显入参，示例 1
+    - data.data[].statDate：{value} 统计日期，格式为 **`"YYYY-MM-DD"` 字符串**（如 "2026-07-26"）——与本页其它 offerDiscern 接口的**毫秒时间戳**风格不同，与 shopList.json 一致
+    - data.data[].item：object，**本店商品**信息块（结构同 getCompeteList / searchLossOffer / viewLossOffer 的 item，item.memberId 即本店 memberId）
+        - offerId / offerTitle / detailUrl / minPrice / maxPrice / basePrice / categoryID（叶子类目 ≠ 入参 cateId）/ offerUpdateTime / offerExpireTime / memberId / class
+        - offerImageUrl：相对路径，需拼 `https://cbu01.alicdn.com/` 前缀
+    - data.data[].ipvUvIndex：{value} 本店该商品的商品详情页 UV 指数（浮点，如 698.40）
+    - data.data[].seUvIndex：{value} 本店该商品的搜索访客指数（浮点，量级偏大，如 86850.5——比通用类目排行接口的 seUvIndex 大 3 个数量级，疑为**日累计 × 分辨率**放大后的呈现）
+    - data.data[].payOrdAmtIndex：{value} 本店该商品的支付金额指数（浮点，如 724.68）——本接口默认按此字段 desc 排
+    - data.data[].buyerIndex：{value} 本店该商品的买家指数（浮点，量级大，如 145745.4）
+    - data.data[].seSpvChangeRate：{value} 本店该商品的**搜索页浏览量（SPV）环比变化率**（浮点，0.20 = +20%，-0.11 = -11%）；存在极端异常值（如 110 = +11000%，通常是短周期从近零涨到有量），做告警时要过滤或截断
+- **出参示例**：
+    - `{"code":0,"message":"操作成功","data":{"recordCount":200,"data":[{"orderNum":1,"itemId":{"value":"595864659430"},"memberId":{"value":"<本店 memberId>"},"cateId":{"value":54},"cateLevel":{"value":1},"statDate":{"value":"2026-07-26"},"item":{"offerId":595864659430,"offerTitle":"<示例商品标题>","minPrice":13.0,"maxPrice":18.0,"basePrice":"13.0","categoryID":1033155,"detailUrl":"https://detail.1688.com/offer/<offerId>.html","offerImageUrl":"img/ibank/<图片标识>.jpg","memberId":"<本店 memberId>"},"ipvUvIndex":{"value":698.40},"seUvIndex":{"value":86850.51},"payOrdAmtIndex":{"value":724.68},"buyerIndex":{"value":145745.44},"seSpvChangeRate":{"value":0.196}}]}}`
+- **调用注意**：
+    - **返回的 offerId 全是本店商品**（所有行 item.memberId 均等于本店 memberId），接口命名容易误导——不是"同款竞品清单"，而是"本店有同款可比对的自家商品清单"；如需拿到某本店 offer 对应的具体同款竞品，须走同款竞品明细接口。
+    - 本接口指数字段**只有 value、没有 cycleCrc**（同 searchLossOffer/viewLossOffer/getCompeteList/getLossTopShopList）；唯一自带环比的是 `seSpvChangeRate`（且是**搜索页浏览量**变化率，不是常规访客环比，不能等同看待）。
+    - `seUvIndex` / `buyerIndex` 数量级明显大于类目排行接口（getItmRank）里同名指数——本接口的指数似乎是**同款筛选后局部标准化**的结果，**不要**直接与 getItmRank / getCompeteList 中同一 offer 的 seUvIndex 做横向比较；如需可比性，只在本接口返回集内做相对排序即可。
+    - `seSpvChangeRate` 存在极端异常值（如 110 即 +11000%）——通常是短窗口从近零到有量的正常事件，但做告警排序时要截断/过滤，否则会污染 TOP 榜。
+    - 分页参数是 **pageNo（不是 page）+ pageSize**，与 searchLossOffer/viewLossOffer/getLossTopShopList 一致；总量看 `recordCount`。
+    - `statDate` 是**字符串日期** `{value:"YYYY-MM-DD"}`（**特例**！本页其它 offerDiscern 接口都是毫秒时间戳），跨接口拼装数据时要按类型分支处理。
+    - `item.categoryID` 是叶子类目（如 1033155），与入参 cateId（54，一级）不同；`item.offerImageUrl` 是相对路径需拼 `https://cbu01.alicdn.com/` 前缀。
+    - 用途：作为「同款商品分析」的入口选品——先按 payOrdAmtIndex 或 buyerIndex 排出本店销售 TOP N 的商品，再从中挑 5~10 个"值得做同款对标"的 offer 拿去下一步接口拉具体竞品，避免一开始就对 200 个 offer 全量拉。
+
+---
+
+## 竞店-单店引流搜索词榜（按竞店维度）
+
+> **描述**：给定单个竞店的 `memberId`，返回该竞店在指定类目、周期、流量渠道下的 TOP 搜索引流关键词榜（每项一个词，含访客/搜索访客/支付金额/买家指数、环比、排名）。是竞店分析页「流量分析 → 引流关键词」查看某一家竞店靠哪些搜索词引流的主接口，与 seachofferKey.json（竞品维度）互为对偶——本接口按**店铺**下钻，seachofferKey 按**单品**下钻。
+
+### 接口内容
+
+- **接口地址**：https://sycm.1688.com/ms/compete/competeShop/inputShopKey.json
+- **请求方法**：GET
+- **接口作用**：按 memberId 返回单个竞店在指定类目、周期、流量渠道下的 TOP 引流关键词榜。返回每个关键词的 keyword（UTF-8 明文）、keywordGbk（GBK 编码，用于拼 1688 搜索跳转链接），及多维度指数：ipvUvIndex（访客指数）、seUvIndex（搜索访客指数）、payOrdAmtIndex（支付金额指数）、buyerIndex（买家指数），均含 cycleCrc 环比变化率；同时含 orderNum（排名）、statDate（毫秒时间戳）、isAdServing（是否广告词占位）、memberId（回显目标竞店ID）。
+- **入参**：
+    - dateRange：String，必填，日期区间，示例 2026-07-21|2026-07-27
+    - dateType：String，必填，时间粒度，RECENT_7/RECENT_30
+    - cateId：int，必填，类目ID，示例 54，通过/compete/industryCategory 接口获取（未指定业务类目时默认取一级根节点）
+    - cateLevel：int，必填，类目层级，需与 cateId 层级一致，示例 1
+    - memberId：String，必填，**目标竞店会员ID**（形如 `b2b-` + 18 位字母数字），从竞店监控/竞店排行接口获取，禁止凭记忆填写
+    - flowSourceType：int，必填，**指标排序 tab 切换**（不是流量渠道过滤）——1=按 `ipvUvIndex` desc（流量指数）/ 2=按 `seUvIndex` desc（搜索指数）/ 3=按 `payOrdAmtIndex` desc（交易指数）/ **4=按 `buyerIndex` desc（买家指数）**。FT3 剔除 payOrdAmt 脱敏 magic。**与 seachofferKey 的差异**：本接口 4 个 tab 全可用（FT4=买家指数榜），seachofferKey 只有 FT1/2/3 有效、FT4 返空。0 及 ≥5 返回空数组。业务上不确定意图时**默认传 1** 拿标准流量指数榜。
+    - device：String，必填，端别，ALL（全部）/ PC / WIRELESS
+    - _：Long，选填，防缓存时间戳
+- **出参核心字段**：
+    - data：数组，每项一个引流关键词（默认返回 TOP N，无分页参数）
+    - data[].orderNum：int，排名序号（1 起，默认按 ipvUvIndex 降序）
+    - data[].keyword：{value} 关键词（UTF-8 明文，用于展示）
+    - data[].keywordGbk：String，关键词的 **GBK URL 编码**（**直接字符串，无 value 包装**，用于拼接 1688 搜索跳转链接）
+    - data[].memberId：{value} 目标竞店会员ID（回显入参，便于批量结果落库时区分店铺）
+    - data[].statDate：{value} 统计日期，**毫秒时间戳**（如 1785081600000 → 2026-07-25，与 shopList.json 的 YYYY-MM-DD 字符串风格不同）
+    - data[].isAdServing：对象占位（常为空对象 `{}`，可能标记是否为广告词，代码取值前需判空）
+    - 指数类字段（**均含 value + cycleCrc 环比变化率**）：
+      - data[].ipvUvIndex：该词带来的访客指数
+      - data[].seUvIndex：该词搜索访客指数
+      - data[].payOrdAmtIndex：该词支付金额指数
+      - data[].buyerIndex：该词买家指数
+- **出参示例**：
+    - `{"code":0,"data":[{"orderNum":1,"statDate":{"value":1785081600000},"keyword":{"value":"林德伯格镜架"},"keywordGbk":"%C1%D6%B5%C2%B2%AE%B8%F1%BE%B5%BC%DC","memberId":{"value":"<竞店 memberId>"},"isAdServing":{},"ipvUvIndex":{"value":4158.44,"cycleCrc":-0.0987},"seUvIndex":{"value":212109.06,"cycleCrc":-0.0363},"payOrdAmtIndex":{"value":0.95,"cycleCrc":-1.0000},"buyerIndex":{"value":0.95,"cycleCrc":-1.0000}},{"orderNum":2,"keyword":{"value":"无框眼镜"},"keywordGbk":"%CE%DE%BF%F2%D1%DB%BE%B5","ipvUvIndex":{"value":2463.90,"cycleCrc":0.4314},"seUvIndex":{"value":162316.37,"cycleCrc":-0.1209},"payOrdAmtIndex":{"value":0.95,"cycleCrc":null},"buyerIndex":{"value":0.95,"cycleCrc":null}}]}`
+- **调用注意**：
+    - **memberId 是必填、且是"目标竞店"的会员ID**（不是本店），从 shopList.json / getLossTopShopList.json / getShopMonitorInfo.json 等接口的 shop.memberId 取；本店自己的引流词榜请用 getMyShopWords.json，不要用本接口传本店 memberId。
+    - cateId/cateLevel 必须成对同层级，来源 industryCategory.json；未指定业务类目时默认取一级根节点（cateLevel=1）。
+    - `statDate` 是**毫秒时间戳**（与 shopList.json 的 YYYY-MM-DD 字符串不同），前端需 `new Date(value)` 才能格式化，跨接口拼装时要做兼容。
+    - `keywordGbk` 字段是**直接字符串、无 value 包装**（与同接口内 keyword / memberId 等 {value} 包装风格不一致），拼接搜索跳转链接直接用：`https://s.1688.com/selloffer/offer_search.htm?keywords=` + `keywordGbk`。
+    - `flowSourceType` 是**指标排序 tab 切换**（1=流量指数/2=搜索指数/3=交易指数/**4=买家指数** desc）而非渠道过滤；FT0 返空、**本接口 4 个 tab 全可用**（seachofferKey 中仅 FT1/2/3 可用，FT4 返空——两接口的可用 tab 数不同）。未指定业务意图时**默认传 1** 即可拿标准流量指数榜。
+    - `isAdServing` 常返回空对象 `{}`，UI 判断广告标识前需做空判断，不能直接读 .value。
+    - `payOrdAmtIndex`/`buyerIndex` 的 cycleCrc 常见 `-1.0` 或 `null`：`-1.0` 表示上期为 0 本期非 0（环比无穷大按满减 100% 显示）、`null` 表示上下期均为 0 或数据缺失，业务上都不代表真实"下滑 100%"，展示时建议改文案为「-」或「新增」。
+    - 该接口只做单店维度查询，无分页参数，返回条数为固定 TOP 榜（通常 10~20 条），不需要传 page/pageSize。
+
+---
+
+## 竞店-买家结构对比（本店 vs 竞店）
+
+> **描述**：按买家维度（新老客 / 性别 / 城市…）并列返回**本店（my）**与**竞店（first）**的买家结构占比，用于竞店分析页「买家分析」tab 的双列对比图（饼图 / 柱图）。一次调用只取一个维度，切换维度靠 `scenceName` 枚举。
+
+### 接口内容
+
+- **接口地址**：https://sycm.1688.com/ms/compete/competeShop/shopBuyerAnalysis.json
+- **请求方法**：GET
+- **接口作用**：按指定买家维度（`scenceName`）并列返回本店（my 数组）与竞店（first 数组）的买家结构占比数据。每个维度返回若干条 `{scenceValue, scoreRate, rank}` 明细，`scoreRate` 是该维度值在店铺买家中的占比（0~1 小数）、`rank` 是维度内排名。是竞店分析「买家分析」tab 各子视图（新老客占比 / 性别分布 / 城市 TOP10）的统一后端。
+- **入参**：
+    - dateRange：String，必填，日期区间，示例 2026-07-21|2026-07-27
+    - dateType：String，必填，时间粒度，RECENT_7/RECENT_30
+    - cateId：int，必填，类目ID，示例 54，通过/compete/industryCategory 接口获取（未指定业务类目时默认取一级根节点）；本接口顶层无 cateLevel 参数，但**明细行内会回显 cateLevel1Id**
+    - device：String，必填，端别，ALL（全部）/ PC / WIRELESS
+    - scenceName：String，必填，买家维度枚举，有效值：
+      - `byr`：新老客占比（返回「新客/老客」2 行）
+      - `sex`：性别占比（返回「男/女」2 行）
+      - `city`：城市 TOP10 占比（返回买家所在城市 TOP10，10 行）
+      - `class_type`：**买家身份/人群分类**占比（固定 11 类：专业家庭女性、专业家庭男性、专业年轻女性、专业年轻男性、企业自采、其他、内容&社交电商、实体店(含摊主)、平台电商、潜力买家、跨境；同侧 scoreRate 累加 ≈ 1）
+      - `cgdj`：**采购等级**占比（固定 7 档：L0/L1/L2/L3/L4/L5/L6，即 1688 买家采购力等级；同侧 scoreRate 累加 ≈ 1）
+      - `fgl`：**复购力/回头率**（**特殊：只返 1 行** `scenceValue="回头率"`，`scoreRate` 即回头率本身，如 0.2425=24.25%；不是分类占比，累加语义不适用）
+      - 其它常见候选（age/province/region/stage/lifeCycle/buyerStage/buyerAge/tradeType/identityType/userTag/biz/cateSecId/shopFrom 等）code=0 但 my/first 均返回空数组，业务上不建议传（可能是无权限维度或类目无数据）
+    - memberId1：String，必填，**目标竞店会员ID**（形如 `b2b-` + 18 位字母数字），从竞店监控/竞店排行接口获取，禁止凭记忆填写
+    - memberId2：String，选填，第二个竞店会员ID（页面支持三方对比时使用）；不用时传字符串 `"null"`
+    - _：Long，选填，防缓存时间戳
+- **出参核心字段**：
+    - data.my：数组，**本店**该维度买家结构明细（每项一个维度值）
+    - data.first：数组，**竞店（memberId1 对应店）**该维度买家结构明细，结构与 my 完全对称
+    - data.my[].scenceName：String，回显入参 scenceName（byr/sex/city…）
+    - data.my[].scenceValue：String，该维度的具体取值（如 byr → "新客"/"老客"、sex → "男"/"女"、city → "镇江"/"上海"…）
+    - data.my[].scoreRate：float，该维度值的占比（0~1 小数，如 0.3616 = 36.16%）；单店内**同一 scenceName 下 scoreRate 累加为 1**（city 维度只返 TOP10，剩余归其它，累加可能 <1）
+    - data.my[].rank：int，该维度内排名（1 起，按 scoreRate 降序）
+    - data.my[].statDate：Long，统计日期毫秒时间戳（**注意此接口 statDate 为直接数值，无 {value} 包装**）
+    - data.my[].cateLevel1Id：int，回显一级类目ID（与入参 cateId 对应）
+- **出参示例**：
+    - `{"code":0,"data":{"my":[{"statDate":1785081600000,"scenceValue":"新客","scoreRate":0.3616,"rank":1,"scenceName":"byr","cateLevel1Id":54},{"statDate":1785081600000,"scenceValue":"老客","scoreRate":0.6516,"rank":2,"scenceName":"byr","cateLevel1Id":54}],"first":[{"statDate":1785081600000,"scenceValue":"新客","scoreRate":0.64,"rank":1,"scenceName":"byr","cateLevel1Id":54},{"statDate":1785081600000,"scenceValue":"老客","scoreRate":0.4,"rank":2,"scenceName":"byr","cateLevel1Id":54}]}}`
+- **调用注意**：
+    - **一次调用只取一个维度**（scenceName 是单值不是逗号列表），前端多维度对比 tab 需按维度分别调用后合并展示。已知有效值：`byr`（新老客，2 行）/`sex`（性别，2 行）/`city`（城市 TOP10，10 行）/`class_type`（买家身份人群分类，11 行）/`cgdj`（采购等级 L0~L6，7 行）/`fgl`（复购力/回头率，**特殊单行指标**）；其它维度接口返回 code=0 但数据为空，除非页面 UI 明确暴露入口，否则不建议盲传。
+    - `memberId1` 是**必填、目标竞店会员ID**（不是本店），本店自动从登录态取，无需传；`memberId2` 用于三方对比场景，不用时传字符串 `"null"`（URL 上体现为 `memberId2=null`），不要漏传导致签名/后端校验失败。
+    - **statDate 是直接数值毫秒时间戳**（`statDate: 1785081600000`），与本文件其它接口 `{value: ...}` 包装的 statDate 不同，代码取值时不能用 `.value`，做统一格式化前要按接口做类型判断。
+    - `scoreRate` 单位是 0~1 小数（如 0.36 表示 36%），前端展示要 ×100 加 "%"；byr/sex/class_type/cgdj 是**分类占比**（同侧累加 ≈ 1），city 是**TOP10 占比**（累加 <1，如需「其它」桶要前端补齐），`fgl` 是**单值指标**（scoreRate 就是回头率本身，不涉及累加），不同维度语义差异要区分渲染。
+    - 本店（my）与竞店（first）返回结构完全对称，可直接用同一渲染模板；一侧无数据时该侧数组为 `[]`（**不是 null**）。
+    - dateType/dateRange 建议成对传（RECENT_7 → 近 7 天区间，RECENT_30 → 近 30 天区间），否则可能取到默认周期非预期。
+    - cateId 必填但**顶层无 cateLevel** 入参（后端从 cateId 反查），来源仍是 industryCategory.json；未指定业务类目时默认取一级根节点 cateId。
+
+---
+
+## 市场-商品排行列表
+
+> **描述**：获取指定类目下行业商品排行列表，是商品排行 tab 的主接口。
+
+### 接口内容
+
+- **接口地址**：https://sycm.1688.com/ms/compete/slrRank/getItmRank.json
+- **请求方法**：GET
+- **接口作用**：市场-商品排行主接口（对应页面 `/ms/rival/productRank`），按类目+周期+榜单类型返回**行业内商品** TOP 榜单。每行含 `item`（商品基础信息）+ `shop`（所属店铺信息）+ 5 大指数（访客/搜索/交易/询盘/飙升）+ 3 类目评分（销量/复购/好卖）+ 各子榜绝对排名 + 品牌/工厂标识。**是"看行业里谁在爆"的主入口**，与竞品分析（本店已监控竞品）互补。
+- **入参**：
+    - dateType：String，必填，时间粒度，示例 RECENT_7
+    - dateRange：String，必填，日期区间，格式 YYYY-MM-DD|YYYY-MM-DD，示例 2026-07-21|2026-07-27（**缺则返 1003 参数非法**）
+    - order：String，选填，排序方向，示例 desc
+    - orderBy：String，必填，排序字段，与 tabFlag 保持一致，可选 payOrdAmtIndex（热销榜）/ ipvUvIndex（热访榜）/ seUvIndex（热搜榜）/ seSpvChangeRate（飙升榜）/ activeInquiryUserIndex（询盘榜）
+    - device：String，必填，端别，ALL（全部）/ PC / WIRELESS
+    - cateId：int，必填，类目ID（须在 industryCategory.json 授权范围内，如 54，`cateId=13` 不在授权时返 1003），通过 /compete/industryCategory 获取
+    - cateLevel：int，必填，类目层级，与 cateId 层级一致，示例 1
+    - tabFlag：String，必填，榜单 tab 标识，与 orderBy 同枚举（payOrdAmtIndex/ipvUvIndex/seUvIndex/seSpvChangeRate/activeInquiryUserIndex）
+    - flag：String，必填，榜单筛选标识，示例 `all`（**必传，缺则 1003**；页面唯一取值 `all`）
+    - page：int，选填，当前页，示例 1
+    - pageSize：int，选填，分页大小，示例 10
+    - addressLevel：int，必填，地域层级，示例 0
+    - addressName：String，必填，地域名称，示例 `全国`（默认）
+    - indexCode：String，必填，指标列表逗号分隔，页面实际传 `payOrdAmtIndex,ipvUvIndex,seUvIndex,seSpvChangeRate,activeInquiryUserIndex`（payRate/payItmCnt 为无效枚举，不返对应字段）
+    - buyerIdentity：**非必填**（真实页面并不发送），可省略；如误传 total 不影响
+- **出参核心字段**（每行同时含以下所有块，绝大多数字段是 `{value}` 包装）：
+    - data.recordCount：int，本类目+周期下总记录数（示例 200 = 页面 TOP200 上限）
+    - data.data[].orderNum：int 或 rank：{value} —— 本页/全局排名（rank=1 为榜首）
+    - data.data[].item：商品基础信息块（offerId / offerTitle / detailUrl / minPrice / maxPrice / basePrice / offerImageUrl(需拼 https://cbu01.alicdn.com/ 前缀) / offerUpdateTime / offerExpireTime / categoryID / memberId / class）
+    - data.data[].shop：**所属店铺信息块**（memberId / shopName / shopUrl / tradeMedalGrade 如 "AAAAA" / identity 如 "svip" / realBusiness bool / tp bool 精铺 / class）——可直接取到卖家店铺信息不用二次查询
+    - data.data[].itemId：int/{value}，商品 offerId
+    - data.data[].memberId：{value} 卖家 memberId 字符串
+    - data.data[].statDate：{value:"YYYY-MM-DD"} —— **字符串格式**（与本文档大多数 sycm/compete/ 接口的毫秒时间戳不同，兼容时要判断）
+    - data.data[].ipvUvIndex / seUvIndex / payOrdAmtIndex / activeInquiryUserIndex / seSpvChangeRate：{value} 5 大核心指数（浮点，指数化）
+    - data.data[].payOrdAmtRank / ipvUvRank / activeInquiryUserRank：{value} 各子榜的**行业绝对排名**（如 payOrdAmtRank=1 表示当前商品在类目支付金额榜第 1 名）—— 可用于跨榜单交叉判断（例：ipvUvRank 靠前但 payOrdAmtRank 靠后 = 高流量低转化）
+    - data.data[].cateScoreXy / cateScoreFh / cateScoreHm：{value} 类目**销量 / 复购 / 好卖**评分（0~5 浮点）
+    - data.data[].scorexy / scorefh / scorehm：{value} 上述评分的**数值化标签**（保留 2 位小数，如 4.64）
+    - data.data[].repeatRate：{value} **回购率**（0~1 浮点，如 0.2773 = 27.73%）
+    - data.data[].isPm / isZgcSlr / isCjgcSlr：{value:"Y"/"N"} —— 品牌店 / 中国工厂 / 超级工厂 标识
+- **出参示例**：
+    - `{"code":0,"data":{"recordCount":200,"data":[{"rank":{"value":1},"itemId":{"value":1291679362},"memberId":{"value":"<竞店D memberId>"},"statDate":{"value":"2026-07-27"},"item":{"offerId":1291679362,"offerTitle":"...","detailUrl":"https://detail.1688.com/offer/<offerId>.html","minPrice":0.99,"maxPrice":3.99,"basePrice":"0.99","categoryID":201331602,"offerImageUrl":"img/ibank/<图片标识>.jpg","offerUpdateTime":"2026-07-28 17:16:33","offerExpireTime":"2036-07-10 10:14:28","memberId":"<竞店D memberId>"},"shop":{"memberId":"<竞店D memberId>","shopName":"<示例竞店D名称>","shopUrl":"https://<店铺标识>.1688.com","tradeMedalGrade":"AAAAA","identity":"svip","realBusiness":true,"tp":true},"payOrdAmtIndex":{"value":28596.53},"ipvUvIndex":{"value":16506.19},"seUvIndex":{"value":143480.48},"activeInquiryUserIndex":{"value":2345.06},"seSpvChangeRate":{"value":0.4147},"payOrdAmtRank":{"value":1},"ipvUvRank":{"value":578},"activeInquiryUserRank":{"value":32},"cateScoreXy":{"value":4.16},"cateScoreFh":{"value":4.35},"cateScoreHm":{"value":4.85},"scorexy":{"value":4.64},"scorefh":{"value":4.57},"scorehm":{"value":5.00},"repeatRate":{"value":0.2773},"isPm":{"value":"Y"},"isZgcSlr":{"value":"Y"},"isCjgcSlr":{"value":"Y"}}]}}`
+- **调用注意**：
+    - **必带 `flag=all` 和 `dateRange`**，缺任一个直接 1003 参数非法。
+    - **buyerIdentity 不是必填**（真实页面不发送），可省略。
+    - **cateId 必须在授权范围**（同 industryCategory.json），非授权类目 → 1003。
+    - **response 里返 shop{} 块**，可直接拿到店名/店铺 url/身份/精铺/AAAAA 勋章，省一次 shop 详情查询。
+    - **statDate 是 YYYY-MM-DD 字符串**（本接口特例，与 competeShop/shopList.json 一致，但和 competeOffer/getCompeteList.json 的毫秒时间戳不同，做时间聚合要显式解析）。
+    - **子榜绝对排名（payOrdAmtRank/ipvUvRank/activeInquiryUserRank）是全类目排名**，不受 pageSize/page 影响——可用来判断"当前商品在类目里全局第几"，也可交叉：例如 `ipvUvRank<10 && payOrdAmtRank>100` = 高流量低转化爆款候选。
+    - 记录总数 `recordCount=200` 就是页面 TOP200 上限，翻页超出会返空。
+    - **回购率 repeatRate = 0.2773** 直接就是回购比率，不用再除任何值；类目均值一般 0.10~0.30，>0.30 属高粘性单品。
+    - `indexCode` 传的字段决定 response 里返哪几个指数——payRate/payItmCnt 不返对应字段，页面固定传 `payOrdAmtIndex,ipvUvIndex,seUvIndex,seSpvChangeRate,activeInquiryUserIndex` 5 项。
+    - 与店铺排行 `slrRank/getShopRank.json` 是姊妹接口（结构类似，行单位从商品换成店铺）——两者都需 flag=all，不带就 1003。
+
+---
+
+## 竞品-监控竞品列表（已配置监控的竞品全维度指数）
+
+> **描述**：返回**本店已加入监控**的竞品(商品)在指定周期、类目下的多维指数榜单，是竞品监控 tab 主列表接口，也是竞品分析入口——所有后续按 `offerId` 下钻的竞品接口（seachofferKey / ipvUvSourceV2 / getOfferCoreIndex / getOfferCoreIndexTrend）都要先从这里挑一个 `item.offerId` 才能调用。列表元素含商品基础信息 (`item`) + 所属店铺信息 (`shop`) + 访客/成交/买家/加购/收藏多维指数与环比。
 
 ### 接口内容
 

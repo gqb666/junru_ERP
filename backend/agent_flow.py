@@ -428,4 +428,3 @@ async def invoke(turn,records,allow_tools,*,repairing=False,retry_length=False):
         elif exc.option=="messages" and records and turn.transport=="native":turn.transport="facts"
         else:raise Rule(f"模型服务返回 HTTP {exc.status}，请管理员核对接口和模型。",502) from None
     yield "retry_model",dict(allow_tools=allow_tools,repairing=repairing,retry_length=retry_length)
-

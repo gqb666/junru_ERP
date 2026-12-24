@@ -374,4 +374,3 @@ def test_explicit_comparison_keeps_store_column_and_requested_metrics():
     assert sheet.max_row==4 and not sheet.merged_cells.ranges
     assert tuple(sheet.values)[1]==("君如",PERIOD,"SKA-个性化解决方案",20,5,4,1,.2,20)
     assert sheet["H2"].number_format=="0.00%"
-

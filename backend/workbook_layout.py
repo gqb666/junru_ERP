@@ -321,4 +321,3 @@ def render(table,layout,trial=False):
     raw=excel.checked_template(book,caches)
     summary=f"已生成并复核 {len(caches)} 张工作表。"+"。".join(descriptions)
     return raw,summary[:800]
-

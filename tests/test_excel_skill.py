@@ -306,4 +306,3 @@ def test_grid_types_empty_input_zero_and_untrusted_image_text():
     assert rows[1][0]=="00123" and str(rows[1][1]).startswith("2026-12-21")
     assert rows[1][2:4]==(1200,.185) and rows[3]==(8,pytest.approx(8/3),0,6,3)
     assert rows[4]==(8,-4,0,None,None)
-

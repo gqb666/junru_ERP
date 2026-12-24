@@ -669,4 +669,3 @@ async def stream_turn(turn,log):
                                             turn.evidence.sources,turn.batch.focus if turn.batch else 0,
                                             bool(turn.batch and turn.batch.exported)),
                      **chat_media.public(ctx.answer,turn.archive.key,turn.shop,turn.profile.get("id")))
-

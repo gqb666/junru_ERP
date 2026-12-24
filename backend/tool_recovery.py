@@ -143,4 +143,3 @@ def split_ranges(pending,limit,history=()):
             part=dict(args,start=first.isoformat(),end=last.isoformat())
             calls.append(item|dict(arguments=part,segment=f"第 {i+1}/{total} 段",span=(a,b)))
     return calls
-
