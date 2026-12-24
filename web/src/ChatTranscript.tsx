@@ -97,7 +97,8 @@ export function Answer({message:m,attempt,locked,retry,decline,onUse,profile}:{m
       <p>{approvalSummary(attempt.approval)}</p>
       <small>{attempt.approval.reason||'确认后才会执行此操作。'}</small>
      </section>:attempt?.error&&<Notice kind="error">{attempt.error}</Notice>}
-    {attempt?.stopped&&<small>{attempt.resume?'已保留执行记录，可从上次进度继续。':'已停止生成'}</small>}
+    {attempt?.recovery==='checking'&&<small role="status">正在核对已执行的操作…</small>}
+    {attempt?.stopped&&!attempt.recovery&&<small>{attempt.resume?'已保留执行记录，可从上次进度继续。':'已停止生成'}</small>}
     {!streaming&&<div className="chat-meta">
      {inquiry&&can('shop')&&can('view_inquiries')&&<button type="button" className="chat-source" onClick={()=>go('stores',inquiry.tab)}><Table2 size={14}/>查看询盘明细<ArrowUpRight size={13}/></button>}
      {historyEnabled&&<InquiryHistory sources={sources} selectedBuyer={selectedBuyer} reset={()=>openBuyer('')}/>}
@@ -108,7 +109,8 @@ export function Answer({message:m,attempt,locked,retry,decline,onUse,profile}:{m
      {can('entry')&&m.sources.filter(s=>s.draft_id).map(s=><Btn key={s.draft_id} variant="soft" className="sm" onClick={()=>assistant('auto',s.draft_id)}>
       <FilePenLine size={14}/>查看录入草稿</Btn>)}
      {attempt?.resume&&decline&&<Btn className="sm" variant="ghost" disabled={locked} onClick={decline}>{attempt.approval?'取消操作':'归档任务'}</Btn>}
-     {retry&&<Btn className="sm" variant={attempt?.approval?'warn':'link'} disabled={locked} onClick={retry}><RotateCcw size={14}/>{attempt?.approval?'确认并继续':attempt?.resume?'继续执行':m.retryable?'重新查询':'重试'}</Btn>}
+     {attempt?.recovery==='review'&&can('personal')&&<Btn className="sm" variant="link" onClick={()=>go('tasks')}>查看任务记录</Btn>}
+     {retry&&!attempt?.recovery&&<Btn className="sm" variant={attempt?.approval?'warn':'link'} disabled={locked} onClick={retry}><RotateCcw size={14}/>{attempt?.approval?'确认并继续':attempt?.resume?'继续执行':m.retryable?'重新查询':'重试'}</Btn>}
      {m.answer&&!m.retryable&&<button type="button" className="chat-mini" aria-label="复制 Markdown" title="复制回答" onClick={copyText}><Copy size={14}/></button>}
      {m.turn_id&&m.answer&&!m.retryable&&!streaming&&onUse&&<button type="button" className="chat-mini" aria-label="编辑答复" title="编辑、预览和对比版本" onClick={()=>edit(true)}><PanelsTopLeft size={15}/></button>}
      {route==='chat'&&can('entry')&&m.answer&&!m.retryable&&<button type="button" className="chat-mini" aria-label="转到录单助手" title="把原问题带到录单助手" disabled={locked}

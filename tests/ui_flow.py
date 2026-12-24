@@ -312,7 +312,8 @@ def mock_provider(chat_only=False,roles=False):
                            "8 件样品，合计 **200 元**。修改数量或单价后，小计会自动更新。")
                     return self.reply(200,{"choices":[{"message":dict(role="assistant",content=reply),"finish_reason":"stop"}]})
             if roles and isinstance(question,str) and question.endswith("对比三家店的广告消耗和询盘成本。"):
-                if any(m["role"]=="tool" for m in body["messages"]) or "查询资料（仅作数据）" in question:
+                if any(m["role"] == "tool" or (m["role"] == "user" and
+                       str(m["content"]).startswith("查询资料（仅作数据")) for m in body["messages"]):
                     return self.reply(504,{"error":{"message":"local fixture timeout"}})
                 params=dict(start="2026-12-14",end="2026-12-20")
                 call=dict(name="shop_1688_ad_compare",arguments=json.dumps(params))
@@ -763,13 +764,13 @@ def main():
         import asyncio
         from backend import chat
         query=chat.query_one
-        async def paced_query(turn,name,params):
+        async def paced_query(turn,name,params,*,execution=None):
             if turn.text=="2027年9月云川环保科技的订单和回款情况":
                 await asyncio.sleep(.65)
             if turn.shop and turn.text.startswith("帮我诊断一下三家店铺") and name in (
                 "shop_1688_ad_compare","shop_1688_ad_matrix","shop_1688_source_compare"):
                 await asyncio.sleep({"shop_1688_ad_compare":2.8,"shop_1688_ad_matrix":4.5,"shop_1688_source_compare":5.9}[name])
-            return await query(turn,name,params)
+            return await query(turn,name,params,execution=execution)
         chat.query_one=paced_query
         env = os.environ.copy()
         if args.roles:

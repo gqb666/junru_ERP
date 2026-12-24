@@ -20,6 +20,7 @@ async function login(browser,key='U0'){
  await p.goto(origin+'/',{waitUntil:'networkidle'})
  await p.getByPlaceholder('输入员工账号').fill(members[key].username)
  await p.getByPlaceholder('输入登录密码').fill(members[key].password)
+ if(process.env.JUNRU_QA_SETTLE_MS)await p.waitForTimeout(Number(process.env.JUNRU_QA_SETTLE_MS))
  await waitForRoom(p)
  const login=await Promise.all([p.waitForResponse(r=>r.url().endsWith('/session/login')),btn(p,'登录').click()])
  assert.equal(login[0].status(),200,'login did not succeed')

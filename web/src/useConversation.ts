@@ -8,7 +8,7 @@ export type Message=ChatThread['messages'][number]
 type Resume={id:string;version:number}
 type Pending=Resume&{status:'paused'|'approval';question:string;steps:ChatStep[];approval?:Extract<Update,{type:'approval_required'}>}
 type Saved=ChatThread&{pending?:Pending}
-export type Attempt=Message&{resume?:Resume;taskId?:string;sessionId?:string;transfer?:string;error:string;stopped:boolean;selection:string;files:MessageFile[];startedAt:number;replyMs?:number;approval?:Extract<Update,{type:'approval_required'}>}
+export type Attempt=Message&{resume?:Resume;recovery?:'checking'|'review';taskId?:string;sessionId?:string;transfer?:string;error:string;stopped:boolean;selection:string;files:MessageFile[];startedAt:number;replyMs?:number;approval?:Extract<Update,{type:'approval_required'}>}
 type Update=
  | {type:'session';id:string;taskId?:string}
  | {type:'approval_required';task_id?:string;version?:number;thread_id?:string;tool_name:string;tool_label?:string;arguments:Record<string,unknown>;reason:string;approval_id:string}
@@ -179,6 +179,47 @@ function useChannel(shop:boolean){
   void history(loading==='entry'&&tab.startsWith('guide:'),request.signal)
   return()=>request.abort()
  },[active,binding,history,loading])
+ // A stream can disappear after a successful operation but before its final
+ // event. Always reconcile the original task before offering another action.
+ const interrupted=attempt?.recovery==='checking'?attempt.taskId:undefined
+ useEffect(()=>{
+  if(!active||busy||!interrupted)return
+  const taskId=interrupted
+  const abort=new AbortController()
+  let timer=0
+  function review(message:string){
+   if(abort.signal.aborted)return
+   setAttempt(prior=>prior&&prior.taskId===taskId?{...prior,recovery:'review',error:message}:prior)
+  }
+  async function reconcile(round:number){
+   try{
+    const item=await api<{thread:string;status:string;version:number}>(
+     'tasks/'+interrupted+'/detail',undefined,abort.signal)
+    if(abort.signal.aborted||item.thread!==attempt?.sessionId)return
+    if(item.status==='running'&&round<6){
+     timer=window.setTimeout(()=>void reconcile(round+1),Math.min(250*(round+1),1000))
+     return
+    }
+    if(item.status==='paused'){
+     setAttempt(prior=>prior&&prior.taskId===taskId?{...prior,recovery:undefined,
+       resume:{id:taskId,version:item.version}}:prior)
+    }else if(['done','incomplete','approval'].includes(item.status)){
+     // The server holds the verified answer or the exact sealed proposal.
+     load('refresh')
+    }else if(item.status==='blocked'){
+     review('这项操作的结果待核实，请先检查原任务，避免重复执行。')
+    }else if(item.status==='image'){
+     review('已停止。请先查看已有结果，如需继续，请重新附图。')
+    }else{
+     review('请在任务中心查看原任务的最新状态。')
+    }
+   }catch(e){
+    if(!abort.signal.aborted)review(asMsg(e))
+   }
+  }
+  void reconcile(0)
+  return()=>{abort.abort();window.clearTimeout(timer)}
+ },[active,busy,interrupted,attempt?.sessionId])
  const retain=busy||deleting||!!attempt
  useLayoutEffect(()=>{
   if(active||retain)return
@@ -288,7 +329,8 @@ function useChannel(shop:boolean){
    window.cancelAnimationFrame(frame);window.clearTimeout(timeout)
    if(controller.current===ac){
     if(!finished&&turn.sessionId&&turn.taskId)remember(turn.sessionId)
-    if(!finished)setAttempt({...turn,steps:turn.steps?.map(s=>s.status==='running'&&(!ac.signal.aborted||expired)?{...s,status:'error'}:s),
+    if(!finished)setAttempt({...turn,recovery:turn.sessionId&&turn.taskId&&!turn.resume?'checking':undefined,
+      steps:turn.steps?.map(s=>s.status==='running'&&(!ac.signal.aborted||expired)?{...s,status:'error'}:s),
       stopped:ac.signal.aborted&&!expired,error:expired?'模型响应超时，请重试。':turn.error})
     controller.current=null;run(false)
    }
@@ -362,7 +404,7 @@ export function ConversationProvider({children}:{children:ReactNode}){
    if(!abort.signal.aborted){setIndex([]);setError(asMsg(error))}
   }).finally(()=>{if(!abort.signal.aborted)load(false)})
   return()=>abort.abort()
- },[scope,visible,revision,business.busy,shop.busy])
+ },[scope,visible,revision,business.busy,shop.busy,business.attempt?.resume?.id,shop.attempt?.resume?.id])
  function openItem(item:ConversationItem){
   const destination=item.channel==='agent1688'?shop:business
   const same=route===item.channel&&here===item.profile

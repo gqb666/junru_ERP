@@ -47,10 +47,24 @@ def test_conversations(web, provider, platform, service, monkeypatch, tmp_path):
     monkeypatch.setattr(web_tools, "_provider",lambda *a,**k:[dict(
         url="https://example.org/manual",title="产品选型手册",source="test",snippet="合成资料",published_at="2026-12-20")])
 
+    resumed = {"reads": 0, "summaries": 0}
+
     async def model(p,m,messages,tools=None,streaming=True):
         text=next(v["content"] for v in reversed(messages) if v["role"]=="user")
         replies=[json.loads(x["content"]) for x in messages if x["role"]=="tool"]
-        if "保留原有数值" in text:
+        if "暂停前的记录" in text:
+            if not replies:
+                resumed["reads"] += 1
+                yield fn("cash_summary", month="2027-09")
+            else:
+                resumed["summaries"] += 1
+                if resumed["summaries"] == 1:
+                    yield "progress", "使用现有回执继续核对"
+                    await asyncio.sleep(25)
+                    raise AssertionError("Stopped work must not run to completion")
+                assert replies[0]["success"] and replies[0]["tool"] == "cash_summary"
+                yield "text", "已从上次的回款记录继续。"
+        elif "保留原有数值" in text:
             if not replies:
                 yield fn("extend_workbook", version=1, title="五表复核附地区",
                          columns=[dict(sheet=4, header="地区", values=["华东"]*15)])
@@ -142,6 +156,7 @@ def test_conversations(web, provider, platform, service, monkeypatch, tmp_path):
             finally:
                 wb.close()
             assert "验证报告" in (folder / "本地报告-模拟数据.html").read_text("utf8")
+            assert resumed == {"reads": 1, "summaries": 2}
             assert len(service)==1
             assert not platform.calls
         finally:
