@@ -1,4 +1,4 @@
-# 君如协同 · 4.3.4 试用版
+# 君如协同 · 4.3.5 试用版
 
 智能体可以在原会话里发现已授权的工具、编写批量查询、运行项目命令和按要求交付多个文件。管理员可在助手权限里开启「联网 Shell 与依赖」。已完成的任务可在任务中心存为可编辑的个人技能。参阅[项目联网与批量工具](docs/agent-workspaces.md#项目联网与批量工具)。
 
@@ -189,3 +189,4 @@ $env:JUNRU_PORT = '17322'
 - 后端按分计算金额，工作区浏览器 API 返回分。MCP 订单和回款等明细接口用两位小数字符串表示元，表格接口按 formats 标识，金额数值为元，百分比为小数。
 - 表权限定义在 backend/permissions.py，Workspace.options 保存 table_policy、policy_version 和 summary_notes。旧数据使用默认权限，无需修改数据库结构。/api/state 仅向管理员提供权限矩阵，普通账号只看本人有效权限。backend/reports.py 负责按数据范围计算并筛除无权查看的明细。业务写入、草稿和 MCP 各自执行后端校验。回归用例见 tests/test_permissions.py。
 - [模型调用接口参考](https://platform.openai.com/docs/api-reference/chat/create)与[服务端密钥使用建议](https://help.openai.com/en/articles/5112595-best-practices-for-api-key-safety)。
+
