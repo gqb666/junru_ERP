@@ -16,6 +16,37 @@ TRANSIENT={
     "WEB_UNAVAILABLE":"公开网页暂时无法访问。",
 }
 
+# A failed preflight call is safe to send back through the model.  Keep the
+# bound small so a malformed plan cannot consume the whole turn or loop forever.
+# This is a count of failed tool calls, including the first attempt.
+MAX_REPAIR_ATTEMPTS=3
+
+_USER_INPUT_ERRORS={"AMBIGUOUS","GUIDE_LOOKUP","ATTACHMENT_INDEX","CONFLICT",
+                    "FORBIDDEN","STALE_VERSION","SHOP_AUTH_REQUIRED",
+                    "CONNECTOR_LOGIN_REQUIRED","CONNECTOR_STALE"}
+
+
+def repair_attempts(name, records):
+    """Return the number of failed attempts for one tool in this turn."""
+    return sum(1 for row in records
+               if row.get("tool")==name and not row.get("result",{}).get("success"))
+
+
+def auto_repairable(record):
+    """Whether the runtime may force another model/tool cycle.
+
+    Ambiguous objects, missing skills and changed authorization require a
+    human decision.  Other safe preflight failures are actionable observations
+    for the model and may enter the bounded repair loop.
+    """
+    result=record.get("result",{})
+    # Writes and query plans still receive the model-level repair prompt, but
+    # the runtime must not force a second side-effect or control-flow attempt.
+    # Workbook/chart rendering is preflight-only and is safe to drive through
+    # the bounded automatic loop.
+    if record.get("tool") not in {"create_workbook","draw_chart"}:return False
+    return bool(record.get("repairable")) and result.get("error_code") not in _USER_INPUT_ERRORS
+
 # Preserve the internal error class in chat. Do not forward raw exceptions,
 # merchant payloads, provider messages or the generic draft-amount hint.
 def safe_failure(name,err):
@@ -55,9 +86,10 @@ def readonly(name):
 def repairable(job,records):
     exc=job.error
     code=exc.code if isinstance(exc,Rule) else str(exc)
-    if job.name=="create_workbook" and code=="WORKBOOK_LAYOUT":
-        # Rendering stopped before save. Never retry an unknown write outcome.
-        return not any(r["tool"]==job.name and r.get("repairable") for r in records)
+    if job.name in {"create_workbook","draw_chart"} and code in {"WORKBOOK_LAYOUT","REPAIR_REQUIRED"}:
+        # These tools validate everything before saving.  A failed preflight
+        # has no side effect, so the ReAct loop may ask the model to repair it.
+        return repair_attempts(job.name,records)<MAX_REPAIR_ATTEMPTS
     if not readonly(job.name):return False
     if job.name=="load_skill" and code in ("GUIDE_LOOKUP","INVALID_ARGUMENT"):return True
     if code in ("CALENDAR_MISMATCH","ALIAS_MISMATCH","BASIS_MISMATCH","ATTACHMENT_INDEX"):
@@ -111,3 +143,4 @@ def split_ranges(pending,limit,history=()):
             part=dict(args,start=first.isoformat(),end=last.isoformat())
             calls.append(item|dict(arguments=part,segment=f"第 {i+1}/{total} 段",span=(a,b)))
     return calls
+
