@@ -80,7 +80,7 @@ def make_child(parent,item):
         attachments=parent.attachments,documents=parent.documents,images=parent.images,template=None,excel_method=False,prior_book=None,batch=None,
         attempts=0,requests=0,resume_state=None,resume_version=0,journaled=False,lease_version=0,
         compact=False,summarize=False,partial=False,generated_table=None,work_pending="",collaborator=member["name"],
-        tool_registry=None,kernel=None,kernel_ctx=None,confirmed_actions=set(),kernel_audit=[],compaction_summary="")
+        tool_registry=None,kernel=None,kernel_ctx=None,confirmed_actions=set(),kernel_audit=[],compaction_summary="",context_summarizer=None)
     # Read-only attachments and MCP tools remain available within the same grant.
     # The profile text is not a credential. Recheck it before every request.
     return child
