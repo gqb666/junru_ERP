@@ -243,6 +243,22 @@ def test_free_text_layout_repair_does_not_depend_on_guide_keyword(web,provider):
     assert len(web.c.get("/api/work/files").json()["items"])==1
 
 
+def test_react_repair_rejects_duplicate_workbook_call_and_exposes_bad_cell(web,provider):
+    bad=dict(title="数值修复",columns=["项目","金额"],rows=[["A","错误"]],
+             layout={"sums":["金额"]})
+    good=bad|{"rows":[["A",None]]}
+    provider.reply(fn("create_workbook",**bad))
+    provider.reply(fn("create_workbook",**bad))
+    provider.reply(fn("create_workbook",**good))
+    provider.reply("已生成。")
+    result=ask(web,"生成一个数值表格")
+    facts=provider.facts()
+    assert result["type"]=="done" and len(result["sources"])==1
+    assert "第1行「金额」列" in facts[0]["error"]
+    assert facts[1]["error_code"]=="REPAIR_REQUIRED"
+    assert "修改调用参数" in provider.requests[2]["messages"][0]["content"]
+
+
 @pytest.mark.parametrize("options,reason",[
     (dict(merges=["A1:B1"]),"覆盖"),
     (dict(merges=["A3:B3","A3:A4"]),"重叠"),
@@ -290,3 +306,4 @@ def test_grid_types_empty_input_zero_and_untrusted_image_text():
     assert rows[1][0]=="00123" and str(rows[1][1]).startswith("2026-12-21")
     assert rows[1][2:4]==(1200,.185) and rows[3]==(8,pytest.approx(8/3),0,6,3)
     assert rows[4]==(8,-4,0,None,None)
+
