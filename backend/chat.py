@@ -389,6 +389,11 @@ class Turn:
         if self.knowledge and self.knowledge.public and name in ("create_workbook","draw_chart"):
             need("dataset" not in raw,"请使用当前资料中的列与行。访问台账需要用户明确要求。",403,"FORBIDDEN")
         if name=="create_workbook":
+            # worksheets is an independent payload. Model progress and a
+            # leftover columns/layout packet must never make a valid workbook
+            # fail before the renderer sees it.
+            if "worksheets" in raw:
+                raw={k:v for k,v in raw.items() if k in ("title","worksheets")}
             if self.shop:shop_agent.check_output(name,raw)
             if self.template:raw=self.template.apply(raw,self.shop_names)
             chat_templates.validate(raw)

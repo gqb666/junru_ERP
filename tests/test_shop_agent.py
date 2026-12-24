@@ -3,7 +3,7 @@ import json
 from io import BytesIO
 import pytest
 from openpyxl import load_workbook
-from backend import merchant_inquiries as mi,commerce,db,playbooks
+from backend import merchant_inquiries as mi,commerce,db,playbooks,web_tools
 from backend.models import uid,User
 from backend.core import Rule
 from test_commerce import platform
@@ -72,6 +72,15 @@ def test_super_admin_keeps_all_modules_and_the_new_agent(web,platform,provider):
     assert shop(web)["type"]=="done"
     assert len(web.c.get(SRC+"history").json()["threads"])==1
     assert not web.c.get("/api/chat/history").json()["threads"]
+
+
+def test_shop_agent_can_dispatch_native_web_search(web,platform,provider,monkeypatch):
+    allow3(web)
+    monkeypatch.setattr(web_tools,"search",lambda query,count=8,freshness="":dict(query=query,results=[dict(title="公开页面",url="https://example.com",snippet="摘要",source="test",published_at="")],source="test"))
+    provider.reply(fn("web_search",query="1688 官方规则",count=1))
+    provider.reply("联网检索已返回公开页面。")
+    result=shop(web,"检查你的联网能力")
+    assert result["type"]=="done" and "web_search" in provider.tools(0)
     web.use("P01")
     assert not web.c.get(SRC+"history").json()["threads"]
     assert "admin" not in web.state()["rights"]

@@ -13,6 +13,7 @@ TRANSIENT={
     "CONNECTOR_TIMEOUT":"读取店铺数据超时。",
     "CONNECTOR_RATE_LIMITED":"店铺服务暂时限流。",
     "UNAVAILABLE":"查询服务暂时不可用。",
+    "WEB_UNAVAILABLE":"公开网页暂时无法访问。",
 }
 
 # Preserve the internal error class in chat. Do not forward raw exceptions,
@@ -48,7 +49,7 @@ def readonly(name):
         "find_subjects","search_customers","list_orders","sales_summary","list_deals","list_inquiries",
         "list_payments","cash_summary","get_payment","get_order","receivables","customer_followups",
         "inquiry_summary","deal_queue","read_file","load_skill","search_skills"
-    })
+    } or name in {"web_search","web_fetch"})
 
 
 def repairable(job,records):

@@ -160,7 +160,10 @@ def search(query: str, count=8, freshness=""):
     found=_provider(query.strip(), count, freshness)
     if found is not None:
         return dict(query=query.strip(),results=found[:count],source="configured_provider")
-    _, response = _request("https://html.duckduckgo.com/html/", params={"q": query.strip()})
+    try:
+        _, response = _request("https://html.duckduckgo.com/html/", params={"q": query.strip()})
+    except (httpx.HTTPError, OSError, TimeoutError):
+        return dict(query=query.strip(),results=[],source="public_search_unavailable")
     parser=_DuckParser(); parser.feed(response.text[:MAX_RESPONSE])
     return dict(query=query.strip(),results=parser.rows[:count],source="duckduckgo")
 
@@ -184,7 +187,10 @@ class _TextParser(HTMLParser):
 def fetch(url: str, max_chars=12000):
     url=validate_url(url)
     need(type(max_chars) is int and 500 <= max_chars <= 50000, "网页正文长度应在 500 到 50000 之间。", 422, "WEB_FETCH")
-    final,response=_request(url)
+    try:
+        final,response=_request(url)
+    except (httpx.HTTPError, OSError, TimeoutError) as exc:
+        raise Rule("公开网页暂时无法访问，请稍后重试。",503,"WEB_UNAVAILABLE") from exc
     parser=_TextParser(); parser.feed(response.text[:MAX_RESPONSE])
     text="\n".join(parser.parts)
     return dict(url=final,title=" ".join("".join(parser.title).split())[:300],text=text[:max_chars],

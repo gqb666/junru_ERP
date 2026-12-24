@@ -19,6 +19,14 @@ def test_web_search_returns_structured_results_without_api_key(monkeypatch):
     assert result["results"][0]["source"]=="duckduckgo"
 
 
+def test_web_search_returns_structured_empty_result_when_public_fallback_is_unreachable(monkeypatch):
+    def fail(*args,**kwargs):raise OSError("network unavailable")
+    monkeypatch.setattr(web_tools,"_provider",lambda *args:None)
+    monkeypatch.setattr(web_tools,"_request",fail)
+    result=web_tools.search("测试",3)
+    assert result=={"query":"测试","results":[],"source":"public_search_unavailable"}
+
+
 def test_bocha_uses_post_body_and_parses_web_pages(monkeypatch):
     calls=[]
     class Response:

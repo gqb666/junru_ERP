@@ -292,7 +292,7 @@ async def invoke(turn,records,allow_tools,*,repairing=False,retry_length=False):
     if can_choose and records:
         repair={r["tool"] for r in records if r["round"]==records[-1]["round"] and r.get("repairable")}
         if "create_workbook" in repair:
-            prompt[0]["content"]+="\n上轮制表在保存前未通过格式核对，文件尚未生成。请按提示修正制表参数后再提交一次，沿用已核对的数据。"
+            prompt[0]["content"]+="\n上轮制表在保存前未通过格式核对，文件尚未生成。请按提示修正制表参数后再提交一次，沿用已核对的数据。worksheets 是独立数据源，只传 title 和 worksheets，不要同时传 columns、rows、layout 或其它数据源字段。若提示合并区域会覆盖非空单元格，删除该 merges 区域并保留所有原有 cells 内容，或只保留左上角内容后再合并，绝不要重复提交同一冲突区域。"
         if "load_skill" in repair:
             prompt[0]["content"]+="\n读取技能未成功。仅在确有必要时用检索结果中的准确 id 修正，勿重复相同调用。已提供所需方法或数据时直接继续原任务，保留已成功的查询。"
         if repair & {"run_python",shop_batch.NAME}:

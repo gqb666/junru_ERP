@@ -165,6 +165,15 @@ def test_retry_length_keeps_facts_and_does_not_repeat_a_file(web,provider):
     assert any(e["type"]=="reset" for e in msg["events"])
 
 
+def test_worksheets_payload_drops_leftover_data_sources_before_render(web,provider):
+    page=dict(name="询盘明细",cells=[["账号","数量"],["buyer-1",2]])
+    provider.reply(fn("create_workbook",title="询盘",worksheets=[page],columns=["错误"],rows=[["不要使用"]],layout={}))
+    provider.reply("文件已生成。")
+    msg=ask(web,"把这份询盘做成 Excel")
+    assert msg["type"]=="done" and len(msg["sources"])==1
+    assert web.c.get("/api/work/files/"+msg["sources"][0]["file_id"]).status_code==200
+
+
 def test_two_length_errors_after_file_creation_keep_download(web,provider):
     provider.reply(fn("create_workbook",title="资料",columns=["型号","数量"],rows=[["A",10]]))
     provider.reply(chat_model.context_limit())
