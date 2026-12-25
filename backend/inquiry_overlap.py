@@ -89,7 +89,7 @@ def parameters(stores):
 
 
 def request(turn, options, export, today):
-    need(turn.shop and shop_agent.DETAIL in turn.allowed, "当前没有询盘明细权限。", 403, "FORBIDDEN")
+    need((turn.shop or getattr(turn,"full_access",False)) and shop_agent.DETAIL in turn.allowed, "当前没有询盘明细权限。", 403, "FORBIDDEN")
     stores = tuple(options["stores"])
     need(stores and set(stores) <= set(turn.shop_names), "店铺不可用。", 403, "FORBIDDEN")
     start, end = (date.fromisoformat(options[k]) for k in ("start", "end"))

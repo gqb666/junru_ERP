@@ -28,7 +28,8 @@ def run(turn,args):
                 skills=guides["items"]
             else:
                 from . import skill_registry
-                skills=skill_registry.search_items(s,u,query,shop=turn.shop,limit=10000)["items"]
+                skills=skill_registry.search_items(s,u,query,shop=turn.shop,limit=10000,
+                                                   unified=getattr(turn,"full_access",False))["items"]
             for g in skills:
                 row=dict(kind="skill",name=g.get("load_with","load_skill"),id=g["id"],
                          title=g.get("title",g.get("name",g.get("id"))))

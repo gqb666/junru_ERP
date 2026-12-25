@@ -67,7 +67,7 @@ def definition(turn):
 
 
 def validate(turn, args):
-    need(turn.shop and NAME in turn.allowed and turn.batch,"当前会话没有批处理权限。",403)
+    need((turn.shop or getattr(turn,"full_access",False)) and NAME in turn.allowed and turn.batch,"当前会话没有批处理权限。",403)
     shape=definition(turn)["function"]["parameters"]
     need(set(args)<=set(shape["properties"]),"批处理参数未开放。",403)
     check(NAME,args,catalog={NAME:dict(inputSchema=shape)})
@@ -155,8 +155,9 @@ class Workspace:
         with db.Session() as s:
             u=turn.verify(s)
             assert_rights(u,turn,set(meta["tools"]),meta.get("script"))
+            from . import chat
             doc=s.scalar(select(Draft).where(Draft.id==key,Draft.actor_id==turn.actor,
-                Draft.kind==shop_agent.KIND,Draft.model_name==turn.thread,Draft.fingerprint==turn.scope))
+                Draft.kind==(shop_agent.KIND if turn.shop else chat.KIND),Draft.model_name==turn.thread,Draft.fingerprint==turn.scope))
             need(doc and doc.origin==turn_origin(turn),"原会话已删除或不可用。",403)
             if self.old is None:
                 if "legacy" in meta:
@@ -205,7 +206,7 @@ class Workspace:
 
 def turn_origin(turn):
     from . import agent_space
-    return agent_space.thread_origin(turn.profile.get("id"),True)
+    return agent_space.thread_origin(turn.profile.get("id"),turn.shop)
 
 
 def manifest(tables):
@@ -213,7 +214,7 @@ def manifest(tables):
 
 
 def assert_rights(u,turn,tools,script):
-    need(turn.shop and tools<=turn.allowed and tools<=ai_access.allowed_tools(u)
+    need((turn.shop or getattr(turn,"full_access",False)) and tools<=turn.allowed and tools<=ai_access.allowed_tools(u)
          and (not script or ai_access.permitted(u,"run_python")),"数据或脚本权限已变化。",403,"FORBIDDEN")
 
 

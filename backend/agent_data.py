@@ -20,7 +20,7 @@ def sources(turn):
         options.append("inputs")
     if turn.prior_book or (turn.batch and turn.batch.prior):options.append("previous")
     if turn.documents and "read_file" in turn.allowed:options.append("documents")
-    if not turn.shop and PROJECTIONS&turn.allowed:options.append("ledger")
+    if (not turn.shop or getattr(turn,"full_access",False)) and PROJECTIONS&turn.allowed:options.append("ledger")
     return options
 
 

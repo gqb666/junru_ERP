@@ -13,7 +13,7 @@ def kinds(u):
 
 
 def configure(u,turn):
-    if turn.shop or not turn.allowed or "query" not in ai_access.flags(u):return
+    if (turn.shop and not getattr(turn,"full_access",False)) or not turn.allowed or "query" not in ai_access.flags(u):return
     available=kinds(u)
     if not available:return
     from .agent_runtime import tool
@@ -38,7 +38,7 @@ def prepare(turn,args):
     key="chat-draft:"+config.sign("agent-draft",turn.key+fp)
     with db.write() as (s,_):
         u=turn.verify(s)
-        need(not turn.shop and NAME in turn.allowed and kind in kinds(u),"无权起草此单据。",403,"FORBIDDEN")
+        need((not turn.shop or getattr(turn,"full_access",False)) and NAME in turn.allowed and kind in kinds(u),"无权起草此单据。",403,"FORBIDDEN")
         draft=assistant.draft_exists(s,u,key,fp)
         if not draft:
             parsed=[]

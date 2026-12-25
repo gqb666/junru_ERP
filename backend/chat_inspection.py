@@ -160,7 +160,7 @@ class Archive:
         step=job.step["id"]
         refs={(KEYS[k],v["id"]) for k,v in job.targets.items()}
         result=public_result(job,self.shop or self.full_access,refs) if status=="done" else None
-        body=dict(parameters=parameters(job,self.shop),result=result,status=status)
+        body=dict(parameters=parameters(job,self.shop or self.full_access),result=result,status=status)
         if reason:body["error"]=reason
         snapshot=dict(key=self.key,step=step,actor=self.actor,scope=self.scope,shop=self.shop,
                       tool=job.name,profile=self.profile,project=self.project,refs=sorted(refs),body=body)
@@ -206,7 +206,8 @@ def read(s,req,d,*,shop=False):
     elif tool==table_details.TOOL:
         need("files" in flags,MISSING,403)
     elif tool==shop_batch.NAME:
-        need(shop and "shop_chat" in flags,"店铺查询权限已变化。",403)
+        from . import agent_policy
+        need((shop or agent_policy.full_access(u)) and "shop_chat" in flags,"店铺查询权限已变化。",403)
     elif tool.startswith(remote_mcp.PREFIX):
         need(tool in external,"此 MCP 工具已经停用或取消共享。",403,"FORBIDDEN")
     else:

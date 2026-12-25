@@ -26,6 +26,9 @@ def register(name: str, matches: Callable, run: Callable) -> None:
 
 
 def execute(turn, s, u, tool: str, args: dict):
+    if getattr(turn, "full_access", False) and tool in ("search_skills", "load_skill"):
+        from . import worktools
+        return worktools.run(s, u, tool, args, unified=True)
     for route in ROUTES:
         if route.matches(turn, tool, args):
             return route.run(turn, s, u, tool, args)

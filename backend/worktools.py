@@ -91,7 +91,7 @@ def intake(s,u,token,tool,args):
     row=assistant.put_draft(s,u,kind,"mcp","外部智能体",raw,key,fp)
     return dict(draft_id=row.id,status=row.status,replayed=False)
 
-def run(s,u,tool,args):
+def run(s,u,tool,args,*,unified=False):
     if tool in NATIVE:
         from . import native_jobs
         return native_jobs.run(s,u,tool,args)
@@ -99,10 +99,10 @@ def run(s,u,tool,args):
     if tool in ("search_skills","load_skill"):
         from . import skill_registry
         if tool == "search_skills":
-            return skill_registry.search(s,u,args.get("query",""),shop=False,
+            return skill_registry.search(s,u,args.get("query",""),shop=False,unified=unified,
                                          limit=args.get("limit",10),offset=args.get("offset",0))
         return skill_registry.load(s,u,args["id"],offset=args.get("offset",0),
-                                   reference=args.get("reference",""),shop=False)
+                                   reference=args.get("reference",""),shop=False,unified=unified)
     if tool=="list_files":
         files=artifacts.listing(u);i=args.get("offset",0)
         return dict(items=[artifacts.public(x) for x in files[i:i+args.get("limit",10)]],total=len(files))

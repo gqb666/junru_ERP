@@ -83,6 +83,8 @@ def test_full_access_default_chat_prepares_cross_domain_tools(web, provider, pla
     turn = prepare(web, "使用一个完整默认智能体")
     names = {item.name for item in turn.tool_catalog}
     assert turn.full_access and turn.shop_names and turn.access_mode is AccessMode.FULL
+    from backend import shop_batch
+    assert turn.batch is not None and shop_batch.NAME in turn.allowed
     assert {"list_1688_stores", "shop_1688_inquiry_compare", "search_1688_tools", "read_1688_tool",
             "project_shell", "run_cli", "install_cli", "create_workbook", "sales_summary"} <= names
 

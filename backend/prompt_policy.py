@@ -14,10 +14,10 @@ def compose(turn) -> str:
     from .core import day
     current = getattr(turn, "today", "") or day()
     lines=[CORE, f"今天 {current}（北京时间）。默认统计月 {getattr(turn, 'month', current[:7])}。"]
-    if getattr(turn, "shop", False):
+    if getattr(turn, "shop", False) or getattr(turn, "full_access", False):
         names = "、".join(getattr(turn, "shop_names", ())) or "暂无"
         lines.append(f"可访问的 1688 店铺为 {names}。平台询盘、去重买家与内部首询分别计数。")
-    elif getattr(turn, "trial", False) and not (getattr(turn, "knowledge", None) and turn.knowledge.public):
+    if getattr(turn, "trial", False) and not (getattr(turn, "knowledge", None) and turn.knowledge.public):
         lines.append("试用工作区内部台账为模拟数据，不能作为实际经营或客户事实。")
     if getattr(turn, "project_id", ""):
         lines.append(f"当前项目版本 {turn.project_version}，继续编辑前先核对最新文件。")

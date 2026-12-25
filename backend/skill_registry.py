@@ -29,16 +29,16 @@ def _hub_item(item):
     return public
 
 
-def _decorate_legacy(item, shop):
+def _decorate_legacy(item, shop, unified=False):
     value = dict(item)
     value.setdefault("title", value.get("name", value.get("id", "")))
     value.setdefault("summary", "")
     value.update(name=value.get("title", ""), source="playbook",
-                 channel="agent1688" if shop else "chat", load_with="load_skill")
+                 channel="all" if unified else "agent1688" if shop else "chat", load_with="load_skill")
     return value
 
 
-def search_items(s, u, query="", *, shop=False, limit=1000, offset=0, store=""):
+def search_items(s, u, query="", *, shop=False, limit=1000, offset=0, store="", unified=False):
     """Return deduplicated cards from playbooks, hub and personal skills.
 
     Ordering follows the old ``skill_hub.search`` contract: exact id first,
@@ -48,22 +48,23 @@ def search_items(s, u, query="", *, shop=False, limit=1000, offset=0, store=""):
     from . import agent_space, playbooks, shop_agent, skill_hub
 
     terms = query.strip().casefold().split()
-    legacy = (shop_agent.guides(u, query, limit=10000)["items"]
-              if shop else playbooks.list_for(s, u, query, limit=10000)["items"])
+    legacy = (playbooks.list_for(s, u, query, limit=10000)["items"] if unified else
+              shop_agent.guides(u, query, limit=10000)["items"] if shop else
+              playbooks.list_for(s, u, query, limit=10000)["items"])
     rows = {}
     for item in legacy:
-        rows[item["id"]] = _decorate_legacy(item, shop)
+        rows[item["id"]] = _decorate_legacy(item, shop, unified)
 
     # Hub is executable and is the canonical provider when two historical
     # sources used the same id.
     channel = "agent1688" if shop else "chat"
-    for item in skill_hub.available(s, u, store, channel):
+    for item in skill_hub.available(s, u, store, None if unified else channel):
         line = " ".join((item["id"], item["name"], item["description"], item.get("category", ""))).casefold()
         if all(term in line for term in terms):
             rows[item["id"]] = _hub_item(item)
 
     for item in agent_space.skills_for(s, u):
-        if item.get("channel", "chat") != channel:
+        if not unified and item.get("channel", "chat") != channel:
             continue
         row = _personal_item(item, terms)
         if row is not None:
@@ -76,21 +77,21 @@ def search_items(s, u, query="", *, shop=False, limit=1000, offset=0, store=""):
     return dict(items=ranked[offset:offset + limit], total=total)
 
 
-def search(s, u, query="", *, shop=False, limit=10, offset=0, store=""):
+def search(s, u, query="", *, shop=False, limit=10, offset=0, store="", unified=False):
     """Model-facing search with one common schema for every skill provider."""
-    data = search_items(s, u, query, shop=shop, limit=limit, offset=offset, store=store)
+    data = search_items(s, u, query, shop=shop, limit=limit, offset=offset, store=store, unified=unified)
     return data
 
 
-def _personal_skill(s, u, identifier, shop):
+def _personal_skill(s, u, identifier, shop, unified=False):
     from . import agent_space
     channel = "agent1688" if shop else "chat"
     return next((item for item in agent_space.skills_for(s, u)
-                 if item["id"] == identifier and item.get("channel", "chat") == channel), None)
+                 if item["id"] == identifier and (unified or item.get("channel", "chat") == channel)), None)
 
 
-def personal_id(s, u, identifier, shop):
-    item = _personal_skill(s, u, identifier, shop)
+def personal_id(s, u, identifier, shop, unified=False):
+    item = _personal_skill(s, u, identifier, shop, unified)
     return item["id"] if item else ""
 
 
@@ -114,7 +115,7 @@ def _load_personal(s, u, item, offset, reference=""):
                 provider_tools=[], source="personal", load_with="load_skill")
 
 
-def load(s, u, identifier, *, offset=0, reference="", shop=False):
+def load(s, u, identifier, *, offset=0, reference="", shop=False, unified=False):
     """Load a skill body/reference through the same contract for every source."""
     from .core import Rule
     from . import playbooks, skill_hub
@@ -129,11 +130,11 @@ def load(s, u, identifier, *, offset=0, reference="", shop=False):
     except Rule:
         hub = None
     if hub is not None:
-        if hub.get("channel", "all") not in ("all", "agent1688" if shop else "chat"):
+        if not unified and hub.get("channel", "all") not in ("all", "agent1688" if shop else "chat"):
             raise Rule("此技能不属于当前智能体。", 403, "FORBIDDEN")
         return skill_hub.load(sid, offset, reference, item=hub)
 
-    personal = _personal_skill(s, u, sid, shop)
+    personal = _personal_skill(s, u, sid, shop, unified)
     if personal is not None:
         return _load_personal(s, u, personal, offset, reference)
 

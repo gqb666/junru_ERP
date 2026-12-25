@@ -454,7 +454,7 @@ class Turn:
                             code=playbooks.chat_guide_id(s,u,candidate,self.shop)
                         except Rule:
                             from . import skill_registry
-                            code=skill_registry.personal_id(s,u,candidate.removeprefix("guide:"),self.shop)
+                            code=skill_registry.personal_id(s,u,candidate.removeprefix("guide:"),self.shop,self.full_access)
                             if not code:
                                 raise
             raw={**raw,"id":code}
@@ -738,7 +738,7 @@ def prepare(s,req,d,shop=False):
     prior_book=versions[0][:2] if versions else None
     if prior_book:allowed.add(table_details.TOOL)
     batch=None
-    if shop and allowed & shop_batch.READS:
+    if (shop or full) and allowed & shop_batch.READS:
         batch=shop_batch.Workspace(u,allowed,history.tables)
         allowed.add(shop_batch.NAME)
     turn=Turn(req,u.id,scope,text,base,previous,thread,last_id,key,policy,selection,skill,allowed,
