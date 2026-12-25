@@ -100,3 +100,29 @@ def test_full_access_chat_calls_1688_and_1688_chat_calls_business(web, provider,
     result = shop_chat(web, "核对销售汇总")
     assert result["type"] == "done", result.get("events")
     assert any(row["tool"] == "sales_summary" and row["success"] for row in provider.facts())
+
+
+def test_full_access_shell_sends_unrestricted_network_job(web, provider, platform, monkeypatch):
+    import base64
+    import json
+    import zlib
+    from backend import cloud
+    from backend.project_shell import run as shell_run
+
+    allow3(web)
+    web.use("U0")
+    assert web.c.post("/api/work/agent-policy", json={"full_access": True}).status_code == 200
+    turn = prepare(web, "在项目里执行完整命令")
+    captured = {}
+
+    def shell(payload):
+        captured.update(payload)
+        captured["job"] = json.loads(zlib.decompress(base64.b64decode(payload["payload"])))
+        return {"exit_code": 0, "output": "ok\n", "network": True, "files": [], "installed": [], "versions": {}}
+
+    monkeypatch.setattr(cloud, "request", shell)
+    result = shell_run(turn, {"command": "pip install -r requirements.txt && npm install && curl https://example.com"}, [])
+    assert result["exit_code"] == 0
+    job = captured["job"]
+    assert job["network"] is True and job["packages"] == []
+    assert "npm install" in job["command"] and "curl https://example.com" in job["command"]
