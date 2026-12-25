@@ -77,36 +77,14 @@ def retry_read(name, code):
     return code in TRANSIENT and readonly(name)
 
 
-# Preserve the internal error class in chat. Do not forward raw exceptions,
-# merchant payloads, provider messages or the generic draft-amount hint.
+# Keep the original tool/interface exception for the model. A rewritten
+# generic message hides the upstream cause and prevents the model from fixing
+# its call. Credentials are removed at the skill/connector boundary, not here.
 def safe_failure(name,err):
-    if name == "web_search" and err.code == "WEB_UNAVAILABLE":
-        return Rule("搜索来源暂时不可用，可用网页读取核实已知的公开链接。", 503, err.code)
-    if name == "web_fetch" and err.code in {"WEB_ADDRESS", "WEB_SSRF", "WEB_NO_CONTENT",
-                                            "WEB_TOO_LARGE", "WEB_REDIRECT"}:
-        return err
-    if name=="run_python" and err.code=="JOB_FAILED":return err
-    if name=="create_workbook" and err.code=="WORKBOOK_LAYOUT":return err
-    if name=="draw_chart" and err.code=="CHART_DATA":return err
-    if name=="load_skill" and err.code=="GUIDE_LOOKUP" and err.status==422:return err
-    if err.status in (401,403):
-        return Rule("账号或查询权限已变化，请刷新后重试。",err.status,"FORBIDDEN")
-    if err.code in TRANSIENT:
-        return Rule(TRANSIENT[err.code],503,err.code)
-    if err.code in ("SHOP_AUTH_REQUIRED","CONNECTOR_LOGIN_REQUIRED","CONNECTOR_STALE","STALE_VERSION","CONFLICT"):
-        return Rule("授权、配置或记录状态已变化，请核对后再试。",409,err.code)
-    if err.code=="SHOP_FAILED":
-        return Rule("店铺未返回可核对的数据，请检查查询条件。",409,err.code)
-    if err.code=="INVALID_ARGUMENT" and name in SHOP:
-        if "起止日期" in err.message or "连续日期" in err.message:
-            return Rule("请同时提供有效起止日期，结束日不得早于开始日。")
-        if "排序" in err.message:return Rule("该查询不支持这个排序字段，请按工具定义修改 sort。")
-        return Rule("请检查本次店铺查询的字段、日期和筛选条件。")
-    if err.code in ("BAD_RESPONSE","CONNECTOR_BAD_RESPONSE"):
-        return Rule("查询服务返回的数据格式不完整。",502,err.code)
-    if err.code=="NOT_FOUND":
-        return Rule("当前授权范围内未找到该记录。",404,err.code)
-    return Rule("本次操作未完成，请核对查询条件或服务状态。",422,err.code)
+    if name in SHOP and err.code=="INVALID_ARGUMENT" and "排序" in err.message and "sort" not in err.message:
+        raw=err.raw if err.raw is not None else {"message":err.message,"code":err.code,"status":err.status}
+        return Rule(err.message+" 请按工具定义修改 sort。",err.status,err.code,raw=raw)
+    return err
 
 
 def readonly(name):

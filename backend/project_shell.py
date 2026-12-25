@@ -110,8 +110,8 @@ def run(turn,args,records):
         raise
     code=result.get("exit_code")
     output=result.get("output")
-    need(type(code) is int and type(output) is str and type(result.get("network")) is bool and result["network"]==online,
-         "未收到可核验的命令结果。",502,"JOB_FAILED")
+    if not (type(code) is int and type(output) is str and type(result.get("network")) is bool and result["network"]==online):
+        raise Rule("未收到可核验的命令结果。原始回执见 raw。",502,"JOB_FAILED",raw=result)
     test=bool(re.fullmatch(r"(?:python3? -m (?:unittest|pytest)|node --test|pytest)(?: [\w./ -]+)?",command))
     zero=test and bool(re.search(r"\bRan 0 tests?\b|\bno tests ran\b|^# tests 0\b",output,re.M))
     received=result.get("files",[])
@@ -121,7 +121,7 @@ def run(turn,args,records):
     installed=result.get("installed",[])
     if installed:title+=" · 已安装 "+ "、".join(installed)
     data=dict(command=command,summary=title,exit_code=code,passed=passed,test=test,version=turn.project_version,
-              installed=installed,versions=result.get("versions",{}),network=online,output=output[:16000],files=[])
+              installed=installed,versions=result.get("versions",{}),network=online,output=output,files=[])
     if not passed:data["next"]="核对退出码、输出和依赖版本，修正后只重跑未完成的部分。"
     verified=[]
     if passed:

@@ -130,6 +130,7 @@ def run(turn,name,args):
         need(turn.shop and "shop_chat" in ai_access.flags(u),"当前账号不能读取店铺资料。",403,"FORBIDDEN")
         keys=registry.authorize_scope(ai_access.allowed_tools(u),"")
         need(set(turn.platform.keys)<=set(keys),"店铺资料权限已变更。",403,"FORBIDDEN")
+    raw=None
     try:
         if name==FIND:
             data=registry.discover(turn.platform.keys,args["query"])
@@ -142,8 +143,9 @@ def run(turn,name,args):
     except Rule as e:
         if e.status in (401,403) or e.code in ("STALE_VERSION","CONFLICT"):raise
         if e.code in tool_recovery.TRANSIENT:raise tool_recovery.safe_failure(name,e) from None
-        reason=("平台账号或店铺授权不可用，请管理员核对。" if e.code in ("SHOP_AUTH_REQUIRED","CONNECTOR_LOGIN_REQUIRED","CONNECTOR_STALE")
-                else e.message if e.code in ("TOOL_UNAVAILABLE","SHOP_FAILED","TASK_INPUT") else "平台查询未完成，请核对授权和查询条件。")
-        data=dict(status="unavailable",summary=reason,operation=args.get("operation"),store=args.get("store"))
+        data=dict(status="unavailable",summary=e.message,operation=args.get("operation"),store=args.get("store"),
+                  error_code=e.code,http_status=e.status)
+        if e.raw is not None:data["raw"]=e.raw
+        if raw is not None:data["raw_response"]=raw
     turn.checkpoint()
     return data

@@ -18,8 +18,11 @@ BUCKETS=("预算客户","非预算客户","待评估")
 STAGES=("待接收","待跟进","已联系","已报价","持续跟进","已签约","暂停跟进")
 
 class Rule(Exception):
-    def __init__(self,message,status=422,code="INVALID_ARGUMENT"):
+    def __init__(self,message,status=422,code="INVALID_ARGUMENT",raw=None):
         self.message,self.status,self.code=message,status,code
+        # Optional unmodified tool/interface output for the model to inspect.
+        # Error codes are only an index; callers must not hide raw evidence.
+        self.raw=raw
         super().__init__(message)
 
 def need(cond,why,status=422,code="INVALID_ARGUMENT"):

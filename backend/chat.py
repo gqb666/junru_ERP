@@ -1042,6 +1042,9 @@ def record_query(turn,job,executed):
     if job.error:
         reason=job.error.message if isinstance(job.error,Rule) else "该工具的参数不完整或不符合要求，请核对条件。"
         result=dict(tool=name,success=False,error=reason)
+        raw=getattr(job.error,"raw",None)
+        if raw is not None:
+            result["raw"]=raw
         if isinstance(job.error,Rule) and job.error.code=="AMBIGUOUS":
             result["candidates"]=turn.evidence.candidates(state.choices)
         return result,""

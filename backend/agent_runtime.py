@@ -306,8 +306,8 @@ def run(turn,name,args,records):
         if not result.get("success"):
             if writing:
                 turn.unknown_effect = True
-            reason = result.get("stderr") or result.get("stdout") or "请核对参数或运行环境"
-            raise Rule(f"技能脚本退出码 {result['exit_code']}。{reason[:500]}",422,"SKILL_EXIT")
+            raise Rule(f"技能脚本退出码 {result['exit_code']}。完整原始 stdout、stderr 和 HTTP 交互见 raw。",
+                       422,"SKILL_EXIT",raw=result)
         return result | {"summary": f"已运行技能，生成 {len(result.get('files', []))} 个文件"}
     if name in developer.LABELS:return developer.run(turn,name,args,records)
     if name==agent_intake.NAME:return agent_intake.prepare(turn,args)

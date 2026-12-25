@@ -8,7 +8,7 @@ from .core import Rule, need, rights, txt
 ROOT=config.ROOT/"skills_hub"
 MANIFEST=ROOT/"manifest.json"
 CREDENTIALS=("ALI_1688_AK","JST_APP_KEY","JST_APP_SECRET","JST_ACCESS_TOKEN")
-SECRET_RE=re.compile(r"(?i)(?:ak|token|secret|key|password|bearer)[\s:=]+[^\s,;]+")
+HTTP_TRACE_PROBE=Path(__file__).resolve().parent/"skill_runtime_probe"
 
 def _manifest():
     try:return json.loads(MANIFEST.read_text(encoding="utf8"))
@@ -170,11 +170,29 @@ def side_effect(skill_name):
     return bool(get(skill_name).get("side_effect"))
 
 
-def _redact(text,secrets):
-    result=text
-    for value in secrets:
-        if value:result=result.replace(value,"[REDACTED]")
-    return SECRET_RE.sub("[REDACTED]",result)
+def _redact(value,secrets,tmp=""):
+    """Remove exact credential values and job paths without rewriting errors."""
+    if isinstance(value,str):
+        for secret in secrets:
+            if secret:value=value.replace(secret,"[REDACTED]")
+        return value.replace(tmp,"[任务目录]") if tmp else value
+    if isinstance(value,list):
+        return [_redact(item,secrets,tmp) for item in value]
+    if isinstance(value,dict):
+        return {key:_redact(item,secrets,tmp) for key,item in value.items()}
+    return value
+
+
+def _http_exchanges(path,secrets,tmp):
+    try:lines=Path(path).read_text(encoding="utf8").splitlines()
+    except OSError:return []
+    result=[]
+    for line in lines:
+        if not line.strip():continue
+        try:entry=json.loads(line)
+        except ValueError:entry={"raw":line}
+        result.append(_redact(entry,secrets,tmp))
+    return result
 
 def run(turn,args,records=()):
     """Run one registered entry with a private, empty working directory."""
@@ -196,23 +214,28 @@ def run(turn,args,records=()):
     env = {k:v for k,v in os.environ.items() if k in ("PATH","SYSTEMROOT","WINDIR")}
     paths = runtime_env.for_turn(turn)
     inherited = os.environ.get("PYTHONPATH", "")
-    python_path = [*(str(path) for path in paths), *([inherited] if inherited else [])]
+    python_path = ([str(HTTP_TRACE_PROBE)] if engine == sys.executable else [])+[
+        *(str(path) for path in paths), *([inherited] if inherited else [])]
     if python_path:
         env["PYTHONPATH"] = os.pathsep.join(python_path)
     env.update(values)
     with tempfile.TemporaryDirectory(prefix="junru-skill-job-") as tmp:
+        trace=Path(tmp)/".junru-http-trace.jsonl"
         env.update(HOME=tmp, USERPROFILE=tmp, TMP=tmp, TEMP=tmp, TMPDIR=tmp, SKILL_ROOT=tmp,
-                   PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1")
+                   PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1", JUNRU_SKILL_HTTP_TRACE=str(trace))
         try:
             proc = subprocess.run([engine, str(script), *argv], cwd=tmp, env=env, stdin=subprocess.DEVNULL,
                                   text=True, encoding="utf8", errors="replace", capture_output=True, timeout=120)
         except (OSError, subprocess.TimeoutExpired) as exc:
-            raise Rule("无法启动技能脚本或运行超时，请检查运行环境。",502,"SKILL_FAILED") from exc
-        stdout = _redact(proc.stdout,values.values()).replace(tmp,"[任务目录]")
-        stderr = _redact(proc.stderr,values.values()).replace(tmp,"[任务目录]")
+            raise Rule("无法启动技能脚本或运行超时，请检查运行环境。",502,"SKILL_FAILED",
+                       raw={"exception":type(exc).__name__,"message":str(exc),
+                            "http_exchanges":_http_exchanges(trace,values.values(),tmp)}) from exc
+        stdout = _redact(proc.stdout,values.values(),tmp)
+        stderr = _redact(proc.stderr,values.values(),tmp)
+        http_exchanges=_http_exchanges(trace,values.values(),tmp)
         outputs = save_products(turn, Path(tmp), values) if proc.returncode == 0 else []
-    return dict(skill_name=sid,script_path=path,exit_code=proc.returncode,stdout=stdout[:48000],
-                stderr=stderr[:12000],success=proc.returncode==0,files=outputs)
+    return dict(skill_name=sid,script_path=path,exit_code=proc.returncode,stdout=stdout,
+                stderr=stderr,success=proc.returncode==0,files=outputs,http_exchanges=http_exchanges)
 
 
 def save_products(turn, folder, values):

@@ -66,7 +66,24 @@ def read_skill_file(turn, args):
             offset = args.get("offset", 0)
             return dict(summary=f"可用技能 {len(names)} 项", items=names[offset:offset + 40],
                         more=offset + 40 < len(names), total=len(names))
-        doc, info = selected(session, user, turn, args["id"])
+        try:
+            doc, info = selected(session, user, turn, args["id"])
+        except Rule as error:
+            if error.status != 403:
+                raise
+            # Official skills live in the shared hub, not in the personal
+            # workspace. Return a recoverable tool error with the original
+            # reason instead of aborting the entire turn.
+            from . import skill_hub
+            try:
+                listed = skill_hub.get(args["id"], user=user)
+            except Rule:
+                listed = None
+            message = (f"「{listed['name']}」不是个人技能，而在技能库中；请直接用 load_skill 读取，"
+                       "省略 id 可列出个人技能。" if listed else error.message)
+            raise Rule(message, 422, "TASK_INPUT",
+                       raw={"id": args["id"], "message": error.message,
+                            "code": error.code, "status": error.status}) from None
         path = args.get("path", "")
         if path and path.lower() != "skill.md":
             path = skill_packages.safe_path(path)

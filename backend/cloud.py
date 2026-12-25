@@ -106,18 +106,19 @@ def request(job):
     finally:LOCK.release()
     if res.get("ok"):return res
     code=res.get("error")
-    if job["action"] in ("project","shell"):raise Rule("开发环境未能运行这条命令。",422,"JOB_FAILED")
+    if job["action"] in ("project","shell"):
+        raise Rule("开发环境未能运行这条命令。原始回执见 raw。",422,"JOB_FAILED",raw=res)
     if job["action"]=="python":
         reason={"TIMEOUT":"计算超过时限","OUTPUT_LIMIT":"计算输出超过限制","EXEC_FAILED":"代码执行失败，请核对脚本"}.get(code,"计算没有完成")
         line,kind=res.get("line"),res.get("exception")
         if code=="EXEC_FAILED" and type(line) is int and 0<line<=12000 and isinstance(kind,str) and re.fullmatch("[A-Za-z]{1,30}Error",kind):
             reason=f"计算脚本第 {line} 行出现 {kind}，请检查此处的语法、字段与类型。"
-        raise Rule(reason,422,"JOB_FAILED")
+        raise Rule(reason,422,"JOB_FAILED",raw=res)
     if job["action"]=="approved":
         reason={"TIMEOUT":"技能运行超时，请缩小数据范围","SIZE_LIMIT":"请减少单次处理的数据量","SKILL_FAILED":"请核对技能输入和已安装的脚本版本"}.get(code,"云端技能未就绪，请联系管理员检查安装")
         if code=="SKILL_FAILED" and job.get("entry")=="workbook":reason="请检查工作簿格式，保留至少一张可见的在用工作表。超过 20 万个单元格时请拆分文件"
-        raise Rule(reason,422,"JOB_FAILED")
-    raise unavailable()
+        raise Rule(reason,422,"JOB_FAILED",raw=res)
+    raise Rule("云端执行器返回未知错误。原始回执见 raw。",503,"CLOUD_UNAVAILABLE",raw=res)
 
 def visible_stores(u):
     ai_access.require_flag(u,"shop")

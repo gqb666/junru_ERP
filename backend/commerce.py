@@ -44,9 +44,9 @@ ERRORS={
     "PROVIDER_FAILED":"服务没有完成请求，请核对账户权限和参数。"
 }
 
-def fault(code):
+def fault(code,raw=None):
     status=409 if code in ("LOGIN_REQUIRED","PENDING","STALE","PORT_IN_USE") else 422 if code in ("BAD_LINK","BAD_CALLBACK","TOO_LARGE") else 503
-    return Rule(ERRORS.get(code,ERRORS["PROVIDER_FAILED"]),status,"CONNECTOR_"+code)
+    return Rule(ERRORS.get(code,ERRORS["PROVIDER_FAILED"]),status,"CONNECTOR_"+code,raw=raw)
 
 def broker(data):
     global CLIENT
@@ -71,7 +71,7 @@ def broker(data):
 def rpc(op,**data):
     try:
         reply=broker(dict(op=op,**data))
-        if reply.get("error"):raise fault(reply["error"])
+        if reply.get("error"):raise fault(reply["error"],raw=reply)
         return reply["data"]
     except Rule:raise
     except Exception:raise fault("UNREACHABLE") from None
