@@ -4,6 +4,7 @@ from backend.models import User
 from test_agent import provider
 from test_agent_space import SKILL, save
 from test_langgraph import prepare
+from test_store_analytics import allow3, platform
 
 
 def test_model_tool_catalog_is_canonical_and_feeds_kernel(web, provider):
@@ -69,3 +70,14 @@ def test_optional_full_access_policy_unlocks_all_tools_and_data(web, provider):
     web.use("S01")
     assert web.c.get("/api/work/agent-policy").status_code == 403
     assert web.c.post("/api/work/agent-policy", json={"full_access": True}).status_code == 403
+
+
+def test_full_access_default_chat_prepares_cross_domain_tools(web, provider, platform):
+    allow3(web)
+    web.use("U0")
+    assert web.c.post("/api/work/agent-policy", json={"full_access": True}).status_code == 200
+    turn = prepare(web, "使用一个完整默认智能体")
+    names = {item.name for item in turn.tool_catalog}
+    assert turn.full_access and turn.shop_names
+    assert {"list_1688_stores", "shop_1688_inquiry_compare", "search_1688_tools", "read_1688_tool",
+            "project_shell", "run_cli", "install_cli", "create_workbook", "sales_summary"} <= names
