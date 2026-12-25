@@ -46,7 +46,7 @@ def test_builtin_1688_skills_and_playbooks_are_visible_in_the_library(web):
     official = [row for row in items if row["source"] == "official_1688"]
     assert {row["id"] for row in official} == {
         "1688-finance-tax", "1688-common-html-report-generator", "cha88-company-report-skill"}
-    assert all(not row["credentials"] for row in official)
+    assert all(row["status"] == "ready" and not row["missing"] for row in official)
 
     builtin = {row["id"]: row for row in items if row["source"] == "builtin"}
     assert {"marketing", "shop_report"} <= set(builtin)
