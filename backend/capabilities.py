@@ -13,7 +13,7 @@ def definition(tool):
 
 
 def run(turn,args):
-    from . import agent_flow,shop_agent,ai_access,agent_runtime
+    from . import shop_agent,ai_access,agent_runtime,tool_registry
     query=args["query"].strip()
     need(query,"请输入要查找的业务关键词。",422,"TASK_INPUT")
     terms=query.casefold().split()
@@ -43,20 +43,21 @@ def run(turn,args):
                 line=" ".join((g["id"],g["name"],g["description"])).casefold()
                 if g["id"] not in seen and all(term in line for term in terms):
                     results.append(dict(kind="skill",name="load_skill",id=g["id"],title=g["name"],mode=g["access"],source=g["source"],status=g["status"],missing=g["missing"]))
-    for entry in agent_flow.definitions(turn):
-        fn=entry["function"]
-        key=fn["name"]
+    catalog=getattr(turn,"tool_catalog",None) or tool_registry.build_catalog(turn)
+    for descriptor in catalog:
+        key=descriptor.name
         if key==NAME or key not in turn.allowed:continue
         service=turn.external.get(key)
         title=(service["name"]+" · "+service["spec"]["name"] if service else
                agent_runtime.LABELS.get(key) or ai_access.TOOL_NAMES.get(key,key))
-        match=" ".join((title,key,fn.get("description",""))).casefold()
+        match=" ".join((title,key,descriptor.description,descriptor.group)).casefold()
         if not all(t in match for t in terms):continue
-        schema=fn["parameters"]
+        schema=descriptor.schema
         row=dict(kind="mcp" if service else "tool",name=key,title=title,
-                 required=schema.get("required",[])[:32],fields=list(schema.get("properties",{}))[:40])
+                 required=schema.get("required",[])[:32],fields=list(schema.get("properties",{}))[:40],
+                 group=descriptor.group,origin=descriptor.origin)
         if query.casefold()==key.casefold():
-            results.insert(0, row | {"parameters":schema, "description":fn["description"]})
+            results.insert(0, row | {"parameters":schema, "description":descriptor.description})
         else:
             results.append(row)
     if shop_registry.FIND in turn.allowed:

@@ -349,6 +349,7 @@ class Turn:
     kernel_ctx:AgentSessionContext=field(init=False, repr=False)
     confirmed_actions:set[str]=field(default_factory=set)
     access_mode:AccessMode=AccessMode.ASK
+    tool_catalog:Any=None
     history_count:int=0
     book_versions:tuple=()
     history_handles:tuple=()
@@ -762,7 +763,9 @@ def ensure_kernel(turn):
     """Attach one registry, kernel and session context to the whole Turn."""
     if turn.kernel is not None:return turn.kernel
     from .agent_kernel import AgentKernel
-    registry = tool_adapters.register(turn, agent_flow.definitions(turn))
+    from . import tool_registry
+    turn.tool_catalog = tool_registry.build_catalog(turn)
+    registry = tool_adapters.register(turn, turn.tool_catalog.definitions())
 
     async def summarize_context(messages):
         """Use the configured remote model for semantic compaction when budget allows."""

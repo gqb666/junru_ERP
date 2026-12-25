@@ -64,6 +64,11 @@ class ToolSpec:
     readonly: bool = False
     side_effect: bool = False
     coordinates: bool = False
+    origin: str = "internal"
+    group: str = "general"
+    mutating: bool = False
+    approval: str = "auto"
+    tags: tuple[str, ...] = ()
 
 
 class ToolRegistry:

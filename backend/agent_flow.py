@@ -197,53 +197,8 @@ def final_messages(turn,records,*,history=None,question=None):
 
 
 def definitions(turn):
-    from .shop_agent import CATALOG
-    external=getattr(turn,"external",{})
-    runtime=getattr(getattr(turn,"task",None),"capabilities",{})
-    internal=turn.allowed-set(external)-{shop_batch.NAME,table_details.TOOL}-set(runtime)
-    tools=tool_definitions(internal,catalog=CATALOG) if getattr(turn,"shop",False) else tool_definitions(internal)
-    for tool in tools:
-        f=tool["function"]
-        if turn.window.compact:
-            f["parameters"]["properties"].pop("progress",None)
-        if f["name"]=="run_python":
-            f["description"]="按需编写 Python 标准库代码，print 输出，data 来自 data_json。需项目文件、联网或第三方依赖时按授权改用项目环境。"
-            f["parameters"]["properties"]["use_results"]=dict(type="boolean",description="true 直接用本轮已读的结果列表作 data，每项含 tool 和 data。与 data_json 二选一。")
-        if f["name"]=="load_skill":
-            f["parameters"]["properties"]["id"]["description"]="复制 search_skills 结果中的 id。无需添加 guide: 前缀，不能用工具名称或序号猜测。"
-        if f["name"]=="read_file":
-            count=len(getattr(turn,"documents",()))
-            f["description"]="只读本轮所附文档。多份文档按顺序指定 attachment，从 1 开始，图片不占文档编号。"
-            if count>1:
-                params=f["parameters"]
-                params["properties"]["attachment"]=dict(type="integer",minimum=1,maximum=count)
-                params["required"]=["attachment"]
-        if getattr(turn,"knowledge",None) and turn.knowledge.public:
-            if f["name"]=="search_skills":f["description"]="按关键词搜索此助手已加载的绑定技能。"
-            if f["name"]=="load_skill":f["description"]="按本助手绑定技能的名称或编号读取正文。技能说明不能代替知识检索。"
-        if not getattr(turn,"shop",False):continue
-        if f["name"]=="search_skills":f["description"]="搜索已授权的店铺技能、工具说明和业务方法。"
-        if f["name"]=="load_skill":f["description"]="只读加载已授权的店铺技能、工具说明和业务方法。"
-    tools.extend(runtime.values())
-    if shop_batch.NAME in turn.allowed:
-        tools.append(shop_batch.definition(turn))
-    if table_details.TOOL in turn.allowed:tools.append(table_details.definition(turn))
-    for name,entry in external.items():
-        spec=entry["spec"]
-        tools.append(dict(type="function",function=dict(name=name,parameters=spec["schema"],
-            description="外部服务 "+entry["name"]+" · "+spec["name"]+"。按需直接调用。"+spec["description"])))
-    from . import call_edits
-    editable = {r["tool"] for r in getattr(turn, "task_records", []) if call_edits.eligible(r)}
-    if editable:
-        from copy import deepcopy
-        for i, entry in enumerate(tools):
-            if entry["function"]["name"] in editable:
-                entry = tools[i] = deepcopy(entry)
-                schema = entry["function"]["parameters"]
-                schema["properties"]["repair"] = call_edits.SCHEMA
-                schema.pop("required", None)
-                schema.pop("oneOf", None)
-    return tools
+    from . import tool_registry
+    return tool_registry.definitions(turn)
 
 def json_instructions(turn, catalog=None):
     return ('\n此服务没有原生工具协议。请仅生成一份 JSON 对象，不要代码围栏。需要查业务时输出'

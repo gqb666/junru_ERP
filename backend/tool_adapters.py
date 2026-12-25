@@ -47,6 +47,7 @@ def register(turn, definitions, *, registry=None):
     from .agent_kernel import ToolRegistry, ToolSpec
 
     coordinators = {agent_team.NAME: delegate, shop_batch.NAME: batch}
+    catalog = getattr(turn, "tool_catalog", None)
     if registry is None:
         registry = ToolRegistry()
     for definition in definitions:
@@ -58,12 +59,17 @@ def register(turn, definitions, *, registry=None):
         if handler is None:
             def handler(session, values, key=name):
                 return dispatch(session, key, values)
+        descriptor = catalog.get(name) if catalog is not None else None
+        metadata = (dict(origin=descriptor.origin, group=descriptor.group,
+                         mutating=descriptor.mutating, approval=descriptor.approval, tags=descriptor.tags)
+                    if descriptor is not None else {})
         registry.register(ToolSpec(
             name, spec.get("description", "当前会话已授权工具"),
             spec.get("parameters", {"type": "object"}), handler,
             readonly=not writing and name not in agent_runtime.RUNTIME_WRITES,
             side_effect=writing or name in agent_runtime.extension_tools.WRITES or name in {developer.EDIT, developer.EXPORT, developer.SHELL},
             coordinates=name in coordinators,
+            **metadata,
         ))
     return registry
 
