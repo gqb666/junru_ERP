@@ -44,7 +44,9 @@ def test_optional_full_access_policy_unlocks_all_tools_and_data(web, provider):
 
     web.use("U0")
     assert web.c.get("/api/work/agent-policy").json()["full_access"] is False
-    assert web.c.put("/api/work/agent-policy", json={"full_access": True}).json()["full_access"] is True
+    changed = web.c.post("/api/work/agent-policy", json={"full_access": True})
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["full_access"] is True
     web.use("S01")
     with db.Session() as s:
         user = s.get(User, "S01")
@@ -53,7 +55,7 @@ def test_optional_full_access_policy_unlocks_all_tools_and_data(web, provider):
         assert shop_agent.allowed(user) == set(TOOLS)
         assert set(permissions.access(user).values()) == {"edit"}
     web.use("U0")
-    assert web.c.put("/api/work/agent-policy", json={"full_access": False}).json()["full_access"] is False
+    assert web.c.post("/api/work/agent-policy", json={"full_access": False}).json()["full_access"] is False
     web.use("S01")
     assert web.c.get("/api/work/agent-policy").status_code == 403
-    assert web.c.put("/api/work/agent-policy", json={"full_access": True}).status_code == 403
+    assert web.c.post("/api/work/agent-policy", json={"full_access": True}).status_code == 403

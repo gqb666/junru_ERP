@@ -278,7 +278,7 @@ def get_agent_policy(req:Request):
         return {"full_access":agent_policy.full_access(user)}
 
 
-@router.put("/agent-policy")
+@router.post("/agent-policy")
 def save_agent_policy(req:Request,d:dict):
     from . import agent_policy
     from .core import rights
