@@ -42,7 +42,12 @@ async def batch(turn, args, execution):
 
 
 def register(turn, definitions, *, registry=None):
-    """Bind each definition once, including tools which schedule nested reads."""
+    """Bind each definition once to a family handler.
+
+    The registry no longer stores one generic dispatcher for every tool: each
+    provider gets a closure for its own execution host. The model-facing
+    descriptor therefore and the kernel handler are registered together.
+    """
     from . import agent_team, developer, shop_batch
     from .agent_kernel import ToolRegistry, ToolSpec
 
@@ -56,9 +61,18 @@ def register(turn, definitions, *, registry=None):
         remote = turn.external.get(name)
         writing = bool(remote and not remote["spec"].get("readonly", False))
         handler = coordinators.get(name)
-        if handler is None:
+        if handler is None and remote:
             def handler(session, values, key=name):
                 return dispatch(session, key, values)
+        elif handler is None and name in turn.task.capabilities:
+            def handler(session, values, key=name):
+                return anyio.to_thread.run_sync(agent_runtime.run, turn, key, values, turn.task_records)
+        elif handler is None and name == table_details.TOOL:
+            def handler(session, values):
+                return anyio.to_thread.run_sync(table_details.previous_page, turn, values)
+        elif handler is None:
+            def handler(session, values, key=name):
+                return anyio.to_thread.run_sync(local_result, turn, key, values)
         descriptor = catalog.get(name) if catalog is not None else None
         metadata = (dict(origin=descriptor.origin, group=descriptor.group,
                          mutating=descriptor.mutating, approval=descriptor.approval, tags=descriptor.tags)

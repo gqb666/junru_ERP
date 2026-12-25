@@ -6,7 +6,7 @@ import json
 import re
 
 from jsonschema import Draft202012Validator
-from . import conversation_memory, workbook_revisions, office_tools, extension_tools
+from . import conversation_memory, workbook_revisions, office_tools, extension_tools, tool_handlers
 from . import knowledge,agent_tasks, ai_access, cloud, config, db, programs, agent_data, personal_memory,agent_intake,developer,agent_team
 from .core import Rule,need
 from . import shop_discovery as discovery
@@ -281,41 +281,26 @@ def script(turn,args,records):
                 files=[dict(name=v["name"],kind=v["kind"],size=v["size"]) for v in outputs])
 
 
+def _skill_script(turn,name,args,records):
+    from . import skill_hub
+    writing = skill_hub.side_effect(args["skill_name"])
+    try:
+        result = skill_hub.run(turn,args,records)
+    except Rule as exc:
+        if writing and exc.code in {"SKILL_FAILED","SKILL_OUTPUT"}:
+            turn.unknown_effect = True
+        raise
+    if not result.get("success"):
+        if writing:
+            turn.unknown_effect = True
+        raise Rule(f"技能脚本退出码 {result['exit_code']}。完整原始 stdout、stderr 和 HTTP 交互见 raw。",
+                   422,"SKILL_EXIT",raw=result)
+    return result | {"summary": f"已运行技能，生成 {len(result.get('files', []))} 个文件"}
+
+
 def run(turn,name,args,records):
     validate(turn,name,args)
-    if name in discovery.LABELS:return discovery.run(turn,name,args)
-    if name in extension_tools.LABELS:return extension_tools.run(turn, name, args)
-    if name in office_tools.LABELS:return office_tools.run(turn,name,args)
-    if name==capabilities.NAME:return capabilities.run(turn,args)
-    if name==conversation_memory.NAME:return conversation_memory.excerpt(turn,args,records)
-    if name == workbook_revisions.NAME:
-        return workbook_revisions.extend(turn, args)
-    if name==read_plan.NAME:return read_plan.run(turn,args,records)
-    if name==developer.SHELL:
-        from . import project_shell
-        return project_shell.run(turn,args,records)
-    if name=="run_skill_script":
-        from . import skill_hub
-        writing = skill_hub.side_effect(args["skill_name"])
-        try:
-            result = skill_hub.run(turn,args,records)
-        except Rule as exc:
-            if writing and exc.code in {"SKILL_FAILED","SKILL_OUTPUT"}:
-                turn.unknown_effect = True
-            raise
-        if not result.get("success"):
-            if writing:
-                turn.unknown_effect = True
-            raise Rule(f"技能脚本退出码 {result['exit_code']}。完整原始 stdout、stderr 和 HTTP 交互见 raw。",
-                       422,"SKILL_EXIT",raw=result)
-        return result | {"summary": f"已运行技能，生成 {len(result.get('files', []))} 个文件"}
-    if name in developer.LABELS:return developer.run(turn,name,args,records)
-    if name==agent_intake.NAME:return agent_intake.prepare(turn,args)
-    if name==personal_memory.REMEMBER:return personal_memory.remember(turn,args)
-    if name==agent_data.INSPECT:return agent_data.inspect(turn,args,records)
-    if name==PLAN:return plan(turn,args)
-    if name==SCRIPT:return script(turn,args,records)
-    raise Rule("未开放该操作。",403,"FORBIDDEN")
+    return tool_handlers.dispatch(turn,name,args,records)
 
 
 def can_inspect(u,flags,name):
@@ -354,3 +339,29 @@ def summary(name,data):
     if name==developer.SHELL:return data
     if name in discovery.LABELS:return data
     return {k:data[k] for k in ("summary","characters","truncated","engine","version","exit_code","passed") if k in data}
+
+
+# Provider modules register their executors once, next to their validators and
+# implementations. The generic dispatcher never grows another business branch.
+tool_handlers.register_many(discovery.LABELS, lambda turn,name,args,records: discovery.run(turn,name,args))
+tool_handlers.register_many(extension_tools.LABELS, lambda turn,name,args,records: extension_tools.run(turn,name,args))
+tool_handlers.register_many(office_tools.LABELS, lambda turn,name,args,records: office_tools.run(turn,name,args))
+tool_handlers.register(capabilities.NAME, lambda turn,name,args,records: capabilities.run(turn,args))
+tool_handlers.register(conversation_memory.NAME, lambda turn,name,args,records: conversation_memory.excerpt(turn,args,records))
+tool_handlers.register(workbook_revisions.NAME, lambda turn,name,args,records: workbook_revisions.extend(turn,args))
+tool_handlers.register(read_plan.NAME, lambda turn,name,args,records: read_plan.run(turn,args,records))
+
+
+def _project_shell(turn,name,args,records):
+    from . import project_shell
+    return project_shell.run(turn,args,records)
+
+
+tool_handlers.register(developer.SHELL, _project_shell)
+tool_handlers.register("run_skill_script", _skill_script)
+tool_handlers.register_many(developer.LABELS, lambda turn,name,args,records: developer.run(turn,name,args,records))
+tool_handlers.register(agent_intake.NAME, lambda turn,name,args,records: agent_intake.prepare(turn,args))
+tool_handlers.register(personal_memory.REMEMBER, lambda turn,name,args,records: personal_memory.remember(turn,args))
+tool_handlers.register(agent_data.INSPECT, lambda turn,name,args,records: agent_data.inspect(turn,args,records))
+tool_handlers.register(PLAN, lambda turn,name,args,records: plan(turn,args))
+tool_handlers.register(SCRIPT, lambda turn,name,args,records: script(turn,args,records))
