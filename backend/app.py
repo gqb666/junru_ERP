@@ -163,6 +163,8 @@ def state(req:Request,month:str='',owner:str='',team:str='',channel:str=''):
         chosen=month or ws.options.get("show_month") or day()[:7]
         view=reports.get_view(s,u,chosen,owner,team,channel)
         info,p=admin.effective(s,u)
+        from . import agent_policy
+        view["agent_policy"]={"full_access":agent_policy.full_access(u)}
         grants=rights(u)
         if "admin" in grants:view["permissions"]=permissions.editor(u)
         view.update(skills.snapshot(s,u,info))

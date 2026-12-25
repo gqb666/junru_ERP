@@ -415,8 +415,12 @@ export function assistantId(channel:AgentChannel,profile:string){
 function availableAssistants(d:Snapshot):AssistantOption[]{
  const list:AssistantOption[]=[]
  const allowed=(route:AgentChannel)=>d.rights.includes(route==='agent1688'?'shop_chat':'chat')
- if(allowed('chat'))list.push({id:'chat',name:'通用助手',route:'chat'})
- if(allowed('agent1688'))list.push({id:'agent1688',name:'1688 经营助手',route:'agent1688'})
+ if(d.agent_policy?.full_access){
+  if(allowed('chat')||allowed('agent1688'))list.push({id:'chat',name:'默认智能体',route:'chat'})
+ }else{
+  if(allowed('chat'))list.push({id:'chat',name:'通用助手',route:'chat'})
+  if(allowed('agent1688'))list.push({id:'agent1688',name:'1688 经营助手',route:'agent1688'})
+ }
  for(const item of d.personal){
   if(item.kind!=='agent'||!usableAsset(item)||!allowed(item.channel||'chat'))continue
   list.push({id:'profile:'+item.id,name:item.name,route:item.channel||'chat'})

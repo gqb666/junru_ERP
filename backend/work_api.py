@@ -271,25 +271,28 @@ def can_sync(u):
 @router.get("/agent-policy")
 def get_agent_policy(req:Request):
     from . import agent_policy
-    from .core import rights
+    from .core import rights, ROLES
     with db.Session() as s:
         user=auth.current(req,s)
         need(user.role in ("owner","admin") and "admin" in rights(user),"没有智能体策略管理权限。",403,"FORBIDDEN")
-        return {"full_access":agent_policy.full_access(user)}
+        return {"full_access":agent_policy.full_access(user),"roles":list(ROLES)}
 
 
 @router.post("/agent-policy")
 def save_agent_policy(req:Request,d:dict):
     from . import agent_policy
-    from .core import rights
-    only(d,("full_access",))
+    from .core import rights, ROLES
+    only(d,("full_access","roles"))
     need(type(d.get("full_access")) is bool,"full_access 必须是布尔值。",422,"TASK_INPUT")
+    roles=d.get("roles",list(ROLES))
+    need(isinstance(roles,list) and all(isinstance(role,str) and role in ROLES for role in roles)
+         and len(roles)==len(set(roles)),"roles 必须是有效的角色列表。",422,"TASK_INPUT")
     with db.write() as (s,workspace):
         user=auth.current(req,s)
         need(user.role in ("owner","admin") and "admin" in rights(user),"没有智能体策略管理权限。",403,"FORBIDDEN")
-        workspace.options={**workspace.options,"agent_policy":{"full_access":d["full_access"]}}
+        workspace.options={**workspace.options,"agent_policy":{"full_access":d["full_access"],"roles":list(roles)}}
         trace(s,user,"更新智能体策略","full_access","开启" if d["full_access"] else "关闭")
-        return {"full_access":agent_policy.full_access(user)}
+        return {"full_access":agent_policy.full_access(user),"roles":list(roles)}
 
 @router.get("/playbooks")
 def playbook_list(req:Request):

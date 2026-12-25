@@ -14,4 +14,8 @@ def settings(user):
 
 def full_access(user):
     """Default agent may use every registered tool and all workspace data."""
-    return settings(user).get("full_access") is True
+    value = settings(user)
+    if value.get("full_access") is not True:
+        return False
+    roles = value.get("roles")
+    return not roles or user.role in roles

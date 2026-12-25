@@ -89,6 +89,7 @@ export interface Snapshot{
  assistant_policy?:{version:number;concurrency:{default:number;maximum:number;users:Record<string,number>};features:{id:string;title:string;help:string;group:string;action:boolean;locked?:boolean;needs_query?:boolean;channel?:'agent1688';allowed_roles?:Role[]}[];defaults:Record<Role,Record<string,boolean>>;roles:Record<Role,Record<string,boolean>>;users:Record<string,Record<string,boolean>>;manageable:Role[];limits:Record<Role,Record<string,string>>;user_limits:Record<string,Record<string,string>>}
  mcp_catalog?:{id:string;title:string;description:string;fields:string[];required?:string[];category?:string;draft:boolean;mode?:string}[]
  assistant_rights:Right[];skills:Skill[];office_skills?:Pick<Skill,'id'|'name'|'description'>[];skill_tools:{id:string;title:string}[];chat_scope:string;shop_chat_scope?:string
+  agent_policy?:{full_access:boolean}
  access:Record<string,Level>
  permissions?:{version:number,tables:{id:string,title:string,group:string,help?:string}[],defaults:Record<Role,Record<string,Level>>,roles:Record<Role,Record<string,Level>>,manageable:Role[]}
  notes:Record<string,{text:string,version:number,author:string,at:string}>
