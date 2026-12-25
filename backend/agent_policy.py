@@ -14,7 +14,12 @@ def settings(user):
 
 def full_access(user):
     """Default agent may use every registered tool and all workspace data."""
-    value = settings(user)
+    try:
+        value = settings(user)
+    except Exception:
+        # Detached test doubles and service accounts without a live workspace
+        # never receive the opt-in privilege.
+        return False
     if value.get("full_access") is not True:
         return False
     roles = value.get("roles")
