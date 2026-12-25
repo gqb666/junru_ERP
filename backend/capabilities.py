@@ -21,28 +21,20 @@ def run(turn,args):
     with db.Session() as s:
         u=turn.verify(s)
         bound = bool(getattr(turn, "knowledge", None) and turn.knowledge.public)
-        if "read_skill_file" in turn.allowed and not bound:
-            from . import agent_space
-            for skill in agent_space.skills_for(s, u):
-                if skill["channel"] != ("agent1688" if turn.shop else "chat"):
-                    continue
-                line = " ".join((skill["id"], skill["name"], skill["description"])).casefold()
-                if all(term in line for term in terms):
-                    results.append(dict(kind="skill", name="read_skill_file", id=skill["id"],
-                                        title=skill["name"], status="ready", source="custom"))
         if {"search_skills","load_skill"}<=turn.allowed and "library" in ai_access.flags(u):
             if bound:
                 from . import knowledge
                 guides = knowledge.guide(turn, "search_skills", {"query":query, "limit":8})
-            elif turn.shop:guides=shop_agent.guides(u,query,limit=8)
-            else:guides=playbooks.list_for(s,u,query,limit=8)
-            for g in guides["items"]:
-                results.append(dict(kind="skill",name="load_skill",id=g["id"],title=g["title"],mode=g["mode"]))
-            seen={x["id"] for x in results}
-            for g in (() if bound else skill_hub.available(s,u)):
-                line=" ".join((g["id"],g["name"],g["description"])).casefold()
-                if g["id"] not in seen and all(term in line for term in terms):
-                    results.append(dict(kind="skill",name="load_skill",id=g["id"],title=g["name"],mode=g["access"],source=g["source"],status=g["status"],missing=g["missing"]))
+                skills=guides["items"]
+            else:
+                from . import skill_registry
+                skills=skill_registry.search_items(s,u,query,shop=turn.shop,limit=10000)["items"]
+            for g in skills:
+                row=dict(kind="skill",name=g.get("load_with","load_skill"),id=g["id"],
+                         title=g.get("title",g.get("name",g.get("id"))))
+                for key in ("mode","source","status","missing","channel"):
+                    if key in g:row[key]=g[key]
+                results.append(row)
     catalog=getattr(turn,"tool_catalog",None) or tool_registry.build_catalog(turn)
     for descriptor in catalog:
         key=descriptor.name

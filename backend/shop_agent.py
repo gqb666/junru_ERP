@@ -177,11 +177,12 @@ def selected(u,key):
                 version=config.hash_body([msg,info["tools"],row.get("version")]),builtin=False)
 
 def guide_call(u,name,args,session=None):
-    from . import skill_hub
+    from . import skill_registry
     if name == "search_skills":
-        legacy = guides(u, args.get("query", ""), 0, 10000)["items"]
-        return skill_hub.search(session, u, args, legacy)
-    return skill_hub.read_guide(session, u, args, lambda:_legacy_guide(u,args))
+        return skill_registry.search(session,u,args.get("query",""),shop=True,
+                                     limit=args.get("limit",10),offset=args.get("offset",0))
+    return skill_registry.load(session,u,args["id"],offset=args.get("offset",0),
+                               reference=args.get("reference",""),shop=True)
 
 
 def _legacy_guide(u,args):

@@ -444,7 +444,13 @@ class Turn:
                     try:
                         code=skill_hub.get(candidate.removeprefix("guide:"), user=u)["id"]
                     except Rule:
-                        code=playbooks.chat_guide_id(s,u,candidate,self.shop)
+                        try:
+                            code=playbooks.chat_guide_id(s,u,candidate,self.shop)
+                        except Rule:
+                            from . import skill_registry
+                            code=skill_registry.personal_id(s,u,candidate.removeprefix("guide:"),self.shop)
+                            if not code:
+                                raise
             raw={**raw,"id":code}
             if key!="id":raw.pop(key)
             check(name,raw)

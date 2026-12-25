@@ -97,11 +97,12 @@ def run(s,u,tool,args):
         return native_jobs.run(s,u,tool,args)
     if tool in REPORTS:return report(s,u,tool,args)
     if tool in ("search_skills","load_skill"):
-        from . import playbooks,skill_hub
+        from . import skill_registry
         if tool == "search_skills":
-            legacy = playbooks.list_for(s,u,args.get("query",""),0,10000)["items"]
-            return skill_hub.search(s, u, args, legacy)
-        return skill_hub.read_guide(s, u, args, lambda:playbooks.read_page(s,u,args["id"],args.get("offset",0)))
+            return skill_registry.search(s,u,args.get("query",""),shop=False,
+                                         limit=args.get("limit",10),offset=args.get("offset",0))
+        return skill_registry.load(s,u,args["id"],offset=args.get("offset",0),
+                                   reference=args.get("reference",""),shop=False)
     if tool=="list_files":
         files=artifacts.listing(u);i=args.get("offset",0)
         return dict(items=[artifacts.public(x) for x in files[i:i+args.get("limit",10)]],total=len(files))
