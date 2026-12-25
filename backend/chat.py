@@ -63,7 +63,7 @@ def chosen_skill(u,items,flags,key,shop=False):
             need(office in office_tools.enabled(u,flags),"此办公技能未授权或已停用。",403,"FORBIDDEN")
         need(office or {"library", "playbooks", "query"} <= flags and "load_skill" in allowed,
              "当前账号没有使用目录技能的权限。", 403, "FORBIDDEN")
-        return skill_hub.selection(u, flags, key[4:])
+        return skill_hub.selection(u, flags, key[4:], "agent1688" if shop else "chat")
     if key.startswith("guide:"):
         from . import agent_policy
         if shop and not agent_policy.full_access(u):return shop_agent.selected(u,key)

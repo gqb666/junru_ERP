@@ -1,6 +1,6 @@
 """Unified local/official skill discovery, encrypted credentials and execution."""
 from __future__ import annotations
-import json, os, re, subprocess, sys, tempfile
+import hashlib, json, os, re, subprocess, sys, tempfile
 from pathlib import Path
 from . import artifacts, config, permissions, db, runtime_env, skill_catalog, skill_manifest
 from .core import Rule, need, rights, txt
@@ -78,9 +78,23 @@ def scan(root=None, configured_keys=(), disabled=()):
     return sorted(rows.values(), key=lambda x: (x["source"],x["id"]))
 
 
-def available(s, user, store=""):
+def available(s, user, store="", channel=None):
     return [row for row in scan(configured_keys=configured_keys(s,user,store), disabled=disabled_for(user))
-            if row["status"] != "disabled"]
+            if row["status"] != "disabled" and (not channel or row.get("channel", "all") in ("all", channel))]
+
+
+def revision(item):
+    """Content-addressed revision for selection and stale-session checks."""
+    base=Path(item["path"])
+    files={}
+    for rel in sorted(set(skill_catalog.registered_files(base, references=False))
+                      | set(skill_catalog.registered_files(base, references=True))):
+        path=base/rel
+        files[rel]=hashlib.sha256(path.read_bytes()).hexdigest()
+    files["SKILL.md"]=hashlib.sha256((base/"SKILL.md").read_bytes()).hexdigest()
+    return config.hash_body([item["id"],item.get("access"),item.get("credentials",[]),
+                             item.get("entrypoints",[]),item.get("network",False),
+                             item.get("side_effect",False),item.get("required_tools",[]),files])
 
 
 def get(skill_name, *, user=None):
@@ -90,16 +104,17 @@ def get(skill_name, *, user=None):
     return item
 
 
-def selection(user, flags, sid):
+def selection(user, flags, sid, channel=None):
     """Resolve a user's explicit choice, without promoting SKILL.md into system instructions."""
     item = get(sid, user=user)
+    if channel:
+        need(item.get("channel", "all") in ("all", channel), "此技能不属于当前智能体。", 403, "FORBIDDEN")
     need(not item["credentials"] or "shop" in flags, "当前账号无法使用这项店铺技能。", 403, "FORBIDDEN")
     # Resolve by registered identifier every time, including after an approval.
     # The actual document remains a normal load_skill result. Script access,
     # merchant scope, credentials and confirmation stay with their own tools.
     doc = Path(item["path"]) / "SKILL.md"
-    version = config.hash_body([sid, item["access"], item["credentials"],
-                                doc.read_text(encoding="utf-8-sig", errors="replace")])
+    version = revision(item)
     from .office_tools import SKILLS
     if sid in SKILLS:
         return dict(id="hub:" + sid, name=item["name"][:50], content=load(sid,item=item)["guide"],

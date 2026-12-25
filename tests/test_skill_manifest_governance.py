@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from backend import skill_manifest
+from backend import skill_hub, skill_manifest
 
 
 def test_checked_in_manifest_declares_runtime_expectations():
@@ -35,3 +35,11 @@ def test_invalid_manifest_fields_fail_closed(patch):
 def test_duplicate_manifest_ids_are_rejected():
     with pytest.raises(ValueError):
         skill_manifest.validate({"skills": [{"id": "demo"}, {"id": "demo"}]})
+
+
+def test_skill_revision_covers_manifest_and_content_metadata():
+    row = next(item for item in skill_hub.scan() if item["id"] == "1688-common-html-report-generator")
+    first = skill_hub.revision(row)
+    assert first == skill_hub.revision(dict(row))
+    changed = dict(row, network=not row["network"])
+    assert skill_hub.revision(changed) != first

@@ -56,13 +56,13 @@ def search_items(s, u, query="", *, shop=False, limit=1000, offset=0, store=""):
 
     # Hub is executable and is the canonical provider when two historical
     # sources used the same id.
-    for item in skill_hub.available(s, u, store):
+    channel = "agent1688" if shop else "chat"
+    for item in skill_hub.available(s, u, store, channel):
         line = " ".join((item["id"], item["name"], item["description"], item.get("category", ""))).casefold()
         if all(term in line for term in terms):
             rows[item["id"]] = _hub_item(item)
 
     for item in agent_space.skills_for(s, u):
-        channel = "agent1688" if shop else "chat"
         if item.get("channel", "chat") != channel:
             continue
         row = _personal_item(item, terms)
@@ -129,6 +129,8 @@ def load(s, u, identifier, *, offset=0, reference="", shop=False):
     except Rule:
         hub = None
     if hub is not None:
+        if hub.get("channel", "all") not in ("all", "agent1688" if shop else "chat"):
+            raise Rule("此技能不属于当前智能体。", 403, "FORBIDDEN")
         return skill_hub.load(sid, offset, reference, item=hub)
 
     personal = _personal_skill(s, u, sid, shop)
