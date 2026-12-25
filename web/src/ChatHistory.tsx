@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from 'react'
+import {useEffect,useRef,useState,type ReactNode} from 'react'
 import {ChevronDown,History,PanelLeftClose,Pin,RotateCcw,Search,Store,UserRound,X} from 'lucide-react'
 import {SessionMenu} from './SessionMenu'
 import {useApp,when} from './domain'
@@ -26,7 +26,7 @@ export function AgentAvatar({role}:{role:AssistantOption}){
  return <span className={'agent-face tone-'+tint} aria-hidden>{Array.from(role.name)[0]||<UserRound size={14}/>}</span>
 }
 
-export function ChatHistory({modal}:{modal:boolean}){
+export function AgentPanel({modal,children}:{modal:boolean;children:ReactNode}){
  const chat=useConversation()
  const {data}=useApp()
  const {small,close,open,uploads,visit,setDrawer,draft}=useWorkspace()
@@ -54,18 +54,25 @@ export function ChatHistory({modal}:{modal:boolean}){
   try{localStorage.setItem(modeKey,next)}catch{/* The current tab still works. */}
  }
  useEffect(()=>{
-  if(!open)return
+  if(!open||!assistants.length)return
   const timer=window.setInterval(()=>tick(Date.now()),60000)
   return()=>window.clearInterval(timer)
- },[open])
+ },[open,assistants.length])
  useEffect(()=>{
   if(!open){confirm('');search('');find(false);return}
-  if(small)panel.current?.querySelector<HTMLButtonElement>('.rail-collapse')?.focus({preventScroll:true})
+  if(small&&panel.current){
+   panel.current.scrollTop=0
+   panel.current.querySelector<HTMLButtonElement>('.rail-collapse')?.focus({preventScroll:true})
+  }
  },[open,small])
  useEffect(()=>{
   if(!open||term||!visible)return
   const selected=panel.current?.querySelector<HTMLButtonElement>('.chat-thread[aria-current="true"]')
-  selected?.scrollIntoView({block:'nearest'})
+  const list=selected?.closest<HTMLElement>('.chat-history-list')
+  if(!selected||!list||list.scrollHeight<=list.clientHeight)return
+  const bounds=list.getBoundingClientRect(),item=selected.getBoundingClientRect()
+  if(item.top<bounds.top)list.scrollTop+=item.top-bounds.top
+  else if(item.bottom>bounds.bottom)list.scrollTop+=item.bottom-bounds.bottom
  },[open,activeId,chat.index.length,mode,term,visible])
  useEffect(()=>{if(searchOpen)box.current?.focus()},[searchOpen])
  useEffect(()=>{if(chat.busy){confirm('');search('');fold(prev=>prev.filter(k=>k!==activeRole))}},[chat.busy,activeRole])
@@ -106,17 +113,27 @@ export function ChatHistory({modal}:{modal:boolean}){
    </div>}
   </div>
  }
- return <div className="chat-rail" id="chat-history-panel" inert={!open}>
-  <aside ref={panel} className="chat-history unified-history" aria-label="会话历史" role={modal?'dialog':undefined}
+ const collapse=<IconBtn className="rail-collapse" label="收起智能体导航" onClick={close}
+  aria-expanded={open} aria-controls="chat-history-panel">
+  {small?<X size={18}/>:<PanelLeftClose size={16}/>}
+ </IconBtn>
+ return <div className="chat-rail" id="chat-history-panel" inert={!open} aria-hidden={!open||undefined}>
+  <aside ref={panel} className="chat-history unified-history" aria-label="智能体工作区" role={modal?'dialog':undefined}
    aria-modal={modal||undefined} onKeyDown={trap}>
+   {(small||!assistants.length)&&<header className="rail-head agent-pane-head">
+    <h2>智能体</h2>{collapse}
+   </header>}
+   {children}
+   {!!assistants.length&&<>
    <header className="rail-head">
     <h2>历史会话</h2>
     <IconBtn label="搜索会话" aria-expanded={searchOpen} onClick={()=>{search('');find(!searchOpen)}}>
      <Search size={16}/>
     </IconBtn>
-    <IconBtn className="rail-collapse" label="收起历史" onClick={close}>
-     {small?<X size={18}/>:<PanelLeftClose size={16}/>}
+    <IconBtn label="刷新历史" disabled={chat.loadingIndex} onClick={()=>{chat.refreshIndex();if(visible&&!chat.locked)chat.history()}}>
+     <RotateCcw size={14}/>
     </IconBtn>
+    {!small&&collapse}
    </header>
    <div className="rail-content">
    {searchOpen&&<div className="chat-search">
@@ -129,9 +146,6 @@ export function ChatHistory({modal}:{modal:boolean}){
      <button type="button" aria-pressed={mode==='assistant'} onClick={()=>changeMode('assistant')}>按助手</button>
      <button type="button" aria-pressed={mode==='recent'} onClick={()=>changeMode('recent')}>最近</button>
     </div>
-    <IconBtn label="刷新历史" disabled={chat.loadingIndex} onClick={()=>{chat.refreshIndex();if(visible&&!chat.locked)chat.history()}}>
-     <RotateCcw size={14}/>
-    </IconBtn>
    </div>
    <div className="chat-history-list" aria-label="全部对话">
     {chat.indexError&&<Notice kind="error">{chat.indexError}</Notice>}
@@ -157,6 +171,7 @@ export function ChatHistory({modal}:{modal:boolean}){
     </>}
    </div>
    </div>
+   </>}
   </aside>
  </div>
 }

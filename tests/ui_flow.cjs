@@ -40,7 +40,7 @@ async function run() {
     const show = (locator) => locator.waitFor({ state: "visible" })
     const heading = (name) => show(role("heading", name))
     const text = (name, scope = page) => scope.getByText(name, { exact: true })
-    const nav = page.getByRole("navigation")
+    const nav = page.getByRole("navigation",{name:"工作区导航"})
     const main = page.getByRole("main")
     const assistant = role("complementary", "智能录单助手")
     const parseAndWait = async (title) => {
@@ -342,9 +342,10 @@ async function run() {
     phase = "restore and confirm edited draft"
     await page.reload()
     await heading("销售台账")
-    const agents=nav.locator('.group-trigger').filter({hasText:/^智能体/})
-    if(await agents.getAttribute('aria-expanded')!=='true')await agents.click()
-    await click(/^录入草稿/, nav)
+    await click("智能体",nav)
+    const agents=page.getByRole('navigation',{name:'智能体导航'})
+    if(!await agents.isVisible())await click('打开智能体导航',main)
+    await click(/^录入草稿/, agents)
     await heading("录入草稿")
     await text("待确认", main).click()
     await heading("核对订单")

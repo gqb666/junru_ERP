@@ -31,7 +31,7 @@ async function assistant(chat,name){
  if(!await chat.locator('.chat-page').count()){
   const rail=chat.getByRole('navigation',{name:'工作区导航'})
   if(!await rail.isVisible())await click('切换侧边栏',chat)
-  await click('智能体对话',rail)
+  await click('智能体',rail)
  }
  await show(btn('切换助手',chat))
  if((await btn('切换助手',chat).innerText()).trim()!==name){
@@ -91,7 +91,7 @@ async function checkComparison(chat,input,save){
    await full.waitFor({state:'detached'})
  }
  await inspect('智能体完整指标')
- assert.equal(await btn('收起历史',chat).count(),1)
+ assert.equal(await btn('收起智能体导航',chat).count(),1)
  assert.equal(await btn('切换侧边栏',chat).count(),1)
  await chat.setViewportSize(mobile)
  await fit()
@@ -769,12 +769,12 @@ async function checkStoreSkill(chat,input,save){
 async function checkStudio(chat,input,save){
  phase='发布共享个人技能和撤回'
  await chat.setViewportSize(desktop)
- const nav=chat.getByRole('navigation')
+ const nav=chat.getByRole('navigation',{name:'智能体导航'})
  const editor=chat.locator('dialog.studio-dialog')
  const label=name=>editor.getByLabel(name,{exact:true})
  const record=name=>chat.locator('.studio-card').filter({hasText:name})
  const finish=async title=>{await click(title,editor);await editor.waitFor({state:'hidden'})}
- if(!await nav.isVisible())await click('切换侧边栏',chat)
+ if(!await nav.isVisible())await click('打开智能体导航',chat)
  await click('技能库',nav)
  await click('新建技能',chat)
  await label('技能名称').fill('项目周报')
@@ -958,7 +958,7 @@ async function checkStudio(chat,input,save){
  await show(chat.getByRole('heading',{name:'1688 智能体',exact:true}))
  await show(btn('新对话',chat))
  await click('新对话',chat)
- if(await btn('历史会话',chat).isVisible())await click('历史会话',chat)
+ if(await btn('打开智能体导航',chat).isVisible())await click('打开智能体导航',chat)
  const scope=chat.locator('.rail-group').filter({has:btn('1688 经营助手',chat)})
  await show(scope)
  assert.doesNotMatch(await scope.innerText(),/查产品资料库里的示例型号/)
@@ -971,7 +971,7 @@ async function checkStudio(chat,input,save){
 }
 async function checkBackgroundChat(chat,input,save){
  phase='生成中切换台账与智能体'
- const rail=chat.getByRole('navigation'),title='核对三店的广告询盘'
+ const rail=chat.getByRole('navigation',{name:'工作区导航'}),title='核对三店的广告询盘'
  const partial=chat.getByText(/三店投放数据已查到/).last()
  const current=chat.locator('.chat-thread[aria-current=true]')
  const ring=chat.locator('.chat-thread-spinner')
@@ -1027,10 +1027,10 @@ async function checkBackgroundChat(chat,input,save){
  await show(chat.locator('.chat-turn').nth(1).getByText(/三店投放数据已查到/))
  await running(title)
  await chat.setViewportSize(mobile)
- await click('历史会话',chat)
+ await click('打开智能体导航',chat)
  await running(title)
  await save('手机追问进行中')
- await click('收起历史',chat)
+ await click('收起智能体导航',chat)
  await chat.setViewportSize(desktop)
  await assistant(chat,'通用助手')
  await show(chat.locator('.chat-markdown'))
@@ -1207,7 +1207,7 @@ async function run(){
    page=await ctx.newPage()
    page.setDefaultTimeout(5200)
    page.on('pageerror',()=>errors.push(id+' UI exception'))
-   nav=page.getByRole('navigation')
+   nav=page.getByRole('navigation',{name:'工作区导航'})
    main=page.getByRole('main')
    await page.goto(origin+'/')
    await page.getByPlaceholder('输入员工账号').fill(members[key].username)
@@ -1268,7 +1268,7 @@ async function run(){
      const shopAccess=['P01','B01','U0'].includes(key)
      assert.equal(s.assistant_rights.includes('shop_chat'),shopAccess)
      assert.equal((await ctx.request.get(origin+'/api/chat/1688/history')).status(),shopAccess?200:403)
-     const rail=chat.getByRole('navigation')
+     const rail=chat.getByRole('navigation',{name:'工作区导航'})
      if(shopAccess){
        await assistant(chat,'1688 经营助手')
        await show(chat.getByRole('heading',{name:'1688 智能体',exact:true}))

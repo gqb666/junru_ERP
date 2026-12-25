@@ -3,6 +3,7 @@ import {ArrowDownLeft,ArrowRight,ArrowUpRight,BadgeCheck,CheckCheck,ChevronRight
 import {useApp,unique,cash,sum,isMatch,pct,when,origins} from './domain'
 import {Btn,Empty,Find,Metric,PageTitle,Pair,Protected,Select,SmartBtn,StateTag,Table,Tabs,Notice,AssistantMark,PendingMonths} from './ui'
 import {inquiryPlatforms} from './Editors'
+import {WorkspaceTitle} from './Workspace'
 
 export function Inquiries(){
  const {data:d,show,can,staff}=useApp()
@@ -120,8 +121,12 @@ export function Drafts(){
  const [tab,set]=useState("待确认")
  const visible=d.drafts.filter(i=>i.status===tab)
  return <>
- <PageTitle title="录入草稿" sub={can('draft')?undefined:'只读'}>{can('entry')&&<Btn variant="primary" onClick={()=>assistant('auto')}><AssistantMark size={18}/>智能录入</Btn>}</PageTitle>
- <section className="card"><div className="tabbar"><Tabs value={tab} on={set} items={['待确认','已确认','已放弃'].map(s=>[s,s+' '+d.drafts.filter(i=>i.status===s).length])}/><span className="muted">仅本人可见</span></div>
+ <WorkspaceTitle title="录入草稿">
+  {!can('draft')&&<small>只读</small>}
+  {can('entry')&&<Btn variant="primary" onClick={()=>assistant('auto')}><AssistantMark size={18}/>智能录入</Btn>}
+ </WorkspaceTitle>
+ <div className="directory-body">
+ <section className="draft-list"><div className="tabbar"><Tabs value={tab} on={set} items={['待确认','已确认','已放弃'].map(s=>[s,s+' '+d.drafts.filter(i=>i.status===s).length])}/><span className="muted">仅本人可见</span></div>
  <Table rows={visible} rowKey={r=>r.id} onRow={r=>{
   if(r.status==='已确认'&&r.result)show(r.kind,r.result.ids[0])
   else assistant(r.kind,r.id)
@@ -131,5 +136,5 @@ export function Drafts(){
  {title:'记录',render:r=>r.count+' 条'},{title:'来源',render:r=>origins[r.origin]},
  {title:'解析方式',render:r=>r.model_name},{title:'状态',render:r=><StateTag>{r.status}</StateTag>},
  {title:'',render:r=><ChevronRight size={15}/>,cl:'chev-col'}]} empty={<Empty title={'没有'+tab+'的草稿'} help="解析结果可在这里继续核对"/>}/>
- </section><div className="footline"><span><Info size={14}/>只保留提取字段。未确认的草稿不计入任何报表。</span></div></>
+ </section><div className="footline"><span><Info size={14}/>只保留提取字段。未确认的草稿不计入任何报表。</span></div></div></>
 }

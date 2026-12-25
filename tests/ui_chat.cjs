@@ -10,15 +10,17 @@ module.exports=async function({page,nav,main,role,show,click,heading,text,captur
   }
   const desktop={width:1440,height:940}
   await page.setViewportSize(desktop)
-  await group(/^智能体/,true)
-  await click('智能体对话',nav)
+  await click('智能体',nav)
+  const agentNav=page.getByRole('navigation',{name:'智能体导航'})
+  await show(agentNav)
+  assert.equal(await role('button','智能体对话',nav).count(),0)
   await heading('业务聊天')
   await show(main.getByText('还没有分配聊天模型'))
   await show(role('button','配置模型',main))
   assert.equal(await main.locator('.chat-compose, .chat-tool, input[type=checkbox]').count(),0)
   await assertBounds()
   console.log('OK  no assigned model → setup instead of local query')
-  await click('MCP 接入',nav)
+  await click('MCP 接入',agentNav)
   await heading('MCP 接入')
   await click('令牌与工具',main)
   const catalog=main.locator('.mcp-directory')
@@ -30,7 +32,7 @@ module.exports=async function({page,nav,main,role,show,click,heading,text,captur
   await assertBounds()
   await capture('MCP工具查询')
 
-  await click('技能库',nav)
+  await click('技能库',agentNav)
   await heading('技能库')
   const card=name=>main.locator('article.resource-row').filter({hasText:name})
   const dialog=page.locator('dialog.studio-dialog[open]')
@@ -97,6 +99,6 @@ module.exports=async function({page,nav,main,role,show,click,heading,text,captur
   await group(/^系统设置/,true)
   await click('角色权限',nav)
   await heading('角色权限')
-  await group(/^智能体/,false)
+  await agentNav.waitFor({state:'detached'})
   console.log('OK  private skill · scoped import rejected · import SKILL.md · publish · disable · cancel deletion · recycle · restore')
 }

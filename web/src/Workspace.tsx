@@ -1,5 +1,5 @@
 import {createContext,useContext,useEffect,useLayoutEffect,useMemo,useRef,useState,type ReactNode,type SetStateAction} from 'react'
-import {ArrowLeft,History} from 'lucide-react'
+import {ArrowLeft,PanelLeftOpen} from 'lucide-react'
 import type {SenderRef} from '@ant-design/x/es/sender'
 import {type AgentChannel,type Asset,type OutputFile,type Route,useApp} from './domain'
 import {type ConversationItem,useConversation} from './useConversation'
@@ -7,8 +7,6 @@ import {useChatFiles,type MessageFile} from './ChatFiles'
 import {IconBtn} from './ui'
 
 const narrow='(max-width: 1080px)'
-const directories:Route[]=['studio','agents','skills','tasks','files']
-export const isDirectory=(r:Route)=>directories.includes(r)
 export const isConversation=(r:Route)=>r==='chat'||r==='agent1688'
 
 type Draft={text:string;skill:string;skillName?:string;files:MessageFile[]}
@@ -156,12 +154,12 @@ export function useWorkspace(){
 }
 
 export function RailButton(){
- const label='历史会话'
+ const label='打开智能体导航'
  const {opener,setOpen,open}=useWorkspace()
  if(open)return null
  return <button type="button" className="icon-btn history-reveal" ref={opener}
   aria-label={label} title={label} aria-expanded={open} aria-controls="chat-history-panel"
-  onClick={()=>setOpen(true)}><History size={18}/></button>
+  onClick={()=>setOpen(true)}><PanelLeftOpen size={18}/></button>
 }
 
 export function WorkspaceTitle({title,children}:{title:string;children?:ReactNode}){
@@ -169,7 +167,7 @@ export function WorkspaceTitle({title,children}:{title:string;children?:ReactNod
  const {back}=useWorkspace()
  return <header className="workspace-title">
   <div className="workspace-heading">
-   {assistant&&<RailButton/>}
+   <RailButton/>
    {assistant&&<IconBtn label="返回对话" title={'返回'+assistant.name} onClick={back}><ArrowLeft size={18}/></IconBtn>}
    <h1>{title}</h1>
   </div>

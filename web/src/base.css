@@ -100,15 +100,12 @@ label.checkbox{display:flex;align-items:flex-start;gap:9px;font-size:13px;line-h
 .navigation-item{display:flex;align-items:center;position:relative;isolation:isolate;border-radius:8px}
 .navigation-item+.navigation-item{margin-top:2px}
 .links .navigation-link{flex:1;min-width:0;margin:0}
-.links .navigation-link:has(+.navigation-action){padding-right:2px}
-.links .navigation-action{
- flex:none;width:29px;height:29px;margin:0 6px 0 0;padding:0;justify-content:center;
- border-radius:6px;color:#d0e2e9
+.agent-entry.group-trigger{border-radius:12px}
+.agent-entry.group-trigger[aria-current=page]{
+ background:var(--brand-solid);color:#fff;border-color:transparent
 }
-.links .navigation-action:hover:not(:disabled){color:#fff;background:#ffffff26}
+.agent-entry.group-trigger:not([aria-current]):hover{color:#fff;background:#c7f1ff12}
 .navigation-item:has([aria-current]){background:var(--brand-solid);box-shadow:0 2px 6px #0e253222}
-.navigation-item:has([aria-current]) .navigation-action{color:white}
-.navigation-running{width:7px;height:7px;border-radius:50%;background:#72d5c6}
 .sidebar button:focus-visible{outline:2px solid #83e9d5;outline-offset:-2px}
 .links button:hover{background:#c7f1ff0d;color:#fff}
 .links button[aria-current]{color:#fff;font-weight:600}

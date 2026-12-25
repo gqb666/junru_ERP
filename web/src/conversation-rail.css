@@ -1,5 +1,4 @@
-/* Business navigation belongs to the app. The optional conversation list
-   only uses space inside the agent pane, below the existing toolbar. */
+/* Agent links and conversation history share the second column. */
 .workspace.agent-space{
  --rail:clamp(222px,17.6vw,270px);
  --rail-bg:var(--surface-soft);--rail-ink:var(--ink);--rail-faint:var(--muted);
@@ -31,13 +30,42 @@
  border-right:1px solid color-mix(in srgb,var(--rail-ink) 6%,transparent);
 }
 .unified-history button{color:inherit}
+.agent-links{
+ display:grid;gap:2px;flex:none;padding:14px 0;
+ border-bottom:1px solid var(--line)
+}
+.agent-link{
+ display:flex;align-items:center;gap:3px;color:var(--rail-ink);
+ border-radius:9px;padding-right:5px
+}
+.agent-link:hover{background:var(--rail-hover)}
+.agent-link:has([aria-current=page]){
+ background:var(--rail-focus);color:var(--rail-accent);font-weight:600
+}
+.agent-destination{
+ min-width:0;flex:1;display:flex;align-items:center;gap:10px;
+ min-height:36px;text-align:left;font-size:14px;padding:6px 4px 6px 11px;border-radius:9px
+}
+.agent-destination span{flex:1}
+.agent-destination svg{flex:none}
+.agent-destination b{
+ border-radius:6px;background:var(--rail-focus);color:var(--rail-accent);
+ font-size:11px;line-height:18px;text-align:center;min-width:19px;padding:0 5px
+}
+.agent-destination[aria-current] b{background:var(--panel)}
+.agent-links .agent-link .icon-btn{color:inherit;flex:none}
+.agent-links .agent-link .icon-btn:hover:not(:disabled){color:var(--rail-accent);background:var(--panel)}
+.navigation-running{width:7px;height:7px;border-radius:50%;background:var(--teal)}
+.agent-space .agent-pane-head+.agent-links{padding-top:0}
 .unified-history button:focus-visible{outline:2px solid var(--teal);outline-offset:-2px}
 .unified-history .rail-head,.rail-options,.rail-group-title{display:flex;align-items:center;min-width:0}
-.rail-head{height:66px;flex:none;padding:0 2px 0 10px;gap:3px}
-.rail-head h2{font-size:15px;font-weight:600;flex:1}
+.rail-head{height:49px;flex:none;padding:4px 3px 0 10px;gap:1px}
+.rail-head h2{font-size:14px;font-weight:600;flex:1;color:var(--rail-ink)}
+.agent-pane-head{height:51px;padding-top:0}
+.agent-pane-head h2{font-size:16px}
 .agent-space .rail-head .icon-btn{color:var(--rail-faint);width:30px;height:30px}
 .rail-group-title:hover,.unified-history .chat-history-item:hover{background:var(--rail-hover)}
-.rail-options{padding:6px 0 10px;gap:7px;flex:none}
+.rail-options{padding:0 1px 10px;flex:none}
 .rail-options>div{display:flex;background:var(--rail-focus);border-radius:10px;flex:1;padding:3px;gap:4px}
 .rail-options>div button{flex:1;min-height:28px;border-radius:7px;font-size:12.5px;color:var(--rail-faint)}
 .rail-options>div [aria-pressed=true]{color:var(--rail-ink);font-weight:600;background:var(--panel);box-shadow:0 1px 3px #00000009}
@@ -120,7 +148,9 @@
  .agent-space>.chat-rail{position:fixed;z-index:76}
  .workspace-mask{position:fixed;inset:0;z-index:75;background:#09131f70}
  .workspace-mask:active{transform:none}
- .agent-space .chat-history-item .chat-thread{min-height:39px}
+ .agent-space .chat-history-item .chat-thread,.agent-destination{min-height:39px}
+ .agent-links{padding-bottom:10px}
+ .agent-links .agent-link .icon-btn{width:35px;height:35px}
  .agent-space .unified-history .chat-history-item .session-more{width:32px;opacity:1}
  .agent-space .unified-history .chat-thread time{position:static;width:auto;font-size:11px;flex:none}
  .agent-space .unified-history .chat-thread strong{margin-right:0}
@@ -157,13 +187,16 @@
  }
  .chat-frame .chat-reading{flex-wrap:wrap;font-size:13px;gap:8px}
 }
-@media(max-height:710px){
- .rail-head{height:49px}
+@media(min-width:1081px) and (max-height:800px){
+ .agent-links{gap:1px;padding-block:9px}
+ .agent-destination{min-height:33px;font-size:13px}
+ .rail-head{height:43px}
 }
-@media(max-height:450px){
- .agent-space .rail-content{display:block;overflow:auto}
+@media(max-height:600px){
+ .agent-space .unified-history{overflow-y:auto;overscroll-behavior:contain}
+ .agent-space .rail-content{flex:none}
  .agent-space .chat-history-list{overflow:visible;margin-inline:0;padding-inline:0}
- .rail-options{padding-block:5px}
+ .agent-space .agent-pane-head{position:sticky;top:0;z-index:1;background:var(--rail-bg)}
 }
 @media(prefers-reduced-motion:reduce){
  .workspace.agent-space{transition:none}

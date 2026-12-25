@@ -1,15 +1,24 @@
 import {ReactNode,useState,useEffect,useLayoutEffect,useRef} from 'react'
 import {motion,AnimatePresence} from 'motion/react'
 import {useConversation} from './useConversation'
-import {ChatHistory} from './ChatHistory'
+import {AgentPanel} from './ChatHistory'
 import {StudioDialog} from './Studio'
-import {isConversation,isDirectory,useWorkspace} from './Workspace'
+import {isConversation,useWorkspace} from './Workspace'
 import {ExportButton} from './WorkChart'
 import {ListChecks,Sun,Moon,Bot,Megaphone,ChartNoAxesCombined,Store,FolderClosed,MessagesSquare,Blocks,Shield,BookOpen,BriefcaseBusiness,ChartColumn,ChevronDown,ChevronRight,ClipboardCheck,Coins,FileClock,Files,History,KeyRound,Layers,LogOut,MessageSquareText,Network,PanelLeft,Plug,Plus,RefreshCw,Search,ShieldCheck,Settings2,SlidersHorizontal,SquarePen,Table2,Target,UserRoundCog,Users,Wallet,X,type LucideIcon} from 'lucide-react'
 import {usableAsset,Route,Right,useApp,Snapshot,isMatch,Staff,asMsg,api,cash} from './domain'
 import {Btn,IconBtn,AssistantMark,Mark,useAway,Empty,Input,Field,FormError,Notice} from './ui'
 
 type Page={id:Route;title:string;icon:LucideIcon;right:Right}
+const agentGroup={id:'agent',title:'智能体',icon:Network,pages:[
+  {id:'chat',title:'智能体对话',icon:MessagesSquare,right:'chat'},
+  {id:'studio',title:'我的智能体',icon:Network,right:'personal'},
+  {id:'tasks',title:'任务中心',icon:ListChecks,right:'personal'},
+  {id:'files',title:'我的文件',icon:FolderClosed,right:'personal'},
+  {id:'skills',title:'技能库',icon:Blocks,right:'personal'},
+  {id:'drafts',title:'录入草稿',icon:Files,right:'view_drafts'},
+  {id:'agents',title:'MCP 接入',icon:Plug,right:'personal'}
+] satisfies Page[]}
 export const collections:{id:string;title:string;icon:LucideIcon;pages:Page[]}[]=[
  {id:'sales',title:'业务工作台',icon:BriefcaseBusiness,pages:[
   {id:'inquiries',title:'运营询盘',icon:MessageSquareText,right:'view_inquiries'},
@@ -25,14 +34,7 @@ export const collections:{id:string;title:string;icon:LucideIcon;pages:Page[]}[]
   {id:'approval',title:'订单审核',icon:ClipboardCheck,right:'view_approval'},
   {id:'plans',title:'目标与预算',icon:Target,right:'view_plan'},
   {id:'insights',title:'经营总览',icon:ChartColumn,right:'overview'}]},
- {id:'agent',title:'智能体',icon:Network,pages:[
-  {id:'chat',title:'智能体对话',icon:MessagesSquare,right:'chat'},
-  {id:'studio',title:'我的智能体',icon:Network,right:'personal'},
-  {id:'tasks',title:'任务中心',icon:ListChecks,right:'personal'},
-  {id:'files',title:'我的文件',icon:FolderClosed,right:'personal'},
-  {id:'skills',title:'技能库',icon:Blocks,right:'personal'},
-  {id:'drafts',title:'录入草稿',icon:Files,right:'view_drafts'},
-  {id:'agents',title:'MCP 接入',icon:Plug,right:'personal'}]},
+ agentGroup,
  {id:'admin',title:'系统设置',icon:Settings2,pages:[
   {id:'connections',title:'平台连接',icon:Plug,right:'admin'},
   {id:'models',title:'模型配置',icon:SlidersHorizontal,right:'admin'},
@@ -50,20 +52,47 @@ export function firstPage(d:Snapshot):Route{
 }
 const narrowNavigation='(max-width: 880px)'
 
-function Sidebar({mobile,expanded,historyModal,close}:{
+function AgentNavigation({entries}:{entries:Page[]}){
+ const {data,route,go}=useApp()
+ const {back,newChat,uploads,launchEditor,setDrawer}=useWorkspace()
+ const {locked,busy}=useConversation()
+ const active=isConversation(route)?'chat':route
+ function visit(page:Page){
+  if(page.id==='chat')back()
+  else go(page.id,undefined,()=>setDrawer(false))
+ }
+ return <nav className="agent-links" aria-label="智能体导航">
+  {entries.map(page=>{
+   const current=page.id===active
+   const start=page.id==='chat'
+   const pending=page.id==='drafts'?data.drafts.filter(item=>item.status==='待确认').length:0
+   return <div className="agent-link" key={page.id}>
+    <button type="button" className="agent-destination" aria-current={current?'page':undefined}
+     aria-busy={start&&busy||undefined} onClick={()=>visit(page)}>
+     <page.icon size={16}/><span>{page.title}</span>
+     {pending>0&&<b>{pending}</b>}
+     {start&&busy&&!current&&<i aria-hidden="true" className="navigation-running" title="对话执行中"/>}
+    </button>
+    {start&&<IconBtn label="新任务" disabled={locked||uploads.uploading} onClick={newChat}><SquarePen size={15}/></IconBtn>}
+    {page.id==='studio'&&<IconBtn label="快速新建智能体" onClick={()=>launchEditor()}><Plus size={16}/></IconBtn>}
+   </div>
+  })}
+ </nav>
+}
+
+function Sidebar({mobile,expanded,historyModal,close,group,agentEntries}:{
  mobile:boolean;expanded:boolean;historyModal:boolean;close:()=>void
+ group?:string;agentEntries:Page[]
 }){
  const {data:d,route,go,can}=useApp()
- const {back,newChat,uploads,launchEditor}=useWorkspace()
- const {assistant,locked,busy}=useConversation()
- const activePage=isConversation(route)?'chat':route
- const group=collections.find(g=>g.pages.some(p=>p.id===activePage))?.id
- const [groups,expand]=useState(()=>new Set(['sales','agent',...(group?[group]:[])]))
+ const {back,open,setOpen}=useWorkspace()
+ const inAgent=group===agentGroup.id
+ const [groups,expand]=useState(()=>new Set(['sales']))
  const nav=useRef<HTMLElement>(null)
  const root=useRef<HTMLElement>(null)
  useEffect(()=>{
-  if(group)expand(prev=>prev.has(group)?prev:new Set(prev).add(group))
- },[group,route])
+  if(group&&!inAgent)expand(prev=>prev.has(group)?prev:new Set(prev).add(group))
+ },[group,inAgent,route])
  useEffect(()=>{
   if(!expanded)return
   if(mobile)root.current?.querySelector<HTMLButtonElement>('.mobile-show')?.focus({preventScroll:true})
@@ -87,9 +116,11 @@ function Sidebar({mobile,expanded,historyModal,close}:{
    return next
   })
  }
- function navigate(item:Page){
-  if(item.id==='chat')back()
-  else go(item.id)
+ function enterAgent(){
+  // A second click can reveal the agent navigation after it was collapsed.
+  if(inAgent&&!open)setOpen(true)
+  else if(agentEntries[0].id==='chat')back()
+  else go(agentEntries[0].id)
   close()
  }
  function onKey(e:React.KeyboardEvent){
@@ -105,32 +136,30 @@ function Sidebar({mobile,expanded,historyModal,close}:{
  const counts:Partial<Record<Route,number>>={
   deals:d.identity.role==='ops'&&can('verify_contracts')?d.contract_orders.filter(o=>o.signed_on.startsWith(d.month)&&!o.deal?.match?.verified).length:0,
   approval:d.review_orders.filter(o=>o.status==='待审核').length,
-  drafts:d.drafts.filter(i=>i.status==='待确认').length,
   clients:d.customers.filter(i=>i.stage==='待接收').length,
   inquiries:d.inquiries.filter(i=>i.status==='待核').length,
  }
  function link(page:Page){
-  const current=page.id===activePage
-  const add=page.id==='studio',start=page.id==='chat'&&!!assistant
   return <div className="navigation-item" key={page.id}>
-   <button type="button" className="navigation-link" aria-current={current?'page':undefined}
-    aria-busy={start&&busy||undefined} onClick={()=>navigate(page)}>
+   <button type="button" className="navigation-link" aria-current={page.id===route?'page':undefined}
+    onClick={()=>{go(page.id);close()}}>
     <page.icon size={16}/><span>{page.title}</span>
     {!!counts[page.id]&&<b>{counts[page.id]}</b>}
-    {start&&busy&&!current&&<i aria-hidden="true" className="navigation-running" title="对话执行中"/>}
    </button>
-   {(start||add)&&<IconBtn className="navigation-action"
-    label={add?'快速新建智能体':'新任务'} disabled={start&&(locked||uploads.uploading)}
-    onClick={()=>{close();if(add)launchEditor();else newChat()}}>
-    {add?<Plus size={15}/>:<SquarePen size={14}/>}
-   </IconBtn>}
   </div>
  }
  return <aside className="sidebar" id="workspace-navigation" ref={root} inert={!expanded||historyModal} aria-hidden={!expanded||undefined}
   role={mobile?'dialog':undefined} aria-modal={mobile&&expanded||undefined} aria-label="主导航" onKeyDown={onKey}>
   <div className="brand"><Mark size={37}/>君如协同<IconBtn className="mobile-show" label="收起导航" onClick={close}><X size={20}/></IconBtn></div>
   <nav ref={nav} aria-label="工作区导航">{collections.map(g=>{
-   const entries=g.pages.filter(p=>p.id==='chat'?!!assistant:can(p.right))
+   if(g.id===agentGroup.id){
+    if(!agentEntries.length)return null
+    return <button type="button" className="collection group-trigger agent-entry" key={g.id}
+     aria-current={inAgent?'page':undefined} onClick={enterAgent}>
+     <g.icon size={17}/><span>{g.title}</span>
+    </button>
+   }
+   const entries=g.pages.filter(p=>can(p.right))
    if(!entries.length)return null
    const open=groups.has(g.id)
    const count=entries.reduce((sum,item)=>sum+(counts[item.id]||0),0)
@@ -213,11 +242,12 @@ export function Shell({children,online,aiOpen,panels}:{children:ReactNode;online
  const [drawer,setDrawer]=useState(false)
  const expanded=mobile?drawer:!collapsed
  const chatView=isConversation(route)
- const directory=isDirectory(route)
- const historyAvailable=(chatView||directory)&&assistants.length>0
- const historyOverlay=historyAvailable&&small&&open
- const historyModal=historyOverlay&&mobile
  const group=collections.find(g=>g.pages.some(p=>p.id===(chatView?'chat':route)))
+ const agentEntries=agentGroup.pages.filter(p=>p.id==='chat'?assistants.length>0:can(p.right))
+ const agentView=group===agentGroup
+ const directory=agentView&&!chatView
+ const historyOverlay=agentView&&small&&open
+ const historyModal=historyOverlay&&mobile
  const name=d.personal.find(s=>s.kind==='agent'&&tab==='profile:'+s.id&&usableAsset(s))?.name||
   (route==='agent1688'?'1688 智能体':pages.find(i=>i.id===route)?.title||'暂无页面')
  useEffect(()=>{document.title=name+' · 君如协同'},[name])
@@ -239,10 +269,11 @@ export function Shell({children,online,aiOpen,panels}:{children:ReactNode;online
  }
  const layout='frame'+(!mobile&&collapsed?' compact':'')+(drawer?' nav-open':'')+(aiOpen?' ai-open':'')
  const content='workspace'+(chatView?' chat-frame':directory?' directory-frame':'')+
-  (historyAvailable?' agent-space':'')+(historyAvailable&&open?' history-open':'')
+  (agentView?' agent-space':'')+(agentView&&open?' history-open':'')
  return <div className={layout}>
    {drawer&&<button type="button" aria-label="关闭菜单" tabIndex={-1} className="mobile-mask" onClick={closeNavigation}/>}
-   <Sidebar mobile={mobile} expanded={expanded} historyModal={historyModal} close={closeNavigation}/>
+   <Sidebar mobile={mobile} expanded={expanded} historyModal={historyModal} close={closeNavigation}
+    group={group?.id} agentEntries={agentEntries}/>
    <div className={content} inert={drawer}>
     <header className="top" inert={historyModal}>
       <div className="crumb">
@@ -260,8 +291,8 @@ export function Shell({children,online,aiOpen,panels}:{children:ReactNode;online
       </div>
       {busy&&<div className="busy-line"/>}
     </header>
-    {historyOverlay&&<button type="button" aria-label="关闭历史会话" tabIndex={-1} className="workspace-mask" onClick={close}/>}
-    {historyAvailable&&<ChatHistory modal={historyModal}/>}
+    {historyOverlay&&<button type="button" aria-label="关闭智能体导航" tabIndex={-1} className="workspace-mask" onClick={close}/>}
+    {agentView&&<AgentPanel modal={historyModal}><AgentNavigation entries={agentEntries}/></AgentPanel>}
     <main id="main-view" inert={historyOverlay}>
      {!online&&<Notice kind="warn">暂时无法刷新服务器数据，当前仍显示上次读取的内容。请检查连接后重试。</Notice>}
      <div className="slide-view" key={route}>{children}</div>

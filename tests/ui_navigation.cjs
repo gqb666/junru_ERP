@@ -24,6 +24,8 @@ async function check(){
  const rail=page.locator('.unified-history')
  const sidebar=page.locator('.frame>.sidebar')
  const nav=sidebar.getByRole('navigation',{name:'工作区导航'})
+ const secondary=rail.getByRole('navigation',{name:'智能体导航'})
+ const destinations=['智能体对话','我的智能体','任务中心','我的文件','技能库','录入草稿','MCP 接入']
  const tools=page.locator('.workspace>.top')
  const compose=main.locator('.chat-compose textarea')
  const thread=name=>rail.locator('.chat-thread').filter({hasText:name}).first()
@@ -33,7 +35,7 @@ async function check(){
  const userText='请核对第二批交货时间，保留之前的报价。'
  const original='#chat/'+reviewer
  const routes=[
-  ['我的智能体','studio'],['技能库','skills'],['MCP 接入','agents'],['任务中心','tasks'],['我的文件','files']
+  ['我的智能体','studio'],['技能库','skills'],['MCP 接入','agents'],['任务中心','tasks'],['我的文件','files'],['录入草稿','drafts']
  ]
  let initial,agentRail,toolbar
  async function shot(name){
@@ -46,16 +48,40 @@ async function check(){
   await see(nav)
  }
  async function navigate(name){
-  await openNavigation()
-  await click(name,nav)
-  await page.locator('.mobile-mask').waitFor({state:'detached'})
+  if(destinations.includes(name)&&await rail.count()){
+   if(!await secondary.isVisible())await click('打开智能体导航',main)
+   await click(name,secondary)
+   await page.locator('.workspace-mask').waitFor({state:'detached'})
+  }else{
+   await openNavigation()
+   await click(name==='智能体对话'?'智能体':name,nav)
+   await page.locator('.mobile-mask').waitFor({state:'detached'})
+  }
+ }
+ async function checkPrimary(){
+  assert.equal(await sidebar.locator('.agent-entry').count(),1)
+  assert.equal(await sidebar.locator('.agent-entry[aria-expanded],.agent-entry .turn').count(),0)
+  assert.equal(await sidebar.locator('.navigation-action,.agent-links').count(),0)
+  const labels=await sidebar.locator('button span').allTextContents()
+  for(const label of destinations)assert(!labels.includes(label),'duplicate primary link '+label)
+ }
+ async function checkAgentLinks(){
+  await see(secondary)
+  assert.deepEqual(await secondary.locator('.agent-destination span').allTextContents(),destinations)
+  assert.equal(await secondary.locator('[aria-current=page]').count(),1)
+  const links=await secondary.boundingBox()
+  const list=await rail.locator('.rail-head').last().boundingBox()
+  assert(links.y+links.height<=list.y+1,'links should be above history')
+  for(const label of ['新任务','快速新建智能体'])await see(button(secondary,label))
  }
  async function checkShell(agent){
   assert(await sidebar.evaluate((n,el)=>n===el,initial),'the outer sidebar was replaced')
   assert(await tools.evaluate((n,el)=>n===el,toolbar),'the toolbar was replaced')
   assert.equal(await page.locator('nav[aria-label="工作区导航"]').count(),1)
   assert.equal(await page.locator('.mobile-mask,.workspace-mask,[aria-modal=true]:visible').count(),0)
+  await checkPrimary()
   assert.equal(await sidebar.locator('.chat-history').count(),0)
+  assert.equal(await sidebar.locator('.agent-entry[aria-current=page]').count(),agent?1:0)
   assert.equal(await page.locator('.workspace>.chat-rail .unified-history').count(),agent?1:0)
   const {width}=page.viewportSize()
   if(width>880){
@@ -75,12 +101,14 @@ async function check(){
   await page.waitForTimeout(130)
   await checkShell(true)
   assert(await rail.evaluate((node,original)=>node===original,agentRail),'replaced conversation list '+name)
-  assert.equal(await rail.locator('nav,.business-tree,.rail-tools').count(),0)
+  assert.equal(await rail.locator('.agent-links').count(),1)
+  assert.equal(await rail.locator('.business-tree').count(),0)
+  assert.equal(await rail.locator('.agent-destination[aria-current=page] span').textContent(),name)
   assert.equal(await main.locator('.card,.skill-grid').count(),0,name)
   const metrics=await page.evaluate(()=>{
-   const nodes=[...document.querySelectorAll('body,.top,.sidebar .links button,#main-view,.workspace-title,.directory-body,.resource-row,.resource-actions,.tasks-top,.file-directory,.directory-options,.rail-content,.chat-history-item')]
+   const nodes=[...document.querySelectorAll('body,.top,.sidebar .links button,.agent-links,.agent-link,.agent-destination,#main-view,.workspace-title,.directory-body,.resource-row,.resource-actions,.tasks-top,.file-directory,.directory-options,.rail-content,.chat-history-item')]
    const clipped=nodes.filter(n=>n.clientWidth&&n.scrollWidth>n.clientWidth+2)
-   const controls=[...document.querySelectorAll('.top .tools button,.crumb button,main .workspace-title button,main .resource-actions button,main .directory-tools button,main .tasks-top button')]
+   const controls=[...document.querySelectorAll('.top .tools button,.crumb button,.chat-rail:not([inert]) .agent-links button,main .workspace-title button,main .resource-actions button,main .directory-tools button,main .tasks-top button')]
      .filter(n=>n.getClientRects().length)
    const rects=controls.map(n=>n.getBoundingClientRect())
    const crosses=rects.some((a,i)=>rects.some((b,j)=>i<j&&Math.min(a.right,b.right)-Math.max(a.left,b.left)>1
@@ -111,20 +139,20 @@ async function check(){
   toolbar=await tools.elementHandle()
   await checkShell(false)
   await see(button(nav,'销售台账'))
-  const agents=nav.locator('.collection').filter({has:button(page,'智能体')})
-  for(const name of ['智能体对话',...routes.map(([label])=>label),'录入草稿']){
-   await see(button(agents,name))
-  }
+  await see(button(nav,'智能体'))
+  assert.equal(await nav.locator('.agent-entry').count(),1)
   assert.deepEqual(await nav.locator('.group-trigger span').allTextContents(),['业务工作台','运营分析','团队管理','智能体','系统设置'])
   await shot('01-业务主界面')
   await navigate('智能体对话')
   await see(thread('核对交货'))
   agentRail=await rail.elementHandle()
   await checkShell(true)
-  await click('收起历史',rail)
+  await checkAgentLinks()
+  assert.equal(await button(secondary,'智能体对话').getAttribute('aria-current'),'page')
+  await click('收起智能体导航',rail)
   await rail.waitFor({state:'hidden'})
   await see(button(nav,'销售台账'))
-  await click('历史会话',main)
+  await click('打开智能体导航',main)
   await see(rail)
   await click('切换侧边栏',tools)
   await nav.waitFor({state:'hidden'})
@@ -153,26 +181,35 @@ async function check(){
    })
    assert.deepEqual(current.cut,[],JSON.stringify({width,height,current}))
    assert(current.overflow<=2,JSON.stringify({width,height,current}))
+   await checkAgentLinks()
+   const bar=await rail.locator('.chat-history-list').boundingBox()
+   assert(bar.height>=250,'history remains usable at '+width+'px')
    if(width===1366)await shot('02b-笔记本对话')
   }
   await navigate('录入草稿')
   await see(main.getByRole('heading',{name:'录入草稿'}))
-  await checkShell(false)
+  await checkShell(true)
+  await checkAgentLinks()
   await navigate('智能体对话')
   await checkDraft()
   agentRail=await rail.elementHandle()
-  await click('收起历史',rail)
+  await click('收起智能体导航',rail)
   await rail.waitFor({state:'hidden'})
+  await click('智能体',nav)
+  await checkAgentLinks()
+  assert.equal(hash(),original)
   await navigate('技能库')
   await see(button(main,'新建技能'))
-  assert.equal(await rail.isVisible(),false)
+  await click('收起智能体导航',rail)
+  await rail.waitFor({state:'hidden'})
+  await see(button(nav,'销售台账'))
+  await click('打开智能体导航',main)
+  await see(secondary)
   await navigate('智能体对话')
   await checkDraft()
-  await click('历史会话',main)
-  await see(rail)
   await page.waitForTimeout(300)
   console.log('PASS four desktop sizes, complete default navigation, separate history toggle and original draft')
-  await click('快速新建智能体',nav)
+  await click('快速新建智能体',secondary)
   await see(dialog)
   assert.equal(hash(),original)
   await click('取消',dialog)
@@ -195,7 +232,7 @@ async function check(){
    await navigate(name)
    await checkSurface(name)
    assert.equal(hash(),'#'+key)
-   assert.equal(await button(nav,name).getAttribute('aria-current'),'page')
+   assert.equal(await button(secondary,name).getAttribute('aria-current'),'page')
    await shot('0'+(3+i)+'-'+key)
    await click('返回对话',main)
    await checkDraft()
@@ -210,7 +247,7 @@ async function check(){
   await checkDraft()
   await checkShell(true)
   await shot('08b-返回原草稿')
-  await click('新任务',nav)
+  await click('新任务',secondary)
   await see(main.locator('.chat-empty'))
   assert.equal(await compose.inputValue(),'')
   await thread('核对交货').click()
@@ -255,10 +292,10 @@ async function check(){
   await click('发送',main)
   await see(main.getByText('已加载所选技能。'))
   await navigate('我的智能体')
-  await click('快速新建智能体',nav)
+  await click('快速新建智能体',secondary)
   await see(dialog)
   await click('取消',dialog)
-  await click('快速新建智能体',nav)
+  await click('快速新建智能体',secondary)
   await see(dialog)
   await click('取消',dialog)
   await navigate('MCP 接入')
@@ -311,7 +348,7 @@ async function check(){
   await click('确认删除',row)
   await row.waitFor({state:'detached'})
   await see(main.locator('.chat-empty'))
-  assert(await button(nav,'新任务').isEnabled())
+  assert(await button(secondary,'新任务').isEnabled())
   await compose.fill('删除一条模拟会话后继续提问')
   await click('发送',main)
   await see(main.getByText('已接续原会话，排期已核对。'))
@@ -342,7 +379,7 @@ async function check(){
     assert.equal(await compose.inputValue(),'这条仅属于客服')
     if(width===1081||width===1366)await shot(width+'-'+theme+'-conversation')
     if(width===1024){
-     await click('历史会话',main)
+     await click('打开智能体导航',main)
      await see(rail)
      await page.waitForTimeout(300)
      assert((await rail.boundingBox()).x>=(await sidebar.boundingBox()).width-1)
@@ -356,14 +393,16 @@ async function check(){
     }
     if(width===390){
      await shot(width+'-'+theme+'-conversation')
-     await click('历史会话',main)
+     await click('打开智能体导航',main)
      await see(rail)
      assert.equal(await nav.isVisible(),false)
+     await checkAgentLinks()
      await shot(width+'-'+theme+'-rail')
      await page.keyboard.press('Escape')
      await rail.waitFor({state:'hidden'})
      await openNavigation()
      assert.equal(await rail.isVisible(),false)
+     await checkPrimary()
      await shot(width+'-'+theme+'-nav')
      await page.keyboard.press('Escape')
      await nav.waitFor({state:'hidden'})
@@ -376,6 +415,59 @@ async function check(){
     }
    }
   }
+  // On a short landscape display the menu and the transcript list share a scroller.
+  await page.setViewportSize({width:740,height:355})
+  await click('打开智能体导航',main)
+  await see(secondary)
+  await click('MCP 接入',secondary)
+  await see(main.getByRole('heading',{name:'MCP 接入'}))
+  await click('打开智能体导航',main)
+  await thread('保温管规格').click()
+  await see(compose)
+  assert.equal(await compose.inputValue(),'这条仅属于客服')
+
+  // Render narrower grants from the same synthetic fixture. Remove rights only,
+  // and verify that a restricted view does not request hidden chat histories.
+  await page.setViewportSize({width:1366,height:768})
+  await see(nav)
+  await navigate('销售台账')
+  await see(main.getByRole('heading',{name:'销售台账'}))
+  const hidden=new Set(['chat','shop_chat','view_drafts'])
+  let titleReads=0
+  page.on('request',req=>{
+   if(/^\/api\/chat\/(?:conversations|(?:1688\/)?history)$/.test(new URL(req.url()).pathname))titleReads++
+  })
+  await page.route('**/api/state?*',async r=>{
+   const response=await r.fetch(),json=await response.json()
+   for(const key of ['rights','assistant_rights'])json[key]=json[key].filter(v=>!hidden.has(v))
+   await r.fulfill({response,json})
+  })
+  await page.reload()
+  await see(nav)
+  await click('智能体',nav)
+  await see(main.getByRole('heading',{level:1,name:'我的智能体',exact:true}))
+  await see(secondary)
+  assert.equal(hash(),'#studio')
+  assert.equal(await rail.locator('.chat-history-list,.rail-options').count(),0)
+  for(const title of ['智能体对话','录入草稿','新任务'])assert.equal(await button(secondary,title).count(),0)
+  await click('我的文件',secondary)
+  await see(main.getByRole('heading',{name:'我的文件'}))
+  await click('收起智能体导航',rail)
+  await rail.waitFor({state:'hidden'})
+  await click('打开智能体导航',main)
+  await see(secondary)
+  assert.equal(titleReads,0)
+  await navigate('销售台账')
+  hidden.delete('shop_chat')
+  await page.reload()
+  await see(nav)
+  await click('智能体',nav)
+  await see(main.getByRole('heading',{name:'1688 智能体'}))
+  assert.equal(hash(),'#agent1688')
+  assert.equal(await button(secondary,'智能体对话').getAttribute('aria-current'),'page')
+  assert.equal(await button(rail,'通用助手').count(),0)
+  assert.equal(await button(secondary,'录入草稿').count(),0)
+  console.log('PASS narrow landscape, no chat permissions and 1688-only assistant')
   assert.deepEqual(errors,[])
   console.log('PASS directory checks',screens.length)
  }catch(e){

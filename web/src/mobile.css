@@ -88,7 +88,7 @@
  .tabs button{font-size:13px}
  .filters{left:0;right:auto}
 }
-/* Keep the two default groups, including their last link, within reach on laptops. */
+/* Keep business groups and the single agent entry within reach on laptops. */
 @media(min-width:881px) and (max-height:1024px){
  .sidebar nav{gap:clamp(6px,1vh,10px);padding-block:7px}
  .sidebar .group-trigger{height:clamp(34px,5vh - 4px,44px)}
