@@ -167,7 +167,24 @@ async def model(state: ChatState, runtime: Runtime[TurnContext]):
             elif kind=="reset":
                 ctx.reset(emit)
             elif kind=="call":
-                item=proposed_call(turn,value,state["allow_tools"])
+                try:
+                    item=proposed_call(turn,value,state["allow_tools"])
+                except Rule as exc:
+                    # A hallucinated tool name or malformed arguments never
+                    # executed anything. Return the contract error to the model
+                    # and let it select again instead of ending the whole turn
+                    # as a terminal 403 (the user's completed query records stay
+                    # available for the follow-up call).
+                    ctx.pending.clear()
+                    ctx.masked=""
+                    turn.work_pending=("上一轮工具调用未通过目录或参数校验，尚未执行。"
+                                       + str(getattr(exc,"message",exc))
+                                       + "请只调用本轮已开放工具目录中的工具，并传入 JSON 对象 arguments。")
+                    emit(log.finish("工具选择不符合目录，重新选择"))
+                    return ChatState(decision="retry", stage="调整工具选择",
+                                     description="复用已核实的查询结果，按已开放工具目录重新选择下一步。",
+                                     round_no=turn.requests+1, retrying=False,
+                                     repairing=False, retry_length=False)
                 request=(item["name"],config.serialize(item["arguments"]))
                 if request not in proposed:
                     proposed.add(request)

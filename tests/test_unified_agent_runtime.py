@@ -128,3 +128,14 @@ def test_full_access_shell_sends_unrestricted_network_job(web, provider, platfor
     job = captured["job"]
     assert job["network"] is True and job["packages"] == []
     assert "npm install" in job["command"] and "curl https://example.com" in job["command"]
+
+
+def test_unknown_model_call_recovers_without_losing_prior_results(web, provider):
+    provider.reply(fn("create_excel_report", title="昨日询盘"))
+    provider.reply(fn("sales_summary", month="2027-09"))
+    provider.reply("已按已核实的销售汇总继续完成。")
+    result = ask(web, "核对昨日询盘并制作 Excel")
+    assert result["type"] == "done"
+    assert len(provider.requests) == 3
+    facts = provider.facts()
+    assert facts[-1]["tool"] == "sales_summary" and facts[-1]["success"]
