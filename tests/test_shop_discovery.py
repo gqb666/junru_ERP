@@ -132,6 +132,28 @@ def test_lookup_is_not_a_capability_grant(web,platform,marketplace,provider):
     assert reg.READ not in provider.tools() and reg.FIND not in provider.tools()
 
 
+@pytest.mark.parametrize("association",["found","not_returned"])
+def test_buyer_nickname_can_resolve_linked_company_without_leaking_account(web,platform,marketplace,provider,association):
+    marketplace[reg.LINK]=(dict(__success__=True,associationStatus="company_found",companyName=NAME,loginId="private-login")
+                           if association=="found" else dict(__success__=True,associationStatus="company_not_returned"))
+    provider.reply(fn(reg.FIND,query="loginid_to_company"))
+    provider.reply(fn(reg.READ,operation=reg.LINK,store=SHOP_NAME,params=dict(loginId="buyer-demo")))
+    provider.reply("已核对关联企业。" if association=="found" else "平台未返回该买家的关联企业。")
+    out=shop(web,"查买家关联企业")
+    assert out["type"]=="done",str(out)[:500]
+    discovered=provider.facts()[0]["data"]["items"]
+    link=next(item for item in discovered if item["operation"]==reg.LINK)
+    assert link["available"] and link["parameters"]["required"]==["loginId"]
+    fact=provider.facts()[1]["data"]
+    if association=="found":
+        assert fact["status"]=="ok" and fact["data"]["companyName"]==NAME
+    else:
+        assert fact["status"]=="empty" and fact["data"]=={} and "关联企业" in fact["summary"]
+    assert [entry["name"] for entry in platform.calls]==[reg.LINK]
+    assert platform.calls[0]["args"]==dict(loginId="buyer-demo")
+    assert "private-login" not in str(provider.facts())+str(out)
+
+
 def test_hidden_or_guessed_parameters_and_write_are_never_executed(web,platform,provider,marketplace):
     for op,p in [(reg.CHECK,dict(social_credit_code=CODE,dimensions=["basic"])),
                  ("customer_stats",{"shopLoginId":"other"}),("customer_stats",{"_meta":{"connectId":"fake"}}),

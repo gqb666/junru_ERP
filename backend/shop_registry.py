@@ -19,6 +19,7 @@ LABELS={FIND:"查找店铺工具",READ:"读取平台资料"}
 GUIDE="cha88-company-report-skill"
 SEARCH="companySearch"
 CHECK="customer_88cha_company_query_data"
+LINK="cbu_501498_loginid_to_company"
 RISK={"basic":"工商信息","business_abnormal":"经营异常","administrative_penalty":"行政处罚",
       "tax_arrears":"欠税","enforcement":"被执行","dishonest_enforcement":"失信",
       "restricted_consumption":"限制消费","terminated_enforcement":"终本案件"}
@@ -67,6 +68,9 @@ READS={
                dict(social_credit_code=dict(type="string",pattern="^"+CREDIT+"$"),
                     dimensions=dict(type="array",items=one(*RISK),minItems=1,maxItems=len(RISK),uniqueItems=True),
                     limit=integer(100)),("social_credit_code","dimensions")),
+    LINK:Read("买家关联企业","买家 背调 客户 关联企业 关联公司 公司名称 企业名称 企业主体 昵称查企 旺旺账号",
+              GUIDE,dict(loginId=dict(type="string",minLength=1,maxLength=100,description="买家旺旺账号")),
+              ("loginId",)),
     "1688_source_suppliers_infos":Read("搜索供应商和工厂","找厂家 找工厂 找供应商 寻源 供应商详情",
               "1688-sourcing",dict(keyword=text(80),index=integer(500)),("keyword",)),
     "tool_1688_knowledge_rag_query":Read("平台规则和学习中心","平台知识 1688规则 开店 处罚规则 规则检索",
@@ -290,6 +294,16 @@ def present(operation,raw,params):
         return dict(status="partial" if missing or short or data["status"]=="partial" else "ok",data=facts,
                     unavailable=missing,empty=empty,truncated=short,
                     summary=f"{amount} 项有资料，{len(empty)} 项未返回记录，{len(missing)} 项未核实")
+    if operation==LINK:
+        facts,short=project(data)
+        association=data.get("associationStatus") if isinstance(data,dict) else None
+        if isinstance(facts,dict):facts.pop("associationStatus",None)
+        # The connector returns a successful envelope even when there is no
+        # enterprise association for the buyer. That is an empty result, not a
+        # company and not a reason to fall back to web-search guessing.
+        if association=="company_not_returned" or not facts:
+            return dict(status="empty",data={},truncated=False,summary="平台未返回该买家的关联企业")
+        return dict(status="partial" if short else "ok",data=facts,truncated=short,summary="已读取买家关联企业")
     facts,short=project(data)
     empty=facts in (None,{},[],"")
     return dict(status="empty" if empty else "partial" if short else "ok",data=facts,truncated=short,
