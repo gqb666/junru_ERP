@@ -706,7 +706,7 @@ def prepare(s,req,d,shop=False):
     trial=bool(s.get(Workspace,"main").options.get("trial",True))
     evidence=Evidence(aliases)
     store_scope=scope if shop else shop_agent.scope(u,flags) if "shop" in flags else ""
-    archive=chat_inspection.Archive(u.id,scope,shop,store_scope,profile=profile_id)
+    archive=chat_inspection.Archive(u.id,scope,shop,store_scope,profile=profile_id,full_access=full)
     attachments=[]
     images=[]
     styles=[]

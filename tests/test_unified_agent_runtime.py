@@ -139,3 +139,17 @@ def test_unknown_model_call_recovers_without_losing_prior_results(web, provider)
     assert len(provider.requests) == 3
     facts = provider.facts()
     assert facts[-1]["tool"] == "sales_summary" and facts[-1]["success"]
+
+
+def test_full_access_chat_keeps_1688_inquiry_detail_inspectable(web, provider, platform):
+    allow3(web)
+    web.use("U0")
+    assert web.c.post("/api/work/agent-policy", json={"full_access": True}).status_code == 200
+    provider.reply(fn("shop_1688_inquiry_details", store="1688君如", date=SHOP_DAY))
+    provider.reply("昨日询盘明细已核对。")
+    result = ask(web, "查看昨日君如的询盘明细")
+    assert result["type"] == "done"
+    step = next(item for item in result["steps"] if item.get("tool") == "shop_1688_inquiry_details")
+    detail = web.post("chat/step", dict(turn=step["inspect"], step=step["id"]))
+    assert detail["result"]["total"] > 0 and detail["result"]["rows"]
+    assert detail["parameters"]["store"] == "1688君如"

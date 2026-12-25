@@ -132,6 +132,7 @@ class Archive:
     store_scope:str
     profile:str=""
     project:str=""
+    full_access:bool=False
     key:str=field(default_factory=uid)
     blocks:dict=field(default_factory=dict)
 
@@ -158,7 +159,7 @@ class Archive:
     def capture(self,job,status,reason=""):
         step=job.step["id"]
         refs={(KEYS[k],v["id"]) for k,v in job.targets.items()}
-        result=public_result(job,self.shop,refs) if status=="done" else None
+        result=public_result(job,self.shop or self.full_access,refs) if status=="done" else None
         body=dict(parameters=parameters(job,self.shop),result=result,status=status)
         if reason:body["error"]=reason
         snapshot=dict(key=self.key,step=step,actor=self.actor,scope=self.scope,shop=self.shop,
