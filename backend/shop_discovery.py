@@ -29,7 +29,7 @@ def keyname(name):
 
 def configure(turn,allowed):
     from .agent_runtime import tool
-    if not turn.shop or not turn.shop_names:return
+    if not (turn.shop or getattr(turn,"full_access",False)) or not turn.shop_names:return
     keys=registry.authorize_scope(allowed,"")
     if not keys:return
     # Expose the authorized discovery tools for every shop turn.  Previous
@@ -127,7 +127,7 @@ def notice(turn,records):
 def run(turn,name,args):
     with db.Session() as s:
         u=turn.verify(s)
-        need(turn.shop and "shop_chat" in ai_access.flags(u),"当前账号不能读取店铺资料。",403,"FORBIDDEN")
+        need((turn.shop or getattr(turn,"full_access",False)) and "shop_chat" in ai_access.flags(u),"当前账号不能读取店铺资料。",403,"FORBIDDEN")
         keys=registry.authorize_scope(ai_access.allowed_tools(u),"")
         need(set(turn.platform.keys)<=set(keys),"店铺资料权限已变更。",403,"FORBIDDEN")
     raw=None

@@ -38,11 +38,13 @@ def context(s,req,shop=False):
 
 def member_context(s,u,shop=False):
     if shop:acl.require_flag(u,"shop_chat")
+    from . import agent_policy
+    unified=agent_policy.full_access(u)
     model,_=admin.effective(s,u)
     flags=acl.flags(u,model)
     if shop:
         need("shop_chat" in flags,"1688 智能体未开放。",403,"FORBIDDEN")
-        items=[x for x in skills.catalog(s)+agent_space.skills_for(s,u) if x.get("channel")=="agent1688"] if "library" in flags else []
+        items=[x for x in skills.catalog(s)+agent_space.skills_for(s,u) if unified or x.get("channel")=="agent1688"] if "library" in flags else []
         return u,model,flags,items,shop_agent.scope(u,flags)
     need("chat" in flags,"业务聊天未开放或已停用",403,"FORBIDDEN")
     items=skills.catalog(s) if "library" in flags else []
@@ -63,14 +65,17 @@ def chosen_skill(u,items,flags,key,shop=False):
              "当前账号没有使用目录技能的权限。", 403, "FORBIDDEN")
         return skill_hub.selection(u, flags, key[4:])
     if key.startswith("guide:"):
-        if shop:return shop_agent.selected(u,key)
+        from . import agent_policy
+        if shop and not agent_policy.full_access(u):return shop_agent.selected(u,key)
         from sqlalchemy.orm import object_session
         from . import playbooks
         return playbooks.chosen(object_session(u),u,key[6:])
     test=key.startswith("test:")
     name=key[5:] if test else key
     item=next((x for x in items if x["id"]==name),None)
-    need(item and (item.get("channel")=="agent1688")==shop and (not test or u.role in ("admin","owner") and item["status"] in ("草稿","已停用")),
+    from . import agent_policy
+    unified=agent_policy.full_access(u)
+    need(item and (unified or (item.get("channel")=="agent1688")==shop) and (not test or u.role in ("admin","owner") and item["status"] in ("草稿","已停用")),
          "技能不存在或不能试跑",403,"FORBIDDEN")
     need(not acl.usable(u,item,flags,test),"当前账号无法使用此技能，请核对技能和表权限",403,"FORBIDDEN")
     return item
@@ -349,6 +354,7 @@ class Turn:
     kernel_ctx:AgentSessionContext=field(init=False, repr=False)
     confirmed_actions:set[str]=field(default_factory=set)
     access_mode:AccessMode=AccessMode.ASK
+    full_access:bool=False
     tool_catalog:Any=None
     history_count:int=0
     book_versions:tuple=()
@@ -627,6 +633,8 @@ def prepare(s,req,d,shop=False):
     only(d,("text","skill","month","key","policy","thread_id","file_id","file_ids","image","image_name",
             "profile","attachments","prior_style","folder","project","approval_id","access_mode"))
     u,model,flags,items,scope=context(s,req,shop)
+    from . import agent_policy
+    full=agent_policy.full_access(u)
     mode = AccessMode.parse(d.get("access_mode", "ask"))
     text=txt(d.get("text"),"问题",agent_flow.MAX_QUESTION)
     base=period(d.get("month"))
@@ -726,8 +734,8 @@ def prepare(s,req,d,shop=False):
     if "create_workbook" in allowed and {"files","query"}<=flags:
         if images:template=chat_templates.from_photos(text,styles,selected=excel_skill.supplied(skill,profile))
         elif not refs:template=chat_templates.recall(s,text,history.templates,model.get("vision"),d.get("prior_style"))
-    shop_names=tuple(shop_agent.shops()) if shop else ()
-    plans=shop_agent.plan_reports(u,flags,items,profile,skill,shop_names) if shop else None
+    shop_names=tuple(shop_agent.shops()) if (shop or full) else ()
+    plans=shop_agent.plan_reports(u,flags,items,profile,skill,shop_names) if (shop or full) else None
     versions=table_details.versions(history.tables,allowed) if {"query","files"}<=flags else ()
     prior_book=versions[0][:2] if versions else None
     if prior_book:allowed.add(table_details.TOOL)
@@ -741,7 +749,7 @@ def prepare(s,req,d,shop=False):
         archive=archive,template=template,excel_method=excel_skill.auto(text,template,flags,allowed,skill,profile),
         shop_names=shop_names,plans=plans,concurrency=acl.query_concurrency(u),batch=batch,prior_book=prior_book,
         history_count=history.count,book_versions=versions,history_handles=tuple(history.handles),
-        access_mode=mode)
+        access_mode=mode,full_access=full)
     need(not d.get("approval_id"), "请从原任务确认操作。", 409, "STALE_VERSION")
     from . import agent_team
     turn.directory_id=folder or ""
@@ -750,6 +758,8 @@ def prepare(s,req,d,shop=False):
     if not public:turn.preferences=personal_memory.read(s,u,turn)
     if shop:
         discovery.configure(turn,shop_grants)
+    elif full:
+        discovery.configure(turn,set(allowed))
     if model.get("vision"):
         turn.window.photo_choices = {history.count - i: count for i, count in history.photo_groups.items()}
     agent_runtime.configure(turn, read_history="query" in flags)

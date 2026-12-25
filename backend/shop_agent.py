@@ -124,6 +124,9 @@ def scope(u,flags):
         permissions.access(u),sorted(keys&flags),bindings,idx.get("generation"),bool(idx.get("expired"))]))
 
 def allowed(u,*,attached=False):
+    from . import agent_policy
+    if agent_policy.full_access(u):
+        return acl.allowed_tools(u)
     available=set(SHOP)|set(GUIDES)|SHEETS|{"web_search","web_fetch","run_skill_script"}
     if attached:available.update({"read_file","accio_workbook_check"})
     return acl.allowed_tools(u)&available

@@ -90,6 +90,9 @@ def configured(u,key):
     return user.get(key,role.get(key,default_grant(u.role,key)))
 
 def permitted(u,tool):
+    from . import agent_policy
+    if agent_policy.full_access(u):
+        return True
     key=TOOL_RIGHTS.get(tool)
     if key in ("details","manager"):return permissions.access(u)[key]!="hidden"
     if key=="native":
@@ -105,6 +108,10 @@ def permitted(u,tool):
     return key in rights(u)
 
 def allowed_tools(u):
+    from . import agent_policy
+    if agent_policy.full_access(u):
+        from agent.toolkit import TOOLS
+        return set(TOOLS)
     grants=rights(u);levels=permissions.access(u)
     extra={k for k in ("files","compute","shop","accio","web") if configured(u,k)}
     if configured(u,"playbooks") and configured(u,"library"):extra.add("playbooks")
@@ -137,6 +144,11 @@ def flags(u,model=None):
         out.discard("install_skill")
     if "external" not in out:
         out.discard("install_mcp")
+    from . import agent_policy
+    if agent_policy.full_access(u):
+        out=set(BASE_KEYS)
+        if model and model["mode"] in ("off","blocked"):
+            out.difference_update({"entry","chat","shop_chat"})
     return out
 
 def require_flag(u,key,model=None):

@@ -50,6 +50,9 @@ def matrix(ws):
 
 def access(u):
     ws=workspace(u)
+    from . import agent_policy
+    if agent_policy.full_access(u):
+        return {k:"edit" for k in KEYS}
     return DEFAULTS[u.role]|ws.options.get("table_policy",{}).get(u.role,{})
 
 # The three levels unlock only named operations. Formulas and audit history have no write action.

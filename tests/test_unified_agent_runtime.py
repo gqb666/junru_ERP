@@ -35,3 +35,25 @@ def test_skill_directory_unifies_playbook_hub_and_personal(web):
         canonical = [row for row in rows if row["id"] == "cha88-company-report-skill"]
         assert len(canonical) == 1 and canonical[0]["source"] == "official_1688"
         assert canonical[0]["load_with"] == "load_skill"
+
+
+def test_optional_full_access_policy_unlocks_all_tools_and_data(web, provider):
+    from backend import agent_policy, ai_access, permissions, shop_agent
+    from backend.models import User
+    from agent.toolkit import TOOLS
+
+    web.use("U0")
+    assert web.c.get("/api/work/agent-policy").json()["full_access"] is False
+    assert web.c.put("/api/work/agent-policy", json={"full_access": True}).json()["full_access"] is True
+    web.use("S01")
+    with db.Session() as s:
+        user = s.get(User, "S01")
+        assert agent_policy.full_access(user)
+        assert ai_access.allowed_tools(user) == set(TOOLS)
+        assert shop_agent.allowed(user) == set(TOOLS)
+        assert set(permissions.access(user).values()) == {"edit"}
+    web.use("U0")
+    assert web.c.put("/api/work/agent-policy", json={"full_access": False}).json()["full_access"] is False
+    web.use("S01")
+    assert web.c.get("/api/work/agent-policy").status_code == 403
+    assert web.c.put("/api/work/agent-policy", json={"full_access": True}).status_code == 403

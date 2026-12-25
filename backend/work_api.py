@@ -267,6 +267,28 @@ def can_sync(u):
     from .core import rights
     return u.role in ("owner","admin") and "admin" in rights(u) and {"library","skill_create","playbooks"}<=ai_access.flags(u)
 
+
+@router.get("/agent-policy")
+def get_agent_policy(req:Request):
+    from . import agent_policy
+    with db.Session() as s:
+        user=auth.current(req,s)
+        need(user.role in ("owner","admin") and "admin" in rights(user),"没有智能体策略管理权限。",403,"FORBIDDEN")
+        return {"full_access":agent_policy.full_access(user)}
+
+
+@router.put("/agent-policy")
+def save_agent_policy(req:Request,d:dict):
+    from . import agent_policy
+    only(d,("full_access",))
+    need(type(d.get("full_access")) is bool,"full_access 必须是布尔值。",422,"TASK_INPUT")
+    with db.write() as (s,workspace):
+        user=auth.current(req,s)
+        need(user.role in ("owner","admin") and "admin" in rights(user),"没有智能体策略管理权限。",403,"FORBIDDEN")
+        workspace.options={**workspace.options,"agent_policy":{"full_access":d["full_access"]}}
+        trace(s,user,"更新智能体策略","full_access","开启" if d["full_access"] else "关闭")
+        return {"full_access":agent_policy.full_access(user)}
+
 @router.get("/playbooks")
 def playbook_list(req:Request):
     from . import playbooks
