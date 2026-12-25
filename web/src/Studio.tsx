@@ -127,7 +127,7 @@ export function Studio(){
  return <div className="studio">
   <WorkspaceTitle title={titles[kind]}>
    {kind==='mcp'&&can('external')&&<Btn onClick={()=>switchTo('legacy')}><KeyRound size={15}/>令牌与工具</Btn>}
-   <Btn variant="primary" onClick={()=>select({mode:'new'})}><Plus size={16}/>{kind==='mcp'?'新建 MCP 服务':'新建智能体'}</Btn>
+    {(kind!=='agent'||can('admin'))&&<Btn variant="primary" onClick={()=>select({mode:'new'})}><Plus size={16}/>{kind==='mcp'?'新建 MCP 服务':'新建智能体'}</Btn>}
   </WorkspaceTitle>
   <div className="directory-body">
    <div className="directory-tools">

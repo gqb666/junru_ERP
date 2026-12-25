@@ -199,6 +199,10 @@ def save(s,u,d,*,initiating_agent=''):
     from . import skills
     kind=choice(d.get("kind"),list(KINDS),"项目类型")
     doc=owned(s,u,kind,d)
+    # Agents are an administrator-managed directory. Members can still use
+    # and share skills/MCP connections, but cannot grow the agent surface.
+    if kind=="agent" and doc is None and "admin" not in rights(u):
+        need(False,"新建智能体仅限管理员。",403,"FORBIDDEN")
     base=("kind","name","id","version","publish","global_item","roles")
     need(not doc or doc.status!=BIN,"请先从回收站恢复。")
     if doc and doc.status==SHARED:
