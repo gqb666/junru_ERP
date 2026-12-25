@@ -165,6 +165,7 @@ def state(req:Request,month:str='',owner:str='',team:str='',channel:str=''):
         info,p=admin.effective(s,u)
         from . import agent_policy
         view["agent_policy"]={"full_access":agent_policy.full_access(u)}
+        if "admin" in grants:view["agent_policy_admin"]=agent_policy.configuration(u)
         grants=rights(u)
         if "admin" in grants:view["permissions"]=permissions.editor(u)
         view.update(skills.snapshot(s,u,info))

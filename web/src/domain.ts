@@ -90,6 +90,7 @@ export interface Snapshot{
  mcp_catalog?:{id:string;title:string;description:string;fields:string[];required?:string[];category?:string;draft:boolean;mode?:string}[]
  assistant_rights:Right[];skills:Skill[];office_skills?:Pick<Skill,'id'|'name'|'description'>[];skill_tools:{id:string;title:string}[];chat_scope:string;shop_chat_scope?:string
   agent_policy?:{full_access:boolean}
+  agent_policy_admin?:{full_access:boolean;roles:Role[]}
  access:Record<string,Level>
  permissions?:{version:number,tables:{id:string,title:string,group:string,help?:string}[],defaults:Record<Role,Record<string,Level>>,roles:Record<Role,Record<string,Level>>,manageable:Role[]}
  notes:Record<string,{text:string,version:number,author:string,at:string}>

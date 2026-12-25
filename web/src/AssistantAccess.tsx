@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState,type ReactNode} from 'react'
 import {Gauge,Minus,Plus,PackagePlus,Terminal} from 'lucide-react'
 import {Blocks,ChartColumn,Check,ChevronDown,ChevronRight,CircleCheck,CirclePlus,ClipboardList,Eye,EyeOff,FilePenLine,Inbox,LockKeyhole,MessagesSquare,Plug,RotateCcw,Save,Search,ShieldCheck,Table2,Trash2,UsersRound,X,type LucideIcon} from 'lucide-react'
-import {ApiError,asMsg,isMatch,Role,Snapshot,Staff,useApp} from './domain'
+import {ApiError,api,asMsg,isMatch,Role,Snapshot,Staff,useApp} from './domain'
 import {Btn,Empty,Find,IconBtn,PageTitle} from './ui'
 import './assistant-access.css'
 
@@ -102,7 +102,48 @@ function AccessDialog({title,dismiss,children}:{title:string;dismiss:()=>void;ch
 export function AssistantAccess(){
  const {data:d}=useApp()
  if(!d.assistant_policy)return <Empty title="暂无助手权限配置"/>
- return <AccessEditor live={d.assistant_policy}/>
+ return <><AccessEditor live={d.assistant_policy}/><UnifiedAgentPolicy/></>
+}
+
+function UnifiedAgentPolicy(){
+ const {data:d,refresh,notice}=useApp()
+ const admin=d.agent_policy_admin
+ const allRoles=Object.keys(d.roles) as Role[]
+ const [on,setOn]=useState(!!admin?.full_access)
+ const [selected,setSelected]=useState<Role[]>(admin?.roles??allRoles)
+ const [saving,setSaving]=useState(false)
+ useEffect(()=>{
+  setOn(!!admin?.full_access)
+  setSelected(admin?.roles??allRoles)
+ },[d.revision,admin?.full_access,(admin?.roles??[]).join(',')])
+ if(!admin)return null
+ function toggle(role:Role){
+  setSelected(old=>old.includes(role)?old.filter(item=>item!==role):[...old,role])
+ }
+ async function save(){
+  if(saving)return
+  setSaving(true)
+  try{
+   await api('work/agent-policy',{full_access:on,roles:selected})
+   await refresh();notice('统一默认智能体策略已保存')
+  }catch(error){notice(asMsg(error),true)}
+  finally{setSaving(false)}
+ }
+ return <section className="card aa-board" style={{margin:'20px auto',maxWidth:1280}} aria-label="统一默认智能体">
+  <div className="aa-heading"><div><h2>统一默认智能体<span className="aa-badge">1688 · 业务 · 通用</span></h2>
+   <small>开启后仅选中的角色看到「默认智能体」，可使用全部已注册工具、技能、业务表和开发环境。</small></div>
+   <div className="actions"><Btn variant="primary" busy={saving} onClick={()=>void save()}><Save size={15}/>保存统一策略</Btn></div></div>
+  <div className="aa-desc"><ShieldCheck size={17}/><div><b>启用全权默认智能体</b>
+   <small>关闭时保持各角色原来的通用助手和 1688 助手；开启后完全访问、shell/curl/npm 及外网入口打开。</small></div></div>
+  <div className="aa-segment" role="group" aria-label="全权默认智能体开关">
+   <button type="button" aria-pressed={!on} onClick={()=>setOn(false)}>关闭</button>
+   <button type="button" aria-pressed={on} onClick={()=>setOn(true)}>开启</button>
+  </div>
+  <div className="aa-desc"><MessagesSquare size={17}/><div><b>可见角色</b><small>未选中的角色保持原来的权限和入口。</small></div></div>
+  <div className="aa-segment" role="group" aria-label="统一默认智能体可见角色">
+   {allRoles.map(role=><button type="button" key={role} aria-pressed={selected.includes(role)} onClick={()=>toggle(role)}>{d.roles[role]}</button>)}
+  </div>
+ </section>
 }
 
 function AccessEditor({live}:{live:Policy}){

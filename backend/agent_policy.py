@@ -24,3 +24,12 @@ def full_access(user):
         return False
     roles = value.get("roles")
     return not roles or user.role in roles
+
+
+def configuration(user):
+    """Administrator view of the raw policy, independent of the caller's role."""
+    from .core import ROLES
+    value = settings(user)
+    roles = value.get("roles")
+    return {"full_access": value.get("full_access") is True,
+            "roles": list(roles) if isinstance(roles, list) and roles else list(ROLES)}

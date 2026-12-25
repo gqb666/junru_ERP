@@ -46,11 +46,13 @@ def test_optional_full_access_policy_unlocks_all_tools_and_data(web, provider):
 
     web.use("U0")
     assert web.c.get("/api/work/agent-policy").json()["full_access"] is False
+    assert web.state()["agent_policy_admin"]["full_access"] is False
     changed = web.c.post("/api/work/agent-policy", json={"full_access": True})
     assert changed.status_code == 200, changed.text
     assert changed.json()["full_access"] is True
     role_change = web.c.post("/api/work/agent-policy", json={"full_access": True, "roles": ["owner"]})
     assert role_change.status_code == 200 and role_change.json()["roles"] == ["owner"]
+    assert web.state()["agent_policy_admin"] == {"full_access": True, "roles": ["owner"]}
     web.use("S01")
     with db.Session() as s:
         user = s.get(User, "S01")
