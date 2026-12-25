@@ -13,10 +13,10 @@ def _personal_item(item, query_terms):
         return None
     return dict(
         id=item["id"], title=item["name"], name=item["name"],
-        summary=item.get("description", ""), description=item.get("description", ""),
+        summary=item.get("description", ""),
         category="个人技能", mode="guide", tools=[], status=item.get("status", "已发布"),
         access="readonly", missing=[], source="personal", channel=item.get("channel", "chat"),
-        load_with="load_skill", resources=list(item.get("resources", ())),
+        load_with="load_skill",
     )
 
 
@@ -24,7 +24,7 @@ def _hub_item(item):
     from . import skill_hub
     public = skill_hub.guide(item)
     public.update(name=item.get("name", public.get("title", "")),
-                  summary=item.get("description", ""), source=item.get("source", "hub"),
+                  source=item.get("source", "hub"),
                   channel="all", load_with="load_skill")
     return public
 

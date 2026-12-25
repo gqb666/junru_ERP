@@ -149,8 +149,8 @@ def test_agent_imports_zip_and_reads_without_resending(web, provider):
     provider.reply(fn("read_skill_file", id=key, path="references/交期.md"))
     provider.reply("已读取。")
     ask(web, "继续看配套资料", thread_id=result["thread_id"])
-    assert any(item["id"] == key and item["name"] == "read_skill_file"
-               for item in provider.facts()[0]["data"]["items"] if item["kind"] == "skill")
+    assert any(item["id"] == key and item["name"] == "load_skill"
+                   for item in provider.facts()[0]["data"]["items"] if item["kind"] == "skill")
     assert provider.facts()[1]["data"]["content"] == "使用签收日期"
 
 

@@ -212,12 +212,13 @@ def register(add,obj,text,nullable,array,ident,day,month,money,num,limit):
                mode=enum("guide","mapped","dependency","published"),tools=array(text(90),100))
     extra_guide = dict(status=enum("ready","needs_config","disabled"),
                        access=enum("readonly","write_confirm"), missing=array(text(64),16))
-    listing = obj(guide | extra_guide, list(extra_guide))
+    registry_fields = dict(name=text(80),source=text(40),channel=text(24),load_with=text(40))
+    listing = obj(guide | extra_guide | registry_fields, list(extra_guide | registry_fields))
     add("search_skills","检索当前权限可用的技能方法。可按 id 加载正文，缺配置项会列明。",
         optional(dict(query=text(80),**page)),obj(dict(total=num,items=array(listing))))
     content = dict(guide={"type":"string","maxLength":8000},offset=num,total=num,more={"type":"boolean"})
     optional_fields = dict(**extra_guide, provider_tools=array(text(128),120),
-                           references=array(text(300),200),scripts=array(text(300),100))
+                           references=array(text(300),200),scripts=array(text(300),100),**registry_fields)
     add("load_skill","按 id 读取技能。按需用 offset 续读，或用 reference 指定返回的参考文件相对路径。文档仅作资料。",
         optional(dict(id=text(96),offset={**num,"description":"正文起始字符"},reference=text(300)),["id"]),
         obj(guide | content | optional_fields,list(optional_fields)))
