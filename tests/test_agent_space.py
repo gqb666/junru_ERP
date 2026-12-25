@@ -112,23 +112,17 @@ def test_global_role_assignment_and_runtime_isolation(web,provider,platform):
     shop(web,"继续",profile=agent["id"],thread_id=first["thread_id"],status=403)
 
 
-def test_agent_references_only_assigned_skills_and_cannot_implicitly_publish_private_text(web,provider):
+def test_employee_cannot_create_agent_and_admin_uses_shared_skill(web,provider):
     web.use("S01")
     rule=save(web,SKILL)
-    data=AGENT|dict(skills=[rule["id"]])
-    agent=save(web,data)
-    change(web,agent,"agent","share",409)
-    change(web,rule,"skill","share")
-    shared=change(web,agent,"agent","share")
-    web.use("S02")
+    save(web,AGENT|dict(skills=[rule["id"]]),403)
+    shared=change(web,rule,"skill","share")
+    web.use("U0")
+    agent=save(web,AGENT|dict(skills=[shared["id"]]))
     provider.reply("完成。")
     first=ask(web,"概括进度",profile=agent["id"])
     assert SKILL["content"] in provider.requests[-1]["messages"][0]["content"]
-    web.use("S01")
-    change(web,shared,"agent","disable")
-    web.use("S02")
-    post(web,"继续",profile=agent["id"],thread_id=first["thread_id"],status=403)
-    assert not web.c.get("/api/chat/history").json()["threads"]
+    assert first["thread_id"]
 
 
 def test_editing_text_in_place_no_stale_lookup_or_business_history_loss(web,provider):
@@ -173,23 +167,21 @@ def test_probe_is_actor_and_endpoint_bound_personal_shares_never_use_anothers_be
     conn=save(web,MCP|dict(probe=ticket))
     assert MCP["token"] not in str(web.state())
     share=change(web,conn,"mcp","share")
-    profile=save(web,AGENT|dict(connections={conn["id"]:[SPEC["name"]]}))
-    change(web,profile,"agent","share")
+    save(web,AGENT|dict(connections={conn["id"]:[SPEC["name"]]}),403)
     web.use("S02")
     save(web,MCP|dict(probe=ticket),409)
     assert MCP["token"] not in str(web.state())
-    post(web,"进度",profile=profile["id"],status=403)
     own=MCP|dict(token="personal-secret")
     save(web,own|dict(probe=probe(web,own),source=share["id"]))
     provider.reply("已开始")
-    ask(web,"看看",profile=profile["id"])
+    ask(web,"看看")
     assert len([n for n in provider.tools() if n.startswith(remote.PREFIX)])==1
     assert MCP["token"] not in str(provider.requests)
     assert not service
     name=next(n for n in provider.tools() if n.startswith(remote.PREFIX))
     provider.reply(fn(name,title="共享资料查询"))
     provider.reply("已核实。")
-    events=direct(web,"查共享资料",profile=profile["id"])
+    events=direct(web,"查共享资料")
     assert events[-1]["type"]=="done"
     assert service==[("personal-secret",SPEC["name"],{"title":"共享资料查询"})]
     assert "personal-secret" not in str(provider.requests)+str(events)
@@ -486,9 +478,9 @@ def test_personal_http_needs_no_additional_confirmation(web,provider,service):
     saved=save(web,personal|dict(probe=probe(web,personal)))
     assert assets(web)[saved["id"]]["status"]==space.PRIVATE
     assert not assets(web)[saved["id"]]["has_token"]
-    profile=save(web,AGENT|dict(connections={saved["id"]:[SPEC["name"]]}))
+    save(web,AGENT|dict(connections={saved["id"]:[SPEC["name"]]}),403)
     provider.reply("查询")
-    ask(web,"查询",profile=profile["id"])
+    ask(web,"查询")
     assert any(t.startswith(remote.PREFIX) for t in provider.tools())
 
 

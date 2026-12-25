@@ -116,9 +116,7 @@ def _behaviour(name: str, origin: str, readonly_external: bool = False) -> tuple
 
     if name == "run_skill_script":
         return True, "dynamic"
-    if name == "project_shell":
-        return True, "dynamic"
-    if name == "project_edit":
+    if name in ("project_shell", "project_edit"):
         return True, "dynamic"
     if name == "project_export":
         return True, "auto"
@@ -134,8 +132,16 @@ def _behaviour(name: str, origin: str, readonly_external: bool = False) -> tuple
     )
     if name in ("task_plan", "search_capabilities", "read_conversation", "batch_read_tools", "inspect_tables"):
         mutating = False
-    decision = classify(name, granted=True)
-    approval = "ask" if decision.decision is Decision.ASK else "auto"
+    # Mirror the actual adapter/kernel policy: local adapters that are not in
+    # RUNTIME_WRITES are automatically allowed, even if they produce a local
+    # artifact. Remote writes and runtime writes go through classify().
+    local_auto = origin != "external" and name not in agent_runtime.RUNTIME_WRITES and \
+        name not in extension_tools.WRITES and name not in {developer.EDIT, developer.EXPORT, developer.SHELL}
+    if local_auto:
+        approval = "auto"
+    else:
+        decision = classify(name, granted=True)
+        approval = "ask" if decision.decision is Decision.ASK else "auto"
     return mutating, approval
 
 
