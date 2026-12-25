@@ -98,5 +98,5 @@ def test_full_access_chat_calls_1688_and_1688_chat_calls_business(web, provider,
     provider.reply(fn("sales_summary", month="2026-12"))
     provider.reply("销售汇总已返回。")
     result = shop_chat(web, "核对销售汇总")
-    assert result["type"] == "done"
+    assert result["type"] == "done", result.get("events")
     assert any(row["tool"] == "sales_summary" and row["success"] for row in provider.facts())

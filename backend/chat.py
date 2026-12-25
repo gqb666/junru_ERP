@@ -488,7 +488,15 @@ class Turn:
             return args
         if self.shop or self.full_access:
             if not self.full_access:shop_agent.check_output(name,raw)
-            args=self.scope_state.resolve(name,raw,None,catalog=shop_agent.UNIFIED_CATALOG if self.full_access else shop_agent.CATALOG)
+            directory=None
+            if self.full_access and name not in SHOP:
+                if self.directory is None:
+                    with db.Session() as s:
+                        u=self.verify(s)
+                        view,_=tool_scope.snapshot(s,u,self.month)
+                        self.directory=tool_scope.Directory(u,view)
+                directory=self.directory
+            args=self.scope_state.resolve(name,raw,directory,catalog=shop_agent.UNIFIED_CATALOG if self.full_access else shop_agent.CATALOG)
             context=[*self.profile.get("skills",[]),*([self.skill] if self.skill else [])]
             guidance=dict(channel="agent1688",content="\n".join([self.profile.get("content",""),*(v["content"] for v in context)]))
             return shop_ads.bind(name,args,guidance,self.text,self.previous.get("calls",()),
