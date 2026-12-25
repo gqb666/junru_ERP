@@ -175,10 +175,11 @@ def test_probe_is_actor_and_endpoint_bound_personal_shares_never_use_anothers_be
     save(web,own|dict(probe=probe(web,own),source=share["id"]))
     provider.reply("已开始")
     ask(web,"看看")
-    assert len([n for n in provider.tools() if n.startswith(remote.PREFIX)])==1
+    names=[n for n in provider.tools() if n.startswith(remote.PREFIX)]
+    assert len(names)==2
     assert MCP["token"] not in str(provider.requests)
     assert not service
-    name=next(n for n in provider.tools() if n.startswith(remote.PREFIX))
+    name=next(n for n in names if n.endswith("_query_project"))
     provider.reply(fn(name,title="共享资料查询"))
     provider.reply("已核实。")
     events=direct(web,"查共享资料")
