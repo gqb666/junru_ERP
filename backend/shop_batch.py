@@ -286,6 +286,8 @@ async def collect(turn,plan,progress):
     batch=turn.batch
     entries=iter(plan.items())
     done=0
+    warnings=set()
+    partial_codes={"CONNECTOR_PROVIDER_FAILED","SHOP_FAILED","RANK_UNAVAILABLE"}
     async def worker():
         nonlocal done
         for key,values in entries:
@@ -296,8 +298,19 @@ async def collect(turn,plan,progress):
                             batch.fetched[key]=await anyio.to_thread.run_sync(fetch,turn,key[0],values)
                         break
                     except Rule as exc:
-                        if retry or exc.code not in tool_recovery.TRANSIENT:raise
-                        await asyncio.sleep(.5)
+                        retryable=exc.code in tool_recovery.TRANSIENT
+                        if retry==0 and retryable:
+                            await asyncio.sleep(.5)
+                            continue
+                        if retryable or exc.code in partial_codes:
+                            # One unavailable day/store must not discard every
+                            # other authorized batch result. Record the gap and
+                            # let the model decide how to complete or report it.
+                            label=values.get("date") or values.get("start","")
+                            warnings.add(f"{values.get('store','')} {label} 未返回：{exc.message}".strip())
+                            batch.fetched.pop(key,None)
+                            break
+                        raise
             done+=1
             progress(f"{done}/{len(plan)} · "+values["store"])
     tasks=[asyncio.create_task(worker()) for _ in range(min(len(plan),turn.concurrency,query_runtime.STORE_SLOTS))]
@@ -307,8 +320,8 @@ async def collect(turn,plan,progress):
         for task in tasks:task.cancel()
         await asyncio.gather(*tasks,return_exceptions=True)
     groups={}
-    warnings=set()
     for key in plan:
+        if key not in batch.fetched:continue
         data=batch.fetched[key]
         tab=project(data)
         group=groups.setdefault((key[0],tuple(tab["columns"])),tab|dict(rows=[]))

@@ -155,3 +155,30 @@ def test_full_access_chat_keeps_1688_inquiry_detail_inspectable(web, provider, p
     detail = web.post("chat/step", dict(turn=step["inspect"], step=step["id"]))
     assert detail["result"]["total"] > 0 and detail["result"]["rows"]
     assert detail["parameters"]["store"] == "1688君如"
+
+
+def test_full_access_batch_keeps_other_days_when_one_provider_call_fails(web, provider, platform, monkeypatch):
+    import asyncio
+    from backend import shop_batch
+    from backend.core import Rule
+
+    allow3(web)
+    web.use("U0")
+    assert web.c.post("/api/work/agent-policy", json={"full_access": True}).status_code == 200
+    turn = prepare(web, "核对多日经营数据")
+    assert turn.batch is not None
+
+    def fetch(turn, name, values):
+        if values["date"] == SHOP_DAY:
+            raise Rule("服务没有完成请求，请核对账户权限和参数。", 503, "CONNECTOR_PROVIDER_FAILED")
+        return dict(store=values["store"], window=values["date"], title="成交与询盘",
+                    columns=["指标", "数值"], rows=[["成交金额", 1]], formats=["s", "s"], total=1)
+
+    monkeypatch.setattr(shop_batch, "fetch", fetch)
+    plan = {
+        ("shop_1688_daily_trade", "a"): {"store": "1688君如", "date": "2026-12-23"},
+        ("shop_1688_daily_trade", "b"): {"store": "1688君如", "date": SHOP_DAY},
+    }
+    tables, warnings = asyncio.run(shop_batch.collect(turn, plan, lambda _: None))
+    assert len(tables) == 1 and tables[0]["rows"] == [["1688君如", "2026-12-23", "成交金额", 1]]
+    assert any(SHOP_DAY in warning and "未返回" in warning for warning in warnings)
