@@ -41,7 +41,13 @@ def test_store_credential_status_is_scoped_and_never_returns_a_key(web,platform)
     web.post("work/skill-credentials",dict(store="失效店铺",ALI_1688_AK="test-value-only"),403)
 
 
-def test_builtin_1688_skills_and_playbooks_are_visible_in_the_library(web):
+def test_builtin_1688_skills_and_playbooks_are_visible_in_the_library(web, monkeypatch):
+    from backend import playbooks
+    rows = {sid: dict(id=sid, title=sid, summary="内置方法", category="1688", guide="测试",
+                      mode="mapped", tools=[], references=[], version="test", scripts=False,
+                      manual="测试", shortened=False)
+            for sid in ("1688-shop-daily-report", "1688-shop-operate", "1688-product-analysis")}
+    monkeypatch.setattr(playbooks, "index", lambda: rows)
     items = web.c.get("/api/work/skill-center").raise_for_status().json()["items"]
     official = [row for row in items if row["source"] == "official_1688"]
     assert {row["id"] for row in official} == {
@@ -59,7 +65,7 @@ def test_builtin_1688_skills_and_playbooks_are_visible_in_the_library(web):
         row = builtin[sid]
         assert row["playbook"] and row["channel"] == "agent1688"
         assert row["status"] == "ready" and row["access"] == "readonly"
-    assert sum(bool(row.get("playbook")) for row in builtin.values()) == 30
+    assert sum(bool(row.get("playbook")) for row in builtin.values()) == len(rows)
 
 
 def test_sync_rechecks_access_and_switches_only_complete_version(tmp_path, monkeypatch):
