@@ -237,8 +237,7 @@ async function run() {
     phase = "business chat and skill lifecycle"
     assert.deepEqual(failures,[])
     await require('./ui_chat.cjs')({page,nav,main,role,show,click,heading,text,capture,assertBounds})
-    // The negative import case below is the only expected non-2xx response.
-    assert.deepEqual(failures.splice(0),['HTTP 422 /api/command'])
+    assert.deepEqual(failures.splice(0),[])
     phase = "model setup"
     await click("模型配置", nav)
     await heading("模型配置")

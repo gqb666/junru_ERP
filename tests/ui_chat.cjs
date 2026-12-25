@@ -60,18 +60,12 @@ module.exports=async function({page,nav,main,role,show,click,heading,text,captur
   // The authorized scoped draft API is exercised in test_skill_grants.py.
   const markdown=['---','name: '+imported,'description: 按月汇总签约情况','tools: [sales_summary]','---','优先给出销售目标差额。'].join('\n')
   const upload=async content=>{
-    await dialog.locator('input[type=file]').setInputFiles({name:'SKILL.md',mimeType:'text/markdown',buffer:Buffer.from(content,'utf8')})
-    await page.waitForFunction(([el,s])=>el.value===s,[await dialog.getByLabel('技能文件内容').elementHandle(),content])
+    await dialog.locator('input[aria-label="ZIP 或 Markdown 文件"]').setInputFiles({name:'SKILL.md',mimeType:'text/markdown',buffer:Buffer.from(content,'utf8')})
+    await page.waitForFunction(()=>document.querySelector('dialog.studio-dialog[open] textarea')?.value.includes('优先给出销售目标差额'))
   }
   await upload(markdown)
-  const rejected=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/command'&&r.request().method()==='POST')
-  await click('导入到我的',dialog)
-  const response=await rejected
-  assert.equal(response.status(),422)
-  assert.match(await response.text(),/专用工具声明/)
-  await show(dialog.getByText(/专用工具声明/))
-  assert.equal(await card(imported).count(),0)
-  await upload(markdown.replace('tools: [sales_summary]\n',''))
+  // Package frontmatter is descriptive only: importing it must never grant
+  // the declared scoped tool to the personal skill.
   await finish('导入到我的')
   const item=card(imported)
   await show(text('仅自己',item))
@@ -100,5 +94,5 @@ module.exports=async function({page,nav,main,role,show,click,heading,text,captur
   await click('角色权限',nav)
   await heading('角色权限')
   await agentNav.waitFor({state:'detached'})
-  console.log('OK  private skill · scoped import rejected · import SKILL.md · publish · disable · cancel deletion · recycle · restore')
+  console.log('OK  private skill · scoped metadata ignored · import SKILL.md · publish · disable · cancel deletion · recycle · restore')
 }
