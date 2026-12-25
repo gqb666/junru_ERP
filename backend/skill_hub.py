@@ -2,7 +2,7 @@
 from __future__ import annotations
 import json, os, re, subprocess, sys, tempfile
 from pathlib import Path
-from . import artifacts, config, permissions, db, skill_catalog
+from . import artifacts, config, permissions, db, runtime_env, skill_catalog
 from .core import Rule, need, rights, txt
 
 ROOT=config.ROOT/"skills_hub"
@@ -194,6 +194,11 @@ def run(turn,args,records=()):
              and "\x00" not in candidate, "脚本文件名应使用任务内的相对路径。",422,"TASK_INPUT")
     engine = sys.executable if script.suffix.lower() == ".py" else "node"
     env = {k:v for k,v in os.environ.items() if k in ("PATH","SYSTEMROOT","WINDIR")}
+    paths = runtime_env.for_turn(turn)
+    inherited = os.environ.get("PYTHONPATH", "")
+    python_path = [*(str(path) for path in paths), *([inherited] if inherited else [])]
+    if python_path:
+        env["PYTHONPATH"] = os.pathsep.join(python_path)
     env.update(values)
     with tempfile.TemporaryDirectory(prefix="junru-skill-job-") as tmp:
         env.update(HOME=tmp, USERPROFILE=tmp, TMP=tmp, TEMP=tmp, TMPDIR=tmp, SKILL_ROOT=tmp,

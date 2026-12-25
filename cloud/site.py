@@ -197,6 +197,7 @@ def start_connector():
 def start_web():
     docker("run","-d",*common(WEB),*APP,"-v",f"{SITE}/ingress:/srv/ingress","-v",f"{BRIDGE}/ipc:/srv/connect:ro","--network=host","--memory=1g","--pids-limit=150",
         "-v",f"{SITE}/socket:/srv/channel:ro","-v",f"{SITE}/skill-socket:/srv/tasks:ro",
+        "-v","junru-project-deps:/srv/environments:ro",
         BASE,"python","-B","-m","backend.app",quiet=True)
 
 def ready():

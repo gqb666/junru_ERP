@@ -70,6 +70,17 @@ def test_generated_html_is_saved_and_attached_to_evidence(tmp_path,monkeypatch):
     assert saved and turn.evidence.sources[0]["file_id"]=="a"*32
 
 
+def test_skill_script_imports_shared_python_packages(tmp_path,monkeypatch):
+    path=setup_skill(tmp_path,monkeypatch)
+    libs=tmp_path/"shared-env"/"active"/"libs";libs.mkdir(parents=True)
+    (libs/"junru_shared_demo.py").write_text("VALUE='from-shared-environment'",encoding="utf8")
+    (path/"uses_shared.py").write_text("import junru_shared_demo\nprint(junru_shared_demo.VALUE)",encoding="utf8")
+    monkeypatch.setattr(skill_hub.runtime_env,"for_turn",lambda turn:(libs,))
+    monkeypatch.setattr(skill_hub,"credentials_for_turn",lambda turn,item:{})
+    result=skill_hub.run(object(),{"skill_name":"demo","script_path":"uses_shared.py"})
+    assert result["success"] and "from-shared-environment" in result["stdout"]
+
+
 def test_shop_agent_allowed_includes_web_and_skill_tools(monkeypatch):
     native={"web_search","web_fetch","run_skill_script"}
     monkeypatch.setattr(shop_agent.acl,"allowed_tools",lambda user:native)

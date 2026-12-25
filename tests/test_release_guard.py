@@ -7,6 +7,13 @@ def test_relay_is_separate_from_public_entry_and_db():
     assert len({site.WEB,site.CALC,site.OFFLINE,site.CONNECT,site.EGRESS,edge.NAME,site.DB})==7
 
 
+def test_web_mounts_the_shared_dependency_volume(monkeypatch):
+    commands=[]
+    monkeypatch.setattr(site,"docker",lambda *args,**kwargs:commands.append(args))
+    site.start_web()
+    assert "junru-project-deps:/srv/environments:ro" in commands[0]
+
+
 def test_collision_on_last_container_stops_nothing(monkeypatch):
     commands=[]
     def inspect(name):

@@ -138,7 +138,8 @@ def configure(turn, *, read_history):
         schema = TOOLS["run_skill_script"]["inputSchema"]
         task.capabilities["run_skill_script"] = tool(
             "run_skill_script", "执行 load_skill 返回的技能入口，skill_name 取技能 id，script_path 取 scripts 中的相对路径。"
-            "凭据由服务提供，不传凭据。可指定已授权店铺。写入由系统按当前对话模式处理。",
+            "凭据由服务提供，不传凭据。可指定已授权店铺。Python 依赖与 project_shell 共用当前工作区的共享环境，"
+            "在 project_shell 中 pip install 的包可直接导入。写入由系统按当前对话模式处理。",
             schema["properties"],schema["required"])
     if turn.external or discovery.FIND in turn.allowed or "search_skills" in turn.allowed:
         task.capabilities[capabilities.NAME]=capabilities.definition(tool)

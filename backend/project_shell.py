@@ -5,14 +5,16 @@ import shlex
 import zlib
 
 from cloud.developer_job import valid_path
-from . import ai_access,artifacts,cloud,config,db,projects,task_journal,upload_validation
+from . import ai_access,artifacts,cloud,config,db,projects,runtime_env,task_journal,upload_validation
 from .core import Rule,need,trace
 
 
 def capability(tool):
     return tool("project_shell","在本人项目的隔离环境运行 POSIX Shell。network=true 可通过代理访问公网 HTTP/HTTPS，"
         "可自行选择网站、API 和下载地址，无需用户预先提供域名。可用 Python urllib.request。"
-        "独立 pip install 包名 或 包名==版本 持久安装。普通 python 文件.py 缺少已知包会自动补装。"
+        "独立 pip install 包名 或 包名==版本 安装到当前成员本工作区的共享 Python 环境，"
+        "项目 Shell 与技能脚本（run_skill_script）共用，后续对话也可复用。"
+        "普通 python 文件.py 缺少已知包会自动补装。"
         "导入的个人技能可用 skill_id 临时挂载到 skill/，如 python skill/scripts/main.py。"
         "outputs 只填写要交付的相对文件路径。传业务输入时禁止联网。",dict(
             skill_id=dict(type="string",minLength=1,maxLength=48),
@@ -36,11 +38,26 @@ def packages(command):
 def resolve_skill(turn, args):
     if not args.get("skill_id"):
         return args
-    from . import personal_install
+    from . import personal_install, skill_hub
     with db.Session() as s:
         user = turn.verify(s)
         ai_access.require_flag(user, "library")
-        doc, _ = personal_install.selected(s, user, turn, args["skill_id"])
+        try:
+            doc, _ = personal_install.selected(s, user, turn, args["skill_id"])
+        except Rule as error:
+            if error.status != 403:
+                raise
+            # A hub skill is not a personal asset document. Give the model a
+            # recoverable tool error instead of aborting the whole turn with a
+            # generic FORBIDDEN when it tries to mount one.
+            try:
+                listed = skill_hub.get(args["skill_id"], user=user)
+            except Rule:
+                listed = None
+            if listed:
+                raise Rule("project_shell 的 skill_id 仅用于已导入的个人技能；官方或技能库技能请直接使用 run_skill_script，"
+                           "它会在当前共享 Python 环境中运行。", 422, "TASK_INPUT") from None
+            raise
         need(args.get("skill_version", doc.version) == doc.version,
              "技能版本已更改，请重新核对文件。", 409, "STALE_VERSION")
         return dict(args, skill_version=doc.version)
@@ -78,7 +95,7 @@ def run(turn,args,records):
         developer.bind(turn,row)
         files=task_journal.unseal(row.tree)
         resources = skill_files(s, u, turn, args, files)
-        env=config.sign("shell-env",config.serialize([u.id,row.id]))
+        env=runtime_env.environment_key(u.id,turn.directory_id or "")
     job=dict(command=command,files=files,environment=env,packages=deps,network=online,
              outputs=outputs,repair=not online)
     if resources:
