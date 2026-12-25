@@ -67,7 +67,7 @@ class ToolSpec:
     origin: str = "internal"
     group: str = "general"
     mutating: bool = False
-    approval: str = "auto"
+    approval: str = ""
     tags: tuple[str, ...] = ()
 
 

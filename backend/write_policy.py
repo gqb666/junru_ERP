@@ -79,6 +79,10 @@ def operation(spec, args):
     elif name == "run_skill_script":
         from . import skill_hub
         effect = skill_hub.side_effect(str(args.get("skill_name", "")))
+    if spec.approval == "auto":
+        return WriteDecision(Decision.ALLOW, "工具注册声明允许自动执行")
+    if spec.approval == "ask":
+        return WriteDecision(Decision.ASK, "工具注册声明需要确认")
     if spec.readonly and not effect and not spec.side_effect:
         return WriteDecision(Decision.ALLOW, "工具声明为只读")
     return classify(name, granted=True, external_write=effect)
