@@ -142,7 +142,7 @@ export function SkillCenter({onCreate,onImport,actions,onView,refreshKey=0}:Prop
       <div className="resource-meta">
        <span>{source}</span>
        <span>{asset?(asset.channel==='agent1688'?'1688 经营助手':'通用助手'):
-        item.access==='write_confirm'?'写入前需确认':item.executable?'可执行脚本':'技能指南'}</span>
+        item.access==='write_confirm'?'写入默认需确认':item.executable?'可执行脚本':'技能指南'}</span>
        {asset&&!recycled&&<span>{asset.status}</span>}
        {!!item.missing.length&&<span className="orange">缺少 {item.missing.join('、')}</span>}
       </div>

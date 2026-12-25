@@ -275,13 +275,15 @@ def await_approval(ctx, batch, exc):
         trace(session, user, "等待确认智能体操作", row.id)
 
 
-def before_effect(turn):
+def before_effect(turn, automatic=()):
     if not turn.journaled:return
     with transaction() as s:
-        turn.verify(s)
+        user = turn.verify(s)
         row=active(s,turn,True)
         row.risk=True
         row.updated=now()
+        for name in automatic:
+            trace(s, user, "智能体自动批准", row.id, name)
 
 
 def effect_for(turn, name, args):
@@ -407,7 +409,7 @@ def require_visible_refs(session, user, data):
     need(all((k, v) in allowed for k, ids in references.items() for v in ids), MISSING, 404)
 
 
-def prepare(s,req,key,version,approval_id=None):
+def prepare(s,req,key,version,approval_id=None,*,access_mode="ask"):
     from . import chat
     u,row=visible(s,req,key)
     expected = "approval" if approval_id else "paused"
@@ -424,6 +426,9 @@ def prepare(s,req,key,version,approval_id=None):
     question["project"]=data.get("project",project_of(row))
     if row.channel=="developer":question["profile"]=""
     if not data["documents"]:question.pop("file_ids")
+    # The client chooses the mode on each request. Never recover a standing
+    # consent from a checkpoint, an earlier message or a scheduled workflow.
+    question["access_mode"] = access_mode
     turn=chat.prepare(s,req,question,row.channel=="agent1688")
     need(turn.last==data["last"] and matches(row,turn,data),"模型、权限或会话已更新，请重新发起任务。",409)
     need(data.get("requests",0)<60 and data.get("attempts",0)<60,"本轮执行额度已用完，请在会话中继续。",409)
@@ -450,7 +455,8 @@ def continue_approval(s, req, request, shop):
     for row in rows:
         if not row.checkpoint or unseal(row.checkpoint)["waiting"]["id"] != token:
             continue
-        turn = prepare(s, req, row.id, row.version, token)
+        turn = prepare(s, req, row.id, row.version, token,
+                       access_mode=request.get("access_mode", "ask"))
         need(request.get("text") == turn.text and request.get("policy") == turn.policy
              and (request.get("profile") or "") == row.profile and (request.get("skill") or "") == turn.skill_id
              and request.get("month") == turn.month and (request.get("folder") or "") == row.folder
@@ -538,9 +544,11 @@ def detail(key:str,req:Request):
 @router.post("/{key}/resume")
 async def resume(key:str,req:Request,d:dict):
     from . import chat
-    only(d,("version","approval_id"))
+    only(d,("version","approval_id","access_mode"))
     def load():
-        with db.Session() as s:return prepare(s,req,key,d.get("version"),d.get("approval_id"))
+        with db.Session() as s:
+            return prepare(s, req, key, d.get("version"), d.get("approval_id"),
+                           access_mode=d.get("access_mode", "ask"))
     turn=await anyio.to_thread.run_sync(load)
     need(turn.run_key not in chat.RUNNING,"该智能体有任务正在运行。",409)
     return chat.ChatStream(chat.generate(turn),media_type="text/event-stream",

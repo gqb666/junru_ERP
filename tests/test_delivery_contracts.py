@@ -117,7 +117,8 @@ def test_shell_verifies_project_output_and_pins(web,provider,monkeypatch):
     def execute(job):
         assert job["action"]=="shell"
         raw=json.loads(zlib.decompress(base64.b64decode(job["payload"])))
-        assert len(raw["environment"])==64 and not raw["hosts"] and raw["repair"]
+        assert len(raw["environment"])==64 and raw["network"] is False and raw["repair"]
+        assert "hosts" not in raw
         assert raw["outputs"]==["result.xlsx"]
         return dict(exit_code=0,network=False,installed=["openpyxl"],versions={"openpyxl":"openpyxl==3.1.5"},
                     files=[dict(name="result.xlsx",body=base64.b64encode(target.getvalue()).decode())],output="ok")
@@ -141,11 +142,18 @@ def test_shell_failing_after_success_is_not_accepted(web,provider,monkeypatch):
     assert tasks(web)[0]["status"]=="incomplete"
 
 
-def test_package_and_host_constraints():
+def test_package_and_public_address_constraints(monkeypatch):
+    from backend import web_tools
+    from cloud import https_relay
+
     assert project_shell.packages("python -m pip install openpyxl==3.1.5")==["openpyxl==3.1.5"]
     with pytest.raises(Rule):project_shell.packages("pip install --target=/tmp another")
-    assert "example.org" in project_shell.hosts("请查阅 https://example.org/info")
-    assert "example.org" not in project_shell.hosts("https://example.org@elsewhere.invalid/")
+    monkeypatch.setattr(https_relay.socket, "getaddrinfo", lambda *a, **kw: [(2,1,6,"",("93.184.216.34",443))])
+    assert web_tools.validate_url("https://example.org/info") == "https://example.org/info"
+    with pytest.raises(Rule):
+        web_tools.validate_url("https://example.org@elsewhere.invalid/")
+    with pytest.raises(ValueError):
+        https_relay.destination(b"CONNECT example.org@elsewhere.invalid:443 HTTP/1.1")
 
 
 def test_workflow_resumes_only_unfinished_instruction(web,provider,monkeypatch):

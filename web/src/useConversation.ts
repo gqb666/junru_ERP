@@ -5,6 +5,7 @@ import {discardPhotos,uploadPhotos,priorSheetStyle,type PhotoFile} from './Attac
 import {api,asMsg,fresh,useApp,type ChatSource,type ChatStep,type ChatThread,type Snapshot,usableAsset,type AgentChannel} from './domain'
 
 export type Message=ChatThread['messages'][number]
+export type AccessMode='ask'|'full'
 type Resume={id:string;version:number}
 type Pending=Resume&{status:'paused'|'approval';question:string;steps:ChatStep[];approval?:Extract<Update,{type:'approval_required'}>}
 type Saved=ChatThread&{pending?:Pending}
@@ -105,6 +106,27 @@ function useChannel(shop:boolean){
  const fetching=!!loading,locked=busy||deleting||active&&fetching
  const storageKey=channelKey(d,shop,profile)
  const binding=JSON.stringify([storageKey,enabled,can('developer'),model.mode,model.id,model.version,model.provider_version,model.model])
+ // Consent stays in this signed-in tab, separate from saved chat history.
+ // A login, grant, agent configuration or model change resets the choice.
+ const accessScope=JSON.stringify([d.identity.id, d.identity.role, d.rights, d.assistant_rights, d.chat_scope, d.shop_chat_scope,
+  d.personal.filter(p=>p.kind==='agent').map(p=>[p.id,p.version,p.status]),
+  model.id,model.version,model.provider_version,model.model])
+ const grants=useMemo(()=>new Set<string>(),[accessScope])
+ const [,redrawMode]=useState(0)
+ const session=current||attempt?.sessionId||''
+ const accessKey=(id:string)=>profile+'/'+id
+ const accessMode:AccessMode=grants.has(accessKey(session))&&!attempt?.approval?'full':'ask'
+ function chooseAccess(mode:AccessMode){
+  if(locked||!active||controller.current)return
+  if(mode==='full')grants.add(accessKey(session))
+  else grants.delete(accessKey(session))
+  redrawMode(n=>n+1)
+  if(mode==='full'&&attempt?.approval&&attempt.resume&&attempt.sessionId){
+   // Resume the sealed action exactly once, without submitting a new prompt
+   // or clearing anything the user has typed since that action was paused.
+   void send(attempt.question,'','',[],attempt.approval.approval_id,attempt.sessionId,mode)
+  }
+ }
  const lastId=useRef(''),openedThread=useRef('')
  const [selectionVersion,advanceSelection]=useState(0)
  function remember(id:string){
@@ -231,6 +253,7 @@ function useChannel(shop:boolean){
  },[active,retain])
  function select(id:string,refresh=false){
   if(busy||deleting)return
+  if(!id)grants.delete(accessKey(''))
   // A newer click supersedes only a pending history read. The delete
   // response also clears its selection and still owns the pending request.
   if(fetching)seq.current++
@@ -251,13 +274,14 @@ function useChannel(shop:boolean){
   try{
    await api(base+'delete',{id,profile})
    if(request!==seq.current)return
+   grants.delete(accessKey(id))
    setThreads(rows=>rows.filter(t=>t.id!==id))
    if(id===current)select('')
    notice('已删除会话')
    return true
   }catch(e){if(request===seq.current)notice(asMsg(e),true)}finally{if(request===seq.current)remove(false)}
  }
- async function send(value:string,selection='',skill='',files:MessageFile[]=[],approvalId='',threadOverride=''){
+ async function send(value:string,selection='',skill='',files:MessageFile[]=[],approvalId='',threadOverride='',mode=accessMode){
   if(!active||locked||controller.current||!value.trim()||model.mode!=='remote')return
   const resume=threadOverride&&attempt?.resume&&threadOverride===attempt.sessionId?attempt.resume:undefined
   const ac=new AbortController()
@@ -266,7 +290,13 @@ function useChannel(shop:boolean){
   const photos=approvalId||resume?[]:files.filter((f):f is PhotoFile=>'original' in f)
   const attachments=files.map(f=>'original' in f?f:{name:f.name,kind:f.kind,size:f.size})
   const turn:Attempt={question:value,files,attachments,selection,skill,month:chatMonth,model:model.model,answer:'',sources:[],error:'',stopped:false,
+    sessionId:threadOverride||undefined,
     steps:[],startedAt:performance.now(),renderKey:fresh()}
+  function bindAccess(id:string){
+   if(!session)grants.delete(accessKey(''))
+   if(mode==='full')grants.add(accessKey(id))
+   else grants.delete(accessKey(id))
+  }
   const key=fresh(),channel=shop?'agent1688':'chat'
   if(photos.length)turn.transfer='正在上传图片 · 0 / '+photos.length
   setAttempt({...turn});run(true)
@@ -300,13 +330,14 @@ function useChannel(shop:boolean){
      ...(approvalId?{approval_id:approvalId}:{})}
    resetTimeout()
    const path=resume?'tasks/'+resume.id+'/':base
-   const payload=resume?{version:resume.version,approval_id:approvalId||undefined}:request
+   const payload={...(resume?{version:resume.version,approval_id:approvalId||undefined}:request),access_mode:mode}
    await readReply(path,payload,ac.signal,event=>{
     if(controller.current!==ac||ac.signal.aborted)return
     resetTimeout()
     if(event.type==='keepalive')return
     if(event.type==='done'){
      finished=true
+     bindAccess(event.thread_id)
      const message:Message={turn_id:event.turn_id,renderKey:turn.renderKey,delivery:event.delivery,incomplete:event.incomplete,details:event.details,media:event.media,attachments:event.attachments||attachments,question:event.question||value,answer:turn.answer,sources:event.sources||[],skill:event.skill||'',
        model:event.model,month:event.month,steps:event.steps||turn.steps}
      const thread:ChatThread={id:event.thread_id,project:event.project,folder:event.folder,title:selected?.title||value.slice(0,60),updated_at:new Date().toISOString(),
@@ -316,7 +347,7 @@ function useChannel(shop:boolean){
      pin(undefined);openThread(thread.id);remember(thread.id);setAttempt(undefined);setError('')
      return
     }
-    if(event.type==='session'){turn.sessionId=event.id;turn.taskId=event.taskId}
+    if(event.type==='session'){bindAccess(event.id);turn.sessionId=event.id;turn.taskId=event.taskId}
     else if(event.type==='approval_required'){
      turn.approval=event
      turn.sessionId=event.thread_id||turn.sessionId
@@ -369,7 +400,7 @@ function useChannel(shop:boolean){
    return true
   }catch(e){notice(asMsg(e),true)}
  }
- return {profile,folder,project,chooseProject,active,decline,supplement,threads,current,error,fetching,locked,selected,attempt,busy,select,history:()=>load('refresh'),deleteThread,send,stop:()=>controller.current?.abort()}
+ return {profile,folder,project,chooseProject,active,decline,supplement,threads,current,error,fetching,locked,selected,attempt,busy,select,history:()=>load('refresh'),deleteThread,send,accessMode,chooseAccess,stop:()=>controller.current?.abort()}
 }
 
 type Room=ReturnType<typeof useChannel>

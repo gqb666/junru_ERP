@@ -378,7 +378,7 @@ def fail_job(ctx,job,emit,can_retry):
     code=exc.code if isinstance(exc,Rule) else "INVALID_ARGUMENT"
     reason=exc.message if isinstance(exc,Rule) else "该工具的参数不完整或不符合要求，请核对条件。"
     turn.archive.capture(job,"error",reason)
-    if (can_retry and code in tool_recovery.TRANSIENT and tool_recovery.readonly(job.name)
+    if (can_retry and tool_recovery.retry_read(job.name, code)
             and turn.attempts<agent_flow.MAX_CALLS):
         job.retry=True
         turn.attempts+=1
@@ -441,15 +441,19 @@ async def tools(state: ChatState, runtime: Runtime[TurnContext]):
     if any(task_journal.side_effect(ctx.turn,j) for j in ctx.jobs):
         # Ask before the write-ahead marker. An unapproved proposal has no
         # effect and can be resumed from its original inputs without replanning.
+        automatic = []
         for job in ctx.jobs:
             if job.error:
                 continue
             try:
-                await anyio.to_thread.run_sync(ctx.turn.kernel.check_policy, ctx.turn, job.name, job.args)
+                policy = await anyio.to_thread.run_sync(
+                    ctx.turn.kernel.check_policy, ctx.turn, job.name, job.args)
+                if policy.automatic:
+                    automatic.append(job.name)
             except chat.ConfirmationRequired as exc:
                 await anyio.to_thread.run_sync(task_journal.await_approval, ctx, state["batch"], exc)
                 raise
-        await anyio.to_thread.run_sync(task_journal.before_effect,ctx.turn)
+        await anyio.to_thread.run_sync(task_journal.before_effect, ctx.turn, automatic)
     await dispatch(ctx,ctx.jobs,runtime.stream_writer,can_retry=True)
     return ChatState(retry_reads=any(j.retry for j in ctx.jobs))
 

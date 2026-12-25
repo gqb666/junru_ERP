@@ -433,7 +433,7 @@ function ToolRows({items,selected=[],update}:{items:ToolInfo[];selected?:string[
   {items.length>5&&<Find placeholder="搜索工具" value={q} on={search}/>}
   <div>{shown.map(t=><label key={t.name}>
    {update&&<input type="checkbox" aria-label={t.name} checked={selected.includes(t.name)} onChange={()=>update(toggle(selected,t.name))}/>}
-   <span><b>{t.name}</b><small className={t.readonly?'tool-readonly':'tool-confirm'}>{t.readonly?'只读':'写入 · 执行前需确认'}</small><small>{t.description||'未提供说明'}</small></span>
+   <span><b>{t.name}</b><small className={t.readonly?'tool-readonly':'tool-confirm'}>{t.readonly?'只读':'写入 · 默认需确认'}</small><small>{t.description||'未提供说明'}</small></span>
   </label>)}</div>
  </div>
 }

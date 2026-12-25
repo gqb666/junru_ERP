@@ -3,20 +3,19 @@ import base64
 import re
 import shlex
 import zlib
-from urllib.parse import urlsplit
 
 from cloud.developer_job import valid_path
-from cloud.https_relay import DOCS,HOST
 from . import ai_access,artifacts,cloud,config,db,projects,task_journal,upload_validation
 from .core import Rule,need,trace
 
 
 def capability(tool):
-    return tool("project_shell","在本人项目的隔离环境运行 POSIX Shell。网络模式可读官方文档和用户本轮指定的 HTTPS 主机。"
+    return tool("project_shell","在本人项目的隔离环境运行 POSIX Shell。network=true 可通过代理访问公网 HTTP/HTTPS，"
+        "可自行选择网站、API 和下载地址，无需用户预先提供域名。可用 Python urllib.request。"
         "独立 pip install 包名 或 包名==版本 持久安装。普通 python 文件.py 缺少已知包会自动补装。"
         "outputs 只填写要交付的相对文件路径。传业务输入时禁止联网。",dict(
             command=dict(type="string",minLength=1,maxLength=8192),
-            network=dict(type="boolean",description="需要访问授权的公网 HTTPS 站点时才开启"),
+            network=dict(type="boolean",description="联网时设为 true。本地计算和传入业务数据时关闭。"),
             source=dict(type="string",enum=["results","current","previous","documents","inputs","ledger"]),
             outputs=dict(type="array",maxItems=10,uniqueItems=True,items=dict(type="string",maxLength=240))),["command"])
 
@@ -29,14 +28,6 @@ def packages(command):
     need(deps and len(deps)<=30 and all(re.fullmatch(r"[a-zA-Z0-9][\w.-]{0,99}(?:==[\w.+-]{1,80})?",v,re.ASCII) for v in deps),
          "请单独运行 pip install 包名，可指定 ==版本。",422,"TASK_INPUT")
     return deps
-
-
-def hosts(text):
-    names=set(DOCS)
-    for link in re.findall(r'https://[A-Za-z0-9.-]+(?=[/:\s?#，。]|$)',text):
-        name=urlsplit(link).hostname
-        if name and HOST.fullmatch(name):names.add(name)
-    return sorted(names)
 
 
 def run(turn,args,records):
@@ -56,7 +47,7 @@ def run(turn,args,records):
         developer.bind(turn,row)
         files=task_journal.unseal(row.tree)
         env=config.sign("shell-env",config.serialize([u.id,row.id]))
-    job=dict(command=command,files=files,environment=env,packages=deps,hosts=hosts(turn.text) if online else [],
+    job=dict(command=command,files=files,environment=env,packages=deps,network=online,
              outputs=outputs,repair=not online)
     if source:
         job["input"]=agent_tasks.results(records,queries_only=True) if source=="results" else agent_data.resolve(turn,args,records)

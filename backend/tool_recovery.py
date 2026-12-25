@@ -69,9 +69,22 @@ def stops_scope(turn, job, code):
     return not job.repair
 
 
+def retry_read(name, code):
+    # Search has already tried all available providers. Give the model a
+    # chance to use an actual link instead of repeating the same outage.
+    if name == "web_search" and code == "WEB_UNAVAILABLE":
+        return False
+    return code in TRANSIENT and readonly(name)
+
+
 # Preserve the internal error class in chat. Do not forward raw exceptions,
 # merchant payloads, provider messages or the generic draft-amount hint.
 def safe_failure(name,err):
+    if name == "web_search" and err.code == "WEB_UNAVAILABLE":
+        return Rule("搜索来源暂时不可用，可用网页读取核实已知的公开链接。", 503, err.code)
+    if name == "web_fetch" and err.code in {"WEB_ADDRESS", "WEB_SSRF", "WEB_NO_CONTENT",
+                                            "WEB_TOO_LARGE", "WEB_REDIRECT"}:
+        return err
     if name=="run_python" and err.code=="JOB_FAILED":return err
     if name=="create_workbook" and err.code=="WORKBOOK_LAYOUT":return err
     if name=="draw_chart" and err.code=="CHART_DATA":return err

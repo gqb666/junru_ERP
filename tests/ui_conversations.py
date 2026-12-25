@@ -106,7 +106,7 @@ def test_conversations(web, provider, platform, service, monkeypatch, tmp_path):
         elif "登记项目" in text:
             if not replies:
                 tool=next(t["function"]["name"] for t in tools if t["function"]["name"].startswith(remote.PREFIX))
-                yield fn(tool,title="核对发货进度")
+                yield fn(tool,title=text.partition("，")[2] or "核对发货进度")
             else:
                 yield "text","项目资料已更新。"
         elif "核对排期" in text:
@@ -157,7 +157,9 @@ def test_conversations(web, provider, platform, service, monkeypatch, tmp_path):
                 wb.close()
             assert "验证报告" in (folder / "本地报告-模拟数据.html").read_text("utf8")
             assert resumed == {"reads": 1, "summaries": 2}
-            assert len(service)==1
+            assert [call[-1]["title"] for call in service] == [
+                "核对发货进度", "确认排产计划", "跟进首批交付", "记录发货日期", "更新预计到货日期"
+            ]
             assert not platform.calls
         finally:
             server.should_exit=True

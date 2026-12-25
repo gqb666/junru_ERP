@@ -14,6 +14,7 @@ from . import (agent_space,ai_access,config,db,developer,query_runtime,shop_agen
 from .agent_context import ConversationScope
 from .agent_evidence import Evidence
 from .core import Rule,need
+from .write_policy import AccessMode
 
 NAME="delegate_tasks"
 LABEL="分配协作任务"
@@ -81,7 +82,7 @@ def make_child(parent,item):
         history_handles=(), history_count=0, batch=None,
         resume_state=None,resume_version=0,journaled=False,lease_version=0,
         partial=False, generated_table=None, work_pending="", collaborator=member["name"],
-        kernel=None, confirmed_actions=set())
+        kernel=None, confirmed_actions=set(), access_mode=AccessMode.ASK)
     # Read-only attachments and MCP tools remain available within the same grant.
     # The profile text is not a credential. Recheck it before every request.
     return child
@@ -195,8 +196,8 @@ class Group:
                             await anyio.to_thread.run_sync(child.checkpoint)
                             await anyio.to_thread.run_sync(self.parent.checkpoint)
                         except Exception as exc:
-                            retry=(isinstance(exc,Rule) and exc.code in tool_recovery.TRANSIENT and not attempt
-                                   and tool_recovery.readonly(tool) and self.parent.attempts<agent_flow.MAX_CALLS)
+                            retry=(isinstance(exc,Rule) and not attempt and tool_recovery.retry_read(tool,exc.code)
+                                   and self.parent.attempts<agent_flow.MAX_CALLS)
                             reason="只读查询中断，正在重试。" if retry else "协作查询没有完成。"
                             self.parent.archive.capture(request,"error",reason)
                             self.emit(self.log.finish(reason,True,step=request.step))

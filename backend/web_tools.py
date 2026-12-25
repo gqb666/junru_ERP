@@ -7,71 +7,92 @@ or cookies.  Callers still pass the result through the normal Evidence layer.
 from __future__ import annotations
 
 from html.parser import HTMLParser
-import ipaddress
 import json
 import os
 import re
 import socket
+from xml.etree import ElementTree
 from urllib.parse import parse_qs, urljoin, urlsplit
 
 import httpx
+
+from cloud.https_relay import public
 
 from .core import Rule, need
 
 TOOLS = {"web_search", "web_fetch"}
 MAX_RESPONSE = 4 * 1024 * 1024
 TIMEOUT = httpx.Timeout(15.0, connect=5.0)
+SEARCH_TIMEOUT = httpx.Timeout(5.0, connect=3.0)
 
 
-def _public_addresses(host: str, port: int | None = None) -> list[tuple]:
+
+def _target(value: str):
+    need(isinstance(value, str) and len(value) <= 2048, "网页地址无效。", 422, "WEB_ADDRESS")
     try:
-        addresses = socket.getaddrinfo(host, port or 443, type=socket.SOCK_STREAM)
+        parsed = urlsplit(value.strip())
+        port = parsed.port
+    except ValueError:
+        raise Rule("网页地址或端口无效。", 422, "WEB_ADDRESS") from None
+    need(parsed.scheme in ("http", "https") and parsed.hostname and "\\" not in parsed.netloc
+         and parsed.username is None and parsed.password is None and port != 0,
+         "请使用不含登录凭据的公开 HTTP 或 HTTPS 地址。", 422, "WEB_ADDRESS")
+    try:
+        addresses = public(parsed.hostname, port or (443 if parsed.scheme == "https" else 80))
     except OSError:
         raise Rule("网页地址无法解析。", 422, "WEB_ADDRESS") from None
-    if not addresses:
-        raise Rule("网页地址没有可用地址。", 422, "WEB_ADDRESS")
-    for item in addresses:
-        address = ipaddress.ip_address(item[4][0])
-        if (not address.is_global or address.is_loopback or address.is_private
-                or address.is_link_local or address.is_reserved or address.is_multicast
-                or address.is_unspecified):
-            raise Rule("为保护内网，不能访问该网页地址。", 403, "WEB_SSRF")
-    return addresses
+    except ValueError:
+        raise Rule("该地址不属于可访问的公网。", 403, "WEB_SSRF") from None
+    return parsed.geturl(), addresses
 
 
 def validate_url(value: str) -> str:
-    need(isinstance(value, str) and len(value) <= 2048, "网页地址无效。", 422, "WEB_ADDRESS")
-    parsed = urlsplit(value.strip())
-    need(parsed.scheme in ("http", "https") and parsed.hostname and not parsed.username and not parsed.password,
-         "只支持公开 HTTP 或 HTTPS 网页地址。", 422, "WEB_ADDRESS")
-    host = parsed.hostname.casefold()
-    need(host not in ("localhost", "localhost.localdomain"), "不能访问本机地址。", 403, "WEB_SSRF")
-    try:
-        port = parsed.port
-    except ValueError:
-        raise Rule("网页端口无效。", 422, "WEB_ADDRESS") from None
-    need(port in (None, 80, 443), "网页端口不在允许范围内。", 403, "WEB_SSRF")
-    _public_addresses(host, port or (443 if parsed.scheme == "https" else 80))
-    return parsed.geturl()
+    return _target(value)[0]
 
 
-def _request(url: str, *, params=None, headers=None) -> tuple[str, httpx.Response]:
-    current = validate_url(url)
-    with httpx.Client(timeout=TIMEOUT, trust_env=False, follow_redirects=False,
-                      headers={"User-Agent": "JunruWorkspace/4.3"}) as client:
-        for _ in range(4):
-            parsed = urlsplit(current)
-            _public_addresses(parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80))
-            response = client.get(current, params=params if _ == 0 else None, headers=headers)
-            if response.status_code not in (301, 302, 303, 307, 308):
-                if len(response.content) > MAX_RESPONSE:
-                    raise Rule("网页内容超过大小限制。", 413, "WEB_TOO_LARGE")
+def _get(client, url, addresses, params, headers):
+    """Pin the checked address while preserving the intended HTTP host and TLS identity."""
+    target = httpx.URL(url)
+    host = target.raw_host.decode("ascii")
+    request_headers = {**(headers or {}), "Host": target.netloc.decode("ascii")}
+    # A machine with no IPv6 route must still be able to reach dual-stack sites.
+    candidates = sorted(addresses, key=lambda row: row[0] != socket.AF_INET)
+    for index, address in enumerate(candidates):
+        try:
+            endpoint = target.copy_with(host=address[4][0])
+            with client.stream("GET", endpoint, params=params, headers=request_headers,
+                               extensions={"sni_hostname": host}) as response:
+                if response.is_redirect:
+                    return response
                 response.raise_for_status()
+                content = bytearray()
+                for chunk in response.iter_bytes(65536):
+                    if len(content) + len(chunk) > MAX_RESPONSE:
+                        raise Rule("网页内容超过大小限制。", 413, "WEB_TOO_LARGE")
+                    content.extend(chunk)
+                return httpx.Response(response.status_code, content=bytes(content),
+                                      headers={"content-type": response.headers.get("content-type", "")},
+                                      request=response.request)
+        except httpx.ConnectError:
+            if index + 1 == len(candidates):
+                raise
+
+
+def _request(url: str, *, params=None, headers=None, timeout=TIMEOUT) -> tuple[str, httpx.Response]:
+    current = url
+    with httpx.Client(timeout=timeout, trust_env=False, follow_redirects=False,
+                      limits=httpx.Limits(max_keepalive_connections=0),
+                      headers={"User-Agent": "JunruWorkspace/4.4"}) as client:
+        for hop in range(7):
+            current, addresses = _target(current)
+            client.cookies.clear()
+            response = _get(client, current, addresses, params if hop == 0 else None, headers)
+            if not response.is_redirect:
                 return current, response
             location = response.headers.get("location")
             need(location, "网页重定向地址缺失。", 422, "WEB_ADDRESS")
-            destination = validate_url(urljoin(current, location))
-            if headers and urlsplit(destination).netloc != parsed.netloc:
+            destination = urljoin(current, location)
+            if headers and urlsplit(destination)[:2] != urlsplit(current)[:2]:
                 raise Rule("搜索服务地址已变更。", 502, "WEB_REDIRECT")
             current = destination
     raise Rule("网页重定向次数过多。", 422, "WEB_REDIRECT")
@@ -176,6 +197,48 @@ class _DuckParser(HTMLParser):
             self.in_result=False
 
 
+def _bing_rss(text):
+    """Read public results only. A challenge page is not a zero-match response."""
+    if "<!DOCTYPE" in text.upper():
+        return None
+    try:
+        root = ElementTree.fromstring(text)
+    except ElementTree.ParseError:
+        return None
+    if root.tag != "rss" or root.find("channel") is None:
+        return None
+    items = root.findall("./channel/item")
+    rows = _json_results({"results": [
+        dict(title=item.findtext("title"), link=item.findtext("link"),
+             snippet=item.findtext("description"), date=item.findtext("pubDate"))
+        for item in items[:20]
+    ]}, "bing_rss")
+    return rows if rows or not items else None
+
+
+def _public_search(query):
+    engines = (
+        ("bing_rss", "https://cn.bing.com/search", {"format": "rss", "q": query}),
+        ("duckduckgo", "https://html.duckduckgo.com/html/", {"q": query}),
+    )
+    for engine, url, params in engines:
+        try:
+            _, response = _request(url, params=params, timeout=SEARCH_TIMEOUT)
+            text = response.text[:MAX_RESPONSE]
+            if engine == "bing_rss":
+                results = _bing_rss(text)
+                if results is not None:
+                    return engine, results
+            else:
+                parser = _DuckParser()
+                parser.feed(text)
+                if parser.rows or "no-results" in text:
+                    return engine, parser.rows
+        except (httpx.HTTPError, OSError, TimeoutError, Rule, ValueError):
+            continue
+    return "public_search_unavailable", []
+
+
 def search(query: str, count=8, freshness=""):
     need(isinstance(query, str) and 1 <= len(query.strip()) <= 500, "请提供搜索关键词。", 422, "WEB_QUERY")
     need(type(count) is int and 1 <= count <= 20, "搜索条数应在 1 到 20 之间。", 422, "WEB_QUERY")
@@ -183,14 +246,8 @@ def search(query: str, count=8, freshness=""):
     found=_provider(query.strip(), count, freshness)
     if found is not None:
         return dict(query=query.strip(),results=found[:count],source="configured_provider")
-    try:
-        _, response = _request("https://html.duckduckgo.com/html/", params={"q": query.strip()})
-    except (httpx.HTTPError, OSError, TimeoutError, Rule) as exc:
-        if isinstance(exc, Rule) and exc.status == 403:
-            raise
-        return dict(query=query.strip(),results=[],source="public_search_unavailable")
-    parser=_DuckParser(); parser.feed(response.text[:MAX_RESPONSE])
-    return dict(query=query.strip(),results=parser.rows[:count],source="duckduckgo")
+    source, results = _public_search(query.strip())
+    return dict(query=query.strip(), results=results[:count], source=source)
 
 
 class _TextParser(HTMLParser):
@@ -210,7 +267,6 @@ class _TextParser(HTMLParser):
 
 
 def fetch(url: str, max_chars=12000):
-    url=validate_url(url)
     need(type(max_chars) is int and 500 <= max_chars <= 50000, "网页正文长度应在 500 到 50000 之间。", 422, "WEB_FETCH")
     try:
         final,response=_request(url)

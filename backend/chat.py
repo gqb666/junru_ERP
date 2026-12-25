@@ -18,6 +18,7 @@ from .models import Draft,User,Sale,Customer,Inquiry,Payment,uid
 from . import tool_scope,finance,agent_flow,shop_agent,query_runtime,chat_inspection,shop_ads,chat_templates,tool_adapters,web_tools
 from . import excel_skill,shop_batch,table_details,agent_runtime,task_journal,personal_memory,developer,knowledge,chat_model
 from .agent_kernel import AgentSessionContext, ConfirmationRequired
+from .write_policy import AccessMode
 from .context_compaction import ModelWindow
 from .agent_context import ConversationScope,KINDS
 from .agent_evidence import Evidence,KEYS
@@ -343,6 +344,7 @@ class Turn:
     kernel:Any=None
     kernel_ctx:AgentSessionContext=field(init=False, repr=False)
     confirmed_actions:set[str]=field(default_factory=set)
+    access_mode:AccessMode=AccessMode.ASK
     history_count:int=0
     book_versions:tuple=()
     history_handles:tuple=()
@@ -496,9 +498,9 @@ class Turn:
                 need(tool in shop_agent.allowed(u,attached=bool(self.documents)),"此工具未向 1688 智能体开放。",403,"FORBIDDEN")
             if tool=="read_file":
                 need(args.get("file_id") in self.documents,"只能读取本轮所选附件。",403,"FORBIDDEN")
-            if tool in SHOP:
-                # All shop ACLs have been loaded. Return the SQL connection
-                # before the potentially long merchant network calls.
+            if tool in SHOP or tool in web_tools.TOOLS:
+                # Release the connection after checking the live grants,
+                # before waiting on a merchant or a public website.
                 db.release_reader(u)
             if tool in knowledge.GUIDES and self.knowledge and self.knowledge.public:
                 value=knowledge.guide(self,tool,args)
@@ -610,8 +612,10 @@ def attachment_refs(d):
 def prepare(s,req,d,shop=False):
     need(not any(k in d for k in ("target","clear_target","consent","deep")),
          "聊天已更新。请刷新页面，使用已分配的模型。",409,"STALE_VERSION")
-    only(d,("text","skill","month","key","policy","thread_id","file_id","file_ids","image","image_name","profile","attachments","prior_style","folder","project","approval_id"))
+    only(d,("text","skill","month","key","policy","thread_id","file_id","file_ids","image","image_name",
+            "profile","attachments","prior_style","folder","project","approval_id","access_mode"))
     u,model,flags,items,scope=context(s,req,shop)
+    mode = AccessMode.parse(d.get("access_mode", "ask"))
     text=txt(d.get("text"),"问题",agent_flow.MAX_QUESTION)
     base=period(d.get("month"))
     key=txt(d.get("key"),"请求号",96)
@@ -632,6 +636,8 @@ def prepare(s,req,d,shop=False):
         folder=target.folder
     profile,external,stamp=agent_space.activate(s,u,flags,items,profile_id,shop)
     from .workflows import Identity
+    need(mode is AccessMode.ASK or not isinstance(req, Identity),
+         "定时任务不能使用对话的完全访问。", 403, "FORBIDDEN")
     kb=knowledge.scope(profile,shop,text,external,any(d.get(k) for k in ("attachments","image","file_id","file_ids")))
     # Skills are progressive disclosures. An explicit UI selection is honored,
     # while the model can search and load any skill already authorized.
@@ -722,7 +728,8 @@ def prepare(s,req,d,shop=False):
         profile=profile,external=external,profile_stamp=stamp,knowledge=kb,today=agent_flow.day(),
         archive=archive,template=template,excel_method=excel_skill.auto(text,template,flags,allowed,skill,profile),
         shop_names=shop_names,plans=plans,concurrency=acl.query_concurrency(u),batch=batch,prior_book=prior_book,
-        history_count=history.count,book_versions=versions,history_handles=tuple(history.handles))
+        history_count=history.count,book_versions=versions,history_handles=tuple(history.handles),
+        access_mode=mode)
     need(not d.get("approval_id"), "请从原任务确认操作。", 409, "STALE_VERSION")
     from . import agent_team
     turn.directory_id=folder or ""

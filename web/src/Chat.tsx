@@ -3,7 +3,7 @@ import Sender from '@ant-design/x/es/sender'
 import Welcome from '@ant-design/x/es/welcome'
 import {
  ArrowDown,ArrowUp,Blocks,ChevronDown,Ellipsis,Info,Settings2,ShieldAlert,
- FileCode2,FolderOpen,Square,SquarePen,X,
+ FileCode2,FolderOpen,ShieldCheck,Square,SquarePen,X,Zap,
 } from 'lucide-react'
 import {api,type Skill,useApp,personalSkills,usableAsset} from './domain'
 import {Btn,IconBtn,Mark,Notice,Spin,useAway} from './ui'
@@ -17,6 +17,25 @@ import {ExportButton} from './WorkChart'
 import {ChatWelcome} from './ChatWelcome'
 
 const ProjectFiles=lazy(()=>import('./ProjectFiles'))
+
+function AccessSelector(){
+ const {accessMode,chooseAccess,locked,attempt}=useConversation()
+ const full=accessMode==='full'
+ const waiting=!!attempt?.approval
+ return <div className="chat-access" data-full={full}>
+  <div role="group" aria-label="工具批准模式">
+   <button type="button" aria-pressed={!full} disabled={locked}
+    title="工具需要批准时，先查看操作和参数，再决定是否继续。"
+    onClick={()=>chooseAccess('ask')}><ShieldCheck size={14}/>请求批准</button>
+   <button type="button" aria-pressed={full} disabled={locked} aria-describedby={waiting||full?'chat-access-note':undefined}
+    title="仅本对话自动批准你有权使用的工具，包括联网命令、删除文件和外部写入。"
+    onClick={()=>chooseAccess('full')}><Zap size={14}/>完全访问</button>
+  </div>
+  <small id="chat-access-note" aria-live="polite">
+   {waiting?'选完全访问将立即执行待批操作':full?'本对话内自动批准已授权操作':'需要批准时先显示操作和参数'}
+  </small>
+ </div>
+}
 
 function AboutChat(){
  const {data,chatMonth:month,can,route}=useApp()
@@ -341,6 +360,7 @@ export function Chat(){
        {busy?<button type="button" className="chat-send" aria-label="停止生成" title="停止生成" onClick={chat.stop}><Square size={14} fill="currentColor"/></button>:
        <button type="button" className="chat-send" aria-label="发送" title="发送" disabled={locked||uploading||(!question.trim()&&!uploads.files.length)} onClick={()=>send()}><ArrowUp size={20} strokeWidth={2.3}/></button>}</>}
      />
+     <AccessSelector/>
     </div>:!empty&&<div className="chat-wrap chat-bottom"><Notice>当前账号尚未分配聊天模型。</Notice></div>}
    </div>
   </div>

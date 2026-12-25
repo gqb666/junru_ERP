@@ -5,6 +5,21 @@ from dataclasses import dataclass
 from enum import StrEnum
 import re
 
+from .core import need
+
+
+class AccessMode(StrEnum):
+    """An interactive user's choice, never a capability granted to a tool."""
+
+    ASK = "ask"
+    FULL = "full"
+
+    @classmethod
+    def parse(cls, value):
+        need(isinstance(value, str) and value in (cls.ASK, cls.FULL),
+             "请选择请求批准或完全访问。", 422, "INVALID_ACCESS_MODE")
+        return cls(value)
+
 
 class Decision(StrEnum):
     ALLOW="allow"
@@ -17,6 +32,7 @@ class WriteDecision:
     decision: Decision
     reason: str
     confirmed: bool = False
+    automatic: bool = False
 
 
 READ_PREFIXES=("read_", "list_", "search_", "get_", "inspect_","cash_","sales_","inquiry_","receivables","get_")
@@ -45,7 +61,7 @@ def classify(name: str, *, granted: bool, confirmed: bool=False,
     return WriteDecision(Decision.ASK,"这项操作可能修改数据或运行命令。确认后仅执行本次操作。")
 
 
-_SHELL_CHANGES = re.compile(r"(?:\brm\b|\bdel\b|\bmove\b|\bmv\b|\bchmod\b|\bshutdown\b|\bgit\s+push\b|\bdocker\b|\bpip\s+install\b|network\s*=\s*true)")
+_SHELL_CHANGES = re.compile(r"(?:\brm\b|\bdel\b|\bmove\b|\bmv\b|\bchmod\b|\bshutdown\b|\bgit\s+push\b|\bdocker\b|\bpip3?\s+install\b|network\s*=\s*true)")
 
 
 def operation(spec, args):

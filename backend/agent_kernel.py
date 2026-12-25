@@ -15,7 +15,7 @@ from typing import Any, Callable, Iterable
 import anyio
 from jsonschema import Draft202012Validator
 from .core import Rule, need
-from .write_policy import Decision, WriteDecision, operation
+from .write_policy import AccessMode, Decision, WriteDecision, operation
 
 
 _PRIVATE = re.compile(r"token|secret|passw|authorization|cookie|key|credential|headers?", re.I)
@@ -171,8 +171,14 @@ class AgentKernel:
         if policy.decision is Decision.DENY:
             raise Rule(policy.reason, 403, "FORBIDDEN")
         if policy.decision is Decision.ASK:
+            # A pending one-shot confirmation must still match the sealed
+            # action, even if the user switches modes while resuming it.
+            confirmed = getattr(session, "confirmed_actions", ())
+            if (not confirmed and getattr(session, "access_mode", None) is AccessMode.FULL
+                    and not getattr(session, "collaborator", "")):
+                return WriteDecision(Decision.ALLOW, "本次对话已选择完全访问", automatic=True)
             approval_id = self.approval_id(session, name, arguments)
-            if approval_id not in getattr(session, "confirmed_actions", ()):
+            if approval_id not in confirmed:
                 raise ConfirmationRequired(name, arguments, policy.reason, approval_id)
             return WriteDecision(Decision.ALLOW, "已确认副作用操作", confirmed=True)
         return policy

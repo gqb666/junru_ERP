@@ -15,7 +15,6 @@ import zlib
 
 from developer_job import validate_tree,valid_path,write
 from developer_worker import owned,restrict,reap,UID,WORK,RUNTIME
-from https_relay import DOCS,PACKAGES,HOST
 
 ROOT=Path("/environments")
 PACKAGE=re.compile(r"[A-Za-z0-9][a-zA-Z0-9._-]{0,99}(?:==[a-zA-Z0-9.+_-]{1,80})?")
@@ -29,31 +28,32 @@ IMPORTS.update({k:k for k in ("openpyxl pandas numpy requests httpx scipy xlrd x
 
 
 @contextmanager
-def proxy(hosts):
-    if not hosts:
+def proxy(online):
+    if not online:
         yield {}
         return
-    process=subprocess.Popen([sys.executable,"-IBS","/srv/https_relay.py",*hosts],stdin=subprocess.DEVNULL,
+    process=subprocess.Popen([sys.executable,"-IBS","/srv/https_relay.py","project"],stdin=subprocess.DEVNULL,
                              stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,env={"LANG":"C.UTF-8"})
     try:
         if not select.select([process.stdout],[],[],4)[0]:raise ValueError("relay not ready")
         port=int(process.stdout.readline())
         url=f"http://127.0.0.1:{port}"
-        yield {"HTTPS_PROXY":url,"https_proxy":url}
+        yield {"HTTP_PROXY":url,"http_proxy":url,"HTTPS_PROXY":url,"https_proxy":url,
+               "NODE_USE_ENV_PROXY":"1"}
     finally:
         process.kill()
         process.wait()
         process.stdout.close()
 
 
-def launch(argv,cwd,until,sites=(),input_bytes=None,packages=None,installer=False):
+def launch(argv,cwd,until,online=False,input_bytes=None,packages=None,installer=False):
     env=dict(PATH="/usr/local/bin:/usr/bin:/bin",HOME=str(cwd),LANG="C.UTF-8",TMPDIR=str(cwd),
              PYTHONDONTWRITEBYTECODE="1",PYTHONNOUSERSITE="1",GIT_CONFIG_NOSYSTEM="1",
              GIT_CONFIG_GLOBAL="/dev/null",PYTEST_DISABLE_PLUGIN_AUTOLOAD="1",NODE_DISABLE_COLORS="1")
     if not installer:
         env.update(PYTHONPATH=":".join([str(packages),str(RUNTIME/"test")]),
                    PATH="/opt/developer/node:"+env["PATH"],LD_LIBRARY_PATH="/opt/developer/node")
-    with proxy(sites) as routing,tempfile.TemporaryFile(dir=WORK) as stdin:
+    with proxy(online) as routing,tempfile.TemporaryFile(dir=WORK) as stdin:
         if input_bytes is not None:
             stdin.write(input_bytes)
             stdin.seek(0)
@@ -99,7 +99,7 @@ def install(base,requests,until,probe=""):
         argv=[sys.executable,"-I","-m","pip","--disable-pip-version-check","--no-input","--no-cache-dir",
               "install","-q","--index-url","https://pypi.org/simple","--no-compile","--only-binary=:all:",
               "--target=libs","--ignore-installed","--timeout=10","--retries=1",*pinned.values()]
-        rc,output=launch(argv,cwd,until,PACKAGES,installer=True)
+        rc,output=launch(argv,cwd,until,online=True,installer=True)
         if rc:return rc,output[-2000:]
         libs=cwd/"libs"
         if not libs.is_dir() or libs.is_symlink():return 1,"缺少安装结果"
@@ -148,9 +148,9 @@ def run(data):
     if previous.exists() and not active.exists():previous.rename(active)
     for folder in (base/"next",previous):
         if folder.is_dir():shutil.rmtree(folder)
-    hosts=data.get("hosts",[])
-    if not all(HOST.fullmatch(h) for h in hosts):raise ValueError("bad host")
-    if "input" in data and hosts:raise ValueError("networked input")
+    online=data.get("network",False)
+    if type(online) is not bool:raise ValueError("invalid network mode")
+    if "input" in data and (online or data.get("packages")):raise ValueError("networked input")
     command=data["command"]
     if not 0<len(command)<=8192 or "\x00" in command:raise ValueError("bad command")
     until=time.monotonic()+105
@@ -167,10 +167,10 @@ def run(data):
             cwd=Path(folder)
             write(cwd,files)
             owned(cwd)
-            rc,output=launch(argv,cwd,until,hosts,input_bytes,active/"libs")
+            rc,output=launch(argv,cwd,until,online,input_bytes,active/"libs")
             # Retry only a simple local script/test, never an arbitrary shell
             # pipeline, connected operation or a command with unknown effects.
-            if rc and data.get("repair") and not hosts and re.fullmatch(r"python3? (?:[\w./-]+\.py|-m (?:pytest|unittest)(?: [\w./-]+)*)",command):
+            if rc and data.get("repair") and not online and re.fullmatch(r"python3? (?:[\w./-]+\.py|-m (?:pytest|unittest)(?: [\w./-]+)*)",command):
                 match=re.search(r"ModuleNotFoundError: No module named '([a-zA-Z_]\w*)'",output)
                 if match:
                     name=match[1]
@@ -186,11 +186,11 @@ def run(data):
                                 cwd=Path(fresh)
                                 write(cwd,files)
                                 owned(cwd)
-                                rc,output=launch(argv,cwd,until,(),input_bytes,active/"libs")
+                                rc,output=launch(argv,cwd,until,False,input_bytes,active/"libs")
                                 if not rc:output_files=exports(cwd,data)
             elif not rc:output_files=exports(cwd,data)
     versions=json.loads((active/"pins.json").read_text()) if active.exists() else {}
-    return dict(ok=True,engine="developer",exit_code=rc,output=output,network=bool(hosts),installed=changes,
+    return dict(ok=True,engine="developer",exit_code=rc,output=output,network=online,installed=changes,
                 versions=versions,files=output_files)
 
 

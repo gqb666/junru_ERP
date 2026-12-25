@@ -6,6 +6,7 @@ from . import (agent_runtime, agent_tasks, agent_team, ai_access, call_edits, de
                knowledge, read_plan, shop_ads, shop_agent, shop_batch, shop_discovery,
                table_details, tool_recovery)
 from .agent_context import KINDS
+from .write_policy import AccessMode
 
 
 def labels(turn):
@@ -75,6 +76,11 @@ def proposed_title(turn, name, label):
 def resolve(turn, name, raw, records):
     if name == "run_python":
         raw = agent_tasks.with_results(raw, records)
+    if (name == developer.SHELL and turn.access_mode is AccessMode.FULL
+            and not turn.confirmed_actions and "network" not in raw and "source" not in raw):
+        # Resolve defaults before signatures, policy and receipts. Preserve the
+        # exact arguments of any action frozen in an earlier approval request.
+        raw = {**raw, "network": True}
     return turn.resolve_sync(name, raw)
 
 

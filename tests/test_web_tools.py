@@ -88,8 +88,17 @@ def test_web_tools_block_private_addresses(monkeypatch,url):
     assert error.value.code=="WEB_SSRF"
 
 
-def test_project_shell_whitelist_keeps_business_data_offline():
-    assert {"pypi.org","files.pythonhosted.org","mirrors.aliyun.com","github.com"} <= set(project_shell.DOCS)
+def test_public_sites_do_not_need_registration_and_business_data_stays_offline(monkeypatch):
+    from cloud import https_relay
+
+    monkeypatch.setattr(https_relay.socket, "getaddrinfo",
+                        lambda host, port, **kw: [(2,1,6,"",("93.184.216.34",port))])
+    for host in ("pypi.org", "files.pythonhosted.org", "mirrors.aliyun.com", "github.com",
+                 "independent.example.org", "cdn.other.example.net"):
+        assert https_relay.public(host)
+    with pytest.raises(Rule) as error:
+        project_shell.run(None, dict(command="python a.py", source="ledger", network=True), [])
+    assert error.value.code == "TASK_INPUT"
     assert project_shell.packages("pip install httpx") == ["httpx"]
 
 
