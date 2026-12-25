@@ -41,6 +41,27 @@ def test_store_credential_status_is_scoped_and_never_returns_a_key(web,platform)
     web.post("work/skill-credentials",dict(store="失效店铺",ALI_1688_AK="test-value-only"),403)
 
 
+def test_builtin_1688_skills_and_playbooks_are_visible_in_the_library(web):
+    items = web.c.get("/api/work/skill-center").raise_for_status().json()["items"]
+    official = [row for row in items if row["source"] == "official_1688"]
+    assert {row["id"] for row in official} == {
+        "1688-finance-tax", "1688-common-html-report-generator", "cha88-company-report-skill"}
+    assert all(not row["credentials"] for row in official)
+
+    builtin = {row["id"]: row for row in items if row["source"] == "builtin"}
+    assert {"marketing", "shop_report"} <= set(builtin)
+    assert builtin["shop_report"]["channel"] == "chat"
+
+    # The 1688 guides were previously only reachable through the retired
+    # extension-skills screen. They now appear in the main library with an
+    # explicit native origin and the correct assistant channel.
+    for sid in ("1688-shop-daily-report", "1688-shop-operate", "1688-product-analysis"):
+        row = builtin[sid]
+        assert row["playbook"] and row["channel"] == "agent1688"
+        assert row["status"] == "ready" and row["access"] == "readonly"
+    assert sum(bool(row.get("playbook")) for row in builtin.values()) == 30
+
+
 def test_sync_rechecks_access_and_switches_only_complete_version(tmp_path, monkeypatch):
     def download(item,dest):
         dest.mkdir(parents=True)

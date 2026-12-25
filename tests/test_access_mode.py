@@ -201,7 +201,8 @@ def test_full_controls_write_skills(web, provider, monkeypatch):
         return dict(success=True, exit_code=0, files=[], stdout="ok", stderr="")
 
     monkeypatch.setattr(skill_hub, "run", simulate)
-    provider.reply(fn("run_skill_script", skill_name="1688-item-one-click", script_path="cli.py", args=["--help"]))
+    monkeypatch.setattr(skill_hub, "side_effect", lambda *_: True)
+    provider.reply(fn("run_skill_script", skill_name="1688-common-html-report-generator", script_path="cli.py", args=["--help"]))
     provider.reply("工具已完成。")
     ask(web, "演示操作", access_mode="full")
     assert len(calls) == 1

@@ -36,7 +36,9 @@ def test_chat_executes_official_html_in_isolated_directory(web, provider, platfo
 
 def test_all_guide_pages_and_reference_files_obey_schema():
     rows = [i for i in skill_hub.scan() if i["source"] == "official_1688"]
-    assert len(rows) == 16
+    assert {i["id"] for i in rows} == {
+        "1688-finance-tax", "1688-common-html-report-generator", "cha88-company-report-skill"}
+    assert all(not i["credentials"] for i in rows)
     for item in rows:
         assert 1 < len(item["description"]) <= 240
         offset=0
@@ -55,7 +57,8 @@ def test_skill_script_required_parameters_and_write_confirmation(web, provider, 
     assert set(TOOLS["run_skill_script"]["inputSchema"]["required"]) == {"skill_name","script_path"}
     calls=[]
     monkeypatch.setattr(skill_hub,"run",lambda *args:calls.append(args))
-    provider.reply(fn("run_skill_script",skill_name="1688-item-one-click",script_path="cli.py",args=["--help"]))
+    monkeypatch.setattr(skill_hub,"side_effect",lambda *_:True)
+    provider.reply(fn("run_skill_script",skill_name=HTML,script_path="cli.py",args=["--help"]))
     events=post(web,"演示操作")
     assert any(e["type"]=="approval_required" for e in events)
     assert not calls
@@ -86,15 +89,3 @@ def test_selection_cannot_restore_disabled_or_inaccessible_skill(web, provider):
 def test_reference_must_belong_to_current_skill():
     with pytest.raises(Rule):
         skill_hub.load(HTML, reference="../1688-item-select/SKILL.md")
-
-
-def test_jst_receives_temporary_credentials_without_writing_profiles(web, provider, monkeypatch):
-    import shutil
-    if not shutil.which("node"):
-        pytest.skip("requires node to execute the upstream mjs")
-    from test_langgraph import prepare
-    web.post("work/skill-credentials",{"JST_APP_KEY":"dummy1","JST_APP_SECRET":"dummy2","JST_ACCESS_TOKEN":"dummy3"})
-    turn=prepare(web,"仅检查聚水潭配置名称")
-    result=skill_hub.run(turn,dict(skill_name="1688-shop-jushuitan-erp",script_path="scripts/jst_erp.mjs",
-                                   args=["list-profiles"]))
-    assert "default" in result["stdout"] and "dummy" not in str(result)

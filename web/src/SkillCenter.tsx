@@ -5,12 +5,14 @@ import {Btn,Empty,Field,Find,Input,Notice,Spin,StateTag,Tabs} from './ui'
 import {WorkDialog} from './Operations'
 import {WorkspaceTitle,useWorkspace} from './Workspace'
 import {useConversation} from './useConversation'
+import {Playbooks} from './Playbooks'
 import './skills.css'
 
 type HubItem={
- id:string;name:string;description:string;source:'official_1688'|'local'|'custom'
+ id:string;name:string;description:string;source:'official_1688'|'local'|'custom'|'builtin'
  status:'ready'|'needs_config'|'disabled';missing:string[];access:'readonly'|'write_confirm'
  office?:string;managed?:boolean;executable?:boolean;restricted?:boolean;personal?:boolean
+ builtin?:boolean;playbook?:boolean;channel?:'chat'|'agent1688';mode?:'mapped'|'guide'|'dependency'
 }
 type Hub={
  items:HubItem[];can_sync:boolean;can_configure:boolean;stores:string[];credentials:Record<string,boolean>
@@ -42,6 +44,7 @@ export function SkillCenter({onCreate,onImport,actions,onView,refreshKey=0}:Prop
  const [busy,wait]=useState(false),[credentialsOpen,show]=useState(false)
  const [draft,setDraft]=useState<Record<string,string>>({}),[store,selectStore]=useState('')
  const [version,refresh]=useState(0)
+ const [extensions,openExtensions]=useState(false)
  const seq=useRef(0)
  const fetchHub=(target:string,signal?:AbortSignal)=>api<Hub>(
   'work/skill-center'+(target?'?store='+encodeURIComponent(target):''),undefined,signal)
@@ -72,8 +75,12 @@ export function SkillCenter({onCreate,onImport,actions,onView,refreshKey=0}:Prop
  const merged=recycled?removed.map(custom):
   personal.concat((data?.items||[]).filter(i=>i.source!=='custom'||!items.has(i.id)))
  const rows=merged.filter(i=>!q||[i.name,i.id,i.description].join(' ').toLowerCase().includes(q.toLowerCase()))
-  .filter(i=>tab==='全部'||tab==='1688经营'&&i.source==='official_1688'||
-             tab==='文档与通用'&&i.source==='local'||tab==='自定义'&&i.source==='custom')
+  .filter(i=>{
+   const builtin1688=i.source==='builtin'&&(i.channel==='agent1688'||i.id==='marketing'||i.id==='shop_report')
+   return tab==='全部'||tab==='1688经营'&&(i.source==='official_1688'||builtin1688)||
+    tab==='文档与通用'&&(i.source==='local'||i.source==='builtin'&&!builtin1688)||
+    tab==='自定义'&&i.source==='custom'
+  })
  const syncing=data?.sync?.phase==='fetching'
  async function action(url:string,payload:object,success:string){
   if(busy)return
@@ -96,8 +103,10 @@ export function SkillCenter({onCreate,onImport,actions,onView,refreshKey=0}:Prop
  function switchStore(value:string){
   setDraft({});selectStore(value);set(undefined)
  }
+ if(extensions)return <Playbooks back={()=>openExtensions(false)}/>
  return <div className="skill-library">
   <WorkspaceTitle title="技能库">
+   {can('playbooks')&&<Btn onClick={()=>openExtensions(true)}>扩展技能</Btn>}
    {data?.can_configure&&<Btn onClick={()=>credentials(true)}><KeyRound size={15}/>凭据配置</Btn>}
    {data?.can_sync&&<Btn onClick={()=>void action('skill-hub-sync',{},'已开始同步')} disabled={busy||syncing}>
     <RefreshCw size={15}/>{syncing?'同步中 '+data.sync?.done:'从 GitHub 同步'}</Btn>}
@@ -129,9 +138,11 @@ export function SkillCenter({onCreate,onImport,actions,onView,refreshKey=0}:Prop
     const active=expanded===item.id
     const guide=shared.get(item.id)
     const permit=!!chat.assistant&&ready&&can('library')&&(item.managed?
-     can('query')&&(item.office?can('files'):can('playbooks')):!!guide&&can(guide.channel==='agent1688'?'shop_chat':'chat'))
+     can('query')&&(item.office?can('files'):can('playbooks')):
+     item.playbook?can('shop_chat'):!!guide&&can(guide.channel==='agent1688'?'shop_chat':'chat'))
     const source=asset?asset.global_item?'全局技能':asset.mine?'我创建的':asset.author+' 分享':
-     item.office?'MiniMax · MIT':item.source==='official_1688'?'1688 官方':item.source==='custom'?'自定义技能':'本地技能'
+     item.office?'MiniMax · MIT':item.source==='official_1688'?'1688 官方':item.source==='custom'?'自定义技能':
+     item.source==='builtin'?'系统内置':'本地技能'
     const status=recycled?'回收站':ready?'已就绪':item.status==='needs_config'?'需配置':item.restricted||asset?.included===false?'未授权':'已停用'
     return <article className={'resource-row'+(asset?' studio-card':'')+(active?' expanded':'')} data-item-id={item.id} key={item.id}>
      <div className={'resource-icon '+item.source+(item.office?' office-'+item.office:'')}><Icon size={18}/></div>
@@ -140,7 +151,9 @@ export function SkillCenter({onCreate,onImport,actions,onView,refreshKey=0}:Prop
         onClick={()=>asset?onView(asset):expand(active?'':item.id)}>{item.name}</button>
        <StateTag tone={ready&&!recycled?'green':item.status==='needs_config'?'amber':'gray'}>{status}</StateTag>
       </h2>
-      <p>{item.description}</p>
+       <p>{item.description}</p>
+       {item.playbook&&<p className="skill-mode">{item.mode==='mapped'?'已接入店铺工具，可直接查询'
+        :item.mode==='dependency'?'文字方法，所需的外部环境尚未接入':'文字方法'}</p>}
       <div className="resource-meta">
        <span>{source}</span>
        <span>{asset?(asset.channel==='agent1688'?'1688 经营助手':'通用助手'):
@@ -157,7 +170,8 @@ export function SkillCenter({onCreate,onImport,actions,onView,refreshKey=0}:Prop
         {item.status==='disabled'?'启用':'停用'}</Btn>}
        {item.status==='needs_config'&&data?.can_configure&&<Btn className="sm" onClick={()=>credentials(true)}>去配置凭据</Btn>}
        {permit&&<Btn className="sm" variant="soft" onClick={()=>pickSkill(
-        item.managed?'hub:'+item.id:item.id,item.name,item.managed?undefined:guide?.channel||'chat'
+        item.playbook?'guide:'+item.id:item.managed?'hub:'+item.id:item.id,item.name,
+        item.playbook?'agent1688':item.managed?undefined:guide?.channel||'chat'
        )}>立即使用<ArrowUpRight size={14}/></Btn>}
       </>}
      </div>

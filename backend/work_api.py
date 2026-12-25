@@ -86,9 +86,22 @@ def skill_center(req:Request, store:str=""):
                 rows.append(public)
         for item in skills.visible(user, flags, skills.catalog(s)):
             rows.append(dict(id=item["id"],name=item["name"],description=item.get("description","")[:300],
-                             source="custom" if not item.get("builtin") else "local",
+                             source="custom" if not item.get("builtin") else "builtin",
                              status="ready" if item.get("usable") else "disabled",missing=[],
-                             access="readonly"))
+                             access="readonly",builtin=bool(item.get("builtin")),
+                             channel=item.get("channel","chat")))
+        if "playbooks" in flags:
+            from . import playbooks
+            seen = {item["id"] for item in rows}
+            for item in playbooks.list_for(s, user, limit=500, include_native=False)["items"]:
+                if item.get("category") != "1688" or item["id"] in seen:
+                    continue
+                seen.add(item["id"])
+                rows.append(dict(id=item["id"],name=item["title"],description=item.get("summary","")[:300],
+                                 source="builtin",status="ready",missing=[],access="readonly",
+                                 builtin=True,playbook=True,executable=False,managed=False,
+                                 channel="agent1688",mode=item.get("mode","guide"),
+                                 tools=list(item.get("tools",[]))))
         return dict(items=rows,credentials=skill_hub.credentials(s,user,store) if manage else {},
                     stores=stores, can_configure=manage, can_sync=can_sync(user), sync=dict(_sync))
 

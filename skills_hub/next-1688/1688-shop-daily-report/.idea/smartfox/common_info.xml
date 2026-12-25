@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<project version="4">
-  <component name="SmartFoxWorkToolsProjectState">
-    <option name="branch" value="master" />
-    <option name="gitUrl" value="git@gitlab.alibaba-inc.com:1688-open-skills/1688-shop-daily-report.git" />
-    <option name="localBranch" value="master" />
-    <option name="revision" value="d8475fe076536a339ce0aed22be74211606fb7dd" />
-  </component>
-</project>

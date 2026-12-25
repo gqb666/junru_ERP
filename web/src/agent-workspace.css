@@ -59,6 +59,7 @@
 .resource-icon .agent-face.general img{width:34px;height:34px}
 .resource-icon.official_1688{color:var(--orange);background:var(--warning-bg)}
 .resource-icon.local{color:var(--blue);background:var(--blue-bg)}
+.resource-icon.builtin{color:var(--teal-dark);background:var(--teal-lit)}
 .resource-info{min-width:0}
 .resource-info h2{gap:6px 10px;flex-wrap:wrap;font-weight:600;font-size:15px;line-height:1.5}
 .resource-name{font:inherit;text-align:left;min-width:0;max-width:100%;overflow-wrap:anywhere}
@@ -68,6 +69,7 @@
  margin:4px 0 0;color:var(--quiet);font-size:13px;
  line-height:1.65;overflow:hidden;white-space:nowrap;text-overflow:ellipsis
 }
+.resource-info>p.skill-mode{margin-top:1px;color:var(--muted);font-size:12px}
 .resource-row.expanded .resource-info>p{display:none}
 .resource-meta{
  margin-top:5px;font-size:12px;color:var(--muted);line-height:1.65;
