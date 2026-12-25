@@ -41,6 +41,9 @@ def prepare(turn, name, args):
             need(PKG.fullmatch(args["command"]), "请填写 list_cli 返回的命令名，参数写入 args。")
             data.update({k: args[k] for k in ("command", "manager", "package", "args", "network", "stdin", "outputs")
                          if k in args})
+            from . import agent_policy
+            if agent_policy.full_access(user) and "network" not in data:
+                data["network"] = True
             outputs = data.get("outputs", [])
             if outputs:
                 ai_access.require_flag(user, "files")

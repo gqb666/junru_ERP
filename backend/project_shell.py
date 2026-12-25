@@ -81,13 +81,14 @@ def run(turn,args,records):
     from . import developer,agent_tasks,agent_data,programs
     command=args["command"].strip()
     need(command and "\0" not in command,"请提供有效命令。",422,"TASK_INPUT")
-    deps=packages(command)
+    full=getattr(turn,"full_access",False)
+    deps=[] if full else packages(command)
     outputs=args.get("outputs",[])
-    online=args.get("network",False)
+    online=True if full and "network" not in args else args.get("network",False)
     source=args.get("source")
-    need(not (args.get("skill_id") and deps), "请分开执行安装依赖和技能脚本。", 422, "TASK_INPUT")
+    if not full:need(not (args.get("skill_id") and deps), "请分开执行安装依赖和技能脚本。", 422, "TASK_INPUT")
     need(all(valid_path(p) for p in outputs),"输出文件须在项目内。",422,"TASK_INPUT")
-    need(not (source and (deps or online)) and not (deps and outputs),"请分开安装、联网和业务数据计算。",422,"TASK_INPUT")
+    if not full:need(not (source and (deps or online)) and not (deps and outputs),"请分开安装、联网和业务数据计算。",422,"TASK_INPUT")
     with task_journal.transaction() as s:
         u=turn.verify(s)
         ai_access.require_flag(u,"shell")

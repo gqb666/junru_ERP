@@ -73,11 +73,12 @@ def test_optional_full_access_policy_unlocks_all_tools_and_data(web, provider):
 
 
 def test_full_access_default_chat_prepares_cross_domain_tools(web, provider, platform):
+    from backend.write_policy import AccessMode
     allow3(web)
     web.use("U0")
     assert web.c.post("/api/work/agent-policy", json={"full_access": True}).status_code == 200
     turn = prepare(web, "使用一个完整默认智能体")
     names = {item.name for item in turn.tool_catalog}
-    assert turn.full_access and turn.shop_names
+    assert turn.full_access and turn.shop_names and turn.access_mode is AccessMode.FULL
     assert {"list_1688_stores", "shop_1688_inquiry_compare", "search_1688_tools", "read_1688_tool",
             "project_shell", "run_cli", "install_cli", "create_workbook", "sales_summary"} <= names

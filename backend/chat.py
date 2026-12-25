@@ -636,6 +636,8 @@ def prepare(s,req,d,shop=False):
     from . import agent_policy
     full=agent_policy.full_access(u)
     mode = AccessMode.parse(d.get("access_mode", "ask"))
+    if full:
+        mode=AccessMode.FULL
     text=txt(d.get("text"),"问题",agent_flow.MAX_QUESTION)
     base=period(d.get("month"))
     key=txt(d.get("key"),"请求号",96)
