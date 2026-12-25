@@ -2,7 +2,6 @@
   "version": 2,
   "source": "https://github.com/next-1688",
   "skills": [
-    {"id":"1688-finance-tax","repo":"1688-finance-tax","category":"财税","credentials":[]},
     {"id":"1688-common-html-report-generator","repo":"1688-common-html-report-generator","category":"报表","credentials":[]},
     {"id":"cha88-company-report-skill","repo":"cha88-company-report-skill","category":"报表","credentials":[]}
   ]

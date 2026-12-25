@@ -37,7 +37,7 @@ def test_chat_executes_official_html_in_isolated_directory(web, provider, platfo
 def test_all_guide_pages_and_reference_files_obey_schema():
     rows = [i for i in skill_hub.scan() if i["source"] == "official_1688"]
     assert {i["id"] for i in rows} == {
-        "1688-finance-tax", "1688-common-html-report-generator", "cha88-company-report-skill"}
+        "1688-common-html-report-generator", "cha88-company-report-skill"}
     assert all(not i["credentials"] for i in rows)
     for item in rows:
         assert 1 < len(item["description"]) <= 240
