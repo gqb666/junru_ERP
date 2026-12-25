@@ -530,22 +530,8 @@ class Turn:
                 # Release the connection after checking the live grants,
                 # before waiting on a merchant or a public website.
                 db.release_reader(u)
-            if tool in knowledge.GUIDES and self.knowledge and self.knowledge.public:
-                value=knowledge.guide(self,tool,args)
-            elif shop_mode and tool==shop_agent.DETAIL:
-                value=shop_agent.inquiry(args)
-            elif shop_mode and tool in shop_ads.LOOKUPS and "solution_id" in args:
-                value=shop_ads.lookup(tool,args,self.plans)
-            elif shop_mode and tool in merchant.AD_TOOLS:
-                need(acl.permitted(u,tool),"广告查询权限已变化",403,"FORBIDDEN")
-                value=self.plans.run(tool.removeprefix("shop_1688_"),args)
-            elif self.shop and not self.full_access and tool in shop_agent.GUIDES:
-                value=shop_agent.guide_call(u,tool,args,s)
-            elif tool in web_tools.TOOLS:
-                value=web_tools.run(tool,args)
-            elif self.shop and not self.full_access and tool in shop_agent.SHEETS:
-                value=shop_agent.output(u,tool,args,self.evidence)
-            else:value=gateway.handle(s,None,u,tool,args)
+            from . import sync_handlers
+            value=sync_handlers.execute(self,s,u,tool,args)
             return wrap(tool,"business-api" if tool in SHOP or tool=="read_accio_tool" else "mysql-test" if db.use_mysql() else "demo",value,trace_id)
 
     def meter(self):
