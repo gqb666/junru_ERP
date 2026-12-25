@@ -103,7 +103,10 @@ class ConversationScope:
     def __post_init__(self):
         self.targets=defined_targets(self.previous)
         self.choices=self.previous.get("pending",[])[:MAX_CHOICES]
-        self.blocked=bool(self.previous.get("unresolved") and not self.choices)
+        # ``unresolved`` without pending candidates carries no question the
+        # user can answer (for example a search that returned zero rows, or a
+        # legacy checkpoint). It must not make every later recap unrecoverable.
+        self.blocked=bool(self.previous.get("unresolved") and self.choices)
 
     @property
     def target(self):
@@ -236,6 +239,7 @@ class ConversationScope:
             f["payment_id"]=ref["key"]
         mode=raw.get("scope","continue")
         need(mode in ("continue","new","all"),"查询范围无效")
+        if self.blocked and not self.choices:self.blocked=False
         if name=="list_orders":
             # Older compatible providers may omit a required enum on a follow-up.
             # Keep the last confirmed choice in this conversation only.
@@ -388,6 +392,11 @@ class ConversationScope:
                 need(mode=="new","同一轮补查不能更换查询对象。")
             bound=selected
         elif name=="search_customers" and f.get("query"):
+            bound={}
+        elif mode=="new" and not self.targets and not self.choices:
+            # No subject was bound, so there is nothing to replace. An
+            # explicit new scope can clear stale recap state for an aggregate
+            # report such as inquiry_summary.
             bound={}
         else:
             need(mode!="new","更换对象时请填写新的名称。",422,"SCOPE_MISMATCH")

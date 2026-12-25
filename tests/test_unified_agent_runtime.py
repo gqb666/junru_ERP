@@ -182,3 +182,16 @@ def test_full_access_batch_keeps_other_days_when_one_provider_call_fails(web, pr
     tables, warnings = asyncio.run(shop_batch.collect(turn, plan, lambda _: None))
     assert len(tables) == 1 and tables[0]["rows"] == [["1688君如", "2026-12-23", "成交金额", 1]]
     assert any(SHOP_DAY in warning and "未返回" in warning for warning in warnings)
+
+
+def test_resumed_chat_clears_stale_unresolved_scope_without_candidates(web, provider, platform):
+    allow3(web)
+    web.use("U0")
+    assert web.c.post("/api/work/agent-policy", json={"full_access": True}).status_code == 200
+    turn = prepare(web, "核对本月每日询盘汇总")
+    turn.scope_state.blocked = True
+    turn.scope_state.choices = []
+    turn.scope_state.resolved = True
+    resolved = turn.resolve_sync("inquiry_summary", dict(month="2027-09", group_by="day", limit=10, scope="new"))
+    assert resolved["month"] == "2027-09" and resolved["group_by"] == "day"
+    assert not turn.scope_state.blocked
