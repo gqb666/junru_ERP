@@ -55,7 +55,11 @@ def chosen_skill(u,items,flags,key,shop=False):
     if key.startswith("hub:"):
         from . import skill_hub
         allowed = shop_agent.allowed(u) if shop else acl.allowed_tools(u)
-        need({"library", "playbooks", "query"} <= flags and "load_skill" in allowed,
+        from . import office_tools
+        office = office_tools.SKILLS.get(key[4:])
+        if office:
+            need(office in office_tools.enabled(u,flags),"此办公技能未授权或已停用。",403,"FORBIDDEN")
+        need(office or {"library", "playbooks", "query"} <= flags and "load_skill" in allowed,
              "当前账号没有使用目录技能的权限。", 403, "FORBIDDEN")
         return skill_hub.selection(u, flags, key[4:])
     if key.startswith("guide:"):
@@ -393,6 +397,7 @@ class Turn:
         need(u.id==self.actor and scope==self.scope,"权限已变更，请刷新后重新提问",403,"FORBIDDEN")
         need(model["mode"]=="remote" and self.policy==model_key(model),
              "模型配置已更新，请刷新后重新提问。",409,"STALE_VERSION")
+        agent_runtime.extension_tools.verify(self,flags)
         if self.project_id:developer.verify(s,u,self)
         if developer.SHELL in self.allowed:need("shell" in flags,"联网命令授权已变化。",403,"FORBIDDEN")
         if self.task.team_grants:
@@ -743,6 +748,9 @@ def prepare(s,req,d,shop=False):
     agent_runtime.configure(turn, read_history="query" in flags)
     from . import agent_intake
     if not isinstance(req,Identity):
+        from . import office_tools
+        office_tools.configure(turn,u,flags,agent_runtime.tool)
+        agent_runtime.extension_tools.configure(turn,flags,agent_runtime.tool)
         developer.configure(s,u,turn,project,flags)
         if not kb:agent_intake.configure(u,turn)
     agent_team.configure(s,u,turn)

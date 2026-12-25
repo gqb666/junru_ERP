@@ -41,13 +41,14 @@ async def batch(turn, args, execution):
     return await shop_batch.execute(turn, args, progress, context=execution.context)
 
 
-def register(turn, definitions):
+def register(turn, definitions, *, registry=None):
     """Bind each definition once, including tools which schedule nested reads."""
     from . import agent_team, developer, shop_batch
     from .agent_kernel import ToolRegistry, ToolSpec
 
     coordinators = {agent_team.NAME: delegate, shop_batch.NAME: batch}
-    registry = ToolRegistry()
+    if registry is None:
+        registry = ToolRegistry()
     for definition in definitions:
         spec = definition["function"]
         name = spec["name"]
@@ -61,7 +62,7 @@ def register(turn, definitions):
             name, spec.get("description", "当前会话已授权工具"),
             spec.get("parameters", {"type": "object"}), handler,
             readonly=not writing and name not in agent_runtime.RUNTIME_WRITES,
-            side_effect=writing or name in {developer.EDIT, developer.EXPORT, developer.SHELL},
+            side_effect=writing or name in agent_runtime.extension_tools.WRITES or name in {developer.EDIT, developer.EXPORT, developer.SHELL},
             coordinates=name in coordinators,
         ))
     return registry

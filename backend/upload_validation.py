@@ -27,20 +27,35 @@ def pdf(data):
 
 
 def spreadsheet(data,max_parts=500):
-    """Only a bounded, unencrypted, self-contained OOXML document is accepted."""
-    need(data.startswith(b"PK\x03\x04"),"文件内容不是 XLSX 工作簿")
+    office_package(data, "xlsx", max_parts)
+
+
+def office_package(data, kind, max_parts=600):
+    """Validate a bounded OOXML package, including a chart's embedded workbook."""
+    main_path, family = {
+        "xlsx": ("xl/workbook.xml", "spreadsheetml.sheet"),
+        "docx": ("word/document.xml", "wordprocessingml.document"),
+        "pptx": ("ppt/presentation.xml", "presentationml.presentation"),
+    }[kind]
+    base, filename = main_path.split("/")
+    need(data.startswith(b"PK\x03\x04"),"请上传完整的 " + kind.upper() + " 文件")
     try:
         with ZipFile(BytesIO(data)) as z:
             parts=z.infolist()
-            need(len(parts)<=max_parts and sum(i.file_size for i in parts)<=_LIMIT,"工作簿过大，请分表导入")
+            need(len(parts)<=max_parts and sum(i.file_size for i in parts)<=_LIMIT,"Office 文件展开后过大，请拆分后导入")
             names=set()
             main=False
             for part in parts:
                 key=part.filename.casefold()
                 need(not (part.flag_bits&1) and part.compress_type in (ZIP_STORED,ZIP_DEFLATED)
                      and key not in names and not key.startswith("/") and "\\" not in key and ".." not in key.split("/")
-                     and part.orig_filename==part.filename,"工作簿包含重复、加密或无效文件")
+                     and part.orig_filename==part.filename,"Office 文件包含重复、加密或无效文件")
                 names.add(key)
+                if kind == "pptx" and key == "ppt/embeddings/" and part.is_dir():
+                    continue
+                if kind == "pptx" and re.fullmatch(r"ppt/embeddings/[^/]+\.xlsx", key):
+                    spreadsheet(z.read(part))
+                    continue
                 need(not (_EXT.search(key) or key.endswith((".bin",".vba",".exe",".dll"))),_BLOCKED)
                 if not key.endswith((".xml",".rels")):continue
                 blob=z.read(part)
@@ -49,13 +64,16 @@ def spreadsheet(data,max_parts=500):
                 if key.endswith(".rels") or key=="[content_types].xml":
                     for node in ElementTree.fromstring(blob):
                         attr={k.casefold():v.casefold().strip() for k,v in node.attrib.items()}
-                        kind=attr.get("contenttype","")+attr.get("type","")
+                        link_type=attr.get("contenttype","")+attr.get("type","")
                         target=attr.get("target","")
                         need(attr.get("targetmode")!="external" and not re.match(r"^(?:[a-z][a-z0-9+.-]*:|//|\\)",target)
-                             and not any(w in kind for w in ("macroenabled","vbaproject","macrosheet","externallink","oleobject","activex")),_BLOCKED)
-                        if (key=="[content_types].xml" and attr.get("partname")=="/xl/workbook.xml"
-                            and kind=="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"):
+                             and not any(w in link_type for w in ("macroenabled","vbaproject","macrosheet","externallink","oleobject","activex")),_BLOCKED)
+                        if (key=="[content_types].xml" and attr.get("partname")=="/"+main_path
+                            and link_type==f"application/vnd.openxmlformats-officedocument.{family}.main+xml"):
                             main=True
-            need(main and {"xl/workbook.xml","_rels/.rels","xl/_rels/workbook.xml.rels"}<=names,"请另存为标准 XLSX 工作簿")
+            required = {main_path, "_rels/.rels"}
+            if kind != "docx":
+                required.add(f"{base}/_rels/{filename}.rels")
+            need(main and required <= names, "请另存为标准 " + kind.upper() + " 文件")
     except (BadZipFile,ElementTree.ParseError,RuntimeError,ValueError,OSError,NotImplementedError):
-        raise Rule("无法读取工作簿，请检查格式和文件完整性") from None
+        raise Rule("无法读取 Office 文件，请检查格式和文件完整性") from None

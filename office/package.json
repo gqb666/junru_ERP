@@ -1,0 +1,16 @@
+{
+  "name": "junru-office",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "build": "node build.cjs",
+    "test": "node render.cjs --check"
+  },
+  "dependencies": {
+    "docx": "9.6.1",
+    "pptxgenjs": "4.0.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  }
+}

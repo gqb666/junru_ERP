@@ -131,11 +131,22 @@ def start_sandbox(runtime):
         "--init","--ipc=none","--tmpfs=/jobs:rw,noexec,nosuid,nodev,size=192m,mode=711",
         "-v",f"{SITE}/egress:/srv/egress:ro","-v","junru-project-deps:/environments",
         "-v",f"{REL}/cloud/project_shell.py:/srv/project_shell.py:ro",
+        "-v",f"{REL}/cloud/cli_job.py:/srv/cli_job.py:ro",
         "-v",f"{REL}/cloud/https_relay.py:/srv/https_relay.py:ro",
         "-v",f"{runtime}:/opt/developer:ro",
         "-v",f"{REL}/cloud/developer_job.py:/srv/developer_job.py:ro",
         "-v",f"{REL}/cloud/developer_worker.py:/srv/developer_worker.py:ro",
         "-v",f"{REL}/cloud/sandbox.py:/srv/sandbox.py:ro",BASE,"python","-IBS","/srv/sandbox.py",quiet=True)
+
+def office_runtime():
+    fingerprint = (REL / "office" / "bundle.sha256").read_text().strip()
+    if not re.fullmatch(r"[0-9a-f]{64}", fingerprint):
+        raise RuntimeError("Invalid office build id")
+    path = ROOT / "packages" / ("office-" + fingerprint + ".cjs")
+    if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest()!=fingerprint:
+        raise RuntimeError("Stage the verified Office bundle before deploying")
+    return path
+
 
 def start_offline(source):
     docker("run","-d",*common(OFFLINE),"--network=none","--user",USER,"--read-only","--cap-drop=ALL",
@@ -146,6 +157,9 @@ def start_offline(source):
         "-v",f"{ROOT}/packages/site311/et_xmlfile:/opt/excel/et_xmlfile:ro",
         "-v",f"{REL}/cloud/native_manifest.py:/srv/native_manifest.py:ro",
         "-v",f"{REL}/cloud/workbook_review.py:/srv/workbook_review.py:ro",
+        "-v",f"{REL}/cloud/office_job.py:/srv/office_job.py:ro",
+        "-v",f"{office_runtime()}:/opt/office.cjs:ro",
+        "-v",f"{ROOT}/packages/developer-{REV}/node:/opt/node:ro",
         "-v",f"{REL}/cloud/skill_jobs.py:/srv/skill_jobs.py:ro",BASE,"python","-IBS","/srv/skill_jobs.py",quiet=True)
 
 def update_worker():
@@ -205,6 +219,11 @@ def main():
     from developer_runtime import stage
     prepare_graph()
     runtime=stage(ROOT,docker,SAFE,USER,BASE,REV)
+    docker("run", "--rm", *SAFE, "--user", USER, "--read-only", "--network=none",
+           "--cap-drop=ALL", "--pids-limit=14", "--memory=380m", "-e", "UV_THREADPOOL_SIZE=2",
+           "-e", "LD_LIBRARY_PATH=/opt/node", "-v", f"{runtime}/node:/opt/node:ro",
+           "-v", f"{office_runtime()}:/opt/office.cjs:ro", BASE, "/opt/node/node",
+           "--v8-pool-size=2", "/opt/office.cjs", "--check")
     offline_source=install(ROOT)
     provision()
     build_ui()

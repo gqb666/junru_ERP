@@ -1,0 +1,74 @@
+import {useRef,useState} from 'react'
+import {ChevronDown,FileArchive,FolderOpen,Paperclip} from 'lucide-react'
+import {api,asMsg,type AgentChannel} from './domain'
+import {Btn,Spin} from './ui'
+
+export type ImportedSkill={
+ name:string;description:string;content:string;channel?:AgentChannel
+ entry:string;resources:string[];package:string
+}
+type Preview={entries:string[];skill:ImportedSkill}
+type Props={
+ value?:ImportedSkill;locked:boolean
+ onLoad:(item:ImportedSkill)=>void
+ loading:(v:boolean)=>void
+ error:(message:string)=>void
+}
+
+export function ResourceNames({names}:{names?:string[]}){
+ if(!names?.length)return null
+ return <details className="package-paths">
+  <summary><Paperclip size={14}/>{names.length} 个配套文件</summary>
+  <ul>{names.map(path=><li key={path}>{path}</li>)}</ul>
+ </details>
+}
+
+const ignored=/(^|\/)(?:\.git|\.ssh|\.aws|\.env(?:\.[^/]*)?|node_modules|\.venv|__pycache__|\.npmrc|\.netrc|\.pypirc|\.DS_Store|id_rsa|id_ed25519)(\/|$)|\.(?:pem|p12|pfx|key)$/i
+
+export function SkillPackage({value,locked,onLoad,loading,error}:Props){
+ const picker=useRef<HTMLInputElement>(null),directory=useRef<HTMLInputElement>(null)
+ const files=useRef<File[]>([])
+ const [entries,setEntries]=useState<string[]>([])
+ const [pending,setPending]=useState(false)
+ async function inspect(selected:File[],entry=''){
+  if(locked||pending||!selected.length)return
+  error('')
+  const form=new FormData()
+  const list=selected.filter(file=>!ignored.test(file.webkitRelativePath||file.name))
+  if(!list.length||list.length>400||list.reduce((n,f)=>n+f.size,0)>6*1024*1024){
+   error('请选择 6 MB 以内的技能包，最多 400 个文件。')
+   return
+  }
+  for(const file of list)form.append('files',file,file.webkitRelativePath||file.name)
+  if(entry)form.append('entry',entry)
+  setPending(true);loading(true)
+  try{
+   const result=await api<Preview>('personal/skill-package',form)
+   files.current=list
+   setEntries(result.entries)
+   onLoad(result.skill)
+  }catch(e){error(asMsg(e))}
+  finally{setPending(false);loading(false)}
+ }
+ function choose(el:HTMLInputElement){
+  const list=Array.from(el.files||[])
+  el.value=''
+  void inspect(list)
+ }
+ return <div className="skill-package">
+  <div className="package-choices">
+   <Btn className="sm" variant="soft" disabled={locked} onClick={()=>picker.current?.click()}><FileArchive size={16}/>导入 ZIP 或 Markdown</Btn>
+   <Btn className="sm" disabled={locked} onClick={()=>directory.current?.click()}><FolderOpen size={16}/>选择文件夹</Btn>
+   <input ref={picker} type="file" hidden aria-label="ZIP 或 Markdown 文件" accept=".zip,.md" onChange={e=>choose(e.currentTarget)}/>
+   <input ref={directory} type="file" hidden aria-label="技能文件夹" multiple {...{webkitdirectory:''}} onChange={e=>choose(e.currentTarget)}/>
+   {pending?<Spin/>:<small>{value?.entry||'含 .md 文件，最大 6 MB'}</small>}
+  </div>
+  {entries.length>1&&<label>选择要导入的技能
+   <span className="package-select"><select className="control" disabled={locked} value={value?.entry}
+     onChange={e=>void inspect(files.current,e.target.value)}>
+    {entries.map(path=><option key={path} value={path}>{path}</option>)}
+   </select><ChevronDown size={15} aria-hidden="true"/></span>
+  </label>}
+  <ResourceNames names={value?.resources}/>
+ </div>
+}

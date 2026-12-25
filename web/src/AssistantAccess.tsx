@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState,type ReactNode} from 'react'
-import {Gauge,Minus,Plus} from 'lucide-react'
+import {Gauge,Minus,Plus,PackagePlus,Terminal} from 'lucide-react'
 import {Blocks,ChartColumn,Check,ChevronDown,ChevronRight,CircleCheck,CirclePlus,ClipboardList,Eye,EyeOff,FilePenLine,Inbox,LockKeyhole,MessagesSquare,Plug,RotateCcw,Save,Search,ShieldCheck,Table2,Trash2,UsersRound,X,type LucideIcon} from 'lucide-react'
 import {ApiError,asMsg,isMatch,Role,Snapshot,Staff,useApp} from './domain'
 import {Btn,Empty,Find,IconBtn,PageTitle} from './ui'
@@ -14,7 +14,7 @@ type Target={id:string;role:Role;person?:Staff}
 type Popup='preview'|'overview'|'pick'
 const icons:Record<string,LucideIcon>={
  entry:FilePenLine,chat:MessagesSquare,shop_chat:MessagesSquare,query:Search,library:Blocks,skill_create:CirclePlus,
- skill_delete:Trash2,monthly:ChartColumn,inquiry:Inbox,deals:ClipboardList,cash:Table2,external:Plug
+ install_skill:PackagePlus,install_mcp:Plug,install_cli:Terminal,skill_delete:Trash2,monthly:ChartColumn,inquiry:Inbox,deals:ClipboardList,cash:Table2,external:Plug
 }
 const labels=(feature:Feature,enabled:boolean)=>feature.action?(enabled?'允许':'禁止'):(enabled?'可见':'不可见')
 const different=(policy:Policy,original:Row|undefined,row:Row)=>
@@ -32,6 +32,12 @@ function evaluate(policy:Policy,role:Role,member?:Staff){
   if(!requested(f.id))return ''
   if(limit(f.id))return limit(f.id)
   if(f.id==='skill_create'||f.id==='skill_delete'||f.id==='playbooks')return requested('library')&&!limit('library')?'':'技能库未开启'
+  if(f.group==='智能体自主安装'){
+   if(!requested('query')||limit('query'))return '需先开启聊天内查数'
+   if((!requested('chat')||limit('chat'))&&(!requested('shop_chat')||limit('shop_chat')||!requested('shop')||limit('shop')))return '需先开启可用的智能体'
+   if(f.id==='install_mcp'&&(!requested('external')||limit('external')))return '需先开启 MCP 接入'
+   if(f.id==='install_skill'&&(!requested('library')||limit('library')))return '需先开启技能库'
+  }
   if(f.id==='shell'&&!requested('developer'))return '需先开启项目文件与命令'
   if(f.id==='developer'||f.id==='shell'){
    if((!requested('chat')||limit('chat'))&&(!requested('shop_chat')||limit('shop_chat')||!requested('shop')||limit('shop')))return '需先开启可用的智能体'
@@ -149,7 +155,11 @@ function AccessEditor({live}:{live:Policy}){
   const previous=evaluate(base,u.role,u)
   return evaluate(policy,u.role,u).some((item,index)=>previous[index].enabled!==item.enabled)
  }).length:0
- const atDefault=personal?!overrides(id):!different(policy,policy.defaults[role],row).length
+ const defaults:Row=personal?{}:{...policy.defaults[role]}
+ for(const feature of policy.features){
+  if(feature.locked&&row[feature.id]!==undefined)defaults[feature.id]=row[feature.id]
+ }
+ const atDefault=!different(policy,defaults,row).length
  const scope=personal?'个人设置优先，其余项目跟随角色。':
    exceptions?exceptions+' 人有单独设置，修改角色会保留个人例外。':'新成员自动跟随角色设置。'
 
@@ -283,7 +293,7 @@ function AccessEditor({live}:{live:Policy}){
       <small>{allowEdit?scope:'仅超级管理员可修改该对象的权限。'}</small>
      </div>
      <div className="actions">
-      {allowEdit&&<Btn id="inheritAll" variant="ghost" className="sm" onClick={()=>update(personal?{}:policy.defaults[role])} disabled={disabled||atDefault} reason={atDefault?'当前已使用默认设置':'当前设置不可编辑'}>
+      {allowEdit&&<Btn id="inheritAll" variant="ghost" className="sm" onClick={()=>update(defaults)} disabled={disabled||atDefault} reason={atDefault?'当前已使用默认设置':'当前设置不可编辑'}>
        <RotateCcw size={14}/>{personal?'全部跟随角色':'恢复角色默认'}
       </Btn>}
       <Btn id="preview" variant="soft" className="sm" onClick={()=>showPopup('preview')}><Eye size={15}/>{personal?'预览员工界面':'预览角色界面'}</Btn>
@@ -308,6 +318,7 @@ function AccessEditor({live}:{live:Policy}){
     {groups.map(group=><section className="aa-group" key={group}>
      {group&&<h3 className="aa-group-title">{group}
       {group==='业务技能'&&<small>查数类技能还需开启聊天查数</small>}
+      {group==='智能体自主安装'&&<small>仅超级管理员可配置，完全访问模式自动批准</small>}
       {group==='技能库管理'&&<small>单独授权，需开启技能库</small>}
      </h3>}
      {effective.filter(item=>item.feature.group===group).map(({feature:f,enabled,reason})=>{
@@ -321,10 +332,10 @@ function AccessEditor({live}:{live:Policy}){
         <b>{f.title}{changed&&<i className="aa-dot" role="img" aria-label="已修改"/>}</b><small>{help}</small>
        </div></div>
        <div className="aa-segment" role="group" aria-label={f.title}>
-        {personal&&<button type="button" disabled={disabled} data-setting="inherit" aria-pressed={setting==='inherit'} onClick={()=>setFeature(k,'inherit')}>跟随角色</button>}
+        {personal&&<button type="button" disabled={disabled||f.locked} data-setting="inherit" aria-pressed={setting==='inherit'} onClick={()=>setFeature(k,'inherit')}>跟随角色</button>}
         {([false,true] as const).map(value=>{
          const key=value?'show':'hide',Symbol=f.action?value?Check:X:value?Eye:EyeOff
-         return <button type="button" key={key} disabled={disabled||(value&&!!f.allowed_roles&&!f.allowed_roles.includes(role))} data-setting={key} aria-pressed={setting===key} onClick={()=>setFeature(k,key)}>
+         return <button type="button" key={key} disabled={disabled||f.locked||(value&&!!f.allowed_roles&&!f.allowed_roles.includes(role))} data-setting={key} aria-pressed={setting===key} onClick={()=>setFeature(k,key)}>
           <Symbol size={14}/>{labels(f,value)}
          </button>
         })}

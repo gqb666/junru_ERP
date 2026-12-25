@@ -7,7 +7,7 @@ import {DirectoryPicker} from './Folders'
 import {FileStrip,imageExtensions,useAttachments,type PhotoFile} from './Attachments'
 
 export type MessageFile=WorkProduct|PhotoFile
-const documents='.xlsx,.pdf,.csv,.txt,.md,.tsv,.json'
+const documents='.xlsx,.docx,.pptx,.pdf,.csv,.txt,.md,.tsv,.json,.zip'
 
 export function useChatFiles(locked:boolean,focus:()=>void,
  buffer:{files:MessageFile[];setFiles:React.Dispatch<React.SetStateAction<MessageFile[]>>}){

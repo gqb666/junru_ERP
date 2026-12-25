@@ -13,6 +13,7 @@ import tempfile
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 sys.path.insert(0,"/opt/excel")
 import workbook_review
+import office_job
 from native_manifest import ENTRIES,checked
 
 DIRECTORY=Path("/srv/approved")
@@ -99,7 +100,7 @@ def inquiries(job,cwd):
 def check_workbook(job,cwd):
     return workbook_review.review(job,cwd,command)
 
-HANDLERS={"ad":advertising,"inquiry":inquiries,"workbook":check_workbook}
+HANDLERS={"ad":advertising,"inquiry":inquiries,"workbook":check_workbook,"office":office_job.generate}
 
 def handle(raw):
     if not raw or len(raw)>MAX_IN:return dict(ok=False,error="SIZE_LIMIT")
@@ -107,10 +108,10 @@ def handle(raw):
         job=json.loads(raw)
         key=job["entry"]
         validate(job["action"]=="approved" and key in HANDLERS)
-        if key!="workbook" and len(raw)>196608:return dict(ok=False,error="SIZE_LIMIT")
+        if key not in ("workbook","office") and len(raw)>196608:return dict(ok=False,error="SIZE_LIMIT")
         with tempfile.TemporaryDirectory(prefix="job-") as tmp:
             data=HANDLERS[key](job,Path(tmp))
-        return dict(ok=True,engine="accio-cli",entry=key,network=False,**data)
+        return dict(ok=True,engine="office" if key=="office" else "accio-cli",entry=key,network=False,**data)
     except subprocess.TimeoutExpired:return dict(ok=False,error="TIMEOUT")
     except Exception:return dict(ok=False,error="SKILL_FAILED")
 
@@ -128,7 +129,8 @@ def main():
                     conn.settimeout(32)
                     result=handle(conn.makefile("rb").read(MAX_IN+1))
                     data=json.dumps(result,ensure_ascii=False,allow_nan=False).encode("utf8")
-                    conn.sendall(data if len(data)<=MAX_OUT else b'{"ok":false,"error":"OUTPUT_LIMIT"}')
+                    limit=MAX_IN if result.get("entry")=="office" else MAX_OUT
+                    conn.sendall(data if len(data)<=limit else b'{"ok":false,"error":"OUTPUT_LIMIT"}')
                 except (OSError,ValueError):pass
 
 if __name__=="__main__":main()

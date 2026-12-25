@@ -6,7 +6,7 @@ from .core import Rule, need
 from . import config
 
 # An input patch is never a write replay or a shortcut to another capability.
-EDITABLE = frozenset({"create_workbook", "extend_workbook", "draw_chart", "run_python", "execute_script"})
+EDITABLE = frozenset({"create_document", "create_presentation", "create_workbook", "extend_workbook", "draw_chart", "run_python", "execute_script"})
 SCHEMA = {
     "type": "object",
     "description": "只改本轮同一工具的失败请求。ref 取错误回执的 repair_ref，path 优先使用 location.path（JSON 指针，数组下标从零起）。value_json 写更正值的 JSON 字符串。只传 repair 即可。",

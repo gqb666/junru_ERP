@@ -91,7 +91,7 @@ def data_excerpt(data, limit):
 
 def references(text):
     aliases = re.findall(r"【[^】\n]{1,80}】", text)
-    files = re.findall(r"(?<![\w/])[^\s/]{1,120}\.(?:xlsx?|csv|json|md|pdf|png|jpg|zip)\b", text, re.I)
+    files = re.findall(r"(?<![\w/])[^\s/]{1,120}\.(?:xlsx?|pptx|docx|csv|json|md|pdf|png|jpg|zip)\b", text, re.I)
     return list(dict.fromkeys(aliases + files))[:40]
 
 

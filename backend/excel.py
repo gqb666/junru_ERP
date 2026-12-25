@@ -7,7 +7,7 @@ import re
 import unicodedata
 from openpyxl import Workbook
 from openpyxl.chart import BarChart, LineChart, PieChart, Reference
-from openpyxl.styles import Alignment, Font, PatternFill
+from . import report_style
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.dimensions import ColumnDimension
 from openpyxl.worksheet.page import PageMargins
@@ -34,6 +34,9 @@ def custom(columns,rows,title):
          "仅支持文本和有限数字，长编号请传为文本")
     fmts=["#" if any(numeric(r[i]) for r in rows) and all(r[i] is None or numeric(r[i]) for r in rows) else "s"
           for i in range(len(columns))]
+    for index, fmt in enumerate(fmts):
+        if fmt=="#":
+            fmts[index] = report_style.number_style(columns[index],(row[index] for row in rows))
     return Table("custom",title,columns,rows,fmts,[""]*len(columns))
 
 def chart_data(t,kind="bar",x="",y="",title=""):
@@ -168,40 +171,15 @@ def workbook(tables,month,trial=True,chart=None,*,focus=0):
          "导出内容过多，请缩小统计范围")
     book=Workbook();book.remove(book.active)
     book.properties.creator="君如协同"
-    band=PatternFill("solid",fgColor="F1F7F8")
-    teal=PatternFill("solid",fgColor="087E74")
-    navy=PatternFill("solid",fgColor="143348")
-    head=Font(name="微软雅黑",bold=True,color="FFFFFF",size=11)
     for t in tables:
         title=re.sub(r"[\\/?*\[\]:]"," ",t.title).strip(" '")[:31] or "数据"
         ws=book.create_sheet(title)
         ws.sheet_view.showGridLines=False;ws.freeze_panes="B4" if len(t.columns)>1 else "A4"
         end=get_column_letter(len(t.columns))
-        ws.merge_cells("A1:"+end+"1");ws.merge_cells("A2:"+end+"2")
-        for row in [1,2]:
-            for cell in ws[row]:cell.fill=navy if row==1 else band
-        put(ws["A1"],t.title)
-        ws["A1"].font=Font(name="微软雅黑",bold=True,color="FFFFFF",size=15)
-        ws.row_dimensions[1].height=34;ws.row_dimensions[2].height=23;ws.row_dimensions[3].height=27
         period="全量可见" if t.key in ("clients","drafts","files","connections","models","staff","skills","agents","permissions","assistant_access","stores") else month
         unit="  ·  金额单位元" if "¥" in t.formats else ""
-        put(ws["A2"],("模拟数据  ·  " if trial else "")+f"{period}  ·  {len(t.rows)} 行"+unit)
-        ws["A2"].font=Font(name="微软雅黑",color="456375",size=10)
-        for j,label in enumerate(t.columns,1):
-            h=ws.cell(3,j);put(h,label);h.fill=teal;h.font=head
-            h.alignment=Alignment(vertical="center")
-            w=max([width(label)+5,14]+[min(width(r[j-1])+3,48) for r in t.rows[:250]])
-            ws.column_dimensions[get_column_letter(j)].width=max(w,30 if j==1 and len(t.columns)<=3 else 14)
-        for i,row in enumerate(t.rows,4):
-            maxlines=1
-            for j,(fmt,val) in enumerate(zip(t.formats,row),1):
-                c=ws.cell(i,j);put(c,val)
-                if i%2==0:c.fill=band
-                if fmt in FORMATS:c.number_format=FORMATS[fmt] if fmt!='#' or val is not None and val!=int(val) else "#,##0"
-                elif isinstance(val,str):
-                    c.alignment=Alignment(wrap_text=True,vertical="center")
-                    maxlines=max(maxlines,min(15,val.count("\n")+1+width(val)//int(ws.column_dimensions[get_column_letter(j)].width)))
-            ws.row_dimensions[i].height=maxlines*17+5
+        caption=("模拟数据    " if trial else "")+f"{period}    ·    {len(t.rows)} 行"+unit
+        report_style.table(ws,t,caption,FORMATS)
         ws.auto_filter.ref="A3:"+end+str(3+len(t.rows))
         ws.print_title_rows="1:3";ws.sheet_properties.pageSetUpPr.fitToPage=True
         ws.page_setup.orientation="landscape";ws.page_setup.fitToWidth=1;ws.page_setup.fitToHeight=0

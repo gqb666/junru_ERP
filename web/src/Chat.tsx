@@ -123,9 +123,14 @@ export function Chat(){
  },[shop,d.shop_chat_scope])
  const library=can('library')?[...personalSkills(d),...d.skills].filter(s=>s.usable&&(s.channel==='agent1688')===shop):[]
  const workbook=can('library')&&can('playbooks')&&can('query')&&can('files')
- const skills:Option[]=shop?[...library,...storeSkills]:workbook?[...library,
+ const guides:Option[]=shop?[...library,...storeSkills]:workbook?[...library,
   {id:'guide:xlsx',name:'Excel 工作簿',description:'说清用途即可制表，也可参考样图，保留布局和公式。'}]:library
- const names=(s:Option)=>s.id==='guide:xlsx'?[s.name,s.id,'excel','xlsx','表格']: [s.name,s.id]
+ const skills:Option[]=[...(d.office_skills||[]),...guides]
+ const aliases:Record<string,string[]>={
+  'guide:xlsx':['excel','xlsx','表格'], 'hub:minimax-xlsx':['excel','xlsx','报表'],
+  'hub:pptx-generator':['ppt','pptx','幻灯片'], 'hub:minimax-docx':['word','docx','文档']
+ }
+ const names=(s:Option)=>[s.name,s.id,...(aliases[s.id]||[])]
  const trial=can('library')&&can('admin')&&tab.startsWith('test:')?d.skills.find(s=>(s.channel==='agent1688')===shop&&s.id===tab.slice(5)&&s.can_manage&&['草稿','已停用'].includes(s.status)):undefined
  const [guide,loadGuide]=useState<{id:string;name:string;description:string}>()
  const skill=trial&&selection===tab?trial:guide?.id===selection?guide:
@@ -232,7 +237,7 @@ export function Chat(){
    const named=skills.find(item=>names(item).some(name=>name.toLowerCase()===keyword))
    if(!named){notice('没有找到这项技能。输入 / 查看可用技能。',true);return}
    text=command.slice(keyword.length).trim()
-   if(named.id==='guide:xlsx')text=text.replace(/^工作簿(?:\s+|$)/,'')
+   if(named.id==='guide:xlsx'||named.id==='hub:minimax-xlsx')text=text.replace(/^工作簿(?:\s+|$)/,'')
    if(!text){useSkill(named);return}
    id=named.id
   }

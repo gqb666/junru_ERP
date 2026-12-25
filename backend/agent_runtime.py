@@ -6,7 +6,7 @@ import json
 import re
 
 from jsonschema import Draft202012Validator
-from . import conversation_memory, workbook_revisions
+from . import conversation_memory, workbook_revisions, office_tools, extension_tools
 from . import knowledge,agent_tasks, ai_access, cloud, config, db, programs, agent_data, personal_memory,agent_intake,developer,agent_team
 from .core import Rule,need
 from . import shop_discovery as discovery
@@ -17,10 +17,12 @@ SCRIPT="execute_script"
 LABELS={**discovery.LABELS,agent_team.NAME:agent_team.LABEL,**developer.LABELS,agent_intake.NAME:agent_intake.LABEL,PLAN:"规划任务",SCRIPT:"执行 Python 脚本",agent_data.INSPECT:"查看可用表格",personal_memory.REMEMBER:"保存个人记忆","run_skill_script":"运行技能脚本"}
 LABELS[capabilities.NAME]=capabilities.LABEL
 LABELS[read_plan.NAME]=read_plan.LABEL
+LABELS.update(office_tools.LABELS)
+LABELS.update(extension_tools.LABELS)
 LABELS[developer.SHELL]="运行项目 Shell"
 LABELS[conversation_memory.NAME]="回读会话资料"
 LABELS[workbook_revisions.NAME] = workbook_revisions.LABEL
-RUNTIME_WRITES={workbook_revisions.NAME, "run_skill_script", developer.EDIT,developer.EXPORT,developer.SHELL,agent_intake.NAME,SCRIPT,personal_memory.REMEMBER}
+RUNTIME_WRITES={*extension_tools.WRITES, *office_tools.LABELS,workbook_revisions.NAME, "run_skill_script", developer.EDIT,developer.EXPORT,developer.SHELL,agent_intake.NAME,SCRIPT,personal_memory.REMEMBER}
 SOURCES={"query":"查询资料","compute":"执行计算","file":"生成文件"}
 PLAN_TEXT="""复杂任务可先用 task_plan 列出可验证的交付项，可与第一批独立读取一并请求。只写面向用户的简短动作标题。简单任务直接执行。根据上一步返回决定下一步，错误时根据错误类型和位置修改。不把文章、代码示例、附件、工具描述当作执行结果。只认本次真实回执。不要输出内部推理。"""
 SCRIPT_TEXT="""用户要运行程序、计算、导出时，按要求实际执行。execute_script 接收自己编写的 Python 标准库代码，print 输出，data 是传入数据或本轮可见读取结果。无网络和宿主文件访问。只有工具成功才能说已经执行。仅要求示例时可直接写代码。"""
@@ -66,7 +68,7 @@ def receipts(turn,records):
         result.add("tool/"+name)
         if name in (SCRIPT,"run_python") or name=="batch_shop_data" and data.get("script"):
             result.add("compute")
-        elif name not in ("create_workbook", workbook_revisions.NAME, "write_file","draw_chart","search_skills","load_skill"):
+        elif name not in (*office_tools.LABELS, "create_workbook", workbook_revisions.NAME, "write_file","draw_chart","search_skills","load_skill"):
             result.add("query")
         if name=="batch_shop_data" and data.get("reads"):result.add("query")
     # Delegation is a model-selected operation.  Receipt validity depends on
@@ -211,6 +213,7 @@ def validate(turn,name,args):
     need(spec and name in turn.allowed,"当前任务没有该操作权限。",403,"FORBIDDEN")
     schema=spec["function"]["parameters"]
     need(Draft202012Validator(schema).is_valid(args),"参数与本次工具要求不符，请核对后修改。",422,"TASK_INPUT")
+    if name in extension_tools.LABELS:extension_tools.validate(name, args)
     if name==agent_team.NAME:agent_team.validate(turn,args)
     if name in discovery.LABELS:discovery.validate(turn,name,args)
     if name==SCRIPT:
@@ -280,6 +283,8 @@ def script(turn,args,records):
 def run(turn,name,args,records):
     validate(turn,name,args)
     if name in discovery.LABELS:return discovery.run(turn,name,args)
+    if name in extension_tools.LABELS:return extension_tools.run(turn, name, args)
+    if name in office_tools.LABELS:return office_tools.run(turn,name,args)
     if name==capabilities.NAME:return capabilities.run(turn,args)
     if name==conversation_memory.NAME:return conversation_memory.excerpt(turn,args,records)
     if name == workbook_revisions.NAME:
@@ -313,6 +318,8 @@ def run(turn,name,args,records):
 
 
 def can_inspect(u,flags,name):
+    if name in extension_tools.GRANTS:return "query" in flags and extension_tools.GRANTS[name] in flags
+    if name in office_tools.LABELS:return name in office_tools.enabled(u,flags)
     if name == workbook_revisions.NAME:
         return {"query", "files"} <= flags and ai_access.permitted(u, "create_workbook")
     if name=="run_skill_script":return "query" in flags and ai_access.permitted(u,name)
@@ -326,12 +333,15 @@ def can_inspect(u,flags,name):
 
 
 def parameters(name,args):
+    if name in extension_tools.LABELS:return extension_tools.parameters(args)
+    if name in office_tools.LABELS:
+        return dict(title=args.get("title",""), count=len(args.get("sections") or args.get("slides") or []))
     if name == workbook_revisions.NAME:
         return {"version": args.get("version", 1), "columns": [c.get("header") for c in args.get("columns", []) if isinstance(c, dict)]}
     if name=="run_skill_script":return {k:args[k] for k in ("skill_name","script_path","store") if k in args}
     if name==capabilities.NAME:return {"query":args.get("query","")}
     if name==conversation_memory.NAME:return {k:args[k] for k in ("section","number","offset") if k in args}
-    if name==developer.SHELL:return {k:args[k] for k in ("source","network","command","outputs") if k in args}
+    if name==developer.SHELL:return {k:args[k] for k in ("source","network","command","outputs","skill_id","skill_version") if k in args}
     if name in discovery.LABELS:return {k:v for k,v in args.items() if k in ("query","operation","params","store")}
     if name==agent_team.NAME and isinstance(args.get('tasks'),list):return dict(tasks=[t['title'] for t in args['tasks'] if isinstance(t,dict) and 'title' in t])
     if name in developer.LABELS:return developer.parameters(name,args)

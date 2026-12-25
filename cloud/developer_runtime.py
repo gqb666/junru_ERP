@@ -46,6 +46,7 @@ def stage(root,docker,safe,user,base,revision):
         for f in git.iterdir():f.chmod(0o555)
         docker(*flags,"-v",f"{node}:/target","node:22-slim","sh","-ec",
             'cp -L /usr/local/bin/node /target/node; '
+            'cp -RL /usr/local/lib/node_modules/npm /target/npm; '
             'for f in /usr/lib/*/libstdc++.so.6 /usr/lib/*/libgcc_s.so.1 /usr/lib/*/libatomic.so.1; '
             'do if [ -f "$f" ]; then cp -L "$f" /target/; fi; done; chmod 555 /target/*')
         stage_test_packages(packages/"site311",test)
@@ -53,6 +54,7 @@ def stage(root,docker,safe,user,base,revision):
         docker(*flags,"-v",f"{bundle}:/opt/developer:ro","-e","PYTHONPATH=/opt/developer/test",
                "-e","PYTHONDONTWRITEBYTECODE=1","-e","PYTEST_DISABLE_PLUGIN_AUTOLOAD=1",base,"sh","-ec",
                'D=/opt/developer; "$D/git/loader" --library-path "$D/git" "$D/git/git" --version; '
-               'LD_LIBRARY_PATH="$D/node" "$D/node/node" --version; python -m pytest --version')
+               'export LD_LIBRARY_PATH="$D/node"; "$D/node/node" --version; '
+               '"$D/node/node" "$D/node/npm/bin/npm-cli.js" --version; python -m pytest --version')
         bundle.rename(target)
     return target

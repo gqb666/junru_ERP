@@ -98,6 +98,10 @@ def selection(user, flags, sid):
     doc = Path(item["path"]) / "SKILL.md"
     version = config.hash_body([sid, item["access"], item["credentials"],
                                 doc.read_text(encoding="utf-8-sig", errors="replace")])
+    from .office_tools import SKILLS
+    if sid in SKILLS:
+        return dict(id="hub:" + sid, name=item["name"][:50], content=load(sid,item=item)["guide"],
+                    tools=[], builtin=False, status="已发布", version=version)
     reference = config.serialize({"id": sid})
     return dict(id="hub:" + sid, name=item["name"][:50],
                 content="用户在技能库中选择了这项技能。按需调用 load_skill 读取方法，参数为 " + reference,
@@ -105,9 +109,11 @@ def selection(user, flags, sid):
 
 
 def guide(item):
+    from .office_tools import SKILLS
+    native = SKILLS.get(item["id"])
     return dict(id=item["id"], title=item["name"][:80], summary=item["description"][:240],
-                category=item["category"][:60], mode="mapped" if item["side_effect"] else "guide",
-                tools=["run_skill_script"] if item["status"] == "ready" and scripts(item) else [],
+                category=item["category"][:60], mode="mapped" if item["side_effect"] or native else "guide",
+                tools=[native] if native else ["run_skill_script"] if item["status"] == "ready" and scripts(item) else [],
                 status=item["status"], access=item["access"], missing=item["missing"])
 
 

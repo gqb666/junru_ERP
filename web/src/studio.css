@@ -61,3 +61,20 @@
  .studio-options{left:-64px}
  .studio-checks{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
+
+.skill-package,.package-paths{display:grid;gap:10px;min-width:0}
+.skill-package{padding:13px 14px;background:var(--surface-soft);border:1px solid var(--line);border-radius:12px;margin-bottom:15px}
+.package-choices{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.package-choices small{color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.skill-package label{display:grid;gap:7px;font-size:13px;min-width:0}
+.package-paths{display:block;font-size:13px;color:var(--muted);margin:6px 0 10px}
+.skill-package .package-paths{margin:0}
+.package-paths summary{cursor:pointer;display:flex;align-items:center;gap:6px;width:fit-content}
+.package-paths ul{margin:8px 0 0;padding-left:22px;max-height:138px;overflow:auto;overflow-wrap:anywhere;line-height:1.7}
+
+.package-select{display:grid;grid-template-columns:minmax(0,1fr);align-items:center}
+.package-select>*{grid-area:1/1}
+.package-select select{padding-right:32px;appearance:none;cursor:pointer;overflow:hidden;text-overflow:ellipsis}
+.package-select svg{pointer-events:none;justify-self:end;margin-right:12px;color:var(--muted)}
+.skill-library .resource-icon.office-create_workbook{background:var(--teal-lit);color:var(--teal-dark)}
+.skill-library .resource-icon.office-create_presentation{background:var(--warning-bg);color:var(--orange)}

@@ -6,7 +6,9 @@ from agent.extended_schemas import NATIVE
 from . import artifacts, db
 from .core import Rule
 
-OUTPUT_TOOLS = {**dict.fromkeys(NATIVE, "xlsx"), "write_file": "file",
+from .office_tools import FORMATS as OFFICE_FORMATS
+
+OUTPUT_TOOLS = {**OFFICE_FORMATS, **dict.fromkeys(NATIVE, "xlsx"), "write_file": "file",
                 "create_workbook": "xlsx", "extend_workbook": "xlsx", "draw_chart": "xlsx", "project_export": "zip"}
 
 DIRECTORY={"search_capabilities","batch_read_tools","list_1688_stores","search_skills","load_skill","search_1688_tools","inspect_tables","task_plan",
@@ -76,6 +78,9 @@ def inspect_file(meta, body, expected):
                 item["headers"][sheet.title] = headings
         finally:
             book.close()
+    elif kind in OFFICE_FORMATS.values():
+        from .office_files import contents
+        contents(body, kind, generated=True)
     elif kind == "zip":
         with ZipFile(BytesIO(body)) as archive:
             if not archive.namelist() or archive.testzip():
@@ -260,7 +265,7 @@ def checklist(turn,records,proofs):
         if not result.get("success") or data.get("status") in ("unavailable","failed","error"):continue
         scoped=coverage(turn,rec)
         stores.update(scoped)
-        if name in DIRECTORY or name in ("draw_chart","create_workbook","extend_workbook","write_file","execute_script","run_python","project_command","project_shell","project_edit","project_export"):continue
+        if name in OFFICE_FORMATS or name in DIRECTORY or name in ("draw_chart","create_workbook","extend_workbook","write_file","execute_script","run_python","project_command","project_shell","project_edit","project_export"):continue
         if name=="batch_shop_data" and not data.get("reads") and not data.get("reused"):continue
         for store in sorted(scoped) or [""]:
             actual.append((name,store,periods(rec,store),data.get("operation","")))

@@ -53,6 +53,21 @@ def stamp(turn,allowed=None):
 def matches(row,turn,data):
     """Only restore a legacy task with the exact set of tools granted at its start."""
     if row.control==stamp(turn):return True
+    if data.get("runtime_version") == 1 and "project" in data:
+        # Paused 4.4 jobs must not acquire installation rights simply because
+        # their actor can use the 4.5 tools in a new conversation.
+        from . import extension_tools, office_tools
+        additions = set(extension_tools.LABELS) | set(office_tools.LABELS)
+        previous = turn.allowed - additions
+        if row.control != stamp(turn, previous):
+            return False
+        turn.allowed.intersection_update(previous)
+        for name in additions:
+            turn.task.capabilities.pop(name, None)
+        turn.kernel = None
+        from . import chat
+        chat.ensure_kernel(turn)
+        return True
     if data.get("runtime_version") and "project" in data:return False
     from . import developer,agent_team,shop_registry,capabilities,read_plan
     additions={developer.SHELL,capabilities.NAME,read_plan.NAME,*shop_registry.LABELS}
@@ -110,7 +125,7 @@ def start(turn):
         else:
             need(not s.scalar(select(TaskRun.id).filter_by(actor_id=u.id,request_key=turn.key)),
                  "这条请求已有任务记录，请打开任务中心。",409)
-            state=dict(runtime_version=1,text=turn.text,month=turn.month,last=turn.last,policy=turn.policy,skill=turn.skill_id,
+            state=dict(runtime_version=2,text=turn.text,month=turn.month,last=turn.last,policy=turn.policy,skill=turn.skill_id,
                        project=turn.project_id,documents=list(turn.documents),thread=turn.thread)
             row=TaskRun(id=turn.archive.key,actor_id=u.id,thread=turn.thread,channel="agent1688" if turn.shop else "chat",
                 folder=turn.directory_id,profile=turn.profile.get("id",""),fingerprint=turn.scope,
@@ -195,7 +210,8 @@ def checkpoint_data(ctx):
     turn=ctx.turn
     ev=turn.evidence
     sc=turn.scope_state
-    checkpoint=dict(runtime_version=1,text=turn.text,month=turn.month,last=turn.last,policy=turn.policy,skill=turn.skill_id,
+    runtime = (turn.resume_state or {}).get("runtime_version", 2)
+    checkpoint=dict(runtime_version=runtime,text=turn.text,month=turn.month,last=turn.last,policy=turn.policy,skill=turn.skill_id,
         project=turn.project_id,documents=list(turn.documents),thread=turn.thread,requests=turn.requests,attempts=turn.attempts,
         compact_through=turn.window.through, receipt_summary=turn.window.summary,
         photo_turn=turn.window.photo_turn,
@@ -238,7 +254,8 @@ def checkpoint(ctx):
             data["updates"] = turn.task.updates + edits
             value = seal(data)
         row.checkpoint=value
-        if turn.project_id:row.control=stamp(turn)
+        if turn.project_id or any(r["tool"] == "add_mcp" and r["result"].get("success") for r in ctx.records):
+            row.control=stamp(turn)
         row.risk=turn.unknown_effect
 
 

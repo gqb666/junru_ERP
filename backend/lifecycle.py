@@ -77,11 +77,16 @@ def resolve(turn, name, raw, records):
     if name == "run_python":
         raw = agent_tasks.with_results(raw, records)
     if (name == developer.SHELL and turn.access_mode is AccessMode.FULL
-            and not turn.confirmed_actions and "network" not in raw and "source" not in raw):
+            and not turn.confirmed_actions and "network" not in raw and "source" not in raw
+            and "skill_id" not in raw):
         # Resolve defaults before signatures, policy and receipts. Preserve the
         # exact arguments of any action frozen in an earlier approval request.
         raw = {**raw, "network": True}
-    return turn.resolve_sync(name, raw)
+    resolved = turn.resolve_sync(name, raw)
+    if name == developer.SHELL and resolved.get("skill_id"):
+        from . import project_shell
+        return project_shell.resolve_skill(turn, resolved)
+    return resolved
 
 
 def signature(ctx, name, args):

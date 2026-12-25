@@ -83,14 +83,14 @@ def server(payload,action):
         with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as client:
             client.settimeout(125 if action=="shell" else 35);client.connect("/srv/tasks/skills.sock" if action=="approved" else "/srv/channel/python.sock")
             client.sendall(payload);client.shutdown(socket.SHUT_WR)
-            return json.loads(client.makefile("rb").read(1048577 if action=="approved" else 7*1024*1024+1))
+            return json.loads(client.makefile("rb").read(7*1024*1024+1))
     if action=="health":return dict(ok=True,version=2,compute=True)
     raise Rule("不支持的云端任务。",422)
 
 def request(job):
     need(job.get("action") in ("python","approved","project","shell","health"),"不支持的云端任务。")
     payload=json.dumps(job,ensure_ascii=False,allow_nan=False).encode()
-    large=job["action"] in ("project","shell") or (job["action"],job.get("entry")) in (("approved","workbook"),("python","tables"),("python","program"))
+    large=job["action"] in ("project","shell") or (job["action"],job.get("entry")) in (("approved","workbook"),("approved","office"),("python","tables"),("python","program"))
     limit=7*1024*1024 if large else 196608
     need(len(payload)<=limit,"输入数据过多，请先筛选")
     need(LOCK.acquire(timeout=4),"云端正在执行其他任务，请稍后再试",503,"CLOUD_UNAVAILABLE")

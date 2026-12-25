@@ -8,12 +8,12 @@ from . import config
 # Every tool remains searchable and can be promoted in the next response.
 DIRECT_LIMIT = 128
 DETAIL = frozenset({
-    "create_workbook", "read_file", "execute_script", "task_plan", "batch_shop_data",
+    "create_presentation", "create_document", "create_workbook", "read_file", "execute_script", "task_plan", "batch_shop_data",
     "draw_chart", "run_skill_script", "load_skill", "search_skills", "search_capabilities",
     "web_search", "web_fetch", "delegate_tasks", "shop_1688_inquiry_details",
     "shop_1688_inquiry_compare", "shop_1688_ad_compare", "shop_1688_ad_matrix",
     "project_shell", "list_orders", "list_payments", "find_subjects", "run_python",
-    "sales_summary", "cash_summary",
+    "sales_summary", "cash_summary", "import_skill", "read_skill_file", "add_mcp", "install_cli", "list_cli", "run_cli",
 })
 
 
@@ -23,6 +23,12 @@ def requested(records):
     for row in reversed(records):
         name = row["tool"]
         hits.append(name)
+        if name == "search_accio_tools":
+            hits.append("describe_accio_tool")
+        if name == "request_accio_action":
+            hits.append("get_accio_action")
+        if name == "add_mcp" and row["result"].get("success"):
+            hits.extend(t["name"] for t in row["result"].get("data", {}).get("tools", ()))
         if name == "search_capabilities" and row["result"].get("success"):
             for hit in row["result"].get("data", {}).get("items", ()):
                 if hit.get("kind") in {"tool", "mcp"}:
@@ -60,7 +66,13 @@ def select(definitions, records, *, limit=None):
     hits = requested(records)
     detailed = set(hits) | DETAIL
     if len(indexed) > limit:
-        ordered = ["search_capabilities", *hits, *sorted(DETAIL), *indexed]
+        # Preserve the agent's mounted tools and runtime. Large domain catalogs
+        # stay searchable, and an explicit discovery always promotes a match.
+        mounted = [n for n in indexed if n.startswith(("jr_mcp_", "project_"))]
+        related = {"describe_accio_tool", "get_accio_action"}
+        primary = [n for n in indexed if n not in related]
+        general = [n for n in primary if n not in SHOP and n not in REPORTS]
+        ordered = ["search_capabilities", *hits, *sorted(DETAIL), *mounted, *general, *primary, *indexed]
         names = list(dict.fromkeys(n for n in ordered if n in indexed))[:limit]
     else:
         names = list(indexed)

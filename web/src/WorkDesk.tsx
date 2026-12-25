@@ -71,7 +71,7 @@ export function FileDesk(){
  const {attach,uploads}=useWorkspace()
  const chat=useConversation()
  const mayAttach=can('query')&&!!chat.assistant&&d.model.mode==='remote'
- const usable=(file:OutputFile)=>mayAttach&&['pdf','xlsx','txt','md','csv','tsv','json'].includes(file.kind)
+ const usable=(file:OutputFile)=>mayAttach&&['pdf','xlsx','docx','pptx','txt','md','csv','tsv','json'].includes(file.kind)
  function attachButton(file:OutputFile){
   if(!usable(file))return null
   return <Btn className="sm use-in-chat" variant="link" disabled={chat.locked||uploads.uploading}

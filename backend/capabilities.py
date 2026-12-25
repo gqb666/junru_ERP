@@ -21,6 +21,15 @@ def run(turn,args):
     with db.Session() as s:
         u=turn.verify(s)
         bound = bool(getattr(turn, "knowledge", None) and turn.knowledge.public)
+        if "read_skill_file" in turn.allowed and not bound:
+            from . import agent_space
+            for skill in agent_space.skills_for(s, u):
+                if skill["channel"] != ("agent1688" if turn.shop else "chat"):
+                    continue
+                line = " ".join((skill["id"], skill["name"], skill["description"])).casefold()
+                if all(term in line for term in terms):
+                    results.append(dict(kind="skill", name="read_skill_file", id=skill["id"],
+                                        title=skill["name"], status="ready", source="custom"))
         if {"search_skills","load_skill"}<=turn.allowed and "library" in ai_access.flags(u):
             if bound:
                 from . import knowledge

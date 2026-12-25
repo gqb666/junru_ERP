@@ -32,6 +32,12 @@ def origin(key):
 def signature(name,args,version,records):
     """Reuse reads and commands only while both code and inputs still match."""
     key=(name,config.serialize(args))
+    if name in ("list_cli", "read_skill_file", "search_capabilities"):
+        # An extension installed later in this turn invalidates a prior empty lookup.
+        mutations = {"list_cli": {"install_cli"}, "read_skill_file": {"import_skill"},
+                     "search_capabilities": {"add_mcp", "import_skill"}}
+        return (*key, tuple(r["id"] for r in records
+                            if r["tool"] in mutations[name] and r["result"].get("success")))
     if name not in LABELS and name!=SHELL:return key
     key=(*key,version)
     if name==SHELL:

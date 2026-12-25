@@ -89,7 +89,7 @@ def validate(d):
 
 
 def stamp(s,u,spec):
-    from . import chat
+    from . import chat, ai_access
     need(u and u.enabled,DENIED,403,"FORBIDDEN")
     workspace_files.resolve(s,u,spec["folder"])
     values=[u.id,u.auth_version,u.team,u.role,u.department_id,auth.grant_stamp(s.get(Workspace,"main"),u)]
@@ -99,7 +99,7 @@ def stamp(s,u,spec):
         _,model,flags,items,scope=chat.member_context(s,u,shop)
         need(model["mode"]=="remote","请先配置可用的聊天模型。",409)
         _,_,binding=agent_space.activate(s,u,flags,items,spec["profile"],shop)
-        values+=[scope,chat.model_key(model),binding,sorted(flags)]
+        values+=[scope,chat.model_key(model),binding,sorted(flags - ai_access.INSTALL_GRANTS)]
     return config.hash_body(values)
 
 

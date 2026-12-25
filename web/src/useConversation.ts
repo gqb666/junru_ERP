@@ -79,7 +79,7 @@ export function conversationURL(shop:boolean,profile:string,id:string){
 }
 
 function useChannel(shop:boolean){
- const {data:d,notice,can,chatMonth,route,tab}=useApp()
+ const {data:d,notice,can,chatMonth,route,tab,refresh:refreshWorkspace}=useApp()
  const enabled=can(shop?'shop_chat':'chat')
  const visible=enabled&&route===(shop?'agent1688':'chat')
  const target=tab.startsWith('profile:')?tab.slice(8):''
@@ -375,6 +375,9 @@ function useChannel(shop:boolean){
       steps:turn.steps?.map(s=>s.status==='running'&&(!ac.signal.aborted||expired)?{...s,status:'error'}:s),
       stopped:ac.signal.aborted&&!expired,error:expired?'模型响应超时，请重试。':turn.error})
     controller.current=null;run(false)
+    if(turn.steps?.some(step=>step.status==='done'&&['import_skill','add_mcp'].includes(step.tool||''))){
+     void refreshWorkspace().catch(()=>notice('扩展已保存，请刷新列表查看。'))
+    }
    }
   }
  }

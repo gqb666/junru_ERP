@@ -1,8 +1,9 @@
 import {useEffect,useId,useRef,useState,type FormEvent} from 'react'
-import {ArchiveRestore,ArrowLeft,ArrowUpRight,Check,ChevronDown,Copy,Download,FileUp,Globe2,KeyRound,LockKeyhole,MoreHorizontal,Pause,PencilLine,Play,Plug,Plus,Share2,Trash2,Users,X} from 'lucide-react'
+import {ArchiveRestore,FileArchive,ArrowLeft,ArrowUpRight,Check,ChevronDown,Copy,Download,Globe2,KeyRound,LockKeyhole,MoreHorizontal,Pause,PencilLine,Play,Plug,Plus,Share2,Trash2,Users,X} from 'lucide-react'
 import {api,asMsg,fresh,isMatch,personalSkills,usableAsset,useApp,type AgentChannel,type Asset,type AssetKind,type Role,type ToolInfo} from './domain'
 import {Btn,Empty,Field,Find,IconBtn,Input,Notice,StateTag,Tabs,useAway} from './ui'
 import {SkillCenter} from './SkillCenter'
+import {SkillPackage,ResourceNames,type ImportedSkill} from './SkillPackage'
 import {WorkspaceTitle,useWorkspace} from './Workspace'
 import {useConversation} from './useConversation'
 import {AgentAvatar} from './ChatHistory'
@@ -51,6 +52,11 @@ function AssetActions({item,open}:{item:Asset;open:(mode:Mode)=>void}){
     }}><MoreHorizontal size={16}/></IconBtn>
     {more&&<div className={'studio-options'+(up?' open-up':'')} onKeyDown={e=>{if(e.key==='Escape')expand(false)}}>
      {(mine||global)&&kind!=='mcp'&&<Btn variant="ghost" onClick={()=>pick('copy')}><Copy size={15}/>复制为个人{labels[kind]}</Btn>}
+     {kind==='skill'&&mine&&!!item.resources?.length&&<Btn variant="ghost" onClick={()=>{
+      const a=document.createElement('a')
+      a.href='/api/personal/skill-package/'+encodeURIComponent(item.id)+'?version='+item.version
+      a.download=item.name+'.zip';a.click();expand(false)
+     }}><FileArchive size={15}/>导出技能包 ZIP</Btn>}
      {kind==='skill'&&<Btn variant="ghost" onClick={()=>{saveMarkdown(item);expand(false)}}><Download size={15}/>导出 SKILL.md</Btn>}
      {mine&&<>
       <Btn variant="ghost" onClick={()=>pick(paused?'enable':'disable')}>{paused?<Play size={15}/>:<Pause size={15}/>}{paused?'启用':'停用'}</Btn>
@@ -186,7 +192,8 @@ export function Studio(){
 export function StudioDialog({kind,picked:{item,mode,seed},done}:{kind:AssetKind;picked:Picked;done:(changed?:boolean)=>void}){
  const {data:d,can,submit}=useApp()
  const dialog=useRef<HTMLDialogElement>(null),heading=useId()
- const creating=mode==='new'||mode==='copy',form=creating||mode==='edit'
+ const [bundle,setBundle]=useState<ImportedSkill>()
+ const creating=mode==='new'||mode==='copy'||mode==='import'&&!!bundle,form=creating||mode==='edit'
  const editing=mode==='edit',view=mode==='view'
  const subject=labels[kind]
  const action=mode in actions?actions[mode as keyof typeof actions]:''
@@ -284,9 +291,11 @@ export function StudioDialog({kind,picked:{item,mode,seed},done}:{kind:AssetKind
   const sharing=global?{global_item:true,roles:selectedRoles}:{}
   const props={...ref,kind,name:name.trim(),...sharing,publish:publishing}
   const copy=mode==='copy'&&!item?.mine&&item?.url===url?{source:item?.id}:{}
-  const data=action?{...ref,kind,action:mode}:mode==='import'?{kind,markdown:body}:
+  const resources=bundle?{package:bundle.package}:mode==='copy'&&item?.resources?.length?
+   {copy_from:item.id,copy_version:item.version}:{}
+  const data=action?{...ref,kind,action:mode}:mode==='import'&&!bundle?{kind,markdown:body}:
     kind==='mcp'?{...props,...connection(),...copy,probe,...(global?{global_tools:exposed}:{enabled_tools:exposed})}:
-     {...props,channel,description:description.trim(),content:body.trim(),...(kind==='skill'?{auto}:{skills:chosen,connections:bindings})}
+     {...props,channel,description:description.trim(),content:body.trim(),...(kind==='skill'?{auto,...resources}:{skills:chosen,connections:bindings})}
   const fingerprint=JSON.stringify(data)
   if(key.current.fingerprint!==fingerprint)key.current={fingerprint,value:fresh()}
   wait(true);fail('')
@@ -294,11 +303,10 @@ export function StudioDialog({kind,picked:{item,mode,seed},done}:{kind:AssetKind
   catch(e){fail(asMsg(e))}
   finally{wait(false)}
  }
- async function read(file:File){
-  fail('')
-  if(file.size>48004||!file.name.toLowerCase().endsWith('.md')){fail('请选择 12,000 字以内的 Markdown 文件。');return}
-  try{write(new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer()));change(true)}
-  catch{fail('请确认文件采用 UTF-8 编码。')}
+ function loadSkill(skill:ImportedSkill){
+  setBundle(skill);setName(skill.name);setDescription(skill.description);write(skill.content)
+  if(skill.channel&&can(skill.channel==='chat'?'chat':'shop_chat'))setChannel(skill.channel)
+  change(true)
  }
  const scopeName=global?'全局':publishing?'已共享':'仅自己'
  const target=kind==='agent'?'工作要求':'技能内容'
@@ -311,6 +319,9 @@ export function StudioDialog({kind,picked:{item,mode,seed},done}:{kind:AssetKind
     <IconBtn label="关闭" disabled={locked} onClick={close}><X size={18}/></IconBtn>
    </div>
    <div className="skill-body">
+    {kind==='skill'&&!stale&&!discard&&['new','import'].includes(mode)&&
+     <SkillPackage value={bundle} locked={locked} onLoad={loadSkill} loading={setImporting} error={fail}/>}
+    {item?.kind==='skill'&&!action&&!discard&&<ResourceNames names={item.resources}/>}
     {stale?<Notice kind="warn">内容已更新或不再共享，请关闭后重新打开。</Notice>:discard?<p>关闭后会丢失这次修改。</p>:
      view&&item?<>
       {item.description&&<p className="skill-detail-desc">{item.description}</p>}
@@ -324,9 +335,7 @@ export function StudioDialog({kind,picked:{item,mode,seed},done}:{kind:AssetKind
        mode==='delete'?'移入回收站后立即停止使用，引用它的智能体也会受到影响。之后可以恢复。':
        mode==='disable'?'停用后将停止调用，引用它的智能体也会受到影响。':
        mode==='restore'?(global?'恢复后先保持停用。':'恢复后仅自己可见。'):(global?'按原来的角色范围重新开放。':'重新启用后仅自己可见。')}</p>
-     </>:mode==='import'?<>
-      <label className="skill-file"><FileUp size={21}/><span>选择 SKILL.md</span>
-       <input type="file" accept=".md" onChange={e=>{if(e.target.files?.[0])void read(e.target.files[0])}}/></label>
+     </>:mode==='import'&&!bundle?<>
       <Field label="技能文件内容"><textarea className="control" rows={12} required maxLength={12000} value={body} onChange={e=>write(e.currentTarget.value)}
        placeholder={'---\nname: 周报整理\ndescription: 整理本周工作进度\nchannel: chat\n---\n\n按完成情况、问题和待办分别列出。'}/></Field>
      </>:<fieldset className="skill-form" disabled={locked}>
@@ -367,7 +376,7 @@ export function StudioDialog({kind,picked:{item,mode,seed},done}:{kind:AssetKind
          {plain&&<>{tools.length?' · ':''}{transport==='local'?'服务器本机直连':'HTTP 明文传输，请使用可信地址'}</>}</small></div>
       </>:<>
        <Field label="用途说明"><Input aria-label="用途说明" value={description} on={setDescription} maxLength={240} placeholder="简要说明在什么情况下使用"/></Field>
-       <Field required label={target}><textarea required aria-label={target} className="control" rows={kind==='skill'?9:6} maxLength={8000} value={body} onChange={e=>write(e.currentTarget.value)}
+       <Field required label={target}><textarea required aria-label={target} className="control" rows={kind==='skill'?9:6} maxLength={kind==='skill'?120000:8000} value={body} onChange={e=>write(e.currentTarget.value)}
         placeholder={kind==='skill'?'写下处理步骤、业务叫法和希望的输出格式。':'说明要解决的问题、做事方法和回复风格。'}/></Field>
        {kind==='skill'?<label className="checkbox skill-match"><input type="checkbox" checked={auto} onChange={e=>match(e.target.checked)}/>按名称、用途和引号中的关键词自动匹配</label>:
         <>
@@ -416,7 +425,7 @@ export function StudioDialog({kind,picked:{item,mode,seed},done}:{kind:AssetKind
      {discard?<><Btn onClick={close}>继续编辑</Btn><Btn variant="danger" onClick={()=>done()}>放弃修改</Btn></>:
      view||stale?<Btn onClick={()=>done()}>关闭窗口</Btn>:<>
       <Btn variant="ghost" disabled={locked} onClick={close}>取消</Btn>
-      <Btn type="submit" variant={mode==='delete'?'danger':'primary'} busy={busy} disabled={testing||form&&kind==='mcp'&&!tools.length}>
+      <Btn type="submit" variant={mode==='delete'?'danger':'primary'} busy={busy} disabled={testing||importing||form&&kind==='mcp'&&!tools.length}>
        {!busy&&<Check size={15}/>}{action?'确认'+action:mode==='import'?'导入到我的':publishing||global&&(!editing||item?.status!=='已停用')?'保存并发布':'保存'}
       </Btn>
      </>}

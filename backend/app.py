@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 import logging,os,time,uuid,hmac
 from pathlib import Path
 from typing import Any
-from fastapi import FastAPI,Request,Response,UploadFile,File
+from fastapi import FastAPI,Request,Response,UploadFile,File,Form
 from fastapi.responses import JSONResponse,FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.exceptions import RequestValidationError
@@ -18,7 +18,7 @@ from .core import *
 from .models import *
 
 log=logging.getLogger("junru")
-BUILD="4.4.4"
+BUILD="4.5.0"
 PUBLIC=config.ROOT/'web'/'dist'
 SITE="cloud" if os.environ.get("JUNRU_CLOUD_SITE")=="1" else "desktop"
 HOST="127.0.0.1:"+str(config.WEB_PORT)
@@ -65,7 +65,7 @@ async def protect(req:Request,call_next):
         elif req.headers.get('x-junru')!="workspace":return fail("缺少请求标识",403)
         size=req.headers.get("content-length","")
         if not size.isdigit() or len(size)>9 or int(size)>7300000:return fail("请求过大或缺少长度",413)
-        if path not in ('/api/assistant/read-file','/api/work/upload','/api/work/ad-preview') and "application/json" not in req.headers.get("content-type",""):
+        if path not in ('/api/assistant/read-file','/api/work/upload','/api/work/ad-preview','/api/personal/skill-package') and "application/json" not in req.headers.get("content-type",""):
             return fail("请求格式应为 JSON",415)
     if path.startswith("/api/") and req.headers.get("sec-fetch-site") in ('cross-site','same-site'):
         return fail("请返回当前工作区",403)
@@ -265,6 +265,31 @@ def command(req:Request,d:dict,res:Response):
         res.headers["X-Junru-Record"]=record.id
     auth.acknowledge_grants(req,res,u,grant_change)
     return result
+
+@app.post("/api/personal/skill-package")
+def preview_skill(req: Request, files: list[UploadFile] = File(...), entry: str = Form("")):
+    from . import skill_packages
+    with db.Session() as s:
+        user = auth.current(req, s)
+        ai_access.require_flag(user, "library")
+        actor = user.id
+    return skill_packages.read_uploads(files, actor, entry)
+
+
+@app.get("/api/personal/skill-package/{identifier}")
+def download_skill(req: Request, identifier: str, version: int):
+    from . import skill_packages
+    with db.Session() as session:
+        user = auth.current(req, session)
+        ai_access.require_flag(user, "library")
+        item = get(session, Draft, txt(identifier, "技能编号", 48))
+        need(item.kind == agent_space.KINDS["skill"] and agent_space.managed(item, user)
+             and item.status != agent_space.BIN, "仅可导出自己管理的技能。", 403, "FORBIDDEN")
+        check_version(item, version)
+        fields = agent_space.unpack(item)
+        files = skill_packages.resources(item.actor_id, (item.result or {}).get("package", ""))
+    return work_api.attachment(skill_packages.export_zip(fields, files), fields["name"] + ".zip", "application/zip")
+
 
 @app.post("/api/personal/probe")
 async def probe_mcp(req:Request,d:dict):

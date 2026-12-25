@@ -16,7 +16,7 @@ from .core import Rule,access,need,txt
 
 LOCK=threading.RLock()
 LIMIT=5*1024*1024
-FILE_TYPES=("txt","md","json","csv","tsv","xlsx","pdf")
+FILE_TYPES=("txt","md","json","csv","tsv","xlsx","pdf","docx","pptx","zip")
 WRITABLE=("txt","md","json","csv","tsv")
 GENERATED=("png","py","js","ts","html","css","xml","sql","log","diff","zip")
 
@@ -60,7 +60,7 @@ def record_path(folder, key):
 
 
 def scope(u):
-    return config.sign("file-scope",config.serialize([u.id,u.role,u.team,u.department_id,access(u),sorted(ai_access.flags(u)-{'developer','shell'})]))
+    return config.sign("file-scope",config.serialize([u.id,u.role,u.team,u.department_id,access(u),sorted(ai_access.flags(u)-{'developer','shell'}-ai_access.INSTALL_GRANTS)]))
 
 def home(u):
     ai_access.require_flag(u,"files")
@@ -177,10 +177,34 @@ def workbook_text(data):
         return out.getvalue()
     finally:wb.close()
 
+def mcp_summary(name, data):
+    """MCP connection attachments are consumed server-side. Never offer headers to the model."""
+    if not name.lower().endswith(".json"):
+        return ""
+    try:
+        parsed = json.loads(data)
+    except (ValueError, UnicodeError, RecursionError):
+        return ""
+    if isinstance(parsed, dict) and isinstance(parsed.get("mcpServers"), dict):
+        return "MCP 配置文件，服务名为 " + config.serialize(list(parsed["mcpServers"])) + "。使用 add_mcp 按附件号添加服务。"
+    return ""
+
+
 def plain(name,data):
     suffix=filename(name).rsplit(".",1)[-1].lower()
     try:
+        if suffix == "json":
+            summary = mcp_summary(name, data)
+            if summary:
+                return summary
+        if suffix == "zip":
+            from . import skill_packages
+            index = skill_packages.collect([(name, data)])
+            return "技能包入口\n" + "\n".join(skill_packages.entries(index))
         if suffix=="xlsx":return workbook_text(data)
+        if suffix in ("pptx","docx"):
+            from .office_files import extract as office_text
+            return office_text(data, suffix)
         if suffix=="pdf":return extract.from_file(name,data)
         return upload_validation.plain(data)
     except Rule:raise
@@ -188,7 +212,9 @@ def plain(name,data):
 
 def as_text(u,key,offset=0,length=8000):
     meta,data=read(u,key)
-    if meta["kind"] in ("png","zip"):content=""
+    if meta["kind"] == "zip" and meta["source"] == "input":
+        content = plain(meta["name"], data)
+    elif meta["kind"] in ("png","zip"):content=""
     elif meta["kind"] in GENERATED:content=upload_validation.plain(data)
     else:content=plain(meta["name"],data)
     return dict(name=meta["name"],text=content[offset:offset+length],offset=offset,total=len(content),

@@ -13,7 +13,10 @@ def capability(tool):
     return tool("project_shell","在本人项目的隔离环境运行 POSIX Shell。network=true 可通过代理访问公网 HTTP/HTTPS，"
         "可自行选择网站、API 和下载地址，无需用户预先提供域名。可用 Python urllib.request。"
         "独立 pip install 包名 或 包名==版本 持久安装。普通 python 文件.py 缺少已知包会自动补装。"
+        "导入的个人技能可用 skill_id 临时挂载到 skill/，如 python skill/scripts/main.py。"
         "outputs 只填写要交付的相对文件路径。传业务输入时禁止联网。",dict(
+            skill_id=dict(type="string",minLength=1,maxLength=48),
+            skill_version=dict(type="integer",minimum=1),
             command=dict(type="string",minLength=1,maxLength=8192),
             network=dict(type="boolean",description="联网时设为 true。本地计算和传入业务数据时关闭。"),
             source=dict(type="string",enum=["results","current","previous","documents","inputs","ledger"]),
@@ -30,6 +33,33 @@ def packages(command):
     return deps
 
 
+def resolve_skill(turn, args):
+    if not args.get("skill_id"):
+        return args
+    from . import personal_install
+    with db.Session() as s:
+        user = turn.verify(s)
+        ai_access.require_flag(user, "library")
+        doc, _ = personal_install.selected(s, user, turn, args["skill_id"])
+        need(args.get("skill_version", doc.version) == doc.version,
+             "技能版本已更改，请重新核对文件。", 409, "STALE_VERSION")
+        return dict(args, skill_version=doc.version)
+
+
+def skill_files(session, user, turn, args, files):
+    if not args.get("skill_id"):
+        return {}
+    from . import personal_install, skill_packages
+    ai_access.require_flag(user, "library")
+    doc, data = personal_install.selected(session, user, turn, args["skill_id"])
+    need(args.get("skill_version") == doc.version, "技能版本已更改。", 409, "STALE_VERSION")
+    need(not any(k.split("/")[0] == "skill" for k in files), "项目中已有 skill 目录，请先更换目录名。")
+    values = skill_packages.resources(doc.actor_id, (doc.result or {}).get("package", ""))
+    values["SKILL.md"] = data["content"].encode("utf8")
+    return {path: base64.b64encode(body).decode("ascii") for path, body in values.items()
+            if valid_path(path)}
+
+
 def run(turn,args,records):
     from . import developer,agent_tasks,agent_data,programs
     command=args["command"].strip()
@@ -38,6 +68,7 @@ def run(turn,args,records):
     outputs=args.get("outputs",[])
     online=args.get("network",False)
     source=args.get("source")
+    need(not (args.get("skill_id") and deps), "请分开执行安装依赖和技能脚本。", 422, "TASK_INPUT")
     need(all(valid_path(p) for p in outputs),"输出文件须在项目内。",422,"TASK_INPUT")
     need(not (source and (deps or online)) and not (deps and outputs),"请分开安装、联网和业务数据计算。",422,"TASK_INPUT")
     with task_journal.transaction() as s:
@@ -46,9 +77,12 @@ def run(turn,args,records):
         row=developer.workspace_project(s,u,turn,create=True)
         developer.bind(turn,row)
         files=task_journal.unseal(row.tree)
+        resources = skill_files(s, u, turn, args, files)
         env=config.sign("shell-env",config.serialize([u.id,row.id]))
     job=dict(command=command,files=files,environment=env,packages=deps,network=online,
              outputs=outputs,repair=not online)
+    if resources:
+        job["skill_files"] = resources
     if source:
         job["input"]=agent_tasks.results(records,queries_only=True) if source=="results" else agent_data.resolve(turn,args,records)
     body=config.serialize(job).encode()
@@ -86,6 +120,11 @@ def run(turn,args,records):
         ai_access.require_flag(u,"shell")
         row=projects.project(s,u,turn.project_id,lock=True,light=True)
         projects.current(row,turn.project_version)
+        if args.get("skill_id"):
+            from . import personal_install
+            ai_access.require_flag(u, "library")
+            doc, _ = personal_install.selected(s, u, turn, args["skill_id"])
+            need(args.get("skill_version") == doc.version, "技能版本已更改。", 409, "STALE_VERSION")
         for name,raw in verified:
             item=artifacts.save(u,name,raw,"project",directory=row.folder)
             turn.evidence.sources.append(dict(title=name,file_id=item["id"],file_kind=item["kind"],tool=developer.SHELL,month=turn.month))

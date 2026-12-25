@@ -9,6 +9,8 @@ MAX_QUERY_CONCURRENCY=60
 from .core import ROLES, need, only, require, trace, rights
 from .models import User
 
+INSTALL_GRANTS = frozenset({"install_skill", "install_mcp", "install_cli"})
+
 BASE = [
  ("entry","智能录单助手","合同、询盘与历史群报单","助手"),
  ("chat","业务聊天","独立会话与历史消息","助手"),
@@ -25,6 +27,9 @@ BASE = [
  ("accio","平台工具目录","检索平台工具。读店铺还需店铺权限，业务操作逐次由超级管理员确认","工作工具"),
  ("web","联网搜索","搜索公开网页并读取公开资料，结果作为不可信外部资料","工作工具"),
  ("shop","1688 店铺分析","读取授权店铺的经营数据，不自动投放","工作工具"),
+ ("install_skill", "导入技能", "智能体可把技能包或 Markdown 导入本人的技能库", "智能体自主安装"),
+ ("install_mcp", "添加 MCP 服务", "智能体可测试连接并加入本人的 MCP 列表", "智能体自主安装"),
+ ("install_cli", "安装与运行 CLI", "智能体可在本人工作区安装和运行 Python、npm 命令行工具", "智能体自主安装"),
  ("external","MCP 接入","外部令牌与工具调用","外部工具"),
 ]
 BASE_KEYS={x[0] for x in BASE}
@@ -55,6 +60,9 @@ ENABLED={
     "finance":{"entry","chat","query","library","cash","external","web"},
     "manager":{"entry","chat","query","library","monthly","inquiry","cash","deals","external","web"},
 }
+
+for grants in ENABLED.values():
+    grants.update(INSTALL_GRANTS)
 
 for role in ("owner","sales","ops","leader","finance","manager"):ENABLED[role].add("files")
 for role in ("owner","ops","manager"):
@@ -123,6 +131,12 @@ def flags(u,model=None):
     if not {"chat","shop_chat"}&out or not allowed_tools(u):out.discard("query")
     if not {"files","compute","query"}<=out:out.discard("developer")
     if "developer" not in out:out.discard("shell")
+    if "query" not in out:
+        out.difference_update(INSTALL_GRANTS)
+    if "library" not in out:
+        out.discard("install_skill")
+    if "external" not in out:
+        out.discard("install_mcp")
     return out
 
 def require_flag(u,key,model=None):
@@ -152,6 +166,8 @@ def editor(s,u,catalog):
     features=[dict(id=k,title=t,help=h,group=g,action=k in ("skill_create","skill_delete")) for k,t,h,g in entries]
     shop_skills={x["id"] for x in active if x.get("channel")=="agent1688"}
     for feature in features:
+        if feature["id"] in INSTALL_GRANTS:
+            feature.update(action=True, locked=u.role != "owner")
         if feature["id"] in shop_skills:feature["channel"]="agent1688"
         if feature["id"]=="shop_chat" or feature["id"] in shop_skills:feature["allowed_roles"]=sorted(SHOP_CHAT_ROLES)
         if feature["group"]=="业务技能":
@@ -218,6 +234,9 @@ def save(s,u,d):
             if scope=="roles":need(set(row)==set(titles),"角色权限不完整，请刷新")
             need(not any(row.get(f["id"]) and f.get("allowed_roles") and role not in f["allowed_roles"] for f in spec["features"]),"1688 智能体仅限超级管理员、运营和管理层。",403,"FORBIDDEN")
             original=spec[scope][key]
+            if u.role != "owner":
+                need(all(row.get(k) == original.get(k) for k in INSTALL_GRANTS),
+                     "只有超级管理员可分配智能体自主安装权限。", 403, "FORBIDDEN")
             if original!=row:s.info.setdefault("changed_grants",set()).add(("user:" if scope=="users" else "role:")+key)
             for k,title in titles.items():
                 if original.get(k)==row.get(k):continue

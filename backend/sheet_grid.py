@@ -272,6 +272,8 @@ def draw(ws,page,width,height):
     covered=merges(ws,page.get("merges",[]),height,width)
     cache,count=calculate(ws,page.get("calculations",[]),height,width,covered)
     dimensions(ws,page,width,height,cache)
+    from .report_style import grid as style_grid
+    style_grid(ws,page,height,width)
     return cache,f"{ws.title} {height} 行 {width} 列，{len(ws.merged_cells.ranges)} 个合并区域，{count} 个公式"
 
 

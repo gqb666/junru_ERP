@@ -110,6 +110,9 @@ def job(request):
     if not dec.eof or dec.unused_data:raise ValueError("invalid project")
     data=json.loads(raw)
     if request.get("action")=="shell":
+        if "cli" in data:
+            from cli_job import run
+            return run(data)
         from project_shell import run
         return run(data)
     deadline=time.monotonic()+12

@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState,type FormEvent,type ReactNode} from 'react'
-import {ArrowUpRight,BookOpen,FileCode2,KeyRound,Plus,RefreshCw,Settings2} from 'lucide-react'
+import {ArrowUpRight,BookOpen,FileCode2,FileSpreadsheet,FileText,KeyRound,Plus,Presentation,RefreshCw,Settings2} from 'lucide-react'
 import {api,asMsg,useApp,type Asset} from './domain'
 import {Btn,Empty,Field,Find,Input,Notice,Spin,StateTag,Tabs} from './ui'
 import {WorkDialog} from './Operations'
@@ -10,7 +10,7 @@ import './skills.css'
 type HubItem={
  id:string;name:string;description:string;source:'official_1688'|'local'|'custom'
  status:'ready'|'needs_config'|'disabled';missing:string[];access:'readonly'|'write_confirm'
- managed?:boolean;executable?:boolean;restricted?:boolean;personal?:boolean
+ office?:string;managed?:boolean;executable?:boolean;restricted?:boolean;personal?:boolean
 }
 type Hub={
  items:HubItem[];can_sync:boolean;can_configure:boolean;stores:string[];credentials:Record<string,boolean>
@@ -33,7 +33,7 @@ function custom(item:Asset):HubItem{
 }
 
 export function SkillCenter({onCreate,onImport,actions,onView,refreshKey=0}:Props){
- const {data:app,notice,can}=useApp()
+ const {data:app,notice,can,refresh:refreshApp}=useApp()
  const chat=useConversation()
  const {pickSkill}=useWorkspace()
  const [expanded,expand]=useState('')
@@ -80,6 +80,7 @@ export function SkillCenter({onCreate,onImport,actions,onView,refreshKey=0}:Prop
   wait(true);fail('')
   try{
    await api('work/'+url,payload)
+   if(url==='skill-hub-state')await refreshApp()
    notice(success)
    refresh(n=>n+1)
    return true
@@ -123,16 +124,17 @@ export function SkillCenter({onCreate,onImport,actions,onView,refreshKey=0}:Prop
    <section className="resource-list" aria-label="技能列表">{rows.map(item=>{
     const asset=item.personal?items.get(item.id):undefined
     const ready=item.status==='ready'&&asset?.included!==false
-    const Icon=item.personal?Settings2:item.executable?FileCode2:BookOpen
+    const Icon=item.office==='create_document'?FileText:item.office==='create_presentation'?Presentation:
+     item.office==='create_workbook'?FileSpreadsheet:item.personal?Settings2:item.executable?FileCode2:BookOpen
     const active=expanded===item.id
     const guide=shared.get(item.id)
     const permit=!!chat.assistant&&ready&&can('library')&&(item.managed?
-     can('query')&&can('playbooks'):!!guide&&can(guide.channel==='agent1688'?'shop_chat':'chat'))
+     can('query')&&(item.office?can('files'):can('playbooks')):!!guide&&can(guide.channel==='agent1688'?'shop_chat':'chat'))
     const source=asset?asset.global_item?'全局技能':asset.mine?'我创建的':asset.author+' 分享':
-     item.source==='official_1688'?'1688 官方':item.source==='custom'?'自定义技能':'本地技能'
+     item.office?'MiniMax · MIT':item.source==='official_1688'?'1688 官方':item.source==='custom'?'自定义技能':'本地技能'
     const status=recycled?'回收站':ready?'已就绪':item.status==='needs_config'?'需配置':item.restricted||asset?.included===false?'未授权':'已停用'
     return <article className={'resource-row'+(asset?' studio-card':'')+(active?' expanded':'')} data-item-id={item.id} key={item.id}>
-     <div className={'resource-icon '+item.source}><Icon size={18}/></div>
+     <div className={'resource-icon '+item.source+(item.office?' office-'+item.office:'')}><Icon size={18}/></div>
      <div className="resource-info">
       <h2><button className="resource-name" aria-expanded={asset?undefined:active}
         onClick={()=>asset?onView(asset):expand(active?'':item.id)}>{item.name}</button>
@@ -142,8 +144,9 @@ export function SkillCenter({onCreate,onImport,actions,onView,refreshKey=0}:Prop
       <div className="resource-meta">
        <span>{source}</span>
        <span>{asset?(asset.channel==='agent1688'?'1688 经营助手':'通用助手'):
-        item.access==='write_confirm'?'写入默认需确认':item.executable?'可执行脚本':'技能指南'}</span>
+        item.office?'可直接生成文件':item.access==='write_confirm'?'写入默认需确认':item.executable?'可执行脚本':'技能指南'}</span>
        {asset&&!recycled&&<span>{asset.status}</span>}
+       {!!asset?.resources?.length&&<span>{asset.resources.length} 个配套文件</span>}
        {!!item.missing.length&&<span className="orange">缺少 {item.missing.join('、')}</span>}
       </div>
      </div>

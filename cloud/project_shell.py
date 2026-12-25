@@ -50,6 +50,8 @@ def launch(argv,cwd,until,online=False,input_bytes=None,packages=None,installer=
     env=dict(PATH="/usr/local/bin:/usr/bin:/bin",HOME=str(cwd),LANG="C.UTF-8",TMPDIR=str(cwd),
              PYTHONDONTWRITEBYTECODE="1",PYTHONNOUSERSITE="1",GIT_CONFIG_NOSYSTEM="1",
              GIT_CONFIG_GLOBAL="/dev/null",PYTEST_DISABLE_PLUGIN_AUTOLOAD="1",NODE_DISABLE_COLORS="1")
+    if argv[0] == str(RUNTIME / "node" / "node"):
+        env.update(PATH="/opt/developer/node:" + env["PATH"], LD_LIBRARY_PATH="/opt/developer/node")
     if not installer:
         env.update(PYTHONPATH=":".join([str(packages),str(RUNTIME/"test")]),
                    PATH="/opt/developer/node:"+env["PATH"],LD_LIBRARY_PATH="/opt/developer/node")
@@ -134,6 +136,22 @@ def install(base,requests,until,probe=""):
         return 0,"已验证安装 "+"、".join(pins[norm(req)] for req in requests)
 
 
+def materialize(cwd, files, data):
+    write(cwd, files)
+    resources = data.get("skill_files", {})
+    if resources:
+        root = cwd / "skill"
+        root.mkdir()
+        for name, encoded in resources.items():
+            if not valid_path(name):
+                raise ValueError("invalid skill asset")
+            destination = root / name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with destination.open("xb") as stream:
+                stream.write(base64.b64decode(encoded, validate=True))
+    owned(cwd)
+
+
 def run(data):
     reap()
     if not re.fullmatch("[a-f0-9]{64}",data["environment"]):raise ValueError("invalid project")
@@ -165,8 +183,7 @@ def run(data):
         argv=["/bin/sh","-c",command]
         with tempfile.TemporaryDirectory(dir=WORK) as folder:
             cwd=Path(folder)
-            write(cwd,files)
-            owned(cwd)
+            materialize(cwd, files, data)
             rc,output=launch(argv,cwd,until,online,input_bytes,active/"libs")
             # Retry only a simple local script/test, never an arbitrary shell
             # pipeline, connected operation or a command with unknown effects.
@@ -184,8 +201,7 @@ def run(data):
                             changes=[req]
                             with tempfile.TemporaryDirectory(dir=WORK) as fresh:
                                 cwd=Path(fresh)
-                                write(cwd,files)
-                                owned(cwd)
+                                materialize(cwd, files, data)
                                 rc,output=launch(argv,cwd,until,False,input_bytes,active/"libs")
                                 if not rc:output_files=exports(cwd,data)
             elif not rc:output_files=exports(cwd,data)

@@ -63,14 +63,22 @@ def skill_center(req:Request, store:str=""):
         flags = ai_access.flags(user)
         manage, stores = skill_settings(user,store)
         rows = []
-        if "playbooks" in flags or manage:
+        from . import office_tools
+        if "playbooks" in flags or manage or office_tools.RIGHTS <= flags:
             catalog = skill_hub.scan(configured_keys=skill_hub.configured_keys(s,user,store),
                                      disabled=skill_hub.disabled_for(user))
             for item in catalog:
                 if not item["installed"]:
                     continue
                 public = {k:v for k,v in item.items() if k not in {"path","credentials"}}
-                public["executable"] = bool(skill_hub.scripts(item))
+                native = office_tools.SKILLS.get(item["id"])
+                if not native and "playbooks" not in flags and not manage:
+                    continue
+                if native:
+                    public["office"] = native
+                    if not office_tools.RIGHTS <= flags:
+                        public.update(status="disabled", restricted=True)
+                public["executable"] = bool(native or skill_hub.scripts(item))
                 public["managed"] = True
                 if item["credentials"] and "shop" not in flags:
                     public["status"] = "disabled"
@@ -168,7 +176,8 @@ def download(req:Request,key:str):
         u=auth.current(req,s)
         meta,data=artifacts.read(u,key)
         trace(s,u,"下载个人文件",key,meta["kind"])
-        return attachment(data,meta["name"],{"xlsx":excel.MIME,"png":"image/png","zip":"application/zip"}.get(meta["kind"],"application/octet-stream"))
+        from .office_files import MIME
+        return attachment(data,meta["name"],{**MIME,"xlsx":excel.MIME,"png":"image/png","zip":"application/zip"}.get(meta["kind"],"application/octet-stream"))
 
 @router.get("/files/{key}/image")
 def view_output_image(req:Request,key:str):
