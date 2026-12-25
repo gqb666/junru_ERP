@@ -89,7 +89,10 @@ def describe(path, manifest, keys, configured, disabled, official):
     return dict(id=sid, name=name, description=description, source="official_1688" if official else "local",
                 status=state, missing=missing, access=access, path=str(path.parent), credentials=required,
                 category=manifest.get("category", "1688经营" if official else "文档与通用"),
-                side_effect=effect, installed=True)
+                side_effect=effect, installed=True,
+                channel=manifest.get("channel", "all"), network=bool(manifest.get("network", False)),
+                entrypoints=list(manifest.get("entrypoints", [])),
+                required_tools=list(manifest.get("required_tools", [])))
 
 
 def documents(root, overrides) -> Iterable[tuple[Path, bool]]:

@@ -2,7 +2,7 @@
 from __future__ import annotations
 import json, os, re, subprocess, sys, tempfile
 from pathlib import Path
-from . import artifacts, config, permissions, db, runtime_env, skill_catalog
+from . import artifacts, config, permissions, db, runtime_env, skill_catalog, skill_manifest
 from .core import Rule, need, rights, txt
 
 ROOT=config.ROOT/"skills_hub"
@@ -11,7 +11,9 @@ CREDENTIALS=("ALI_1688_AK","JST_APP_KEY","JST_APP_SECRET","JST_ACCESS_TOKEN")
 HTTP_TRACE_PROBE=Path(__file__).resolve().parent/"skill_runtime_probe"
 
 def _manifest():
-    try:return json.loads(MANIFEST.read_text(encoding="utf8"))
+    try:
+        doc=json.loads(MANIFEST.read_text(encoding="utf8"))
+        return dict(doc,skills=skill_manifest.validate(doc))
     except (OSError,ValueError):return {"skills":[]}
 
 def runtime_path():
@@ -200,6 +202,8 @@ def run(turn,args,records=()):
     item = get(sid)
     path = txt(args.get("script_path"),"脚本路径",300)
     script = skill_catalog.resolve_file(item, path)
+    declared = item.get("entrypoints", [])
+    need(not declared or path in declared,"该脚本未在技能清单的 entrypoints 中声明。",403,"SKILL_PATH")
     values = credentials_for_turn(turn, item | {"store":args.get("store","")})
     missing = sorted(set(item["credentials"]) - values.keys())
     need(not missing, "请先在技能中心配置 " + "、".join(missing),422,"SKILL_CONFIG")

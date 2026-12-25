@@ -25,7 +25,7 @@ def _hub_item(item):
     public = skill_hub.guide(item)
     public.update(name=item.get("name", public.get("title", "")),
                   source=item.get("source", "hub"),
-                  channel="all", load_with="load_skill")
+                  channel=item.get("channel", "all"), load_with="load_skill")
     return public
 
 

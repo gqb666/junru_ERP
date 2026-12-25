@@ -1,8 +1,8 @@
 {
-  "version": 2,
+  "version": 3,
   "source": "https://github.com/next-1688",
   "skills": [
-    {"id":"1688-common-html-report-generator","repo":"1688-common-html-report-generator","category":"报表","credentials":[]},
-    {"id":"cha88-company-report-skill","repo":"cha88-company-report-skill","category":"报表","credentials":[]}
+    {"id":"1688-common-html-report-generator","repo":"1688-common-html-report-generator","category":"报表","credentials":[],"side_effect":false,"network":true,"channel":"all","entrypoints":["scripts/generate.py"],"required_tools":[]},
+    {"id":"cha88-company-report-skill","repo":"cha88-company-report-skill","category":"报表","credentials":[],"side_effect":false,"network":true,"channel":"all","entrypoints":[],"required_tools":["companySearch","customer_88cha_company_query_data"]}
   ]
 }
