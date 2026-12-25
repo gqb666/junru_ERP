@@ -1,9 +1,10 @@
 """Contracts for the single model-facing tool and skill directories."""
 from backend import db
 from backend.models import User
-from test_agent import provider
+from test_agent import ask, fn, provider
 from test_agent_space import SKILL, save
 from test_langgraph import prepare
+from test_shop_agent import DAY as SHOP_DAY, shop as shop_chat
 from test_store_analytics import allow3, platform
 
 
@@ -82,3 +83,20 @@ def test_full_access_default_chat_prepares_cross_domain_tools(web, provider, pla
     assert turn.full_access and turn.shop_names and turn.access_mode is AccessMode.FULL
     assert {"list_1688_stores", "shop_1688_inquiry_compare", "search_1688_tools", "read_1688_tool",
             "project_shell", "run_cli", "install_cli", "create_workbook", "sales_summary"} <= names
+
+
+def test_full_access_chat_calls_1688_and_1688_chat_calls_business(web, provider, platform):
+    allow3(web)
+    web.use("U0")
+    assert web.c.post("/api/work/agent-policy", json={"full_access": True}).status_code == 200
+    provider.reply(fn("shop_1688_inquiry_compare", date=SHOP_DAY))
+    provider.reply("昨日三店询盘已核对。")
+    result = ask(web, "核对昨日三店询盘")
+    assert result["type"] == "done"
+    facts = provider.facts()
+    assert any(row["tool"] == "shop_1688_inquiry_compare" and row["success"] for row in facts)
+    provider.reply(fn("sales_summary", month="2026-12"))
+    provider.reply("销售汇总已返回。")
+    result = shop_chat(web, "核对销售汇总")
+    assert result["type"] == "done"
+    assert any(row["tool"] == "sales_summary" and row["success"] for row in provider.facts())

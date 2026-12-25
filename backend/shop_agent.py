@@ -14,7 +14,7 @@ DETAIL="shop_1688_inquiry_details"
 BUYERS={"shop_1688_inquiry_compare",DETAIL}
 # This schema is only mounted on the authenticated, in-memory shop chat MCP.
 # The public MCP catalog and business chat do not accept these parameters.
-def shop_catalog():
+def shop_catalog(*,strict_sheets=True):
     tool=TOOLS[DETAIL]
     schema=tool["inputSchema"]
     props=schema["properties"]|{
@@ -31,7 +31,7 @@ def shop_catalog():
             description=base["description"]+" 按内部简称核对同名 SKA 时用 solution_id，只列可按编号核实的日期。")
     # Use the same schema for planning, context resolution and the in-process
     # MCP server. A table of already queried rows has no ERP filters to inherit.
-    for name in SHEETS:
+    for name in (SHEETS if strict_sheets else ()):
         base=TOOLS[name]
         fields={k:v for k,v in base["inputSchema"]["properties"].items() if k in OUTPUT_FIELDS}
         shape=dict(type="object",properties=fields,required=["columns","rows"],additionalProperties=False)
@@ -45,6 +45,9 @@ def shop_catalog():
     return catalog
 
 CATALOG=shop_catalog()
+# Full-access default agents need both the ordinary workbook contract (which
+# includes business datasets) and the extra shop query fields.
+UNIFIED_CATALOG=shop_catalog(strict_sheets=False)
 
 def buyer_links(msg):
     """Link only names in this user's authorized shop results and reply.

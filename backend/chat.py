@@ -467,7 +467,7 @@ class Turn:
             # fail before the renderer sees it.
             if "worksheets" in raw:
                 raw={k:v for k,v in raw.items() if k in ("title","worksheets")}
-            if self.shop:shop_agent.check_output(name,raw)
+            if self.shop and not self.full_access:shop_agent.check_output(name,raw)
             if self.template:raw=self.template.apply(raw,self.shop_names)
             chat_templates.validate(raw)
         if self.skill and self.skill_id.startswith("guide:") and name in ("read_accio_tool","request_accio_action"):
@@ -486,9 +486,9 @@ class Turn:
             args["file_id"]=self.documents[index-1]
             check(name,args)
             return args
-        if self.shop:
-            shop_agent.check_output(name,raw)
-            args=self.scope_state.resolve(name,raw,None,catalog=shop_agent.CATALOG)
+        if self.shop or self.full_access:
+            if not self.full_access:shop_agent.check_output(name,raw)
+            args=self.scope_state.resolve(name,raw,None,catalog=shop_agent.UNIFIED_CATALOG if self.full_access else shop_agent.CATALOG)
             context=[*self.profile.get("skills",[]),*([self.skill] if self.skill else [])]
             guidance=dict(channel="agent1688",content="\n".join([self.profile.get("content",""),*(v["content"] for v in context)]))
             return shop_ads.bind(name,args,guidance,self.text,self.previous.get("calls",()),
@@ -501,14 +501,16 @@ class Turn:
                 u=self.verify(s)
                 view,_=tool_scope.snapshot(s,u,self.month)
                 self.directory=tool_scope.Directory(u,view)
-        return self.scope_state.resolve(name,raw,self.directory)
+        return self.scope_state.resolve(name,raw,self.directory,
+                                       catalog=shop_agent.UNIFIED_CATALOG if self.full_access else TOOLS)
 
     def checkpoint(self):
         with db.Session() as s:self.verify(s)
 
     def execute_sync(self,tool,args,trace_id):
         need(tool in self.allowed and tool in acl.TOOL_RIGHTS,"工具不可用",403)
-        check(tool,args,catalog=shop_agent.CATALOG if self.shop else TOOLS)
+        shop_mode=self.shop or self.full_access
+        check(tool,args,catalog=shop_agent.UNIFIED_CATALOG if self.full_access else shop_agent.CATALOG if self.shop else TOOLS)
         with db.external_reader() as s:
             u=self.verify(s)
             need(tool in acl.allowed_tools(u),"数据权限已收回",403)
@@ -522,18 +524,18 @@ class Turn:
                 db.release_reader(u)
             if tool in knowledge.GUIDES and self.knowledge and self.knowledge.public:
                 value=knowledge.guide(self,tool,args)
-            elif self.shop and tool==shop_agent.DETAIL:
+            elif shop_mode and tool==shop_agent.DETAIL:
                 value=shop_agent.inquiry(args)
-            elif self.shop and tool in shop_ads.LOOKUPS and "solution_id" in args:
+            elif shop_mode and tool in shop_ads.LOOKUPS and "solution_id" in args:
                 value=shop_ads.lookup(tool,args,self.plans)
-            elif self.shop and tool in merchant.AD_TOOLS:
+            elif shop_mode and tool in merchant.AD_TOOLS:
                 need(acl.permitted(u,tool),"广告查询权限已变化",403,"FORBIDDEN")
                 value=self.plans.run(tool.removeprefix("shop_1688_"),args)
-            elif self.shop and tool in shop_agent.GUIDES:
+            elif self.shop and not self.full_access and tool in shop_agent.GUIDES:
                 value=shop_agent.guide_call(u,tool,args,s)
             elif tool in web_tools.TOOLS:
                 value=web_tools.run(tool,args)
-            elif self.shop and tool in shop_agent.SHEETS:
+            elif self.shop and not self.full_access and tool in shop_agent.SHEETS:
                 value=shop_agent.output(u,tool,args,self.evidence)
             else:value=gateway.handle(s,None,u,tool,args)
             return wrap(tool,"business-api" if tool in SHOP or tool=="read_accio_tool" else "mysql-test" if db.use_mysql() else "demo",value,trace_id)
@@ -1097,7 +1099,7 @@ def record_query(turn,job,executed):
     remembered={k:v for k,v in args.items() if k in ("store","days","device","dataset","month","date")} if name in EXTRA else args
     if name in SHOP:remembered=dict(args)
     if job.span:remembered.update(start=job.span[0],end=job.span[1])
-    if turn.shop and name==shop_agent.DETAIL:
+    if (turn.shop or getattr(turn,"full_access",False)) and name==shop_agent.DETAIL:
         if data["action"]=="inquiry_details":
             remembered["buyer_ids"]=[row[0] for row in delivered["rows"]]
         else:

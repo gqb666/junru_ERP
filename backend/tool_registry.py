@@ -154,13 +154,14 @@ def build_catalog(turn) -> ToolCatalog:
     """
     from . import call_edits, shop_batch, table_details
     from .agent_context import tool_definitions
-    from .shop_agent import CATALOG
+    from .shop_agent import CATALOG, UNIFIED_CATALOG
     from .agent_runtime import LABELS  # noqa: F401 - ensures runtime modules are loaded
 
     external = getattr(turn, "external", {})
     runtime = getattr(getattr(turn, "task", None), "capabilities", {})
     internal = turn.allowed - set(external) - {shop_batch.NAME, table_details.TOOL} - set(runtime)
-    tools = tool_definitions(internal, catalog=CATALOG) if getattr(turn, "shop", False) else tool_definitions(internal)
+    catalog = UNIFIED_CATALOG if getattr(turn, "full_access", False) else CATALOG if getattr(turn, "shop", False) else None
+    tools = tool_definitions(internal, catalog=catalog) if catalog is not None else tool_definitions(internal)
     for tool in tools:
         function = tool["function"]
         if turn.window.compact:
