@@ -271,6 +271,7 @@ def can_sync(u):
 @router.get("/agent-policy")
 def get_agent_policy(req:Request):
     from . import agent_policy
+    from .core import rights
     with db.Session() as s:
         user=auth.current(req,s)
         need(user.role in ("owner","admin") and "admin" in rights(user),"没有智能体策略管理权限。",403,"FORBIDDEN")
@@ -280,6 +281,7 @@ def get_agent_policy(req:Request):
 @router.put("/agent-policy")
 def save_agent_policy(req:Request,d:dict):
     from . import agent_policy
+    from .core import rights
     only(d,("full_access",))
     need(type(d.get("full_access")) is bool,"full_access 必须是布尔值。",422,"TASK_INPUT")
     with db.write() as (s,workspace):
