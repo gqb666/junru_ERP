@@ -225,7 +225,9 @@ export function StudioDialog({kind,picked:{item,mode,seed},done}:{kind:AssetKind
  const title=discard?'放弃未保存的修改？':mode==='import'?'导入 SKILL.md':view?item!.name:action?action+subject:(creating?'新建':'编辑')+subject
  const selectedRoles=roles.filter(r=>applicable.includes(r))
  const assigned=d.personal.filter(s=>s.kind==='skill'&&s.global_item&&s.included===false&&s.status==='已共享')
- const skills=[...personalSkills(d),...d.skills.filter(s=>s.usable),...(global&&can('admin')?assigned:[])].filter(s=>(s.channel||'chat')===channel)
+ const hubSkills=(d.agent_skills||[]).filter(s=>s.usable&&(s.channel==='all'||(s.channel||'chat')===channel))
+ const skills=[...personalSkills(d),...d.skills.filter(s=>s.usable),...hubSkills,...(global&&can('admin')?assigned:[])].filter((s,i,a)=>
+   (s.channel==='all'||(s.channel||'chat')===channel)&&a.findIndex(v=>v.id===s.id)===i)
  const servers=d.personal.filter(s=>s.kind==='mcp'&&usableAsset(s)&&!s.global_item)
  const globalTools=d.personal.filter(s=>s.kind==='mcp'&&usableAsset(s)&&s.global_item)
  useEffect(()=>{

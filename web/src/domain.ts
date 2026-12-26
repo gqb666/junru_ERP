@@ -57,6 +57,7 @@ export interface ResultDetails {turn:string;profile:string;index:number;title:st
 export type Delivery={status:'answered'|'completed'|'delivered'|'partial'|'unknown'|'incomplete';files:number}
 export interface ChatThread {id:string;project?:string;folder?:string;title:string;updated_at:string;messages:{turn_id?:string;renderKey?:string;delivery?:Delivery;incomplete?:string;details?:ResultDetails;media?:Record<string,string>;attachments?:AttachmentInfo[];question:string;answer:string;retryable?:boolean;skill:string;sources:ChatSource[];model?:string;month?:string;steps?:ChatStep[]}[]}
 export interface Skill {channel?:'agent1688'|'chat';auto?:boolean;id:string;name:string;description:string;content?:string;tools:string[];status:'草稿'|'已发布'|'已停用'|'回收站';version:number;builtin:boolean;author:string;can_delete:boolean;can_edit:boolean;can_manage:boolean;usable:boolean;reason?:string;updated_at?:string}
+export interface AgentSkillOption {id:string;name:string;description:string;channel?:'agent1688'|'chat'|'all';status:string;usable:boolean;source?:string;missing?:string[]}
 export interface OutputFile{id:string;name:string;source:string;created:string;size:number;kind:string;folder:string;version:number}
 export interface ChartData{title:string;kind:'line'|'bar'|'pie';x:string;y:string;format:string;points:{label:string;value:number}[]}
 export interface WorkProduct{file_id:string;name:string;kind:string;size:number}
@@ -88,7 +89,7 @@ export interface Snapshot{
  query_concurrency:number
  assistant_policy?:{version:number;concurrency:{default:number;maximum:number;users:Record<string,number>};features:{id:string;title:string;help:string;group:string;action:boolean;locked?:boolean;needs_query?:boolean;channel?:'agent1688';allowed_roles?:Role[]}[];defaults:Record<Role,Record<string,boolean>>;roles:Record<Role,Record<string,boolean>>;users:Record<string,Record<string,boolean>>;manageable:Role[];limits:Record<Role,Record<string,string>>;user_limits:Record<string,Record<string,string>>}
  mcp_catalog?:{id:string;title:string;description:string;fields:string[];required?:string[];category?:string;draft:boolean;mode?:string}[]
- assistant_rights:Right[];skills:Skill[];office_skills?:Pick<Skill,'id'|'name'|'description'>[];skill_tools:{id:string;title:string}[];chat_scope:string;shop_chat_scope?:string
+ assistant_rights:Right[];skills:Skill[];agent_skills?:AgentSkillOption[];office_skills?:Pick<Skill,'id'|'name'|'description'>[];skill_tools:{id:string;title:string}[];chat_scope:string;shop_chat_scope?:string
   agent_policy?:{full_access:boolean}
   agent_policy_admin?:{full_access:boolean;roles:Role[]}
  access:Record<string,Level>

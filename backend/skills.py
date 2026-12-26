@@ -94,6 +94,18 @@ def snapshot(s,u,info):
     data=dict(assistant_rights=sorted(flags),query_concurrency=acl.query_concurrency(u),chat_scope=scope(u,flags,items),skills=visible(u,flags,items),
               skill_tools=[dict(id=k,title=v) for k,v in acl.TOOL_NAMES.items()
                            if "library" in flags and (k in acl.allowed_tools(u) or "admin" in rights(u))])
+    # Executable skills from the unified hub are selectable from the same
+    # agent editor as personal and built-in text skills. They are deliberately
+    # a separate view so the legacy ``skills`` contract stays compatible.
+    from . import agent_policy, skill_hub
+    if "library" in flags or "admin" in rights(u):
+        unified=agent_policy.full_access(u) or "admin" in rights(u)
+        hub=skill_hub.available(s,u,None if unified else "chat")
+        data["agent_skills"]=[dict(id="hub:"+item["id"],name=item["name"],
+                                    description=item["description"],channel=item.get("channel","all"),
+                                    usable=item["status"]=="ready",status=item["status"],
+                                    source=item.get("source","local"),missing=item.get("missing",[]))
+                            for item in hub]
     from . import office_tools
     data["office_skills"] = office_tools.menu(u, flags)
     if "shop_chat" in flags:

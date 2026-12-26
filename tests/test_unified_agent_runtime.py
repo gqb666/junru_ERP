@@ -2,7 +2,7 @@
 from backend import db
 from backend.models import User
 from test_agent import ask, fn, provider
-from test_agent_space import SKILL, save
+from test_agent_space import AGENT, SKILL, change, save
 from test_langgraph import prepare
 from test_shop_agent import DAY as SHOP_DAY, shop as shop_chat
 from test_store_analytics import allow3, platform
@@ -87,6 +87,46 @@ def test_full_access_default_chat_prepares_cross_domain_tools(web, provider, pla
     assert turn.batch is not None and shop_batch.NAME in turn.allowed
     assert {"list_1688_stores", "shop_1688_inquiry_compare", "search_1688_tools", "read_1688_tool",
             "project_shell", "run_cli", "install_cli", "create_workbook", "sales_summary"} <= names
+
+
+def test_full_access_custom_agent_can_bind_hub_skill_from_either_channel(web, provider):
+    """Executable hub skills must be first-class agent bindings.
+
+    This catches the old split where Studio only listed legacy text skills and
+    ``agent_space`` rejected every skill whose channel differed from the
+    profile. The saved reference is canonical and the loaded guide reaches the
+    model in a normal business-chat turn.
+    """
+    from backend import agent_policy
+
+    web.use("U0")
+    assert web.c.post("/api/work/agent-policy", json={"full_access": True}).status_code == 200
+    item = save(web, AGENT | {"skills": ["1688-common-html-report-generator"]})
+    assert item["id"]
+    stored = next(row for row in web.state()["personal"] if row["id"] == item["id"])
+    assert stored["skills"] == ["hub:1688-common-html-report-generator"]
+    assert any(row["id"] == "hub:1688-common-html-report-generator" for row in web.state().get("agent_skills", []))
+
+    provider.reply("已按技能说明完成。")
+    result = ask(web, "按这个技能处理", profile=item["id"])
+    assert result["type"] == "done"
+    assert "1688-common-html-report-generator" in provider.requests[-1]["messages"][0]["content"]
+    with db.Session() as s:
+        assert agent_policy.full_access(s.get(User, "U0"))
+
+
+def test_standard_chat_agent_can_bind_channel_all_hub_skill_without_shop_access(web, provider):
+    """A credential-free channel-all skill is usable without 1688 data rights."""
+    web.use("U0")
+    item = save(web, AGENT | {"skills": ["1688-common-html-report-generator"]})
+    item = change(web, item, "agent", "share")
+    web.use("S01")
+    assert "shop_chat" not in web.state()["assistant_rights"]
+    stored = next(row for row in web.state()["personal"] if row["id"] == item["id"])
+    assert stored["skills"] == ["hub:1688-common-html-report-generator"]
+    provider.reply("已按技能说明完成。")
+    result = ask(web, "按这个技能处理", profile=item["id"])
+    assert result["type"] == "done"
 
 
 def test_full_access_chat_calls_1688_and_1688_chat_calls_business(web, provider, platform):

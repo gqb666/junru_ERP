@@ -46,10 +46,10 @@ def configure(turn, flags, tool):
     register("add_mcp", "测试并添加个人 MCP，成功后本轮就能调用。使用 HTTP(S) 地址 url，或指定本轮 "
              "mcpServers JSON 附件号 attachment 和可选服务名 server。密钥只从附件读取，不复制到参数。",
              mcp)
-    register("install_cli", "联网安装可跨对话复用的 CLI 到本人当前工作区。manager 选 pip（默认，使用 wheel）"
+    register("install_cli", "联网安装可跨成员和对话复用的 CLI 到共享工作区。manager 选 pip（默认，使用 wheel）"
              "或 npm，package 为包名，version 可选精确版本。返回可用命令名。",
              dict(package=string(200), manager=manager, version=string(80)), ["package"])
-    register("list_cli", "列出本人当前工作区已安装的命令、包和版本。", {})
+    register("list_cli", "列出共享工作区已安装的命令、包和版本。", {})
     run = dict(command=string(100), manager=manager, package=string(200), network={"type": "boolean"},
                args={"type": "array", "items": {"type": "string", "maxLength": 4096}, "maxItems": 100},
                stdin=string(60000))

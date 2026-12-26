@@ -1,4 +1,4 @@
-"""Interactive, per-member CLI jobs use a signed directory in the isolated compute worker."""
+"""Interactive CLI jobs use the workspace-wide dependency environment."""
 import base64
 import re
 import zlib

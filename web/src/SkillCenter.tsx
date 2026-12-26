@@ -12,7 +12,7 @@ type HubItem={
  id:string;name:string;description:string;source:'official_1688'|'local'|'custom'|'builtin'
  status:'ready'|'needs_config'|'disabled';missing:string[];access:'readonly'|'write_confirm'
  office?:string;managed?:boolean;executable?:boolean;restricted?:boolean;personal?:boolean
- builtin?:boolean;playbook?:boolean;channel?:'chat'|'agent1688';mode?:'mapped'|'guide'|'dependency'
+ builtin?:boolean;playbook?:boolean;channel?:'chat'|'agent1688'|'all';mode?:'mapped'|'guide'|'dependency'
 }
 type Hub={
  items:HubItem[];can_sync:boolean;can_configure:boolean;stores:string[];credentials:Record<string,boolean>

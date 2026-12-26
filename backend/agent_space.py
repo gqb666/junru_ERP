@@ -5,7 +5,7 @@ from sqlalchemy import select,or_
 from sqlalchemy.orm import defer
 
 from . import ai_access as acl, config, remote_mcp, skill_packages
-from .core import need, txt, only, choice, check_version, get, norm, trace, rights, ROLES
+from .core import Rule, need, txt, only, choice, check_version, get, norm, trace, rights, ROLES
 from .models import Draft,User,uid,now
 
 KINDS={"agent":"agent_profile","skill":"personal_skill","mcp":"mcp_service"}
@@ -173,26 +173,59 @@ def service(s,u,key):
     return doc,data
 
 
+def _hub_reference(s, u, key, channel, *, unified=False):
+    """Resolve an executable skills-hub entry used by a custom agent.
+
+    Personal agents historically stored only IDs from ``skills.catalog``. The
+    unified runtime also permits an explicit ``hub:<id>`` reference so an
+    official or local executable skill can be attached without copying it into
+    the legacy text-skill table. Raw hub IDs remain accepted for old drafts,
+    then are normalized to the prefixed form before persistence.
+    """
+    from . import skill_hub
+    sid=key.removeprefix("hub:")
+    try:
+        item=skill_hub.get(sid,user=u)
+    except Rule:
+        return None
+    item_channel=item.get("channel","all")
+    if not unified:
+        need(item_channel in ("all",channel),"请检查所选技能的适用智能体。",403,"FORBIDDEN")
+    need(item.get("status")=="ready","技能尚未就绪，请先配置所需凭据。",403,"FORBIDDEN")
+    return "hub:"+sid
+
+
 def ids_for_agent(s,u,flags,channel,chosen,connections,global_item):
-    from . import skills
+    from . import agent_policy, skills
+    unified=agent_policy.full_access(u)
     entries={i["id"]:i for i in (skills.catalog(s)+skills_for(s,u))} if chosen else {}
+    normalized=[]
     for key in chosen:
+        # The hub is intentionally resolved before the legacy catalog. This
+        # prevents a future personal skill from shadowing an executable hub id.
+        hub_ref=_hub_reference(s,u,key,channel,unified=unified or (global_item and "admin" in rights(u)))
+        if hub_ref:
+            normalized.append(hub_ref)
+            continue
         item=entries.get(key)
         # Global administrators can configure assignments without obtaining
         # a new right to run the assigned channel or inspect business rows.
         if global_item and "admin" in rights(u):
             doc=s.get(Draft,key)
             if doc and doc.origin=="global" and doc.kind==KINDS["skill"] and doc.status==SHARED:
-                need(unpack(doc)["channel"]==channel,"请核对关联技能的适用智能体。")
+                need(unpack(doc)["channel"] in ("all",channel),"请核对关联技能的适用智能体。")
+                normalized.append(key)
                 continue
-        need(item and item.get("channel","chat")==channel and not acl.usable(u,item,flags),
+        need(item and (unified or item.get("channel","chat")==channel) and not acl.usable(u,item,flags),
              "请检查所选技能的适用智能体和使用权限。",403,"FORBIDDEN")
+        normalized.append(key)
     need(isinstance(connections,dict),"请核对 MCP 工具清单。")
     for key,names in connections.items():
         need(isinstance(key,str) and len(key)<=48,"连接编号有误。")
         doc,data=service(s,u,key)
         need(not data.get("global_item"),"全局 MCP 只能使用管理员开放的工具。",403)
         need(tool_list(names) and set(names)<=set(data.get("enabled_tools",[t["name"] for t in manifest(doc)])),"请核对可用的 MCP 工具。")
+    return normalized
 
 
 def save(s,u,d,*,initiating_agent=''):
@@ -265,7 +298,7 @@ def save(s,u,d,*,initiating_agent=''):
         if kind=="agent":
             chosen=tool_list(d.get("skills",[]))
             services=d.get("connections",{})
-            ids_for_agent(s,u,flags,channel,chosen,services,data.get("global_item"))
+            chosen=ids_for_agent(s,u,flags,channel,chosen,services,data.get("global_item"))
             data.update(skills=chosen,connections=services)
         else:
             need(type(d.get("auto",False)) is bool and not d.get("tools"),"个人技能请直接填写文字要求。")
@@ -366,10 +399,21 @@ def activate(s,u,flags,items,key,shop):
         need(agent["channel"]==channel and channel_ok(flags,channel),"此智能体的业务范围不匹配。",403,"FORBIDDEN")
         versions.append((key,doc.version))
     by_id={item["id"]:item for item in items}
+    from . import agent_policy, skill_hub
+    unified=agent_policy.full_access(u)
     selected=[]
     for ref in agent["skills"]:
+        if ref.startswith("hub:"):
+            sid=ref[4:]
+            item=skill_hub.get(sid,user=u)
+            need(item.get("channel","all") in ("all",channel) or unified,
+                 "智能体引用的技能不属于当前会话。",403,"FORBIDDEN")
+            need(item.get("status")=="ready","智能体引用的技能尚未就绪。",403,"FORBIDDEN")
+            selected.append(skill_hub.selection(u,flags,sid,None if unified else channel))
+            versions.append((ref,skill_hub.revision(item)))
+            continue
         item=by_id.get(ref)
-        need(item and item.get("channel","chat")==channel and not acl.usable(u,item,flags),
+        need(item and (unified or item.get("channel","chat")==channel) and not acl.usable(u,item,flags),
              "智能体引用的技能已停用或不在你的权限内。",403,"FORBIDDEN")
         selected.append(item)
         versions.append((ref,item["version"]))
