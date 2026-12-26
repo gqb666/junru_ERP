@@ -32,7 +32,8 @@ def prepare(turn, name, args):
     with db.Session() as session:
         user = turn.verify(session)
         ai_access.require_flag(user, "install_cli")
-        workspace = config.sign("cli-env", config.serialize([user.id, turn.directory_id or ""]))
+        from . import runtime_env
+        workspace = runtime_env.environment_key()
         data = dict(environment=workspace, cli=name.removesuffix("_cli"))
         if name == "install_cli":
             data.update(normalize(args))

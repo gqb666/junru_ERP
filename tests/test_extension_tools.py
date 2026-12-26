@@ -173,7 +173,7 @@ def test_cli_is_local_to_actor_and_workspace_and_produces_download(web, provider
     provider.reply(fn("list_cli"))
     provider.reply("已核对。")
     ask(web, "查询工具")
-    assert len(set(job["environment"] for job in cli_jobs)) == 3
+    assert len(set(job["environment"] for job in cli_jobs)) == 1
 
 
 @pytest.mark.parametrize("raw", ["../cli", "--prefix", "arg;echo hi", "https://example.org/tool"])

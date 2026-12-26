@@ -9,12 +9,11 @@ def test_shared_libraries_cover_member_workspace_and_read_legacy_project(tmp_pat
     monkeypatch.setattr(runtime_env, "ROOT", tmp_path)
     shared = tmp_path / runtime_env.environment_key("U1", "folder-a") / "active" / "libs"
     legacy = tmp_path / runtime_env.legacy_project_key("U1", "P1") / "active" / "libs"
-    other = tmp_path / runtime_env.environment_key("U1", "folder-b") / "active" / "libs"
-    for path in (shared, legacy, other):
+    for path in (shared, legacy):
         path.mkdir(parents=True)
     assert runtime_env.libraries("U1", "folder-a", "P1") == (shared, legacy)
-    assert runtime_env.libraries("U1", "folder-b") == (other,)
-    assert runtime_env.libraries("U2", "folder-a") == ()
+    assert runtime_env.libraries("U2", "folder-b") == (shared,)
+    assert runtime_env.libraries("U2", "folder-a") == (shared,)
     assert runtime_env.for_turn(object()) == ()
     turn = type("Turn", (), {"actor": "U1", "directory_id": "folder-a", "project_id": "P1"})()
     assert runtime_env.for_turn(turn) == (shared, legacy)

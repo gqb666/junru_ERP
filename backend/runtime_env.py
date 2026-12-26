@@ -1,9 +1,8 @@
-"""Shared Python dependencies for one member in one workspace folder.
+"""Shared Python dependencies for the whole workspace.
 
-The project shell installs packages into this signed environment. The skill
-runner mounts the same dependency volume read-only and adds the libraries to
-PYTHONPATH, so a package installed once is available to both tools without
-sharing an environment between members.
+The project shell and skill runner use one workspace-wide dependency volume.
+Execution permission remains per employee, while installed packages are shared
+so one employee can prepare an environment for the team.
 """
 from __future__ import annotations
 
@@ -15,9 +14,13 @@ from . import config
 ROOT = Path(os.environ.get("JUNRU_SHARED_ENV_ROOT", "/srv/environments"))
 
 
-def environment_key(user_id: str, directory_id: str = "") -> str:
-    """Return the signed environment for this member and workspace folder."""
-    return config.sign("shared-python-env", config.serialize([user_id, directory_id or ""]))
+def environment_key(user_id: str = "", directory_id: str = "") -> str:
+    """Return the one shared dependency environment for this workspace.
+
+    Legacy arguments are accepted so old callers and paused jobs continue to
+    resolve, but they intentionally do not participate in the key.
+    """
+    return config.sign("shared-python-env", "workspace:main")
 
 
 def legacy_project_key(user_id: str, project_id: str) -> str:
@@ -31,7 +34,7 @@ def libraries(user_id: str, directory_id: str = "", project_id: str = "") -> tup
     The old per-project directory is only a read fallback for already paused
     projects. New installs always go to the shared environment.
     """
-    keys = [environment_key(user_id, directory_id)]
+    keys = [environment_key()]
     if project_id:
         keys.append(legacy_project_key(user_id, project_id))
     result: list[Path] = []
