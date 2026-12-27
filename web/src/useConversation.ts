@@ -7,7 +7,7 @@ import {api,asMsg,fresh,useApp,type ChatSource,type ChatStep,type ChatThread,typ
 export type Message=ChatThread['messages'][number]
 export type AccessMode='ask'|'full'
 type Resume={id:string;version:number}
-type Pending=Resume&{status:'paused'|'approval';question:string;steps:ChatStep[];approval?:Extract<Update,{type:'approval_required'}>}
+type Pending=Resume&{status:'running'|'paused'|'approval';question:string;steps:ChatStep[];approval?:Extract<Update,{type:'approval_required'}>}
 type Saved=ChatThread&{pending?:Pending}
 export type Attempt=Message&{resume?:Resume;recovery?:'checking'|'review';taskId?:string;sessionId?:string;transfer?:string;error:string;stopped:boolean;selection:string;files:MessageFile[];startedAt:number;replyMs?:number;approval?:Extract<Update,{type:'approval_required'}>}
 type Update=
@@ -71,6 +71,25 @@ function channelKey(d:Snapshot,shop:boolean,profile:string){
  return (shop?'junru:1688:':'junru:chat:')+d.identity.id+':'+(shop?d.shop_chat_scope:d.chat_scope)+(profile?':'+profile:'')
 }
 
+function persistedConversationValue(key:string){
+ try{
+  return localStorage.getItem(key)||sessionStorage.getItem(key)||''
+ }catch{
+  try{return sessionStorage.getItem(key)||''}catch{return ''}
+ }
+}
+
+function persistConversationValue(key:string,value:string){
+ try{
+  if(value)localStorage.setItem(key,value)
+  else localStorage.removeItem(key)
+ }catch{/* A locked browser can still keep the tab-local selection. */}
+ try{
+  if(value)sessionStorage.setItem(key,value)
+  else sessionStorage.removeItem(key)
+ }catch{/* Keep the durable value when session storage is unavailable. */}
+}
+
 export function conversationURL(shop:boolean,profile:string,id:string){
  const params=new URLSearchParams()
  if(profile)params.set('profile',profile)
@@ -131,7 +150,7 @@ function useChannel(shop:boolean){
  const [selectionVersion,advanceSelection]=useState(0)
  function remember(id:string){
   lastId.current=id
-  try{if(id)sessionStorage.setItem(storageKey,id);else sessionStorage.removeItem(storageKey)}catch{}
+  persistConversationValue(storageKey,id)
  }
  const history=useCallback(async(blank=false,signal?:AbortSignal)=>{
   if(controller.current)return
@@ -139,7 +158,7 @@ function useChannel(shop:boolean){
   setError('')
   try{
    let last=lastId.current
-   try{last=sessionStorage.getItem(storageKey)||''}catch{}
+   last=persistedConversationValue(storageKey)||last
    if(blank){last='';remember('');setAttempt(undefined)}
    const records=last||legacy
     ?(await api<{threads:Saved[]}>(conversationURL(shop,profile,legacy?'':last),undefined,signal)).threads
@@ -166,9 +185,10 @@ function useChannel(shop:boolean){
    }
    if(picked?.pending){
     const {id,version,question,steps,approval}=picked.pending
-    setAttempt({resume:{id,version},taskId:id,sessionId:picked.id,question,answer:'',selection:'',skill:'',
-     sources:[],files:[],startedAt:performance.now(),steps,stopped:!approval,
-     error:approval?'当前操作需要确认后才能继续。':'',approval})
+    const running=picked.pending.status==='running'
+    setAttempt({...(running?{}:{resume:{id,version}}),taskId:id,sessionId:picked.id,question,answer:'',selection:'',skill:'',
+     sources:[],files:[],startedAt:performance.now(),steps,stopped:!approval&&!running,
+     recovery:running?'checking':undefined,error:approval?'当前操作需要确认后才能继续。':running?'任务仍在后台执行，正在恢复最新状态。':'',approval})
    }else if(last)setAttempt(undefined)
    setThreads(records)
    openThread(records.some(t=>t.id===last)?last:'')
@@ -190,9 +210,9 @@ function useChannel(shop:boolean){
  // An explicit task selection supersedes a stale failed attempt, never a live stream.
  useLayoutEffect(()=>{
   if(!active||busy||deleting||controller.current)return
-  const requested=sessionStorage.getItem(storageKey+':open-task')
+  const requested=persistedConversationValue(storageKey+':open-task')
   if(!requested)return
-  sessionStorage.removeItem(storageKey+':open-task')
+  persistConversationValue(storageKey+':open-task','')
   remember(requested);pin(undefined);setAttempt(undefined);load('refresh')
  },[active,busy,deleting,storageKey])
  // Recheck saved history on entry. Never overwrite a live or interrupted turn
@@ -220,8 +240,10 @@ function useChannel(shop:boolean){
     const item=await api<{thread:string;status:string;version:number;answer?:string;steps?:ChatStep[];sources?:ChatSource[];incomplete?:string}>(
      'tasks/'+interrupted+'/detail',undefined,abort.signal)
     if(abort.signal.aborted||item.thread!==attempt?.sessionId)return
-    if(item.status==='running'&&round<6){
-     timer=window.setTimeout(()=>void reconcile(round+1),Math.min(250*(round+1),1000))
+    if(item.status==='running'){
+     // A background tab can outlive the browser request by several minutes.
+     // Keep reconciling the server-owned task until it reaches a terminal state.
+     timer=window.setTimeout(()=>void reconcile(round+1),Math.min(1000+round*250,5000))
      return
     }
     if(item.status==='paused'){
@@ -525,7 +547,7 @@ export function ConversationProvider({children}:{children:ReactNode}){
    if(item.running)return
    if(same&&destination.active)return destination.select(item.id,true)
    const key=channelKey(d,item.channel==='agent1688',item.profile)
-   try{sessionStorage.setItem(key+':open-task',item.id)}catch{
+   try{persistConversationValue(key+':open-task',item.id)}catch{
     notice('浏览器暂时无法切换会话。',true);return false
    }
   }
@@ -568,10 +590,8 @@ export function ConversationProvider({children}:{children:ReactNode}){
    }catch(e){notice(asMsg(e),true);return}
   }
   const key=channelKey(d,item.channel==='agent1688',item.profile)
-  try{
-   if(sessionStorage.getItem(key)===item.id)sessionStorage.removeItem(key)
-   if(sessionStorage.getItem(key+':open-task')===item.id)sessionStorage.removeItem(key+':open-task')
-  }catch{/* Nothing persisted in this browser. */}
+  if(persistedConversationValue(key)===item.id)persistConversationValue(key,'')
+  if(persistedConversationValue(key+':open-task')===item.id)persistConversationValue(key+':open-task','')
   setIndex(rows=>rows.filter(t=>t.id!==item.id))
   refreshIndex()
   return true
@@ -583,10 +603,8 @@ export function ConversationProvider({children}:{children:ReactNode}){
  }
  function startBlank(){
   const key=channelKey(d,channel==='agent1688',profileId)
-  try{
-   sessionStorage.removeItem(key+':open-task')
-   sessionStorage.removeItem(key)
-  }catch{/* An active tab can still start a fresh thread. */}
+  persistConversationValue(key+':open-task','')
+  persistConversationValue(key,'')
   if(room.profile===profileId)room.select('')
   show(undefined)
  }
@@ -608,7 +626,7 @@ export function ConversationProvider({children}:{children:ReactNode}){
  let draftId=peek?.row.id||room.current||room.attempt?.sessionId||''
  if(!peek&&(!room.active||room.fetching)&&!room.busy){
   const key=channelKey(d,channel==='agent1688',profileId)
-  try{draftId=sessionStorage.getItem(key+':open-task')||sessionStorage.getItem(key)||''}catch{}
+  draftId=persistedConversationValue(key+':open-task')||persistedConversationValue(key)||''
  }
  const nav={visible,assistants,assistant,returnToChat,startBlank,chooseAssistant,draftId:assistantId(channel,profileId)+'/'+draftId,
   index:merged,loadingIndex,indexError,refreshIndex,openItem,pinItem,deleteItem,
