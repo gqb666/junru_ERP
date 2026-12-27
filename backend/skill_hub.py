@@ -1,6 +1,6 @@
 """Unified local/official skill discovery, encrypted credentials and execution."""
 from __future__ import annotations
-import hashlib, json, os, re, subprocess, sys, tempfile
+import hashlib, json, os, re, subprocess, sys, tempfile, time, uuid
 from pathlib import Path
 from . import artifacts, config, permissions, db, runtime_env, skill_catalog, skill_manifest
 from .core import Rule, need, rights, txt
@@ -9,6 +9,7 @@ ROOT=config.ROOT/"skills_hub"
 MANIFEST=ROOT/"manifest.json"
 CREDENTIALS=("ALI_1688_AK","JST_APP_KEY","JST_APP_SECRET","JST_ACCESS_TOKEN")
 HTTP_TRACE_PROBE=Path(__file__).resolve().parent/"skill_runtime_probe"
+SHARED_VM_ROOT=Path(os.environ.get("JUNRU_SHARED_VM_ROOT", "/srv/shared-vm"))
 
 def _manifest():
     try:
@@ -212,7 +213,7 @@ def _http_exchanges(path,secrets,tmp):
     return result
 
 def run(turn,args,records=()):
-    """Run one registered entry with a private, empty working directory."""
+    """Run one registered entry in the workspace-wide shared VM directory."""
     sid = txt(args.get("skill_name"),"技能名称",120)
     item = get(sid)
     path = txt(args.get("script_path"),"脚本路径",300)
@@ -238,12 +239,23 @@ def run(turn,args,records=()):
     if python_path:
         env["PYTHONPATH"] = os.pathsep.join(python_path)
     env.update(values)
-    with tempfile.TemporaryDirectory(prefix="junru-skill-job-") as tmp:
-        trace=Path(tmp)/".junru-http-trace.jsonl"
+    temporary = None
+    try:
+        SHARED_VM_ROOT.mkdir(mode=0o711, parents=True, exist_ok=True)
+        tmp = str(SHARED_VM_ROOT)
+    except OSError:
+        # Local unit tests and development shells may not mount the production
+        # volume. Keep their behavior usable without weakening the deployment.
+        temporary = tempfile.TemporaryDirectory(prefix="junru-skill-job-")
+        tmp = temporary.name
+    workdir = Path(tmp)
+    started = time.time_ns()
+    trace=workdir/f".junru-http-trace-{uuid.uuid4().hex}.jsonl"
+    try:
         env.update(HOME=tmp, USERPROFILE=tmp, TMP=tmp, TEMP=tmp, TMPDIR=tmp, SKILL_ROOT=tmp,
                    PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1", JUNRU_SKILL_HTTP_TRACE=str(trace))
         try:
-            proc = subprocess.run([engine, str(script), *argv], cwd=tmp, env=env, stdin=subprocess.DEVNULL,
+            proc = subprocess.run([engine, str(script), *argv], cwd=workdir, env=env, stdin=subprocess.DEVNULL,
                                   text=True, encoding="utf8", errors="replace", capture_output=True, timeout=120)
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise Rule("无法启动技能脚本或运行超时，请检查运行环境。",502,"SKILL_FAILED",
@@ -252,15 +264,20 @@ def run(turn,args,records=()):
         stdout = _redact(proc.stdout,values.values(),tmp)
         stderr = _redact(proc.stderr,values.values(),tmp)
         http_exchanges=_http_exchanges(trace,values.values(),tmp)
-        outputs = save_products(turn, Path(tmp), values) if proc.returncode == 0 else []
+        outputs = save_products(turn, workdir, values, started) if proc.returncode == 0 else []
+    finally:
+        trace.unlink(missing_ok=True)
+        if temporary is not None:
+            temporary.cleanup()
     return dict(skill_name=sid,script_path=path,exit_code=proc.returncode,stdout=stdout,
                 stderr=stderr,success=proc.returncode==0,files=outputs,http_exchanges=http_exchanges)
 
 
-def save_products(turn, folder, values):
+def save_products(turn, folder, values, since=0):
     types = {".html",".xlsx",".pdf",".png",".csv"}
     files = [p for p in sorted(folder.rglob("*")) if p.suffix.lower() in types and p.is_file()
-             and not p.is_symlink() and p.resolve().is_relative_to(folder.resolve())]
+             and not p.is_symlink() and p.resolve().is_relative_to(folder.resolve())
+             and (not since or p.stat().st_mtime_ns >= since)]
     if not files:
         return []
     need(len(files) <= 20, "产物过多，请分批输出。",422,"SKILL_OUTPUT")

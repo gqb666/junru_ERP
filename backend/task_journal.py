@@ -382,6 +382,11 @@ def restore(ctx):
         if r["tool"]==developer.SHELL and r["result"].get("data",{}).get("passed"):
             ctx.seen.add(developer.signature(developer.SHELL,r["resolved"],r["result"]["data"]["version"],ctx.records[:index+1]))
         if r.get("step"):r["step"]=by_id.get(r["step"]["id"],r["step"])
+    # Checkpoints created before the CLI failure fix can carry a stale scope
+    # block. Reopen only the known no-side-effect install_cli failure so the
+    # model can select the native office tool on the next request.
+    from . import tool_recovery
+    tool_recovery.reopen_after_safe_failure(turn, ctx.records)
     if turn.batch and "batch" in data:
         for k,value in data["batch"].items():
             if k=="fetched":value={tuple(key):row for key,row in value}

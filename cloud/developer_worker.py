@@ -1,7 +1,8 @@
 """Command worker, only mounted inside Junru's networkless Linux compute container.
 
-There is no RPC for host executables, environment variables, mounts or working
-directories. Commands receive a fresh project tree. Only text leaves this process.
+There is no RPC for host executables, environment variables or mounts. The
+shared execution directory is mounted only inside this isolated container and
+survives between authorized commands. Only text leaves this process.
 """
 import base64
 import json

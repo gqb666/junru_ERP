@@ -12,6 +12,14 @@ def test_web_mounts_the_shared_dependency_volume(monkeypatch):
     monkeypatch.setattr(site,"docker",lambda *args,**kwargs:commands.append(args))
     site.start_web()
     assert "junru-project-deps:/srv/environments:ro" in commands[0]
+    assert "junru-shared-vm:/srv/shared-vm" in commands[0]
+
+
+def test_sandbox_mounts_the_shared_agent_vm(monkeypatch, tmp_path):
+    commands=[]
+    monkeypatch.setattr(site,"docker",lambda *args,**kwargs:commands.append(args))
+    site.start_sandbox(tmp_path)
+    assert "junru-shared-vm:/shared-vm" in commands[0]
 
 
 def test_collision_on_last_container_stops_nothing(monkeypatch):

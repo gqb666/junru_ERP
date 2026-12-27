@@ -1,4 +1,4 @@
-"""Isolated, per-project shell. Run only inside the networkless compute container."""
+"""Shared persistent shell inside Junru's isolated execution container."""
 import base64
 from contextlib import contextmanager
 import json
@@ -17,6 +17,10 @@ from developer_job import validate_tree,valid_path,write
 from developer_worker import owned,restrict,reap,UID,WORK,RUNTIME
 
 ROOT=Path("/environments")
+# One persistent work directory is shared by every authorized employee. The
+# sandbox container remains isolated from the host, while scripts, generated
+# files and installed dependencies survive the next agent call.
+SHARED_WORKSPACE=Path("/shared-vm")
 PACKAGE=re.compile(r"[A-Za-z0-9][a-zA-Z0-9._-]{0,99}(?:==[a-zA-Z0-9.+_-]{1,80})?")
 # Never install an arbitrary import name reported by a running script.
 IMPORTS={"PIL":"pillow","yaml":"pyyaml","bs4":"beautifulsoup4","sklearn":"scikit-learn",
@@ -181,30 +185,29 @@ def run(data):
     else:
         input_bytes=json.dumps(data["input"],ensure_ascii=False).encode() if "input" in data else None
         argv=["/bin/sh","-c",command]
-        with tempfile.TemporaryDirectory(dir=WORK) as folder:
-            cwd=Path(folder)
-            materialize(cwd, files, data)
-            rc,output=launch(argv,cwd,until,online,input_bytes,active/"libs")
-            # Retry only a simple local script/test, never an arbitrary shell
-            # pipeline, connected operation or a command with unknown effects.
-            if rc and data.get("repair") and not online and re.fullmatch(r"python3? (?:[\w./-]+\.py|-m (?:pytest|unittest)(?: [\w./-]+)*)",command):
-                match=re.search(r"ModuleNotFoundError: No module named '([a-zA-Z_]\w*)'",output)
-                if match:
-                    name=match[1]
-                    reqs=requirements(files)
-                    dist=IMPORTS.get(name)
-                    req=reqs.get(norm(dist or name),dist)
-                    if req and not any(f in files for f in (name+".py",name+"/__init__.py")):
-                        fail,msg=install(base,[req],until,name)
-                        if fail:output+="\n安装未成功，原环境已保留。\n"+msg
-                        else:
-                            changes=[req]
-                            with tempfile.TemporaryDirectory(dir=WORK) as fresh:
-                                cwd=Path(fresh)
-                                materialize(cwd, files, data)
-                                rc,output=launch(argv,cwd,until,False,input_bytes,active/"libs")
-                                if not rc:output_files=exports(cwd,data)
-            elif not rc:output_files=exports(cwd,data)
+        cwd=SHARED_WORKSPACE
+        cwd.mkdir(mode=0o711,exist_ok=True)
+        owned(cwd)
+        materialize(cwd, files, data)
+        rc,output=launch(argv,cwd,until,online,input_bytes,active/"libs")
+        # Retry only a simple local script/test, never an arbitrary shell
+        # pipeline, connected operation or a command with unknown effects.
+        if rc and data.get("repair") and not online and re.fullmatch(r"python3? (?:[\w./-]+\.py|-m (?:pytest|unittest)(?: [\w./-]+)*)",command):
+            match=re.search(r"ModuleNotFoundError: No module named '([a-zA-Z_]\w*)'",output)
+            if match:
+                name=match[1]
+                reqs=requirements(files)
+                dist=IMPORTS.get(name)
+                req=reqs.get(norm(dist or name),dist)
+                if req and not any(f in files for f in (name+".py",name+"/__init__.py")):
+                    fail,msg=install(base,[req],until,name)
+                    if fail:output+="\n安装未成功，原环境已保留。\n"+msg
+                    else:
+                        changes=[req]
+                        materialize(cwd, files, data)
+                        rc,output=launch(argv,cwd,until,False,input_bytes,active/"libs")
+                        if not rc:output_files=exports(cwd,data)
+        elif not rc:output_files=exports(cwd,data)
     versions=json.loads((active/"pins.json").read_text()) if active.exists() else {}
     return dict(ok=True,engine="developer",exit_code=rc,output=output,network=online,installed=changes,
                 versions=versions,files=output_files)

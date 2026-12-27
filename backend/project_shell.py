@@ -10,7 +10,8 @@ from .core import Rule,need,trace
 
 
 def capability(tool):
-    return tool("project_shell","在本人项目的隔离环境运行 POSIX Shell。network=true 可通过代理访问公网 HTTP/HTTPS，"
+    return tool("project_shell","在君如协同共享的独立执行虚拟机运行 POSIX Shell。所有获授权成员使用同一个持久工作目录，"
+        "脚本、生成文件和已安装依赖可在后续对话继续使用。network=true 可通过代理访问公网 HTTP/HTTPS，"
         "可自行选择网站、API 和下载地址，无需用户预先提供域名。可用 Python urllib.request。"
         "独立 pip install 包名 或 包名==版本 安装到当前成员本工作区的共享 Python 环境，"
         "项目 Shell 与技能脚本（run_skill_script）共用，后续对话也可复用。"

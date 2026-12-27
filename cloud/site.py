@@ -129,6 +129,7 @@ def start_sandbox(runtime):
         "--cap-add=SETGID","--cap-add=CHOWN","--cap-add=DAC_OVERRIDE","--cap-add=KILL","--pids-limit=32","--cpus=.75",
         "--memory=512m","--memory-swap=512m","-v",f"{SITE}/socket:/srv/channel",
         "--init","--ipc=none","--tmpfs=/jobs:rw,noexec,nosuid,nodev,size=192m,mode=711",
+        "-v","junru-shared-vm:/shared-vm",
         "-v",f"{SITE}/egress:/srv/egress:ro","-v","junru-project-deps:/environments",
         "-v",f"{REL}/cloud/project_shell.py:/srv/project_shell.py:ro",
         "-v",f"{REL}/cloud/cli_job.py:/srv/cli_job.py:ro",
@@ -195,7 +196,7 @@ def start_connector():
     raise RuntimeError("Isolated connector did not start")
 
 def start_web():
-    docker("run","-d",*common(WEB),*APP,"-v",f"{SITE}/ingress:/srv/ingress","-v",f"{BRIDGE}/ipc:/srv/connect:ro","--network=host","--memory=1g","--pids-limit=150",
+    docker("run","-d",*common(WEB),*APP,"-v",f"{SITE}/ingress:/srv/ingress","-v",f"{BRIDGE}/ipc:/srv/connect:ro","-v","junru-shared-vm:/srv/shared-vm","--network=host","--memory=1g","--pids-limit=150",
         "-v",f"{SITE}/socket:/srv/channel:ro","-v",f"{SITE}/skill-socket:/srv/tasks:ro",
         "-v","junru-project-deps:/srv/environments:ro",
         BASE,"python","-B","-m","backend.app",quiet=True)

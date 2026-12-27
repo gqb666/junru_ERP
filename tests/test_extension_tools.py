@@ -198,6 +198,52 @@ def test_library_install_failure_points_to_native_office_tools(monkeypatch):
         workspace_cli.run(SimpleNamespace(unknown_effect=False), "install_cli", {})
     assert "create_presentation" in error.value.message
 
+
+def test_failed_cli_install_keeps_agent_scope_open_for_native_tools():
+    from types import SimpleNamespace
+    from backend import tool_recovery
+
+    turn = SimpleNamespace(
+        scope_state=SimpleNamespace(blocked=False),
+        external={},
+        unknown_effect=False,
+    )
+    job = SimpleNamespace(name="install_cli", repair=False)
+    assert not tool_recovery.stops_scope(turn, job, "CLI_FAILED")
+
+
+def test_legacy_cli_failure_scope_reopens_on_resume():
+    from types import SimpleNamespace
+    from backend import tool_recovery
+
+    turn = SimpleNamespace(
+        scope_state=SimpleNamespace(blocked=True),
+        unknown_effect=False,
+    )
+    records = [{
+        "tool": "install_cli",
+        "result": {"success": False, "error_code": "CLI_FAILED"},
+    }]
+    assert tool_recovery.reopen_after_safe_failure(turn, records)
+    assert not turn.scope_state.blocked
+
+
+def test_cli_failure_allows_native_presentation_retry(web, provider, monkeypatch):
+    from backend import cloud
+
+    monkeypatch.setattr(cloud, "request", lambda job: {
+        "engine": "cli", "network": True, "exit_code": 1,
+        "output": "此包未提供 CLI 命令。请使用提供控制台入口的发行包。",
+    })
+    provider.reply(fn("install_cli", manager="pip", package="python-pptx"))
+    provider.reply(fn("create_presentation", title="培训案例", slides=[
+        {"layout": "cover", "title": "培训案例", "body": "昨日询盘复盘"},
+    ]))
+    provider.reply("PPT 已生成。")
+    reply = ask(web, "制作培训案例 PPT", access_mode="full")
+    assert any(item.get("file_id") for item in reply["sources"])
+    assert all(row["success"] for row in provider.facts() if row["tool"] == "create_presentation")
+
 def test_skill_and_cli_listing_after_mutation_is_fresh(web, provider, cli_jobs):
     provider.reply(fn("read_skill_file"))
     provider.reply(fn("import_skill", markdown="# 验收技能\n整理项目验收单。"))

@@ -159,19 +159,19 @@ def execute(base, data, until):
     inputs = data.get("files", {})
     if type(online) is not bool or (online and inputs):
         raise ValueError("请分开使用联网操作与本地输入文件。")
-    with tempfile.TemporaryDirectory(dir=WORK) as path:
-        cwd = Path(path)
-        for filename, body in inputs.items():
-            if not valid_path(filename):
-                raise ValueError("输入文件路径无效。")
-            item = cwd / filename
-            item.parent.mkdir(parents=True, exist_ok=True)
-            item.write_bytes(base64.b64decode(body, validate=True))
-        owned(cwd)
-        code, output = shell.launch([*argv, str(entry), *args], cwd, until, online,
-                                    data.get("stdin", "").encode("utf8"), env)
-        files = shell.exports(cwd, data) if code == 0 else []
-        return code, output.replace(str(active), "[CLI]"), files
+    cwd = shell.SHARED_WORKSPACE
+    cwd.mkdir(mode=0o711, parents=True, exist_ok=True)
+    for filename, body in inputs.items():
+        if not valid_path(filename):
+            raise ValueError("输入文件路径无效。")
+        item = cwd / filename
+        item.parent.mkdir(parents=True, exist_ok=True)
+        item.write_bytes(base64.b64decode(body, validate=True))
+    owned(cwd)
+    code, output = shell.launch([*argv, str(entry), *args], cwd, until, online,
+                                data.get("stdin", "").encode("utf8"), env)
+    files = shell.exports(cwd, data) if code == 0 else []
+    return code, output.replace(str(active), "[CLI]"), files
 
 
 def run(data):

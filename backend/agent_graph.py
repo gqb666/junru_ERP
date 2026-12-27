@@ -276,8 +276,14 @@ async def fallback(state: ChatState, runtime: Runtime[TurnContext]):
         ctx.delta(emit,turn.evidence.visible(gap,True))
         emit(log.finish("本轮未取得可核实的正文"))
         return ChatState(decision="reply")
-    need(not ctx.pending and not scope.blocked and not scope.choices,
+    # A scope block can be raised after valid reads when a later preparation
+    # step fails. Those verified records are still useful and must be shown as
+    # an incomplete result instead of being converted into a generic
+    # INVALID_ARGUMENT error. An empty blocked task still needs user input.
+    need(not ctx.pending and not scope.choices and (not scope.blocked or ctx.records),
          "未能完成查询，请补充对象或日期后重试。",502)
+    if scope.blocked:
+        turn.task.incomplete = turn.task.incomplete or "部分操作未完成，已保留已核实结果"
     count=sum(bool(src.get("file_id")) for src in turn.evidence.sources)
     visible, text = lifecycle.fallback_data(turn, ctx.records)
     en = step_notes.english(turn.text)

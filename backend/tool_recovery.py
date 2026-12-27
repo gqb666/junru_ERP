@@ -53,6 +53,13 @@ def retry_candidate(records, prompted):
 
 def stops_scope(turn, job, code):
     """Only a scope/authority failure or an uncertain effect closes the tool path."""
+    # Installing a package that has no executable is a failed preparation step.
+    # It produces no side effect and must leave the ReAct loop free to choose a
+    # native office tool or another valid implementation. Treating this as a
+    # scope failure made a resumed task fall into the generic INVALID_ARGUMENT
+    # fallback instead of repairing the request.
+    if job.name == "install_cli" and code == "CLI_FAILED":
+        return False
     if turn.scope_state.blocked or code in {"FORBIDDEN", "AMBIGUOUS", "STALE_VERSION",
                                             "CONFLICT", "SHOP_AUTH_REQUIRED", "CONNECTOR_STALE",
                                             "CONNECTOR_LOGIN_REQUIRED"}:
@@ -67,6 +74,27 @@ def stops_scope(turn, job, code):
     # Preserve the existing protections on unresolved ledger objects, store
     # bindings and unfamiliar write outcomes. These are not network failures.
     return not job.repair
+
+
+def reopen_after_safe_failure(turn, records):
+    """Reopen a legacy paused scope after a known, side-effect-free failure.
+
+    Older checkpoints may already contain the pre-fix blocked flag. Only clear
+    it when every failed record is the CLI-discovery failure handled above and
+    no uncertain external effect was recorded. Authority and external-write
+    failures remain blocked.
+    """
+    if not turn.scope_state.blocked or turn.unknown_effect:
+        return False
+    failed = [r for r in records if not r.get("result", {}).get("success")]
+    if not failed:
+        return False
+    for row in failed:
+        result = row.get("result", {})
+        if row.get("tool") != "install_cli" or result.get("error_code") != "CLI_FAILED":
+            return False
+    turn.scope_state.blocked = False
+    return True
 
 
 def retry_read(name, code):
