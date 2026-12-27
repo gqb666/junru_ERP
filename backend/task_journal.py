@@ -223,6 +223,9 @@ def checkpoint_data(ctx):
         team_done=turn.task.team_done,team_failed=turn.task.team_failed,team_pending=turn.task.team_pending,team_grants=turn.task.team_grants,
         evidence=dict(values=ev.values,sources=ev.sources,refs=sorted(ev.refs),used=sorted(ev.used),
                       rows=ev.rows,windows=sorted(ev.store_windows),formats=ev.store_formats),
+        # Public text is safe to retain and lets the chat page restore a
+        # timeout/disconnect result without sending the user to a task page.
+        answer=getattr(ctx,"answer",""),masked=getattr(ctx,"masked",""),
         scope={k:getattr(sc,k) for k in ("targets","choices","dates","calls","blocked","resolved")})
     if turn.batch:
         batch=turn.batch
@@ -560,6 +563,12 @@ def detail(key:str,req:Request):
             result=next((m for _,m in chat.visible_messages(s,u,[doc],row.fingerprint,row.channel=="agent1688")),None)
             need(result,MISSING,404)
             return public(row)|dict(answer=result["answer"],steps=result["steps"],sources=result["sources"])
+        if row.checkpoint:
+            state=unseal(row.checkpoint)
+            evidence=state.get("evidence") or {}
+            text=state.get("answer") or state.get("masked") or ""
+            return public(row)|dict(answer=text,steps=state.get("steps",()),sources=evidence.get("sources",()),
+                                  incomplete=state.get("incomplete") or "")
         return public(row)
 
 

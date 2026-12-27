@@ -5,7 +5,7 @@ import {AgentPanel} from './ChatHistory'
 import {StudioDialog} from './Studio'
 import {isConversation,useWorkspace} from './Workspace'
 import {ExportButton} from './WorkChart'
-import {ListChecks,Sun,Moon,Bot,Megaphone,ChartNoAxesCombined,Store,FolderClosed,MessagesSquare,Blocks,Shield,BookOpen,BriefcaseBusiness,ChartColumn,ChevronDown,ChevronRight,ClipboardCheck,Coins,FileClock,Files,History,KeyRound,Layers,LogOut,MessageSquareText,Network,PanelLeft,Plug,Plus,RefreshCw,Search,ShieldCheck,Settings2,SlidersHorizontal,SquarePen,Table2,Target,UserRoundCog,Users,Wallet,X,type LucideIcon} from 'lucide-react'
+import {Sun,Moon,Bot,Megaphone,ChartNoAxesCombined,Store,FolderClosed,MessagesSquare,Blocks,Shield,BookOpen,BriefcaseBusiness,ChartColumn,CalendarClock,ChevronDown,ChevronRight,ClipboardCheck,Coins,FileClock,Files,History,KeyRound,Layers,LogOut,MessageSquareText,Network,PanelLeft,Plug,Plus,RefreshCw,Search,ShieldCheck,Settings2,SlidersHorizontal,SquarePen,Table2,Target,UserRoundCog,Users,Wallet,X,type LucideIcon} from 'lucide-react'
 import {usableAsset,Route,Right,useApp,Snapshot,isMatch,Staff,asMsg,api,cash} from './domain'
 import {Btn,IconBtn,AssistantMark,Mark,useAway,Empty,Input,Field,FormError,Notice} from './ui'
 
@@ -13,7 +13,7 @@ type Page={id:Route;title:string;icon:LucideIcon;right:Right}
 const agentGroup={id:'agent',title:'智能体',icon:Network,pages:[
   {id:'chat',title:'智能体对话',icon:MessagesSquare,right:'chat'},
   {id:'studio',title:'我的智能体',icon:Network,right:'personal'},
-  {id:'tasks',title:'任务中心',icon:ListChecks,right:'personal'},
+  {id:'tasks',title:'定时任务',icon:CalendarClock,right:'personal'},
   {id:'files',title:'我的文件',icon:FolderClosed,right:'personal'},
   {id:'skills',title:'技能库',icon:Blocks,right:'personal'},
   {id:'drafts',title:'录入草稿',icon:Files,right:'view_drafts'},

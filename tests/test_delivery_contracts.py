@@ -149,6 +149,21 @@ def test_shell_auto_registers_worker_discovered_pptx_without_outputs(web,provide
     assert out["sources"] and out["sources"][0]["file_kind"]=="pptx"
 
 
+def test_repeated_shell_discovery_deduplicates_same_artifact(web,provider,monkeypatch):
+    body=base64.b64encode(b"same-pptx").decode()
+    monkeypatch.setattr("backend.deliverables.check_files",lambda *args,**kwargs: [])
+    monkeypatch.setattr("backend.office_files.contents",lambda *args,**kwargs: ["training"])
+    monkeypatch.setattr(cloud,"request",lambda job:dict(
+        exit_code=0,network=False,installed=[],versions={},
+        files=[dict(name="training.pptx",body=body)],output="created"))
+    provider.reply(fn("project_shell",command="python build_ppt.py"))
+    provider.reply(fn("project_shell",command="python build_ppt.py"))
+    provider.reply("PPT 已完成。")
+    out=ask(web,"制作销售培训 PPT")
+    files=[s for s in out["sources"] if s.get("file_id")]
+    assert len(files)==1 and files[0]["title"]=="training.pptx"
+
+
 def test_shell_failing_after_success_is_not_accepted(web,provider,monkeypatch):
     attempts=iter([0,1])
     monkeypatch.setattr(cloud,"request",lambda job:dict(exit_code=next(attempts),network=False,output="test"))

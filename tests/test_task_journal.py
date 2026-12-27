@@ -58,6 +58,15 @@ def test_stop_after_read_continue_from_same_step_and_original_session(web,provid
     assert web.c.get("/api/tasks/"+done["id"]+"/detail").status_code==404
 
 
+def test_paused_task_detail_keeps_recovery_in_chat_payload(web,provider):
+    provider.reply(fn("cash_summary",month="2027-09"))
+    provider.reply(Rule("模型连接中断",502))
+    assert post(web,"查看9月回款")[-1]["type"]=="error"
+    pending,=tasks(web)
+    detail=web.c.get("/api/tasks/"+pending["id"]+"/detail").raise_for_status().json()
+    assert detail["status"]=="paused" and "steps" in detail and "sources" in detail
+
+
 def test_file_receipt_survives_disconnect_and_restart_without_second_write(web,provider):
     provider.reply(fn("create_workbook",columns=["项目"],rows=[["合成"]],title="复核单"))
     provider.reply(Rule("等待模型超时",503))

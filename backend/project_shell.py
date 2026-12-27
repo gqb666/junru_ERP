@@ -168,9 +168,19 @@ def run(turn,args,records):
             ai_access.require_flag(u, "library")
             doc, _ = personal_install.selected(s, u, turn, args["skill_id"])
             need(args.get("skill_version") == doc.version, "技能版本已更改。", 409, "STALE_VERSION")
+        existing={(source.get("title"),source.get("file_kind")):source
+                  for source in turn.evidence.sources if source.get("file_id")}
         for name,raw in verified:
+            kind=name.rsplit(".",1)[-1].lower()
+            if (name,kind) in existing:
+                # A repeated Shell call often re-discovers the same workbook
+                # or chart. Keep the first verified artifact in this turn and
+                # avoid producing duplicate download cards.
+                continue
             item=artifacts.save(u,name,raw,"project",directory=row.folder)
-            turn.evidence.sources.append(dict(title=name,file_id=item["id"],file_kind=item["kind"],tool=developer.SHELL,month=turn.month))
+            source=dict(title=name,file_id=item["id"],file_kind=item["kind"],tool=developer.SHELL,month=turn.month)
+            turn.evidence.sources.append(source)
+            existing[(name,kind)]=source
             data["files"].append(dict(name=name,kind=item["kind"],size=item["size"]))
         projects.event(s,row,"command",data|dict(command="Shell · "+title,output="在原会话中查看执行明细。"))
         trace(s,u,"执行项目 Shell",row.id,title)

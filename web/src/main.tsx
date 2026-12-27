@@ -10,7 +10,7 @@ import {IconBtn,Mark,Spin,Btn} from './ui'
 const ChatPage=lazy(()=>import('./Chat').then(m=>({default:m.Chat})))
 function Chat(){return <Suspense fallback={<div className="pad"><Spin/></div>}><ChatPage/></Suspense>}
 import {Studio} from './Studio'
-import {TaskCenter} from './TaskCenter'
+import {ScheduledTasks} from './ScheduledTasks'
 import {AssistantAccess} from './AssistantAccess'
 import {Permissions} from './Permissions'
 import {Deals} from './Deals'
@@ -57,7 +57,7 @@ function destination(){
 }
 if(entry)history.replaceState(null,'',location.pathname+location.search+(setupProvider?'#models':initial.get('page')==='connections'?'#connections':initial.get('page')==='deals'?'#deals':initial.get('page')==='chat'?'#chat':''))
 const shows:Record<Route,React.ComponentType>={
- tasks:TaskCenter,connections:Connections,ads:AdMonitor,online:OnlineAnalysis,files:FileDesk,stores:StoreDesk,
+ tasks:ScheduledTasks,connections:Connections,ads:AdMonitor,online:OnlineAnalysis,files:FileDesk,stores:StoreDesk,
  chat:Chat,agent1688:Chat,skills:Studio,studio:Studio,assistant_access:AssistantAccess,empty:()=> <section className="card" style={{padding:28}}>当前账号暂无可用页面，请联系管理员。</section>,
  permissions:Permissions,deals:Deals,sales:Sales,insights:Sales,plans:Plans,approval:Approval,clients:Clients,cash:Cash,inquiries:Inquiries,
  drafts:Drafts,models:Models,agents:Studio,staff:Members,audit:Audit,

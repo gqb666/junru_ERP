@@ -217,7 +217,7 @@ function useChannel(shop:boolean){
   }
   async function reconcile(round:number){
    try{
-    const item=await api<{thread:string;status:string;version:number}>(
+    const item=await api<{thread:string;status:string;version:number;answer?:string;steps?:ChatStep[];sources?:ChatSource[];incomplete?:string}>(
      'tasks/'+interrupted+'/detail',undefined,abort.signal)
     if(abort.signal.aborted||item.thread!==attempt?.sessionId)return
     if(item.status==='running'&&round<6){
@@ -225,8 +225,10 @@ function useChannel(shop:boolean){
      return
     }
     if(item.status==='paused'){
-     setAttempt(prior=>prior&&prior.taskId===taskId?{...prior,recovery:undefined,
-       resume:{id:taskId,version:item.version},error:''}:prior)
+     setAttempt(prior=>prior&&prior.taskId===taskId?{...prior,recovery:undefined,stopped:true,
+       resume:{id:taskId,version:item.version},error:'',answer:item.answer||prior.answer,
+       steps:item.steps?.length?item.steps:prior.steps,sources:item.sources?.length?item.sources:prior.sources,
+       incomplete:item.incomplete||prior.incomplete}:prior)
     }else if(['done','incomplete','approval'].includes(item.status)){
      // The server holds the verified answer or the exact sealed proposal.
      load('refresh')

@@ -25,7 +25,7 @@ async function check(){
  const sidebar=page.locator('.frame>.sidebar')
  const nav=sidebar.getByRole('navigation',{name:'工作区导航'})
  const secondary=rail.getByRole('navigation',{name:'智能体导航'})
- const destinations=['智能体对话','我的智能体','任务中心','我的文件','技能库','录入草稿','MCP 接入']
+ const destinations=['智能体对话','我的智能体','定时任务','我的文件','技能库','录入草稿','MCP 接入']
  const tools=page.locator('.workspace>.top')
  const compose=main.locator('.chat-compose textarea')
  const thread=name=>rail.locator('.chat-thread').filter({hasText:name}).first()
@@ -35,7 +35,7 @@ async function check(){
  const userText='请核对第二批交货时间，保留之前的报价。'
  const original='#chat/'+reviewer
  const routes=[
-  ['我的智能体','studio'],['技能库','skills'],['MCP 接入','agents'],['任务中心','tasks'],['我的文件','files'],['录入草稿','drafts']
+  ['我的智能体','studio'],['技能库','skills'],['MCP 接入','agents'],['定时任务','tasks'],['我的文件','files'],['录入草稿','drafts']
  ]
  let initial,agentRail,toolbar
  async function shot(name){
@@ -269,7 +269,7 @@ async function check(){
   await click('立即使用',custom)
   await checkDraft()
   await see(main.locator('.chat-skill-pill').filter({hasText:'周报整理'}))
-  await navigate('任务中心')
+  await navigate('定时任务')
   const run=main.locator('.task-row').filter({hasText:'核对交货时间'})
   await click('查看对话',run)
   await checkDraft()
@@ -314,7 +314,7 @@ async function check(){
   await navigate('我的文件')
   await see(rail.locator('.chat-thread-spinner'))
   await shot('10-文件与后台任务')
-  await navigate('任务中心')
+  await navigate('定时任务')
   await click('返回对话',main)
   await see(main.locator('.chat-turn').last().getByText('已接续原会话，排期已核对。'))
   await rail.locator('.chat-thread-spinner').waitFor({state:'detached'})
