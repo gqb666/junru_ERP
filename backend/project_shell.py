@@ -18,6 +18,9 @@ def capability(tool):
         "项目 Shell 与技能脚本（run_skill_script）共用，后续对话也可复用。"
         "请将环境检查、计算和产物生成尽量合并到一次脚本；成功后直接使用输出交付，"
         "不要重复执行相同目的的探查命令，除非上一次明确失败、缺少文件或结果不足。"
+        "用户要求 Word、PPT、PDF 或 ZIP 时，必须在共享 VM 中编写并运行生成脚本，"
+        "必要时先用 requirements.txt 安装 python-docx、python-pptx、reportlab 等依赖，"
+        "并在 outputs 中明确填写最终文件名。命令成功且文件回读校验通过后才算完成，不能只返回代码或口头说明。"
         "普通 python 文件.py 缺少已知包会自动补装。"
         "导入的个人技能可用 skill_id 临时挂载到 skill/，如 python skill/scripts/main.py。"
         "outputs 只填写要交付的相对文件路径。传业务输入时禁止联网。",dict(

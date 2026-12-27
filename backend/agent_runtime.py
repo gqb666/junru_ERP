@@ -204,6 +204,12 @@ def prompt(turn):
         parts.append("上次中断前已完成以下协作，可直接复用结果。"+config.serialize(list(task.team_done.values())))
         parts.append("请接着分配这些未执行的子任务。"+config.serialize(task.team_pending))
     if SCRIPT in task.capabilities:
+        from . import programs as program_io
+        # Keep the generic script guide available in the VM profile too. It
+        # was previously added only when the removed native Excel tool was in
+        # the catalog, so autonomous runs knew how to calculate but not how to
+        # hand off a file or when to switch to project_shell for Word/PPT/PDF.
+        parts.append(program_io.GUIDE)
         if task.tables:parts.append("脚本结果表定义："+config.serialize([dict(title=t["title"],columns=t["columns"],count=len(t["rows"])) for t in task.tables]))
     elif "compute" in task.required:parts.append("当前未获脚本执行能力，需说明尚未执行。")
     if not execution_profile.vm_only() and "create_presentation" in task.capabilities:
