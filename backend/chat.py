@@ -390,7 +390,12 @@ class Turn:
         return "\n\n补充要求\n".join(parts)
 
     @property
-    def run_key(self):return (self.actor,self.shop)
+    def run_key(self):
+        # A browser tab owns one conversation stream. Keep the running guard
+        # per thread so closing a tab leaves its detached task alive without
+        # blocking a new conversation for the same employee and channel.
+        return (self.actor,self.shop,self.thread)
+
 
     @property
     def skill_name(self):
@@ -598,6 +603,13 @@ class Turn:
             task_journal.finish(s,self,steps)
             for name in results:trace(s,u,"聊天查询 · "+name,self.thread,"",doc.id)
             trace(s,u,"保存个人会话",self.thread,"",doc.id)
+
+
+def channel_running(actor, shop):
+    """Return whether any detached turn is active for an actor/channel."""
+    active=(*RUNNING, *DETACHED_RUNS)
+    return any(isinstance(key, tuple) and len(key) >= 2 and key[:2] == (actor, shop)
+               for key in active)
 
 
 def latest(u,thread,count=1,shop=False):

@@ -384,7 +384,7 @@ async def agent(identity,spec):
         start=identity.resolve(s)[2].progress
     for index in range(start,total):
         # Let a foreground chat finish first. Do not consume an attempt while busy.
-        while (identity.actor,spec["channel"]=="agent1688") in chat.RUNNING:
+        while chat.channel_running(identity.actor,spec["channel"]=="agent1688"):
             await anyio.to_thread.run_sync(identity.checkpoint)
             await asyncio.sleep(1)
         # A process can stop after the chat commit but before advancing the workflow.

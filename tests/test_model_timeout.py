@@ -194,6 +194,18 @@ def test_browser_disconnect_does_not_cancel_detached_task(monkeypatch):
     assert "detached-test" not in chat.DETACHED_RUNS
 
 
+def test_new_conversation_key_is_independent_of_old_detached_turn():
+    from backend import chat
+    old=("U0",False,"old-thread")
+    new=("U0",False,"new-thread")
+    chat.RUNNING.add(old)
+    try:
+        assert chat.channel_running("U0",False)
+        assert new not in chat.RUNNING
+    finally:
+        chat.RUNNING.discard(old)
+
+
 def test_repeated_timeout_shows_execution_not_buyer_tables(web,platform,provider):
     allow3(web)
     provider.reply(*(fn("shop_1688_inquiry_details",store="君如",date=f"2026-11-0{i}") for i in range(1,5)))
