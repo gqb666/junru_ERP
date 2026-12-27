@@ -6,7 +6,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from backend.runtime import apply_local_profile
 apply_local_profile()
 _tmp=tempfile.TemporaryDirectory(prefix="junru-tests-",ignore_cleanup_errors=True)
-os.environ.update(JUNRU_HOME=_tmp.name,JUNRU_PORT='17365',JUNRU_SQLITE="tests",JUNRU_TRIAL='1')
+os.environ.update(JUNRU_HOME=_tmp.name,JUNRU_PORT='17365',JUNRU_SQLITE="tests",JUNRU_TRIAL='1',JUNRU_VM_ONLY_EXECUTION='0')
 import pytest
 from fastapi.testclient import TestClient
 from backend import db,auth

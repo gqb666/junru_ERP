@@ -100,6 +100,11 @@ async def authorize(state: ChatState, runtime: Runtime[TurnContext]):
 
 
 def proposed_call(turn,value,allowed):
+    from . import execution_profile
+    if execution_profile.vm_only() and isinstance(value, dict) and value.get("name") in {
+            "create_presentation", "create_document", "create_workbook", "draw_chart",
+            "run_python", "run_skill_script"}:
+        raise Rule("生产执行模式只允许通过共享虚拟机脚本完成该操作。",403,"FORBIDDEN")
     need(allowed and isinstance(value,dict) and isinstance(value.get("name"),str)
          and value["name"] in turn.allowed and isinstance(value.get("arguments"),dict),
          "模型请求了未开放的工具，请核对权限。",403)

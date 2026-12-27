@@ -37,7 +37,10 @@ def run(turn,args,records):
         need(not (using and "data_json" in args),invalid,422,"TASK_INPUT")
         data=agent_tasks.results(records,queries_only=True) if using else json.loads(args.get("data_json","null"))
         json.dumps(data,allow_nan=False)
-        result=cloud.request(dict(action="python",entry="tables",code=args["code"],data=data))
+        from . import execution_profile, project_shell
+        result=(project_shell.require_inline_success(project_shell.run_inline(turn,args["code"],data))
+                if execution_profile.vm_only()
+                else cloud.request(dict(action="python",entry="tables",code=args["code"],data=data)))
         requests=json.loads(result["stdout"])
         size=len(json.dumps(requests,allow_nan=False,ensure_ascii=False).encode())
         need(isinstance(requests,list) and requests and size<=192000,invalid,422,"TASK_INPUT")

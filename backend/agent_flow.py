@@ -198,7 +198,13 @@ def final_messages(turn,records,*,history=None,question=None):
 
 def definitions(turn):
     from . import tool_registry
-    return tool_registry.definitions(turn)
+    catalog = tool_registry.definitions(turn)
+    from . import execution_profile
+    if execution_profile.vm_only():
+        hidden = {"create_presentation", "create_document", "create_workbook", "draw_chart",
+                  "run_python", "run_skill_script"}
+        catalog = [item for item in catalog if item["function"]["name"] not in hidden]
+    return catalog
 
 def json_instructions(turn, catalog=None):
     return ('\n此服务没有原生工具协议。请仅生成一份 JSON 对象，不要代码围栏。需要查业务时输出'

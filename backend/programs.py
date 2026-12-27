@@ -106,7 +106,12 @@ def choose_table(turn,tables,args):
 
 def execute(turn,args,data):
     payload=dict(source=args["code"],input=data,documents=docs(turn,args))
-    result=cloud.request(dict(action="python",entry="program",code=RUNTIME,data=payload))
+    from . import execution_profile
+    if execution_profile.vm_only():
+        from . import project_shell
+        result=project_shell.require_inline_success(project_shell.run_inline(turn,RUNTIME,payload))
+    else:
+        result=cloud.request(dict(action="python",entry="program",code=RUNTIME,data=payload))
     try:
         response=json.loads(result["stdout"])
         need(type(response) is dict and type(response.get("text")) is str and isinstance(response.get("outputs"),list)

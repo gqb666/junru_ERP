@@ -16,7 +16,7 @@ from . import admin,ai_access as acl,auth,config,db,gateway,skills,agent_space,r
 from .core import Rule,get,need,only,period,trace,txt,in_team,day
 from .models import Draft,User,Sale,Customer,Inquiry,Payment,uid
 from . import tool_scope,finance,agent_flow,shop_agent,query_runtime,chat_inspection,shop_ads,chat_templates,tool_adapters,web_tools
-from . import excel_skill,shop_batch,table_details,agent_runtime,task_journal,personal_memory,developer,knowledge,chat_model
+from . import excel_skill,shop_batch,table_details,agent_runtime,task_journal,personal_memory,developer,knowledge,chat_model,execution_profile
 from .agent_kernel import AgentSessionContext, ConfirmationRequired
 from .write_policy import AccessMode
 from .context_compaction import ModelWindow
@@ -680,6 +680,12 @@ def prepare(s,req,d,shop=False):
     # Published skills are progressive disclosures, never permission filters.
     # External MCP remains available when the member and current agent grant it.
     allowed.update(external)
+    if execution_profile.vm_only():
+        # The model gets one generic execution path in production. Legacy
+        # native office and cloud-python adapters remain callable only from
+        # the explicit compatibility profile, never from the model catalog.
+        allowed.difference_update({"create_presentation", "create_document", "create_workbook",
+                                   "draw_chart", "run_skill_script"})
     allowed.difference_update({"list_files","download_file"})
     if kb:external=kb.restrict(allowed,external)
     if refs or d.get("image"):
@@ -764,8 +770,9 @@ def prepare(s,req,d,shop=False):
     agent_runtime.configure(turn, read_history="query" in flags)
     from . import agent_intake
     if not isinstance(req,Identity):
-        from . import office_tools
-        office_tools.configure(turn,u,flags,agent_runtime.tool)
+        if not execution_profile.vm_only():
+            from . import office_tools
+            office_tools.configure(turn,u,flags,agent_runtime.tool)
         agent_runtime.extension_tools.configure(turn,flags,agent_runtime.tool)
         developer.configure(s,u,turn,project,flags)
         if not kb:agent_intake.configure(u,turn)

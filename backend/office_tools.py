@@ -39,8 +39,13 @@ CHART = obj(dict(
     series=array(obj(dict(name=string(60), values=array({"type":"number"},20)), ["name","values"]),6)
 ),["kind","categories","series"])
 PRESENTATION = dict(
-    title=string(90),layout=dict(type="string",enum=["cover","section","content"]),
-    body=string(550),points=array(string(120),6),table=table(9,7),chart=CHART,notes=string(2600))
+    title=string(90),layout=dict(type="string",maxLength=24),
+    body=string(238),points=array(string(120),8),table=table(30,12),chart=CHART,notes=string(2600),
+    subtitle=string(240),speaker_notes=string(2600),source=string(120))
+# Models often include harmless presentation metadata such as subtitle or
+# speaker_notes. Keep the typed fields above while allowing the renderer to
+# ignore future layout hints instead of rejecting the entire deck.
+PRESENTATION["additionalProperties"] = True
 DOCUMENT = dict(heading=string(160),level={"type":"integer","enum":[1,2]},
                 paragraphs=array(string(5000),60),bullets=array(string(1000),48),
                 table=table(300,12),page_break={"type":"boolean"})
@@ -73,7 +78,8 @@ def configure(turn, user, flags, tool):
     for name in sorted(enabled(user, flags)):
         if name == "create_presentation":
             entry = tool(name, "用 pptx-generator 制作可编辑 PPTX。slides 包括封面。每页用短标题，"
-                         "body 写一句结论，points、table、chart 三选一，长说明放 notes。图表用数字序列。",
+                         "body 最多 238 个字符只写结论，points、table、chart 三选一，长说明放 notes。"
+                         "若正文超长先拆成两页，不要改用 run_python 或脚本代替 PPT。图表用数字序列。",
                          dict(**common, slides=array(obj(PRESENTATION,["title"]),60)), ["title","slides"])
         elif name == "create_document":
             entry = tool(name, "用 minimax-docx 制作 Word DOCX。按章节提供标题、正文段落、要点或原生表格。"

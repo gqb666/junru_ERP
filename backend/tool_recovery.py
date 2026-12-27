@@ -60,6 +60,9 @@ def stops_scope(turn, job, code):
     # fallback instead of repairing the request.
     if job.name == "install_cli" and code == "CLI_FAILED":
         return False
+    if job.name in {"create_presentation", "create_document"} and code in {
+            "TASK_INPUT", "OUTPUT_INVALID", "JOB_FAILED", "INVALID_ARGUMENT"}:
+        return False
     if turn.scope_state.blocked or code in {"FORBIDDEN", "AMBIGUOUS", "STALE_VERSION",
                                             "CONFLICT", "SHOP_AUTH_REQUIRED", "CONNECTOR_STALE",
                                             "CONNECTOR_LOGIN_REQUIRED"}:
@@ -128,6 +131,9 @@ def readonly(name):
 def repairable(job,records):
     exc=job.error
     code=exc.code if isinstance(exc,Rule) else str(exc)
+    if job.name in {"create_presentation", "create_document"} and code in {
+            "TASK_INPUT", "OUTPUT_INVALID", "JOB_FAILED", "INVALID_ARGUMENT"}:
+        return repair_attempts(job.name,records)<MAX_REPAIR_ATTEMPTS
     if job.name in {"create_workbook","extend_workbook","draw_chart"} and code in {"WORKBOOK_LAYOUT","CHART_DATA","REPAIR_REQUIRED","OUTPUT_INVALID","INVALID_ARGUMENT"}:
         # These tools validate everything before saving.  A failed preflight
         # has no side effect, so the ReAct loop may ask the model to repair it.

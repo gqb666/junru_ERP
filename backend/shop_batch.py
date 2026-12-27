@@ -443,9 +443,13 @@ def calculate(turn,code,tables):
     with db.Session() as s:
         assert_rights(turn.verify(s),turn,turn.batch.tools,True)
     # Code never executes in the web process. The isolated worker has no network or credentials.
-    job=dict(action="python",entry="tables",code=code,data=[{k:t[k] for k in ("title","columns","rows")} for t in tables])
+    data=[{k:t[k] for k in ("title","columns","rows")} for t in tables]
     try:
-        raw=cloud.request(job)["stdout"]
+        from . import execution_profile, project_shell
+        result=(project_shell.require_inline_success(project_shell.run_inline(turn,code,data))
+                if execution_profile.vm_only()
+                else cloud.request(dict(action="python",entry="tables",code=code,data=data)))
+        raw=result["stdout"]
         raw=raw.strip()
         if raw.startswith("```") and raw.endswith("```"):
             raw=re.sub(r"^```(?:json)?\s*","",raw[:-3],flags=re.I)

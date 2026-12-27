@@ -1,5 +1,6 @@
 """Project shell transport and export verification. No host commands."""
 import base64
+import json
 import re
 import shlex
 import zlib
@@ -151,3 +152,43 @@ def run(turn,args,records):
         projects.event(s,row,"command",data|dict(command="Shell · "+title,output="在原会话中查看执行明细。"))
         trace(s,u,"执行项目 Shell",row.id,title)
     return data
+
+
+def run_inline(turn, code, data):
+    """Run model-authored Python in the shared execution VM.
+
+    This is the common path for execute_script and program file generation.
+    It deliberately uses the same persistent environment as project_shell so
+    installed packages and generated scripts are reusable across calls.
+    """
+    from . import ai_access, runtime_env
+    need(isinstance(code, str) and 1 <= len(code) <= 120000,
+         "脚本内容过长或为空。", 422, "TASK_INPUT")
+    with db.Session() as s:
+        user = turn.verify(s)
+        need(ai_access.permitted(user, "run_python"), "计算权限已变化。", 403)
+    wrapper = "import json,sys\ndata=json.load(sys.stdin)\n" + code
+    body = dict(
+        command="python3 .junru_inline.py",
+        files={".junru_inline.py": wrapper},
+        environment=runtime_env.environment_key(),
+        network=False,
+        input=data,
+        outputs=[],
+        repair=True,
+    )
+    encoded = base64.b64encode(zlib.compress(config.serialize(body).encode("utf8"), 3)).decode("ascii")
+    result = cloud.request(dict(action="shell", payload=encoded))
+    code_value = result.get("exit_code")
+    output = result.get("output", "")
+    need(type(code_value) is int and isinstance(output, str),
+         "未收到可核验的共享虚拟机回执。", 502, "JOB_FAILED")
+    return dict(stdout=output, output=output, engine="shared-vm", exit_code=code_value,
+                success=code_value == 0, installed=result.get("installed", []),
+                files=result.get("files", []))
+
+
+def require_inline_success(result):
+    need(result.get("success") is True,
+         "共享虚拟机脚本执行失败，请读取退出码和输出后修复并重跑。", 422, "JOB_FAILED")
+    return result
