@@ -132,7 +132,12 @@ def execute(turn,args,data):
         u=turn.verify(s)
         need(ai_access.permitted(u,"run_python"),"计算权限已变化。",403)
         if files:
-            need("create_workbook" in turn.allowed and ai_access.permitted(u,"create_workbook"),
+            # In the shared-VM profile native office tools are intentionally
+            # removed from the model catalog. Script-authored artifacts still
+            # need the member's personal-files grant, though. Gating on the
+            # removed create_workbook tool made every valid PNG/CSV/XLSX script
+            # look like an unknown side effect.
+            need(ai_access.permitted(u,"create_workbook"),
                  "当前任务没有个人文件权限。",403)
             with artifacts.LOCK:
                 try:

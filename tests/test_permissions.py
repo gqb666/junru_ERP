@@ -1,5 +1,5 @@
 """Table grants must hold for the UI's snapshot, direct actions, prior drafts and live MCP tokens."""
-from backend import db
+from backend import ai_access,db
 from backend.models import User,uid
 from backend.permissions import KEYS
 from test_business import order, inquiry
@@ -8,6 +8,17 @@ from test_identity import agent
 
 def all_levels(level,**exceptions):
     return {k:level for k in KEYS}|exceptions
+
+
+def test_file_outputs_follow_personal_files_grant(web):
+    """Verified script artifacts must not be rejected by a missing table key."""
+    with db.Session() as s:
+        owner=s.get(User,"U0")
+        manager=s.get(User,"B01")
+        assert ai_access.permitted(owner,"create_workbook")
+        assert ai_access.permitted(owner,"draw_chart")
+        assert ai_access.permitted(owner,"write_file")
+        assert ai_access.permitted(manager,"create_workbook")
 
 def apply(web,role,**patch):
     p=web.state()['permissions']

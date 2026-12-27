@@ -93,6 +93,13 @@ def permitted(u,tool):
     from . import agent_policy
     if agent_policy.full_access(u):
         return True
+    # File-producing tools are part of the ordinary personal-files grant.
+    # They are not business-table tools and therefore never acquire a key in
+    # TOOL_RIGHTS. Keep this check aligned with the files capability so a
+    # model-authored script can actually register its verified PNG/CSV/XLSX
+    # outputs instead of being frozen as an unknown side effect.
+    if tool in {"create_workbook", "draw_chart", "write_file"}:
+        return configured(u, "files")
     key=TOOL_RIGHTS.get(tool)
     if key in ("details","manager"):return permissions.access(u)[key]!="hidden"
     if key=="native":
