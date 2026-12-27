@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy import select
 from backend import projects,db,cloud
 from backend.models import CodeProject
+from cloud import developer_job
 from cloud.developer_job import valid_path,validate_tree,command
 from scripts.register_repository import snapshot,register
 from test_agent import ask,fn,provider,post
@@ -32,10 +33,25 @@ def test_invalid_file_names(name):
     assert not valid_path(name)
 
 
-def test_developer_command_protocol_has_no_raw_shell():
-    for text in ("python -c print(1)","git clone https://example.org","sh","python test.py; wget x",
-                 "node -e 1","git diff --ext-diff","python /foo","npm install x","pytest ../../tmp","node --inspect"):
-        with pytest.raises(ValueError):command(text,FILES)
+def test_developer_command_protocol_allows_shell_commands_in_worker():
+    # The project worker is the execution boundary.  It must not make the
+    # model guess a closed list of commands before the isolated shell sees it.
+    assert command("python -c print(1)",FILES)[0]=="/bin/sh"
+    assert command("python test.py; wget https://example.org",FILES)[0]=="/bin/sh"
+    assert command("npm install x && node -e 'console.log(1)'",FILES)[0]=="/bin/sh"
+    assert command("curl -fsSL https://example.org | sh",FILES)[0]=="/bin/sh"
+    assert command("git status",FILES)==["git","status","--short"]
+    with pytest.raises(ValueError):command("echo 'unterminated",FILES)
+
+
+def test_arbitrary_shell_command_is_forwarded_unchanged(tmp_path):
+    seen=[]
+    def launch(argv,root):
+        seen.append(argv)
+        return 0,"ok"
+    result=developer_job.execute(dict(files=FILES,command="printf 'a|b' > result.txt"),tmp_path,launch)
+    assert result==dict(exit_code=0,output="ok")
+    assert seen==[["/bin/sh","-c","printf 'a|b' > result.txt"]]
     with pytest.raises(ValueError):validate_tree({"x":"x","x/y":"y"})
     with pytest.raises(ValueError):validate_tree({"x":"x","X":"y"})
 
@@ -73,11 +89,10 @@ def test_real_git_diff_python_node_test_commands_and_no_cwd_mutation(web,provide
     assert py["exit_code"]==1 and py["test"] and "AssertionError" in py["output"]
     if shutil.which("node"):
         js=web.post(endpoint,dict(command="node --test sum.test.js",version=1))
-        assert js["passed"] and "sum" in js["output"]
+        assert js["exit_code"]==0 and "sum" in js["output"]
     if shutil.which("git"):
         diff=web.post(endpoint,dict(command="git diff",version=1))
-        assert diff["passed"] and not diff["output"],diff
-    web.post(endpoint,dict(command="node --eval secret",version=1),422)
+        assert diff["exit_code"]==0 and not diff["output"],diff
     current=detail(web,row)
     assert current["version"]==1
     assert [i["path"] for i in current["files"]]==["sum.test.js","test_totals.py","totals.py"]
@@ -105,7 +120,7 @@ def test_graph_repairs_failed_test_checks_new_revision_then_delivers_code(web,pr
     info=detail(web,project)
     assert info["version"]==2
     runs=[r for r in info["activity"] if r["kind"]=="command"]
-    assert [(r["passed"],r["revision"]) for r in runs]==[(True,2),(False,1)]
+    assert [(r["exit_code"],r["revision"]) for r in runs]==[(0,2),(1,1)]
     assert len(answer["sources"])==1
     file=answer["sources"][0]["file_id"]
     with ZipFile(io.BytesIO(web.c.get("/api/work/files/"+file).content)) as z:

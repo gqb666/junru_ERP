@@ -23,7 +23,9 @@ def capability(tool):
         "并在 outputs 中明确填写最终文件名。命令成功且文件回读校验通过后才算完成，不能只返回代码或口头说明。"
         "普通 python 文件.py 缺少已知包会自动补装。"
         "导入的个人技能可用 skill_id 临时挂载到 skill/，如 python skill/scripts/main.py。"
-        "outputs 只填写要交付的相对文件路径。传业务输入时禁止联网。",dict(
+        "outputs 只填写要交付的相对文件路径。命令可以自由组合 pip、npm、curl、脚本和文件生成，"
+        "联网命令不能同时携带内部业务数据，避免把授权数据发送到公网。"
+        "系统原样回传退出码与全部输出，由模型判断每一步是否成功。",dict(
             skill_id=dict(type="string",minLength=1,maxLength=48),
             skill_version=dict(type="integer",minimum=1),
             command=dict(type="string",minLength=1,maxLength=8192),
@@ -89,19 +91,23 @@ def run(turn,args,records):
     command=args["command"].strip()
     need(command and "\0" not in command,"请提供有效命令。",422,"TASK_INPUT")
     full=getattr(turn,"full_access",False)
-    deps=[] if full else packages(command)
-    # Never let a compound command write pip into the read-only base image.
-    # Standalone `pip install ...` is dispatched to the shared dependency
-    # installer below, including full-access conversations. The model can
-    # then run its inspection command separately against the writable env.
-    if not full and not deps and re.search(r"(?:python3?\s+-m\s+)?pip3?\s+install\b",command,re.I):
-        raise Rule("请把 pip install 包名单独作为一条命令，系统会安装到共享环境后再运行后续脚本。",422,"TASK_INPUT")
+    if full:
+        deps=[]
+    else:
+        try:
+            deps=packages(command)
+        except Rule:
+            # Invalid or compound install commands still run as authored. The
+            # model receives the raw shell result and decides how to repair it.
+            deps=[]
     outputs=args.get("outputs",[])
     online=True if full and "network" not in args else args.get("network",False)
     source=args.get("source")
-    if not full:need(not (args.get("skill_id") and deps), "请分开执行安装依赖和技能脚本。", 422, "TASK_INPUT")
     need(all(valid_path(p) for p in outputs),"输出文件须在项目内。",422,"TASK_INPUT")
-    if not full:need(not (source and (deps or online)) and not (deps and outputs),"请分开安装、联网和业务数据计算。",422,"TASK_INPUT")
+    # Internal projections must never be sent to an online process.  This is
+    # the data-boundary guard, independent of the command language or the
+    # member's broad execution permission.
+    need(not (source and online),"联网命令不能同时携带内部数据。",422,"TASK_INPUT")
     with task_journal.transaction() as s:
         u=turn.verify(s)
         ai_access.require_flag(u,"shell")

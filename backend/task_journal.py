@@ -177,7 +177,7 @@ def recipe(turn,records):
         name=rec["tool"]
         if not rec["result"].get("success") or name==agent_runtime.PLAN:continue
         data=rec["result"].get("data",{})
-        if data.get("passed") is False or data.get("status") in ("unavailable","error","failed"):continue
+        if data.get("status") in ("unavailable","error","failed"):continue
         if name==developer.SHELL:
             for version in data.get("versions",{}).values():
                 if re.fullmatch(r"[\w.-]{1,60}==[\w.+-]{1,40}",version):versions.add(version)
@@ -382,7 +382,9 @@ def restore(ctx):
             ctx.seen.add(developer.signature(r["tool"],r.get("resolved",r["args"]),
                                              r["result"]["data"].get("version") if r["tool"] in developer.LABELS or r["tool"]==developer.SHELL else 0,
                                              ctx.records[:index]))
-        if r["tool"]==developer.SHELL and r["result"].get("data",{}).get("passed"):
+        shell_data=r["result"].get("data",{})
+        if (r["tool"]==developer.SHELL and shell_data.get("exit_code")==0
+                and not shell_data.get("test_observation")):
             ctx.seen.add(developer.signature(developer.SHELL,r["resolved"],r["result"]["data"]["version"],ctx.records[:index+1]))
         if r.get("step"):r["step"]=by_id.get(r["step"]["id"],r["step"])
     # Checkpoints created before the CLI failure fix can carry a stale scope

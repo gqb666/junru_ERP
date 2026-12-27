@@ -411,6 +411,15 @@ async def invoke(turn,records,allow_tools,*,repairing=False,retry_length=False):
         # incomplete first call has not produced usable evidence.
         elif (timeout or exc.code in ("CONTEXT_LIMIT","OUTPUT_LIMIT","MODEL_PACKET_LIMIT")) and (not native_call or records):
             if content.has_prose:yield "reset",None
+            # Once the graph has deliberately switched to ``final_only``
+            # (for example after the 60-call execution budget), another model
+            # retry cannot add evidence and can leave a detached task in
+            # ``running`` for a further provider timeout.  Fall back to the
+            # verified records immediately so the task is journaled as
+            # paused/incomplete and can be reopened from the conversation.
+            if timeout and turn.window.final_only:
+                yield "format_error", "MODEL_TIMEOUT"
+                return
             # Timeouts and capacity failures share a single compact retry for this
             # step. The graph meters it normally and reserves the last request for facts.
             if not retry_length and turn.requests<MAX_REQUESTS and (records or not turn.allowed or turn.requests<MAX_REQUESTS-1):

@@ -101,6 +101,15 @@ async def authorize(state: ChatState, runtime: Runtime[TurnContext]):
 
 def proposed_call(turn,value,allowed):
     from . import execution_profile
+    # Checkpoints and provider context can contain the pre-VM
+    # ``project_command`` name even after a turn has been granted only the
+    # shared ``project_shell`` capability.  Normalize that compatibility call
+    # before authorization so one stale tool name does not consume a model
+    # retry or terminate an otherwise recoverable task.
+    if (isinstance(value, dict) and value.get("name") == "project_command"
+            and "project_command" not in turn.allowed
+            and "project_shell" in turn.allowed):
+        value = value | {"name": "project_shell"}
     if execution_profile.vm_only() and isinstance(value, dict) and value.get("name") in {
             "create_presentation", "create_document", "create_workbook", "draw_chart",
             "run_python", "run_skill_script"}:

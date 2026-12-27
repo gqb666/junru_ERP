@@ -54,9 +54,9 @@ def receipts(turn,records):
         if name in (developer.CLI,developer.SHELL):
             if data.get("version")!=turn.project_version:continue
             if name==developer.CLI and data.get("test"):
-                if data.get("passed"):result.add("tests")
+                if data.get("exit_code")==0 and not data.get("test_observation"):result.add("tests")
                 else:result.discard("tests")
-            if name==developer.CLI and not data.get("passed"):
+            if name==developer.CLI and (data.get("exit_code")!=0 or data.get("test_observation")):
                 result.discard("tool/"+name)
                 continue
             if name==developer.SHELL:result.add("tool/"+developer.CLI)

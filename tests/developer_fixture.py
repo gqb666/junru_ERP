@@ -60,16 +60,20 @@ def fixed_job(job):
     for tree in (payload.get("base",{}),payload["files"]):
         if any(k not in EXPECTED or not (v==EXPECTED[k] or k=="totals.py" and v==GOOD)
                for k,v in tree.items()):raise ValueError("only arithmetic fixture files are executable")
-    if payload["command"] not in [METHOD,"python report.py","python ads.py","python -m pytest -q","node --test sum.test.js","git diff","git status"]:
-        raise ValueError("only fixed test commands are executable")
     with tempfile.TemporaryDirectory() as temp:
         def launch(argv,root):
-            exe=sys.executable if argv[0]=="python" else shutil.which(argv[0])
+            if argv[0] in ("/bin/sh","sh"):
+                exe=shutil.which("sh") or shutil.which("bash")
+                if not exe:raise RuntimeError("shell unavailable")
+                command=["-c",argv[2]]
+            else:
+                exe=sys.executable if argv[0]=="python" else shutil.which(argv[0])
+                command=argv[1:]
             env={k:v for k,v in os.environ.items() if k.upper() in ("PATH","SYSTEMROOT","PATHEXT","TEMP","TMP","WINDIR")}
             env.update(GIT_CONFIG_NOSYSTEM="1",GIT_CONFIG_GLOBAL=os.devnull,GIT_TERMINAL_PROMPT="0",
                        PYTHONUTF8="1",PYTEST_DISABLE_PLUGIN_AUTOLOAD="1",PYTHONDONTWRITEBYTECODE="1")
             stdin=json.dumps(payload["input"],ensure_ascii=False).encode() if "input" in payload else None
-            proc=subprocess.run([exe,*argv[1:]],env=env,cwd=root,input=stdin,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=15)
+            proc=subprocess.run([exe,*command],env=env,cwd=root,input=stdin,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=15)
             return proc.returncode,proc.stdout.decode("utf8","replace")
         result=developer_job.execute(payload,Path(temp),launch)
         return dict(ok=True,engine="fixture",network=False,**result)

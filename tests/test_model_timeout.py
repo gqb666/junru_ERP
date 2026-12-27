@@ -232,3 +232,15 @@ def test_repeated_timeout_shows_execution_not_buyer_tables(web,platform,provider
     assert "云海采购" not in text and len(text)<400
     inspected=[x for x in result["steps"] if x.get("inspect")]
     assert len(inspected)==1 and inspected[0]["tool"]=="batch_shop_data"
+
+
+def test_call_budget_final_timeout_falls_back_without_an_extra_provider_wait(web,platform,provider,monkeypatch):
+    """After the tool budget is exhausted, a final model timeout must save facts immediately."""
+    monkeypatch.setattr(agent_flow,"MAX_CALLS",1)
+    provider.reply(fn("cash_summary",month="2027-09"))
+    provider.reply(chat_model.model_timeout())
+    provider.reply("这次答复不应再次请求模型。")
+    result=ask(web,"查询九月回款")
+    assert result["type"]=="done"
+    assert len(provider.requests)==2
+    assert "按到账日" in result["body"]

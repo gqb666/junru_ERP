@@ -104,8 +104,9 @@ def configure(s,u,turn,key,flags):
                 path=path,op=dict(type="string",enum=["create","write","replace","delete"]),
                 digest=dict(type="string",maxLength=20),content=body,before=body),required=["path","op"],
                 additionalProperties=False))),["files"]),
-        CLI:tool(CLI,"在当前项目运行命令。可用 "+"、".join(projects.COMMANDS)+"。可传 source 将授权的业务数据作为标准输入。",
-            dict(command=dict(type="string",minLength=1,maxLength=512),
+        CLI:tool(CLI,"在当前项目隔离环境运行任意 Shell 命令。命令可使用管道、重定向、curl、npm、Python、Node 及项目内脚本。"
+            "执行结果原样返回，由你根据退出码、标准输出和错误决定是否修复、重试或结束。可传 source 将授权的业务数据作为标准输入。",
+            dict(command=dict(type="string",minLength=1,maxLength=8192),
                  source=dict(type="string",enum=["results",*agent_data.sources(turn)]),
                  as_tables=dict(type="boolean",description="将脚本打印的 JSON 表列表校验并交给后续工具"),
                  primary_table=dict(type="string",maxLength=31),
@@ -148,7 +149,8 @@ def run(turn,name,args,records):
         else:need(not args.get("tables") and not args.get("columns"),"请选择命令的数据来源。",422,"TASK_INPUT")
         data=projects.terminal(turn.verify,key,turn.project_version,args["command"],stdin)
         if data["test"]:turn.task.expect("tests","通过当前版本的测试")
-        if data["passed"] and args.get("as_tables"):
+        observed_ok=data.get("exit_code")==0 and not data.get("test_observation")
+        if observed_ok and args.get("as_tables"):
             from . import programs,shop_batch
             try:
                 tables=shop_batch.parse_tables(json.loads(data["output"]))
@@ -161,10 +163,14 @@ def run(turn,name,args,records):
             programs.stage_tables(turn,tables,focus)
             data.update(output="",tables=shop_batch.preview(tables,0,6))
             data["summary"]+=f" · 已核对 {len(tables)} 张表"
-        if not data["passed"] and data["test"]:
+        if not observed_ok and data["test"]:
             data["next"]="请核对失败的用例和报错位置，修改后重新测试。"
         if len(data["output"])>16000:
             data["output"]=data["output"][:6000]+"\n…\n"+data["output"][-10000:]
+        # Keep the compatibility receipt in the project activity log, while
+        # the model receives only the raw exit code, output and test
+        # observation and decides whether another repair is needed.
+        data.pop("passed",None)
         return data
     if name==BROWSE:
         with db.Session() as s:

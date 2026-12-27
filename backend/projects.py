@@ -193,12 +193,10 @@ def archive(row):
 def launch(row,text,stdin=None):
     files=task_journal.unseal(row.tree)
     try:argv=command(text,files)
-    except ValueError:raise Rule("请检查命令或文件名。可用命令包括 "+"、".join(COMMANDS)+"。",422,"TASK_INPUT") from None
+    except ValueError:raise Rule("命令无法解析，请检查引号和命令内容后重试。",422,"TASK_INPUT") from None
     job=dict(files=files,command=text)
     if argv[0]=="git":job["base"]=task_journal.unseal(row.original)
     if stdin is not None:
-        need(argv[0] in ("python","node") and len(argv)>=2 and argv[1] in files,
-             "请把业务输入交给项目中的 Python 或 Node 脚本。",422,"TASK_INPUT")
         job["input"]=stdin
     raw=config.serialize(job).encode("utf8")
     need(len(raw)<24*1024*1024,"请仅选择本次脚本需要的表和列。",422,"TASK_INPUT")
@@ -211,9 +209,14 @@ def launch(row,text,stdin=None):
     output=re.sub(r"\x1b\[[\d;]*[A-Za-z]","",result["output"])
     testing=argv[:3] in (["python","-m","unittest"],["python","-m","pytest"]) or argv[:2]==["node","--test"]
     zero=testing and bool(re.search(r"\bRan 0 tests?\b|\bno tests ran\b|^# tests 0\b",output,re.M))
-    passed=code==0 and not zero
-    return dict(summary=("未发现测试用例" if zero else f"退出码 {code}")+" · "+text[:65],
-                output=output[:60000],exit_code=code,command=text,passed=passed,test=testing,version=row.version)
+    result=dict(summary=("未发现测试用例" if zero else f"退出码 {code}")+" · "+text[:65],
+                output=output[:60000],exit_code=code,command=text,
+                # Keep the receipt field used by the graph's delivery checks
+                # while allowing arbitrary shell commands.  A non-test
+                # command is considered passed when its process exits zero.
+                passed=code==0 and not zero,test=testing,version=row.version)
+    if zero:result["test_observation"]="没有发现测试用例"
+    return result
 
 
 def terminal(user,key,version,text,stdin=None):

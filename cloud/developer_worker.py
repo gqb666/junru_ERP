@@ -74,6 +74,11 @@ def launch(argv,root,deadline,input_bytes=None):
     elif argv[0]=="node":
         env.update(LD_LIBRARY_PATH=str(RUNTIME/"node"),NODE_DISABLE_COLORS="1")
         command=[str(RUNTIME/"node"/"node"),"--max-old-space-size=80",*argv[1:]]
+    elif argv[0] in ("/bin/sh", "sh") and len(argv)==3 and argv[1]=="-c":
+        # The project tool deliberately accepts arbitrary shell syntax.  It
+        # still runs in this disposable worker with the same UID, limits and
+        # networkless environment as the interpreter fast paths above.
+        command=["/bin/sh","-c",argv[2]]
     else:raise ValueError("unknown interpreter")
     # An unlinked, per-command file on tmpfs avoids a blocked input pipe
     # and keeps the selected rows outside the persistent project copy.

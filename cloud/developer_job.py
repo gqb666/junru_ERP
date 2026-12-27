@@ -18,8 +18,11 @@ PRIVATE=(".pem",".pfx",".key",".kdbx",".p12",".keystore",".protected",".sqlite",
          ".cert",".crt",".jks",".kdb",".gpg",".secrets",".credentials",".exe",".dll",".so",".pyc")
 UNSAFE=re.compile(r'[\x00-\x1f\x7f\\:*?"<>|]')
 RESERVED=re.compile(r'^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$|^git~[0-9]+$',re.I)
-COMMANDS=("git status","git diff","git log","git ls-files","python -m unittest","python -m pytest",
-          "python -m compileall","python main.py","node --check index.js","node --test","node index.js")
+# Kept as a small capability label for old API clients.  The developer tool no
+# longer presents a closed command list to the model.  Commands are executed
+# inside the disposable project worker, so shell syntax such as pipes,
+# redirects, npm, curl and package scripts is available there as well.
+COMMANDS=("任意 Shell 命令",)
 
 
 def valid_path(name):
@@ -53,9 +56,14 @@ def validate_tree(files):
 
 
 def command(text,files):
-    if not isinstance(text,str) or not 0<len(text)<=512 or re.search(r"[\x00-\x1f;&|<>$\\\x60]",text):
+    if not isinstance(text,str) or not 0<len(text)<=8192 or "\x00" in text:
         raise ValueError("invalid command")
-    args=shlex.split(text)
+    # Keep argv for the legacy Git/Python/Node fast path.  It preserves the
+    # protected Git baseline and the test runtime, while all other commands
+    # are handed to /bin/sh unchanged.  In particular, never reject shell
+    # operators before the isolated worker gets to see them.
+    try:args=shlex.split(text)
+    except ValueError:raise ValueError("invalid command") from None
     if not args:raise ValueError("empty command")
     args[0]="python" if args[0]=="python3" else args[0]
     if args[0]=="git":
@@ -76,7 +84,7 @@ def command(text,files):
         if args[1:2]==["--test"] and all(js(p) for p in args[2:]):return args
         if len(args)==3 and args[1]=="--check" and js(args[2]):return args
         if len(args)>=2 and js(args[1]):return args
-    raise ValueError("unsupported command")
+    return ["/bin/sh","-c",text]
 
 
 def write(root,files):

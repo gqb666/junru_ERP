@@ -170,7 +170,8 @@ def stage_title(batch,default,en=False):
         if en:return "Reviewing outstanding tasks" if missing else "Combining team results"
         return "核对剩余分工" if missing else "汇总协作结果"
     if tools=={"project_command"}:
-        if not pages[-1].get("passed"):return "Reviewing the failure" if en else "定位执行失败原因"
+        observed_ok=pages[-1].get("exit_code")==0 and not pages[-1].get("test_observation")
+        if not observed_ok:return "Reviewing the failure" if en else "定位执行失败原因"
         return "Checking test results" if en else "核对测试结果" if pages[-1].get("test") else "核对命令输出"
     if len(tools)==1:
         operation={"project_files":("查看项目内容","Reviewing the project"),"project_edit":("核对代码改动","Checking changes"),

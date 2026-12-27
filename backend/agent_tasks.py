@@ -19,7 +19,7 @@ def results(records,*,queries_only=False):
         if not result.get("success") or "data" not in result:continue
         if name in WRITES|{"task_plan","execute_script","inspect_tables","prepare_business_draft","remember_preference",
                             "search_capabilities","batch_read_tools","project_edit","project_export","project_files"}:continue
-        if name=="project_command" and (queries_only or not result["data"].get("passed")):continue
+        if name=="project_command" and queries_only:continue
         if name=="project_shell" and queries_only:continue
         if name=="delegate_tasks":
             for work in result["data"].get("assignments",()):
@@ -48,6 +48,10 @@ def outstanding(turn,records):
     batch=turn.batch
     if not records:return ""
     last=records[-1]
+    if last.get("tool")=="project_command":
+        data=last.get("result",{}).get("data",{})
+        if data.get("exit_code")!=0 or data.get("test_observation"):
+            return "上次项目命令未通过。请根据原始退出码和输出修正命令或项目文件后重新运行。"
     if (last.get("repairable") and not last["result"].get("success") and "code" in last["args"]
             and last["tool"] in ("batch_shop_data","run_python") and not (batch and batch.exported)):
         return "上次计算未通过。根据错误修正脚本，复用已取数据。"
