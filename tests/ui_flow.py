@@ -5,6 +5,7 @@ Requires Node, Playwright, and Chrome or Playwright Chromium. The test creates a
 SQLite workspace and a loopback HTTP fixture for the user-supplied model API.
 """
 import argparse
+import base64
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -17,6 +18,7 @@ import sys
 import tempfile
 import threading
 import time
+import zlib
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -776,6 +778,16 @@ def main():
         if args.roles:
             from backend import cloud
             def test_compute(task):
+                if args.agents and task.get("action")=="shell":
+                    # The production VM transport receives a compressed job
+                    # envelope instead of the removed cloud-python payload.
+                    request=json.loads(zlib.decompress(base64.b64decode(task["payload"])))
+                    script=request["files"][".junru_inline.py"]
+                    output=subprocess.run([sys.executable,"-IBS","-X","utf8","-c",script],
+                        input=json.dumps(request["input"],ensure_ascii=False).encode(),
+                        capture_output=True,timeout=10)
+                    return dict(exit_code=output.returncode,output=output.stdout.decode(),
+                                files=[],stderr=output.stderr.decode(),success=output.returncode==0)
                 if args.agents and task.get("action")=="project":
                     from developer_fixture import fixed_job
                     return fixed_job(task)
