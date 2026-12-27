@@ -174,6 +174,13 @@ def test_shell_failing_after_success_is_not_accepted(web,provider,monkeypatch):
     assert tasks(web)[0]["status"]=="incomplete"
 
 
+def test_shell_detects_pip_failure_hidden_by_pipeline():
+    from backend import project_shell
+    output="pip 24.0\\nERROR: Could not install packages due to an OSError: [Errno 30] Read-only file system"
+    assert project_shell.masked_pip_failure("python3 -m pip install python-docx 2>&1 | tail -5",output)
+    assert not project_shell.masked_pip_failure("python3 report.py | tail -5",output)
+
+
 def test_package_and_public_address_constraints(monkeypatch):
     from backend import web_tools
     from cloud import https_relay
