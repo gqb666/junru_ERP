@@ -29,6 +29,7 @@ from .models import Workspace
 
 KIND="chat_turn"
 RUNNING=set()
+DETACHED_RUNS={}
 
 def context(s,req,shop=False):
     from .workflows import Identity
@@ -1195,6 +1196,74 @@ class ChatStream(StreamingResponse):
             await asyncio.gather(task,return_exceptions=True)
 
 
+class DetachedChatStream(StreamingResponse):
+    """Stream a server-owned run without coupling its lifetime to the browser.
+
+    A browser tab is only a view of a task. If its HTTP reader is cancelled,
+    the producer keeps running and the task journal remains authoritative.
+    Explicit cancellation goes through ``/tasks/{id}/cancel`` instead.
+    """
+    interval=15
+
+    def __init__(self, turn):
+        self.queue=asyncio.Queue()
+        self.connected=True
+        self.turn=turn
+        super().__init__(self._body(),media_type="text/event-stream",
+                         headers={"X-Accel-Buffering":"no",
+                                  "X-Junru-Session-ID":turn.thread,
+                                  "X-Junru-Task-ID":turn.archive.key})
+
+    async def produce(self):
+        try:
+            async for frame in generate(self.turn):
+                if self.connected:
+                    await self.queue.put(frame)
+        finally:
+            # A disconnected client has no consumer, but the sentinel keeps a
+            # normal response from waiting forever if the stream is still open.
+            await self.queue.put(None)
+            DETACHED_RUNS.pop(self.turn.run_key,None)
+
+    async def _body(self):
+        while True:
+            frame=await self.queue.get()
+            if frame is None:return
+            yield frame
+
+    async def stream_response(self, send):
+        lock=asyncio.Lock()
+        clock=asyncio.get_running_loop().time
+        last=clock()
+        async def write(message):
+            nonlocal last
+            async with lock:
+                await send(message)
+                last=clock()
+        async def ping():
+            while True:
+                await asyncio.sleep(self.interval)
+                if clock()-last>=self.interval:
+                    await write({"type":"http.response.body","body":b": keep-alive\n\n","more_body":True})
+        producer=asyncio.create_task(self.produce())
+        DETACHED_RUNS[self.turn.run_key]=producer
+        task=asyncio.create_task(ping())
+        try:
+            await send({"type":"http.response.start","status":self.status_code,"headers":self.raw_headers})
+            async for frame in self._body():
+                await write({"type":"http.response.body","body":frame.encode(),"more_body":True})
+            await write({"type":"http.response.body","body":b"","more_body":False})
+        except BaseException:
+            # Do not cancel producer. The task journal and final artifact are
+            # still needed after a tab closes or a proxy drops the connection.
+            self.connected=False
+        finally:
+            task.cancel()
+            await asyncio.gather(task,return_exceptions=True)
+            if producer.done():
+                DETACHED_RUNS.pop(self.turn.run_key,None)
+
+
 async def send(req,d,shop=False):
     def start():
         with db.Session() as s:
@@ -1202,5 +1271,5 @@ async def send(req,d,shop=False):
                 return task_journal.continue_approval(s,req,d,shop)
             return prepare(s,req,d,shop)
     turn=await anyio.to_thread.run_sync(start)
-    need(turn.run_key not in RUNNING,"上一条回复仍在生成，请稍后再试",409)
-    return ChatStream(generate(turn),media_type="text/event-stream",headers={"X-Accel-Buffering":"no","X-Junru-Session-ID":turn.thread,"X-Junru-Task-ID":turn.archive.key})
+    need(turn.run_key not in RUNNING and turn.run_key not in DETACHED_RUNS,"上一条回复仍在生成，请稍后再试",409)
+    return DetachedChatStream(turn)

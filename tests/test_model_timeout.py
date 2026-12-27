@@ -169,6 +169,31 @@ def test_keepalive_during_long_model_wait_does_not_invent_progress():
     asyncio.run(run())
 
 
+def test_browser_disconnect_does_not_cancel_detached_task(monkeypatch):
+    from types import SimpleNamespace
+    from backend import chat
+
+    finished=asyncio.Event()
+    async def produce(_turn):
+        yield "data: first\n\n"
+        await asyncio.sleep(.02)
+        finished.set()
+        yield "data: done\n\n"
+
+    monkeypatch.setattr(chat, "generate", produce)
+    turn=SimpleNamespace(run_key="detached-test",thread="a"*32,archive=SimpleNamespace(key="b"*32))
+    response=chat.DetachedChatStream(turn)
+    async def send(message):
+        if message.get("body",b"").startswith(b"data: first"):
+            raise RuntimeError("browser closed")
+    async def run():
+        await response.stream_response(send)
+        await asyncio.wait_for(finished.wait(),1)
+        await asyncio.sleep(.02)
+    asyncio.run(run())
+    assert "detached-test" not in chat.DETACHED_RUNS
+
+
 def test_repeated_timeout_shows_execution_not_buyer_tables(web,platform,provider):
     allow3(web)
     provider.reply(*(fn("shop_1688_inquiry_details",store="君如",date=f"2026-11-0{i}") for i in range(1,5)))

@@ -568,9 +568,7 @@ async def resume(key:str,req:Request,d:dict):
                            access_mode=d.get("access_mode", "ask"))
     turn=await anyio.to_thread.run_sync(load)
     need(turn.run_key not in chat.RUNNING,"该智能体有任务正在运行。",409)
-    return chat.ChatStream(chat.generate(turn),media_type="text/event-stream",
-                           headers={"X-Accel-Buffering":"no","X-Junru-Session-ID":turn.thread,
-                                    "X-Junru-Task-ID":turn.archive.key})
+    return chat.DetachedChatStream(turn)
 
 
 @router.post("/{key}/cancel")
@@ -578,7 +576,7 @@ def cancel(key:str,req:Request,d:dict):
     only(d,("version",))
     with db.write() as (s,_):
         u,row=visible(s,req,key)
-        need(row.version==d.get("version") and row.state in ("paused","image","blocked","incomplete","approval"),
+        need((d.get("version") is None or row.version==d.get("version")) and row.state in ("running","paused","image","blocked","incomplete","approval"),
              "任务状态已变化，请刷新。",409)
         row.state="cancelled"
         row.version+=1

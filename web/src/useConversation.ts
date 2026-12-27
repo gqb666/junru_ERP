@@ -403,7 +403,12 @@ function useChannel(shop:boolean){
    return true
   }catch(e){notice(asMsg(e),true)}
  }
- return {profile,folder,project,chooseProject,active,decline,supplement,threads,current,error,fetching,locked,selected,attempt,busy,select,history:()=>load('refresh'),deleteThread,send,accessMode,chooseAccess,stop:()=>controller.current?.abort()}
+ async function stop(){
+  const task=attempt?.taskId
+  if(task){try{await api('tasks/'+task+'/cancel',{})}catch{/* the stream may already have ended */}}
+  controller.current?.abort()
+ }
+ return {profile,folder,project,chooseProject,active,decline,supplement,threads,current,error,fetching,locked,selected,attempt,busy,select,history:()=>load('refresh'),deleteThread,send,accessMode,chooseAccess,stop}
 }
 
 type Room=ReturnType<typeof useChannel>
