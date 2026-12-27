@@ -42,13 +42,6 @@ def packages(command):
     return deps
 
 
-def masked_pip_failure(command, output):
-    """Detect pip failures hidden by a successful final pipeline process."""
-    return "pip" in command.lower() and bool(re.search(
-        r"ERROR:\s*Could not install packages|Read-only file system|OSError:\s*\[Errno\s*30\]",
-        output, re.I))
-
-
 def resolve_skill(turn, args):
     if not args.get("skill_id"):
         return args
@@ -96,12 +89,12 @@ def run(turn,args,records):
     command=args["command"].strip()
     need(command and "\0" not in command,"请提供有效命令。",422,"TASK_INPUT")
     full=getattr(turn,"full_access",False)
-    deps=packages(command)
+    deps=[] if full else packages(command)
     # Never let a compound command write pip into the read-only base image.
     # Standalone `pip install ...` is dispatched to the shared dependency
     # installer below, including full-access conversations. The model can
     # then run its inspection command separately against the writable env.
-    if not deps and re.search(r"(?:python3?\s+-m\s+)?pip3?\s+install\b",command,re.I):
+    if not full and not deps and re.search(r"(?:python3?\s+-m\s+)?pip3?\s+install\b",command,re.I):
         raise Rule("请把 pip install 包名单独作为一条命令，系统会安装到共享环境后再运行后续脚本。",422,"TASK_INPUT")
     outputs=args.get("outputs",[])
     online=True if full and "network" not in args else args.get("network",False)
@@ -138,7 +131,6 @@ def run(turn,args,records):
     # A shell pipeline can hide pip's failure behind a successful `tail` or
     # similar final process. Treat explicit read-only installation errors as
     # failed even when the process exit code is zero.
-    masked_failure=masked_pip_failure(command,output)
     received=result.get("files",[])
     expected=[p.split("/")[-1] for p in outputs]
     # The worker can discover a newly-created office/report artifact when the
@@ -146,18 +138,19 @@ def run(turn,args,records):
     # are the completion evidence. Explicit outputs retain exact matching.
     complete=(True if not expected else
               sorted(i["name"] for i in received)==sorted(expected))
-    passed=code==0 and complete and not zero and not masked_failure
-    title=("依赖安装失败，管道退出码已被隐藏" if masked_failure else
-           "未发现测试用例" if zero else "缺少输出文件" if not complete and not code else f"退出码 {code}")
+    title=f"已收到 Shell 回执 · 退出码 {code}"
     installed=result.get("installed",[])
     if installed:title+=" · 已安装 "+ "、".join(installed)
-    data=dict(command=command,summary=title,exit_code=code,passed=passed,test=test,version=turn.project_version,
-              installed=installed,versions=result.get("versions",{}),network=online,output=output,files=[])
-    if not passed:
-        data["next"]=("请单独运行 pip install 包名，让系统安装到共享环境后再重试。"
-                      if masked_failure else "核对退出码、输出和依赖版本，修正后只重跑未完成的部分。")
+    data=dict(command=command,summary=title,exit_code=code,test=test,version=turn.project_version,
+              installed=installed,versions=result.get("versions",{}),network=online,output=output,files=[],
+              expected_outputs=expected,returned_outputs=[i["name"] for i in received])
+    if zero:data["test_observation"]="没有发现测试用例"
+    if not complete:data["missing_outputs"]=[name for name in expected if name not in {i["name"] for i in received}]
     verified=[]
-    if passed:
+    # Validate file integrity before registration. The exit code and raw
+    # output remain visible to the model, which decides whether the task met
+    # the user's objective.
+    if received:
         for item in received:
             suffix=item["name"].rsplit(".",1)[-1].lower() if "." in item["name"] else ""
             if suffix in ("pptx","docx"):

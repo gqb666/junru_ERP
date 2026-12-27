@@ -165,8 +165,7 @@ def before_record(turn, job):
 def after_record(ctx, job, result):
     # A lazy project bind or a successful edit can update the version.
     # Bind a command's second signature to the newly installed packages too.
-    if (job.name == developer.SHELL and result.get("success")
-            and result.get("data", {}).get("passed")):
+    if job.name == developer.SHELL and result.get("success"):
         ctx.seen.add(signature(ctx, job.name, job.args))
 
 

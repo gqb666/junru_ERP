@@ -53,10 +53,10 @@ def receipts(turn,records):
             continue
         if name in (developer.CLI,developer.SHELL):
             if data.get("version")!=turn.project_version:continue
-            if data.get("test"):
+            if name==developer.CLI and data.get("test"):
                 if data.get("passed"):result.add("tests")
                 else:result.discard("tests")
-            if not data.get("passed"):
+            if name==developer.CLI and not data.get("passed"):
                 result.discard("tool/"+name)
                 continue
             if name==developer.SHELL:result.add("tool/"+developer.CLI)
@@ -355,7 +355,7 @@ def parameters(name,args):
 def summary(name,data):
     if name==developer.SHELL:return data
     if name in discovery.LABELS:return data
-    return {k:data[k] for k in ("summary","characters","truncated","engine","version","exit_code","passed") if k in data}
+    return {k:data[k] for k in ("summary","characters","truncated","engine","version","exit_code","status") if k in data}
 
 
 # Provider modules register their executors once, next to their validators and

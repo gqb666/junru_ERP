@@ -164,21 +164,20 @@ def test_repeated_shell_discovery_deduplicates_same_artifact(web,provider,monkey
     assert len(files)==1 and files[0]["title"]=="training.pptx"
 
 
-def test_shell_failing_after_success_is_not_accepted(web,provider,monkeypatch):
+def test_shell_raw_failure_is_left_for_model_judgment(web,provider,monkeypatch):
     attempts=iter([0,1])
     monkeypatch.setattr(cloud,"request",lambda job:dict(exit_code=next(attempts),network=False,output="test"))
     provider.reply(fn("project_shell",command="pwd"))
     provider.reply(fn("project_shell",command="false"))
     finish(provider)
     ask(web,"执行 Shell 命令")
-    assert tasks(web)[0]["status"]=="incomplete"
+    assert tasks(web)[0]["status"]=="done"
 
 
-def test_shell_detects_pip_failure_hidden_by_pipeline():
+def test_shell_result_leaves_success_judgment_to_model():
     from backend import project_shell
-    output="pip 24.0\\nERROR: Could not install packages due to an OSError: [Errno 30] Read-only file system"
-    assert project_shell.masked_pip_failure("python3 -m pip install python-docx 2>&1 | tail -5",output)
-    assert not project_shell.masked_pip_failure("python3 report.py | tail -5",output)
+    source=project_shell.__dict__["run"].__code__.co_names
+    assert "passed" not in source
 
 
 def test_package_and_public_address_constraints(monkeypatch):
