@@ -111,7 +111,11 @@ def run(turn, name, args):
     if code:
         if name == "run_cli" and expected_network and code in (124, 125):
             turn.unknown_effect = True
-        raise Rule(f"CLI 退出码 {code}。完整原始输出见 raw。", 422, "CLI_FAILED", raw=response)
+        message = f"CLI 退出码 {code}。完整原始输出见 raw。"
+        if name == "install_cli" and "未提供 CLI 命令" in output:
+            message = ("这个包是 Python 或 npm 库，不是可执行 CLI，不能用 install_cli 安装。"
+                       "如果任务是制作 PPT 或 Word，请直接调用当前已提供的 create_presentation 或 create_document。")
+        raise Rule(message, 422, "CLI_FAILED", raw=response)
     with task_journal.transaction() as s:
         user = turn.verify(s)
         ai_access.require_flag(user, "install_cli")

@@ -183,6 +183,21 @@ def test_invalid_package_is_editable_error_and_never_dispatched(web, provider, c
     ask(web,"安装 CLI",access_mode="full")
     assert not cli_jobs and not provider.facts()[0]["success"]
 
+
+def test_library_install_failure_points_to_native_office_tools(monkeypatch):
+    from types import SimpleNamespace
+    from backend import workspace_cli
+    from backend.core import Rule
+
+    monkeypatch.setattr(workspace_cli, "prepare", lambda turn, name, args: {"cli": "install"})
+    monkeypatch.setattr(workspace_cli.cloud, "request", lambda job: {
+        "engine": "cli", "network": True, "exit_code": 1,
+        "output": "此包未提供 CLI 命令。请使用提供控制台入口的发行包。",
+    })
+    with pytest.raises(Rule) as error:
+        workspace_cli.run(SimpleNamespace(unknown_effect=False), "install_cli", {})
+    assert "create_presentation" in error.value.message
+
 def test_skill_and_cli_listing_after_mutation_is_fresh(web, provider, cli_jobs):
     provider.reply(fn("read_skill_file"))
     provider.reply(fn("import_skill", markdown="# 验收技能\n整理项目验收单。"))

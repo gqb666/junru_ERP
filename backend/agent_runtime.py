@@ -205,6 +205,10 @@ def prompt(turn):
     if SCRIPT in task.capabilities:
         if task.tables:parts.append("脚本结果表定义："+config.serialize([dict(title=t["title"],columns=t["columns"],count=len(t["rows"])) for t in task.tables]))
     elif "compute" in task.required:parts.append("当前未获脚本执行能力，需说明尚未执行。")
+    if "create_presentation" in task.capabilities:
+        parts.append("当前已提供原生 create_presentation，可直接生成可编辑 PPTX。制作培训课件、汇报或演示文稿时优先调用它，不要通过 project_shell、pip 或 install_cli 安装 python-pptx。")
+    if "create_document" in task.capabilities:
+        parts.append("当前已提供原生 create_document，可直接生成可编辑 Word。制作文档时优先调用它，不要通过 project_shell、pip 或 install_cli 安装文档库。")
     if task.required:parts.append("本次必须取得的执行回执："+config.serialize(task.required))
     return "\n".join(parts)
 
