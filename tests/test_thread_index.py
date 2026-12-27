@@ -107,6 +107,40 @@ def test_paused_first_turn_has_one_title_and_keeps_its_results(web, provider):
     assert [v["tool"] for v in provider.facts()] == ["cash_summary"]
 
 
+def test_paused_followup_stays_in_sidebar_after_browser_resume(web, provider):
+    provider.reply("第一轮已完成。")
+    first=ask(web,"先建立一个会话")
+    provider.reply(fn("cash_summary",month="2027-09"))
+    provider.reply(Rule("模型响应超时", 504))
+    assert post(web,"继续核对九月回款",thread_id=first["thread_id"])[-1]["type"]=="error"
+    row,=[item for item in entries(web) if item["id"]==first["thread_id"]]
+    assert row["pending"]=="paused"
+    pending=web.c.get("/api/chat/history",params={"thread":first["thread_id"],"pending":"1"}).json()["threads"]
+    assert pending and pending[0]["pending"]["question"]=="继续核对九月回款"
+
+
+def test_running_task_stays_visible_and_reopens_after_browser_reload(web, provider):
+    """A disconnected browser must still find the server-owned running task."""
+    from test_langgraph import prepare
+    from backend import task_journal
+
+    turn = prepare(web, "后台执行中的任务")
+    task_journal.start(turn)
+    try:
+        row, = [item for item in entries(web) if item["id"] == turn.thread]
+        assert row["pending"] == "running"
+        pending = web.c.get("/api/chat/history", params={"thread": turn.thread, "pending": "1"})
+        pending.raise_for_status()
+        thread, = pending.json()["threads"]
+        assert thread["pending"]["status"] == "running"
+        assert thread["pending"]["question"] == "后台执行中的任务"
+    finally:
+        with task_journal.transaction() as session:
+            task = session.get(task_journal.TaskRun, turn.archive.key)
+            task.state = "cancelled"
+            task.checkpoint = None
+
+
 def test_inaccessible_reference_cannot_reveal_title_or_pin(web,provider):
     provider.reply("秘密答复。")
     thread=ask(web,"秘密项目")["thread_id"]

@@ -101,7 +101,7 @@ export function AgentPanel({modal,children}:{modal:boolean;children:ReactNode}){
     {item.pinned_at?<Pin size={13}/>:mode==='recent'?<AgentAvatar role={role}/>:null}
     <strong>{item.title||'新对话'}</strong>
     {!item.running&&<time className={item.pending?'rail-wait':hasDraft?'rail-draft':''} dateTime={item.updated_at}>
-     {item.pending==='approval'?'待确认':item.pending==='paused'?'已暂停':hasDraft?'草稿':relativeTime(item.updated_at,now)}
+     {item.pending==='approval'?'待确认':item.pending==='paused'?'已暂停':item.pending==='running'?'执行中':hasDraft?'草稿':relativeTime(item.updated_at,now)}
     </time>}
    </button>
    <SessionMenu history id={id} running={item.running} pinned={!!item.pinned_at}

@@ -91,7 +91,7 @@ def resumable(session, req, user, channel, roles, thread=""):
         candidates = candidates.where(TaskRun.thread == thread)
     heads = candidates.subquery()
     pending = select(TaskRun).join(heads, heads.c.id == TaskRun.id).where(
-        heads.c.position == 1, TaskRun.state.in_(("approval", "paused")), TaskRun.risk.is_(False))
+        heads.c.position == 1, TaskRun.state.in_(("running", "approval", "paused")), TaskRun.risk.is_(False))
     # Finish the metadata query before checking references, so the per-row
     # lookups also work with drivers that prohibit two unbuffered cursors.
     for row in session.scalars(pending.options(defer(TaskRun.checkpoint))).all():
@@ -117,12 +117,13 @@ def pending_message(session, req, user, shop, profile, key, last):
         if row.profile != profile or data.get("last", "") != last:
             continue
         proposal = data.get("waiting") if row.state == "approval" else None
-        try:
-            task_journal.prepare(session, req, row.id, row.version, proposal["id"] if proposal else None)
-        except Rule as exc:
-            if exc.status in (403, 404, 409, 422):
-                return None
-            raise
+        if row.state != "running":
+            try:
+                task_journal.prepare(session, req, row.id, row.version, proposal["id"] if proposal else None)
+            except Rule as exc:
+                if exc.status in (403, 404, 409, 422):
+                    return None
+                raise
         question = "\n\n补充要求\n".join(
             [data["text"], *(item["text"] for item in data.get("updates", ()))])
         # Old inspection handles are not usable until the task is committed.
