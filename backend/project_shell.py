@@ -120,7 +120,12 @@ def run(turn,args,records):
     test=bool(re.fullmatch(r"(?:python3? -m (?:unittest|pytest)|node --test|pytest)(?: [\w./ -]+)?",command))
     zero=test and bool(re.search(r"\bRan 0 tests?\b|\bno tests ran\b|^# tests 0\b",output,re.M))
     received=result.get("files",[])
-    complete=sorted(i["name"] for i in received)==sorted(p.split("/")[-1] for p in outputs)
+    expected=[p.split("/")[-1] for p in outputs]
+    # The worker can discover a newly-created office/report artifact when the
+    # model omitted ``outputs``. In that case the returned files themselves
+    # are the completion evidence. Explicit outputs retain exact matching.
+    complete=(True if not expected else
+              sorted(i["name"] for i in received)==sorted(expected))
     passed=code==0 and complete and not zero
     title="未发现测试用例" if zero else "缺少输出文件" if not complete and not code else f"退出码 {code}"
     installed=result.get("installed",[])
@@ -131,7 +136,23 @@ def run(turn,args,records):
     verified=[]
     if passed:
         for item in received:
-            if item["name"].lower().endswith(".xlsx"):
+            suffix=item["name"].rsplit(".",1)[-1].lower() if "." in item["name"] else ""
+            if suffix in ("pptx","docx"):
+                from . import office_files
+                filename=artifacts.filename(item["name"],generated=True)
+                raw=base64.b64decode(item["body"],validate=True)
+                office_files.contents(raw,suffix,generated=True)
+            elif suffix=="pdf":
+                filename=artifacts.filename(item["name"],generated=True)
+                raw=base64.b64decode(item["body"],validate=True)
+                need(raw.startswith(b"%PDF-"),"PDF 文件格式无效。",422,"OUTPUT_INVALID")
+            elif suffix=="zip":
+                from io import BytesIO
+                from zipfile import ZipFile
+                filename=artifacts.filename(item["name"],generated=True)
+                raw=base64.b64decode(item["body"],validate=True)
+                with ZipFile(BytesIO(raw)) as archive:need(bool(archive.namelist()) and not archive.testzip(),"压缩包无效。",422,"OUTPUT_INVALID")
+            elif item["name"].lower().endswith(".xlsx"):
                 filename=artifacts.filename(item["name"],generated=True)
                 raw=base64.b64decode(item["body"],validate=True)
                 upload_validation.spreadsheet(raw)

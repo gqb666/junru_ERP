@@ -21,6 +21,12 @@ ROOT=Path("/environments")
 # sandbox container remains isolated from the host, while scripts, generated
 # files and installed dependencies survive the next agent call.
 SHARED_WORKSPACE=Path("/shared-vm")
+# When a model-authored script forgets to list ``outputs``, discover only
+# changed deliverable files. Source files and logs remain in the shared
+# project and are never turned into download cards.
+ARTIFACT_SUFFIXES={".pptx",".docx",".xlsx",".pdf",".zip",".html",".csv",".png",".jpg",".jpeg"}
+PRIMARY_SUFFIXES={".pptx",".docx",".xlsx",".pdf",".zip"}
+MAX_AUTO_EXPORTS=10
 PACKAGE=re.compile(r"[A-Za-z0-9][a-zA-Z0-9._-]{0,99}(?:==[a-zA-Z0-9.+_-]{1,80})?")
 # Never install an arbitrary import name reported by a running script.
 IMPORTS={"PIL":"pillow","yaml":"pyyaml","bs4":"beautifulsoup4","sklearn":"scikit-learn",
@@ -189,6 +195,7 @@ def run(data):
         cwd.mkdir(mode=0o711,exist_ok=True)
         owned(cwd)
         materialize(cwd, files, data)
+        before=_workspace_snapshot(cwd)
         rc,output=launch(argv,cwd,until,online,input_bytes,active/"libs")
         # Retry only a simple local script/test, never an arbitrary shell
         # pipeline, connected operation or a command with unknown effects.
@@ -206,17 +213,48 @@ def run(data):
                         changes=[req]
                         materialize(cwd, files, data)
                         rc,output=launch(argv,cwd,until,False,input_bytes,active/"libs")
-                        if not rc:output_files=exports(cwd,data)
-        elif not rc:output_files=exports(cwd,data)
+                        if not rc:output_files=exports(cwd,data,before)
+        elif not rc:output_files=exports(cwd,data,before)
     versions=json.loads((active/"pins.json").read_text()) if active.exists() else {}
     return dict(ok=True,engine="developer",exit_code=rc,output=output,network=online,installed=changes,
                 versions=versions,files=output_files)
 
 
-def exports(cwd,data):
+def _workspace_snapshot(cwd):
+    state={}
+    for file in cwd.rglob("*"):
+        if not file.is_file() or file.is_symlink():continue
+        try:
+            rel=file.relative_to(cwd).as_posix(); info=file.stat()
+        except (OSError,ValueError):continue
+        state[rel]=(info.st_size,info.st_mtime_ns,info.st_ino)
+    return state
+
+
+def _auto_outputs(cwd,before):
+    changed=[]
+    for file in cwd.rglob("*"):
+        if not file.is_file() or file.is_symlink() or file.suffix.lower() not in ARTIFACT_SUFFIXES:continue
+        try:
+            rel=file.relative_to(cwd).as_posix(); info=file.stat()
+        except (OSError,ValueError):continue
+        old=before.get(rel)
+        if old is None or old != (info.st_size,info.st_mtime_ns,info.st_ino):
+            changed.append((info.st_mtime_ns,rel))
+    # If an office deliverable exists, preview images and intermediate files
+    # are supporting material rather than extra download cards.
+    primary=[item for item in changed if Path(item[1]).suffix.lower() in PRIMARY_SUFFIXES]
+    chosen=primary or changed
+    return [rel for _,rel in sorted(chosen,reverse=True)[:MAX_AUTO_EXPORTS]]
+
+
+def exports(cwd,data,before=None):
     output=[]
     total=0
-    for name in data.get("outputs",[]):
+    names=list(data.get("outputs",[]))
+    if not names and before is not None:
+        names=_auto_outputs(cwd,before)
+    for name in names:
         if not valid_path(name):raise ValueError("invalid output")
         file=cwd/name
         if not file.resolve().is_relative_to(cwd) or file.is_symlink() or not file.is_file():continue

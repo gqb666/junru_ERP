@@ -132,6 +132,23 @@ def test_shell_verifies_project_output_and_pins(web,provider,monkeypatch):
     assert tasks(web)[0]["progress"]["recipe"]["versions"]==["openpyxl==3.1.5"]
 
 
+def test_shell_auto_registers_worker_discovered_pptx_without_outputs(web,provider,monkeypatch):
+    body=base64.b64encode(b"worker-discovered-pptx").decode()
+    monkeypatch.setattr("backend.deliverables.check_files",lambda *args,**kwargs: [])
+    monkeypatch.setattr("backend.office_files.contents",lambda *args,**kwargs: ["training"])
+    def execute(job):
+        raw=json.loads(zlib.decompress(base64.b64decode(job["payload"])))
+        assert raw["outputs"]==[]
+        return dict(exit_code=0,network=False,installed=[],versions={},
+                    files=[dict(name="training.pptx",body=body)],output="created")
+    monkeypatch.setattr(cloud,"request",execute)
+    provider.reply(fn("project_shell",command="python build_ppt.py"))
+    provider.reply("PPT 已生成并登记。")
+    out=ask(web,"制作销售培训 PPT")
+    assert not out.get("incomplete")
+    assert out["sources"] and out["sources"][0]["file_kind"]=="pptx"
+
+
 def test_shell_failing_after_success_is_not_accepted(web,provider,monkeypatch):
     attempts=iter([0,1])
     monkeypatch.setattr(cloud,"request",lambda job:dict(exit_code=next(attempts),network=False,output="test"))
