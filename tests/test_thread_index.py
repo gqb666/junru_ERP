@@ -139,6 +139,8 @@ def test_running_task_stays_visible_and_reopens_after_browser_reload(web, provid
             task = session.get(task_journal.TaskRun, turn.archive.key)
             task.state = "cancelled"
             task.checkpoint = None
+        from backend import turn_updates
+        turn_updates.release(turn)
 
 
 def test_inaccessible_reference_cannot_reveal_title_or_pin(web,provider):
