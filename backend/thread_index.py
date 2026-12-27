@@ -117,7 +117,12 @@ def pending_message(session, req, user, shop, profile, key, last):
         if row.profile != profile or data.get("last", "") != last:
             continue
         proposal = data.get("waiting") if row.state == "approval" else None
-        if row.state != "running":
+        # Reading a paused task must remain possible even when its execution
+        # control stamp is stale. The continuation endpoint performs the full
+        # version check immediately before resuming. Re-running prepare here
+        # used to turn a visible paused row into an empty conversation after a
+        # browser reconnect or deployment.
+        if row.state == "approval":
             try:
                 task_journal.prepare(session, req, row.id, row.version, proposal["id"] if proposal else None)
             except Rule as exc:

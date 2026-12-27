@@ -119,6 +119,21 @@ def test_paused_followup_stays_in_sidebar_after_browser_resume(web, provider):
     assert pending and pending[0]["pending"]["question"]=="继续核对九月回款"
 
 
+def test_paused_history_survives_stale_resume_stamp(web, provider, monkeypatch):
+    """Opening history must not require the write-side resume check."""
+    from backend import task_journal
+    provider.reply(Rule("模型响应超时", 504))
+    assert post(web, "后台恢复后继续查看")[-1]["type"] == "error"
+    row, = entries(web)
+    original = task_journal.prepare
+    def stale(*args, **kwargs):
+        raise Rule("任务版本已变化", 409, "STALE_VERSION")
+    monkeypatch.setattr(task_journal, "prepare", stale)
+    body = web.c.get("/api/chat/history", params={"thread": row["id"], "pending": "1"}).json()
+    assert body["threads"][0]["pending"]["status"] == "paused"
+    monkeypatch.setattr(task_journal, "prepare", original)
+
+
 def test_running_task_stays_visible_and_reopens_after_browser_reload(web, provider):
     """A disconnected browser must still find the server-owned running task."""
     from test_langgraph import prepare
