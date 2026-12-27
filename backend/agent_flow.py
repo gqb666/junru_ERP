@@ -325,9 +325,6 @@ async def invoke(turn,records,allow_tools,*,repairing=False,retry_length=False):
     if (tools or records) and not planner and not repairing:
         prompt[0]["content"]+=("\n复杂任务可单独写一行【进度】和简短的公开动作标题，随本步变化，用用户本轮语言。"
                                "不含原文、人名、数字、参数、未经证实的结果和内部推理。换行后调用工具或回答。")
-    if getattr(turn, "shell_probe_limited", False):
-        prompt[0]["content"] += ("\n共享虚拟机探查已达到本轮上限。不要再调用工具，直接依据已返回的结果完成答复；"
-                                  "如仍缺少用户要求的产物，明确说明缺口。")
     prompt[0]["content"] += tool_note
     if planner:prompt[0]["content"]+=json_instructions(turn,catalog)
     if repairing:
