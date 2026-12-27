@@ -121,7 +121,10 @@ def run(s,u,tool,args,*,unified=False):
             json.dumps(data,allow_nan=False)
         except (ValueError,RecursionError):raise Rule("请使用有效的输入 JSON") from None
         db.release_reader(u)
-        result=cloud.request(dict(action="python",code=args["code"],data=data))
+        from . import execution_profile, project_shell
+        result=(project_shell.require_inline_success(project_shell.run_actor(u,args["code"],data))
+                if execution_profile.vm_only()
+                else cloud.request(dict(action="python",code=args["code"],data=data)))
         return dict(stdout=result["stdout"],engine=result["engine"])
     if tool=="list_1688_stores":
         rows=[dict(store=r["store"],status=("已开放 · 广告、流量、商品、交易" if r.get("shared") else "未向智能体开放")) for r in cloud.visible_stores(u) if r["ledger"] or r["shared"]]

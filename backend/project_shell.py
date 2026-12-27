@@ -154,24 +154,12 @@ def run(turn,args,records):
     return data
 
 
-def run_inline(turn, code, data):
-    """Run model-authored Python in the shared execution VM.
-
-    This is the common path for execute_script and program file generation.
-    It deliberately uses the same persistent environment as project_shell so
-    installed packages and generated scripts are reusable across calls.
-    """
-    from . import ai_access, runtime_env
-    need(isinstance(code, str) and 1 <= len(code) <= 120000,
-         "脚本内容过长或为空。", 422, "TASK_INPUT")
-    with db.Session() as s:
-        user = turn.verify(s)
-        need(ai_access.permitted(user, "run_python"), "计算权限已变化。", 403)
-    wrapper = "import json,sys\ndata=json.load(sys.stdin)\n" + code
+def _run_shared(code, data, actor_id=""):
+    from . import runtime_env
     body = dict(
         command="python3 .junru_inline.py",
-        files={".junru_inline.py": wrapper},
-        environment=runtime_env.environment_key(),
+        files={".junru_inline.py": "import json,sys\ndata=json.load(sys.stdin)\n" + code},
+        environment=runtime_env.environment_key(actor_id),
         network=False,
         input=data,
         outputs=[],
@@ -186,6 +174,29 @@ def run_inline(turn, code, data):
     return dict(stdout=output, output=output, engine="shared-vm", exit_code=code_value,
                 success=code_value == 0, installed=result.get("installed", []),
                 files=result.get("files", []))
+
+
+def run_inline(turn, code, data):
+    """Run model-authored Python in the shared execution VM.
+
+    This is the common path for execute_script and program file generation.
+    It deliberately uses the same persistent environment as project_shell so
+    installed packages and generated scripts are reusable across calls.
+    """
+    from . import ai_access
+    need(isinstance(code, str) and 1 <= len(code) <= 120000,
+         "脚本内容过长或为空。", 422, "TASK_INPUT")
+    with db.Session() as s:
+        user = turn.verify(s)
+        need(ai_access.permitted(user, "run_python"), "计算权限已变化。", 403)
+    return _run_shared(code, data, getattr(user, "id", ""))
+
+
+def run_actor(user, code, data):
+    """Compatibility API path that also uses the shared VM in production."""
+    from . import ai_access
+    need(ai_access.permitted(user, "run_python"), "计算权限已变化。", 403)
+    return _run_shared(code, data, getattr(user, "id", ""))
 
 
 def require_inline_success(result):
