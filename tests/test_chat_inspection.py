@@ -38,6 +38,8 @@ def test_snapshot_is_click_only_encrypted_and_scoped(web,platform,provider,actor
     first=web.post(SHOP,handle(a))
     assert first["result"]["total"]==5 and first["result"]["rows"][0][0]==BUYER
     assert first["parameters"]=={"date":DAY,"store":"君如","limit":10}
+    assert first["raw_parameters"]["date"]==DAY and "raw_result" in first
+    assert "13800000000" not in str(first["raw_result"])
     response=web.c.post("/api/"+SHOP,json=handle(b))
     assert "no-store" in response.headers.get("cache-control","")
     details=response.json()
@@ -217,3 +219,12 @@ def test_displayed_execution_omits_source_code_credentials_uploads_and_control_d
         inputs=chat_inspection.parameters(job,archive.shop)
         output=chat_inspection.public_result(job,archive.shop,set())
         assert "private-" not in str([inputs,output])
+
+
+def test_raw_tool_inspection_is_available_but_redacted():
+    from backend.chat_inspection import raw_public
+    result=raw_public({"query":"高豪约", "token":"secret", "rows":[["private phone"]],
+                       "customer_id":"internal-id", "summary":"可展示"})
+    assert result["query"]=="高豪约" and result["summary"]=="可展示"
+    assert "token" not in result and "rows" not in result
+    assert "customer_id" not in result and "secret" not in str(result)

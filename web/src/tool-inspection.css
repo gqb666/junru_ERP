@@ -48,6 +48,9 @@
 .trace-messages li small{font-size:12px;color:var(--muted)}
 .trace-messages li p{margin:3px 0 0;white-space:pre-wrap;color:var(--quiet);font-size:13px}
 .trace-json{padding:10px 13px;font:12px/1.7 Consolas,monospace;color:var(--quiet);white-space:pre-wrap;overflow-wrap:anywhere;tab-size:2}
+.trace-raw{margin-top:10px;border-top:1px dashed var(--trace-border);padding-top:8px}
+.trace-raw summary{cursor:pointer;color:var(--trace-muted);font-size:12px;user-select:none}
+.trace-raw pre{max-height:260px;overflow:auto;margin:7px 0 0;padding:10px 12px;border:1px solid var(--trace-border);border-radius:8px;background:var(--panel);font:12px/1.65 Consolas,monospace;color:var(--quiet);white-space:pre-wrap;overflow-wrap:anywhere}
 @media(max-width:730px){
  .trace-panel{padding:10px 11px 11px}
  .trace-fields{gap:5px}

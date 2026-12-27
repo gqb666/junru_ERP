@@ -4,7 +4,7 @@ import {api,asMsg,type ChatStep,useApp} from './domain'
 import './tool-inspection.css'
 
 type Data=Record<string,unknown>
-type Snapshot={parameters:Data;result:Data|null;status:ChatStep['status'];error?:string}
+type Snapshot={parameters:Data;result:Data|null;raw_parameters?:Data;raw_result?:Data|null;status:ChatStep['status'];error?:string}
 type Report=Data&{columns:string[];rows:unknown[][];formats?:string[];offset?:number;total?:number;
  summary?:{label:string;value:unknown;format:string}[];note?:string;window?:string;store?:string;action?:string}
 
@@ -119,6 +119,14 @@ function ordered(params:Data,order=priority){
  return Object.fromEntries(keys.map(k=>[k,params[k]]))
 }
 
+function RawBlock({label,data}:{label:string;data:unknown}){
+ if(data===undefined||data===null)return null
+ return <details className="trace-raw" open>
+  <summary>{label}</summary>
+  <pre tabIndex={0}>{JSON.stringify(data,null,2)}</pre>
+ </details>
+}
+
 export function ToolInspection({step,stopped,time}:{step:ChatStep;stopped:boolean;time?:string}){
  const {route}=useApp()
  const {inspect,id,status}=step
@@ -152,6 +160,8 @@ export function ToolInspection({step,stopped,time}:{step:ChatStep;stopped:boolea
     {Object.keys(snapshot.parameters).length?<Fields data={ordered(snapshot.parameters)}/>:<p className="trace-empty">没有可展示的参数。</p>}
     {!visible?<><div className="trace-result-title"><b>请求结果</b></div><p className="trace-wait">{running?'等待工具返回…':'正在读取结果…'}</p></>:
      snapshot.result?step.tool==='load_skill'?<GuideResult data={snapshot.result}/>:<Result data={snapshot.result}/>:<><div className="trace-result-title"><b>请求结果</b></div><p className="trace-failure">{snapshot.error||step.detail}</p></>}
+    <RawBlock label="原始请求参数（已脱敏）" data={snapshot.raw_parameters}/>
+    <RawBlock label="原始返回（已脱敏）" data={snapshot.raw_result}/>
     {step.tool!=='batch_shop_data'&&step.tool!=='load_skill'&&step.detail&&step.summary&&!running&&!snapshot.result?.summary&&!snapshot.result?.window&&<p className="agent-tool-range">{step.detail}</p>}
    </>}
   {step.tool!== 'load_skill'&&step.tool&&!step.tool.includes('accio')&&!json&&<code className="trace-method">{step.tool}</code>}

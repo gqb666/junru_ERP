@@ -31,6 +31,29 @@ _INTERRUPTED = {}
 _LOCK = threading.Lock()
 _MAX_TEMP_BYTES = 16 * 1024 * 1024
 _TEMP_SECONDS = 600
+_RAW_HIDDEN = re.compile(
+    r"token|secret|password|authorization|cookie|credential|api[_-]?key|private|payload|"
+    r"file_id|inquiry_file_id|data_json|source_code|stdout|stderr|guide|content|raw|"
+    r"buyer_index|attachments|image|rows|items|text|customer_id|order_id|phone|address|seller_id|user_id|"
+    r"worksheets|cells|id",
+    re.I,
+)
+
+
+def raw_public(value, key="", depth=0):
+    """Keep tool I/O inspectable without persisting credentials or internals."""
+    if _RAW_HIDDEN.search(key):
+        return "[已隐藏]"
+    if depth > 8:
+        return "[嵌套过深]"
+    if isinstance(value, dict):
+        return {str(k): raw_public(v, str(k), depth + 1) for k, v in value.items()
+                if not _RAW_HIDDEN.search(str(k))}
+    if isinstance(value, list):
+        return [raw_public(v, key, depth + 1) for v in value[:2000]]
+    if isinstance(value, str):
+        return value if len(value) <= 16000 else value[:16000] + "…[已截断]"
+    return value
 
 
 def _prune(actor=None,shop=None):
@@ -161,6 +184,19 @@ class Archive:
         refs={(KEYS[k],v["id"]) for k,v in job.targets.items()}
         result=public_result(job,self.shop or self.full_access,refs) if status=="done" else None
         body=dict(parameters=parameters(job,self.shop or self.full_access),result=result,status=status)
+        # External MCP responses and skill loading may contain server-held
+        # credentials, private instructions, or opaque control IDs. Their
+        # already-filtered business projection remains visible, while raw I/O
+        # stays suppressed. Local business tools expose the sanitized payload.
+        inspect_raw = not job.name.startswith(remote_mcp.PREFIX) and job.name != "load_skill"
+        if inspect_raw:
+            body["raw_parameters"] = raw_public(getattr(job,"raw",job.args))
+            if status == "done":
+                body["raw_result"] = raw_public(job.data)
+            elif getattr(job, "error", None) is not None:
+                error_raw = getattr(job.error, "raw", None)
+                if error_raw is not None:
+                    body["raw_result"] = raw_public(error_raw)
         if reason:body["error"]=reason
         snapshot=dict(key=self.key,step=step,actor=self.actor,scope=self.scope,shop=self.shop,
                       tool=job.name,profile=self.profile,project=self.project,refs=sorted(refs),body=body)
