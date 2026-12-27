@@ -336,6 +336,18 @@ async function checkCustomer(p){
  await p.evaluate(()=>sessionStorage.clear())
  await p.reload()
  await show(p.getByText('可以安排售前顾问和您对接。',{exact:false}).last())
+ // Simulate a browser profile that lost both tab and durable selection while
+ // the server still owns the conversation. The title index must re-open it.
+ await p.evaluate(()=>{
+  for(const storage of [localStorage,sessionStorage]){
+   for(let i=storage.length-1;i>=0;i--){
+    const key=storage.key(i)||''
+    if(key.startsWith('junru:chat:')||key.startsWith('junru:1688:'))storage.removeItem(key)
+   }
+  }
+ })
+ await p.reload()
+ await show(p.getByText('可以安排售前顾问和您对接。',{exact:false}).last())
  await fit(p,'inline recovery')
  await save(p,'聊天内恢复')
  await visit(p,'tasks')

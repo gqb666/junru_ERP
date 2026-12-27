@@ -151,6 +151,7 @@ function useChannel(shop:boolean){
  function remember(id:string){
   lastId.current=id
   persistConversationValue(storageKey,id)
+  if(id)persistConversationValue(storageKey+':blank','')
  }
  const history=useCallback(async(blank=false,signal?:AbortSignal)=>{
   if(controller.current)return
@@ -159,10 +160,29 @@ function useChannel(shop:boolean){
   try{
    let last=lastId.current
    last=persistedConversationValue(storageKey)||last
-   if(blank){last='';remember('');setAttempt(undefined)}
-   const records=last||legacy
-    ?(await api<{threads:Saved[]}>(conversationURL(shop,profile,legacy?'':last),undefined,signal)).threads
-    :[]
+   const explicitlyBlank=persistedConversationValue(storageKey+':blank')==='1'
+   if(blank){last='';remember('');persistConversationValue(storageKey+':blank','1');setAttempt(undefined)}
+   // A browser may lose tab state while the server still has the conversation.
+   // Restore the newest visible thread on initial entry when the user has not
+   // explicitly requested a blank conversation. Selecting "新对话" writes the
+   // blank marker, so it remains blank across a full page reload.
+   const restoreLatest=!last&&!legacy&&!blank&&!explicitlyBlank
+   let records:Saved[]=[]
+   if(restoreLatest){
+    // The title index also contains server-owned paused/running tasks that
+    // have no Draft transcript yet. Use it before asking for the body so a
+    // timeout that happened while the browser was backgrounded remains
+    // reopenable even when both browser storage buckets were cleared.
+    const catalog=await api<{threads:ConversationItem[]}>('chat/conversations',undefined,signal)
+    const candidate=catalog.threads.find(item=>item.channel===(shop?'agent1688':'chat')&&item.profile===profile)
+    if(candidate){last=candidate.id;remember(last)}
+   }
+   if(last||legacy||restoreLatest)
+    records=(await api<{threads:Saved[]}>(conversationURL(shop,profile,legacy?'':last),undefined,signal)).threads
+   if(restoreLatest&&records.length){
+    last=records[0].id
+    remember(last)
+   }
    if(request!==seq.current)return
    const picked=records.find(t=>t.id===last)
    if(picked?.folder!==undefined&&openedThread.current!==picked.id)rememberFolder(d.identity.id,picked.folder)
@@ -290,7 +310,7 @@ function useChannel(shop:boolean){
  },[active,retain])
  function select(id:string,refresh=false){
   if(busy||deleting)return
-  if(!id)grants.delete(accessKey(''))
+  if(!id){grants.delete(accessKey(''));persistConversationValue(storageKey+':blank','1')}
   // A newer click supersedes only a pending history read. The delete
   // response also clears its selection and still owns the pending request.
   if(fetching)seq.current++
@@ -605,6 +625,7 @@ export function ConversationProvider({children}:{children:ReactNode}){
   const key=channelKey(d,channel==='agent1688',profileId)
   persistConversationValue(key+':open-task','')
   persistConversationValue(key,'')
+  persistConversationValue(key+':blank','1')
   if(room.profile===profileId)room.select('')
   show(undefined)
  }
