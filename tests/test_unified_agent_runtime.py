@@ -224,6 +224,30 @@ def test_full_access_batch_keeps_other_days_when_one_provider_call_fails(web, pr
     assert any(SHOP_DAY in warning and "未返回" in warning for warning in warnings)
 
 
+def test_full_access_batch_retries_transient_provider_failure(web, provider, platform, monkeypatch):
+    import asyncio
+    from backend import shop_batch
+    from backend.core import Rule
+
+    allow3(web)
+    web.use("U0")
+    assert web.c.post("/api/work/agent-policy", json={"full_access": True}).status_code == 200
+    turn = prepare(web, "核对单日经营数据")
+    attempts=[]
+
+    def fetch(turn, name, values):
+        attempts.append(values["date"])
+        if len(attempts)==1:
+            raise Rule("服务没有完成请求，请核对账户权限和参数。", 503, "CONNECTOR_PROVIDER_FAILED")
+        return dict(store=values["store"], window=values["date"], title="成交与询盘",
+                    columns=["指标", "数值"], rows=[["成交金额", 1]], formats=["s", "s"], total=1)
+
+    monkeypatch.setattr(shop_batch, "fetch", fetch)
+    plan={("shop_1688_daily_trade", "a"): {"store": "1688君如", "date": "2026-12-23"}}
+    tables, warnings = asyncio.run(shop_batch.collect(turn, plan, lambda _: None))
+    assert len(attempts)==2 and len(tables)==1 and not warnings
+
+
 def test_resumed_chat_clears_stale_unresolved_scope_without_candidates(web, provider, platform):
     allow3(web)
     web.use("U0")

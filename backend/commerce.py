@@ -43,6 +43,13 @@ ERRORS={
     "PORT_IN_USE":"本机回调端口忙，请关闭其他正在登录的窗口后重试。",
     "PROVIDER_FAILED":"服务没有完成请求，请核对账户权限和参数。"
 }
+TRANSIENT_AUTH_ERRORS={
+    "CONNECTOR_PROVIDER_FAILED",
+    "CONNECTOR_UNREACHABLE",
+    "CONNECTOR_TIMEOUT",
+    "CONNECTOR_BUSY",
+    "CONNECTOR_RATE_LIMITED",
+}
 
 def fault(code,raw=None):
     status=409 if code in ("LOGIN_REQUIRED","PENDING","STALE","PORT_IN_USE") else 422 if code in ("BAD_LINK","BAD_CALLBACK","TOO_LARGE") else 503
@@ -293,13 +300,17 @@ def authorized(name,private=False,check=False):
     gen=generation()
     need(idx.get("generation")==gen and not b.get("stale") and not idx.get("expired"),
          "店铺授权已变化，请管理员重新同步。",409,"SHOP_AUTH_REQUIRED")
-    try:
-        a=accounts(gen).get(b["key"])
-        need(a and identity(a)==identity(b) and seller(gen,a) is True,
-             "已绑定的商家身份发生变化，请管理员重新核实。",409,"SHOP_AUTH_REQUIRED")
-    except Rule as e:
-        if e.code=="CONNECTOR_LOGIN_REQUIRED":invalidate()
-        raise
+    for attempt in range(2):
+        try:
+            a=accounts(gen).get(b["key"])
+            need(a and identity(a)==identity(b) and seller(gen,a) is True,
+                 "已绑定的商家身份发生变化，请管理员重新核实。",409,"SHOP_AUTH_REQUIRED")
+            break
+        except Rule as e:
+            if e.code=="CONNECTOR_LOGIN_REQUIRED":invalidate()
+            if e.code not in TRANSIENT_AUTH_ERRORS or attempt:
+                raise
+            time.sleep(.35)
     return b|dict(generation=gen,stamp=idx["version"])
 
 def verify_snapshot(binding):

@@ -341,16 +341,28 @@ def merchant_id(turn,store):
     end=date.fromisoformat(day())+timedelta(days=1)
     filters=[dict(field="last_inquiry_time",op=op,value=str(dt)+" 00:00:00")
              for op,dt in ((">=",end-timedelta(days=30)),("<",end))]
-    try:
-        result=commerce.rpc("call",generation=link["generation"],shop=link["key"],name="customer_list",
-                            args=dict(filters=filters,pageNum=1,pageSize=50))
-    except Rule as exc:
-        if exc.status in (401,403) or exc.code in mi.FAILED:raise
+    rows=[]
+    page_size=50
+    for page in range(1,201):
+        try:
+            result=commerce.rpc("call",generation=link["generation"],shop=link["key"],name="customer_list",
+                                args=dict(filters=filters,pageNum=page,pageSize=page_size))
+        except Rule as exc:
+            if exc.status in (401,403) or exc.code in mi.FAILED:raise
+            return None
+        if not isinstance(result,dict) or result.get("success") is not True or not isinstance(result.get("data"),list):
+            return None
+        current=result["data"]
+        rows.extend(current)
+        total=result.get("total")
+        total_pages=result.get("totalPage")
+        if total_pages and page>=total_pages:break
+        if total and len(rows)>=total:break
+        if len(current)<page_size:break
+    else:
         return None
     commerce.verify_snapshot(link)
-    if not isinstance(result,dict) or result.get("success") is not True or not isinstance(result.get("data"),list):
-        return None
-    ids={sa.code(r.get("sellerId")) for r in result["data"] if isinstance(r,dict)}-{None,"0"}
+    ids={sa.code(r.get("sellerId")) for r in rows if isinstance(r,dict)}-{None,"0"}
     return next(iter(ids)) if len(ids)==1 else None
 
 

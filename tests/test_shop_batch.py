@@ -3,6 +3,7 @@ import json
 import subprocess
 import sys
 from io import BytesIO
+from types import SimpleNamespace
 import pytest
 from openpyxl import load_workbook
 
@@ -27,6 +28,27 @@ def body(result):
 def download(web,result):
     item,=[s for s in result["sources"] if s.get("file_id")]
     return load_workbook(BytesIO(web.c.get("/api/work/files/"+item["file_id"]).content),data_only=True)
+
+
+def test_merchant_id_reads_all_customer_pages(web,platform,monkeypatch):
+    allow3(web)
+    from backend.models import User
+    pages=[]
+    original_rpc=commerce.rpc
+    def paged_rpc(operation,**kwargs):
+        if operation!="call":
+            return original_rpc(operation,**kwargs)
+        if kwargs["name"]!="customer_list":
+            return original_rpc(operation,**kwargs)
+        page=kwargs["args"]["pageNum"]
+        pages.append(page)
+        if page==1:
+            return dict(success=True,data=[dict(sellerId="3390404229") for _ in range(50)],total=51,totalPage=2,pageNo=1)
+        return dict(success=True,data=[dict(sellerId="3390404229")],total=51,totalPage=2,pageNo=2)
+    monkeypatch.setattr(commerce,"rpc",paged_rpc)
+    turn=SimpleNamespace(verify=lambda session:session.get(User,"U0"),shop=True,allowed={DETAIL})
+    assert batch.merchant_id(turn,"1688君如")=="3390404229"
+    assert pages==[1,2]
 
 @pytest.mark.parametrize("legacy",[False,True])
 def test_followup_after_report_without_day_queries(web,provider,platform,monkeypatch,legacy):

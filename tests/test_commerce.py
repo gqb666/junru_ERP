@@ -474,3 +474,18 @@ def test_manager_is_rechecked_after_slow_account_lookup(web,platform,monkeypatch
     monkeypatch.setattr(c,"generation",revoke)
     web.post("commerce/manage",dict(store=PRIMARY,decision="share",version=current["version"],shared=True),401)
     assert calls and c.load()["version"]==current["version"]
+
+
+def test_authorized_retries_transient_connector_failure(web,platform,monkeypatch):
+    login(web)
+    share(web)
+    original=c.accounts
+    attempts=[]
+    def flaky(gen):
+        if not attempts:
+            attempts.append(True)
+            raise c.fault("PROVIDER_FAILED")
+        return original(gen)
+    monkeypatch.setattr(c,"accounts",flaky)
+    link=c.authorized(PRIMARY,False,True)
+    assert link["key"] and attempts==[True]

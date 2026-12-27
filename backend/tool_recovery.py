@@ -8,6 +8,7 @@ from .core import Rule
 
 
 TRANSIENT={
+    "CONNECTOR_PROVIDER_FAILED":"店铺服务暂时没有完成请求。",
     "CONNECTOR_BUSY":"店铺连接暂时繁忙。",
     "CONNECTOR_UNREACHABLE":"店铺连接中断。",
     "CONNECTOR_TIMEOUT":"读取店铺数据超时。",
