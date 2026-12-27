@@ -134,7 +134,11 @@ async def model(state: ChatState, runtime: Runtime[TurnContext]):
     ungrounded = lifecycle.missing_evidence(turn, ctx.records)
     missing=agent_tasks.outstanding(turn,ctx.records) or turn.task.outstanding(turn,ctx.records)
     # Do not stream a premature "done" while a requested result is still missing.
-    hold=bool(missing)
+    # Once exploratory Shell calls are bounded, the next model request is a
+    # final response request.  Do not hide its text behind the ordinary
+    # "missing deliverable" hold, otherwise the graph reaches save with an
+    # empty answer and the mobile client reports an interrupted task.
+    hold=bool(missing) and state["allow_tools"] and not turn.shell_probe_limited
     retryable = (tool_recovery.retry_candidate(ctx.records, ctx.repair_prompts)
                  if state["allow_tools"] and turn.requests < agent_flow.MAX_REQUESTS - 2
                  and turn.attempts < agent_flow.MAX_CALLS and not turn.unknown_effect else None)
@@ -355,6 +359,13 @@ async def resolve_batch(state: ChatState, runtime: Runtime[TurnContext]):
         try:
             job.raw = call_edits.expand(name, job.raw, ctx.records)
             args = await anyio.to_thread.run_sync(lifecycle.resolve, turn, name, job.raw, ctx.records)
+            if name == "project_shell" and tool_recovery.shell_probe_limit(ctx.records, args):
+                job.args = args
+                job.error = Rule("已完成多次共享虚拟机探查，停止重复调用。请直接使用已有结果，或明确指出仍缺少的文件。",422,"REPEAT_LIMIT")
+                turn.shell_probe_limited = True
+                ctx.jobs.append(job)
+                turn.attempts += 1
+                continue
             signature = lifecycle.signature(ctx, name, args)
             if signature in ctx.seen or agent_result.covered_plan(name,args,ctx.records):
                 previous = next((r for r in reversed(ctx.records) if r["tool"] == name
@@ -526,7 +537,13 @@ async def collect(state: ChatState, runtime: Runtime[TurnContext]):
             plan["plan"]=[dict(title=i["title"],done=i["done"]) for i in turn.task.checklist(turn,ctx.records)]
             runtime.stream_writer(chat.event("step",step=plan))
     await anyio.to_thread.run_sync(task_journal.checkpoint,ctx)
-    allow=state["allow_tools"] and not turn.scope_state.blocked and not turn.unknown_effect
+    # A bounded plan (quota, repeat guard, or an unresolved effect) must end
+    # the tool phase.  Keeping the edge open after ``turn.partial`` lets the
+    # model start another round and repeatedly rediscover the same Shell
+    # probe, leaving the task checkpoint in a misleading "unfinished" state.
+    allow=(state["allow_tools"] and not turn.scope_state.blocked
+           and not turn.unknown_effect and not turn.partial
+           and not turn.shell_probe_limited)
     index=state["batch"]+1
     return ChatState(batch=index,allow_tools=allow,more_batches=allow and not turn.partial and index<state["batch_count"])
 
@@ -552,7 +569,7 @@ async def review(state: ChatState, runtime: Runtime[TurnContext]):
         if turn.partial:
             emit(log.begin("汇总已完成的查询"))
             emit(log.finish(f"已执行 {turn.attempts} 次工具调用，剩余请求未执行。"))
-    if turn.requests>=agent_flow.MAX_REQUESTS-1:allow=False
+    if turn.requests>=agent_flow.MAX_REQUESTS-1 or turn.shell_probe_limited:allow=False
     ctx.batches=[]
     ctx.pending=[]
     return ChatState(stage=stage,description=description,allow_tools=allow,round_no=turn.requests+1,

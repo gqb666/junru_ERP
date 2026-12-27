@@ -211,7 +211,7 @@ def prompt(turn):
     if not execution_profile.vm_only() and "create_document" in task.capabilities:
         parts.append("当前已提供原生 create_document，可直接生成可编辑 Word。制作文档时优先调用它，不要通过 project_shell、pip 或 install_cli 安装文档库。")
     if execution_profile.vm_only():
-        parts.append("当前使用统一共享执行虚拟机。所有代码、PPT、Word、Excel、图片和数据处理都必须由你自己编写脚本，通过 project_shell 或 execute_script 在虚拟机中完成。不要调用任何预制办公成品工具，不要走独立 cloud-python 通道。需要依赖时在虚拟机中自行 pip/npm 安装，读取退出码和产物后自行修复重跑。")
+        parts.append("当前使用统一共享执行虚拟机。所有代码、PPT、Word、Excel、图片和数据处理都必须由你自己编写脚本，通过 project_shell 或 execute_script 在虚拟机中完成。不要调用任何预制办公成品工具，不要走独立 cloud-python 通道。需要依赖时在虚拟机中自行 pip/npm 安装，读取退出码和产物后自行修复重跑。连续完成 4 次无文件 Shell 探查后必须停止重复探查，直接使用已有结果或说明缺口。")
     if task.required:parts.append("本次必须取得的执行回执："+config.serialize(task.required))
     return "\n".join(parts)
 

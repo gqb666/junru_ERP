@@ -16,6 +16,8 @@ def capability(tool):
         "可自行选择网站、API 和下载地址，无需用户预先提供域名。可用 Python urllib.request。"
         "独立 pip install 包名 或 包名==版本 安装到当前成员本工作区的共享 Python 环境，"
         "项目 Shell 与技能脚本（run_skill_script）共用，后续对话也可复用。"
+        "请将环境检查、计算和产物生成尽量合并到一次脚本；成功后直接使用输出交付，"
+        "不要重复执行相同目的的探查命令，除非上一次明确失败、缺少文件或结果不足。"
         "普通 python 文件.py 缺少已知包会自动补装。"
         "导入的个人技能可用 skill_id 临时挂载到 skill/，如 python skill/scripts/main.py。"
         "outputs 只填写要交付的相对文件路径。传业务输入时禁止联网。",dict(

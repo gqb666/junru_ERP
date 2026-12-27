@@ -226,7 +226,7 @@ function useChannel(shop:boolean){
     }
     if(item.status==='paused'){
      setAttempt(prior=>prior&&prior.taskId===taskId?{...prior,recovery:undefined,
-       resume:{id:taskId,version:item.version}}:prior)
+       resume:{id:taskId,version:item.version},error:''}:prior)
     }else if(['done','incomplete','approval'].includes(item.status)){
      // The server holds the verified answer or the exact sealed proposal.
      load('refresh')
@@ -234,8 +234,21 @@ function useChannel(shop:boolean){
      review('这项操作的结果待核实，请先检查原任务，避免重复执行。')
     }else if(item.status==='image'){
      review('已停止。请先查看已有结果，如需继续，请重新附图。')
+    }else if(item.status==='cancelled'){
+      // Cancellation is an explicit task action. Keep the recovery message in
+      // the current conversation so mobile users do not have to infer why the
+      // stream disappeared from a generic task-center prompt.
+      review('任务已取消，执行记录已保留。')
+    }else if(item.status==='advanced'){
+      // A newer turn has already moved the conversation head forward. Reload
+      // the current thread instead of sending the user to a separate page.
+      load('refresh')
     }else{
-     review('请在任务中心查看原任务的最新状态。')
+     // Older servers may return a status introduced after this client. Give
+     // the conversation one chance to rehydrate its sealed result before
+     // showing a recovery notice. This keeps browser reconnects in place.
+     load('refresh')
+     review('原任务状态已变化，正在恢复已保存的结果。')
     }
    }catch(e){
     if(!abort.signal.aborted)review(asMsg(e))
@@ -408,7 +421,12 @@ function useChannel(shop:boolean){
   if(task){try{await api('tasks/'+task+'/cancel',{})}catch{/* the stream may already have ended */}}
   controller.current?.abort()
  }
- return {profile,folder,project,chooseProject,active,decline,supplement,threads,current,error,fetching,locked,selected,attempt,busy,select,history:()=>load('refresh'),deleteThread,send,accessMode,chooseAccess,stop}
+ function recheck(){
+  const task=attempt?.taskId
+  if(!task||busy||controller.current)return
+  setAttempt(prior=>prior?.taskId===task?{...prior,recovery:'checking',error:''}:prior)
+ }
+ return {profile,folder,project,chooseProject,active,decline,supplement,threads,current,error,fetching,locked,selected,attempt,busy,select,history:()=>load('refresh'),deleteThread,send,accessMode,chooseAccess,stop,recheck}
 }
 
 type Room=ReturnType<typeof useChannel>

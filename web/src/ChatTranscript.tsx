@@ -59,7 +59,7 @@ function SourceLink({source:s}:{source:ChatSource}){
 
 
 
-export function Answer({message:m,attempt,locked,retry,decline,onUse,profile}:{message:Message;attempt?:Attempt;locked:boolean;retry?:()=>void;decline?:()=>void;onUse?:(text:string)=>void;profile?:string}){
+export function Answer({message:m,attempt,locked,retry,recheck,decline,onUse,profile}:{message:Message;attempt?:Attempt;locked:boolean;retry?:()=>void;recheck?:()=>void;decline?:()=>void;onUse?:(text:string)=>void;profile?:string}){
  const [editing,edit]=useState(false)
  const {can,assistant,notice,go,route}=useApp()
  const fresh=useRef(!!attempt)
@@ -109,6 +109,7 @@ export function Answer({message:m,attempt,locked,retry,decline,onUse,profile}:{m
      {can('entry')&&m.sources.filter(s=>s.draft_id).map(s=><Btn key={s.draft_id} variant="soft" className="sm" onClick={()=>assistant('auto',s.draft_id)}>
       <FilePenLine size={14}/>查看录入草稿</Btn>)}
      {attempt?.resume&&decline&&<Btn className="sm" variant="ghost" disabled={locked} onClick={decline}>{attempt.approval?'取消操作':'归档任务'}</Btn>}
+     {attempt?.recovery==='review'&&recheck&&<Btn className="sm" variant="soft" disabled={locked} onClick={recheck}>重新核对任务</Btn>}
      {attempt?.recovery==='review'&&can('personal')&&<Btn className="sm" variant="link" onClick={()=>go('tasks')}>查看任务记录</Btn>}
      {retry&&!attempt?.recovery&&<Btn className="sm" variant={attempt?.approval?'warn':'link'} disabled={locked} onClick={retry}><RotateCcw size={14}/>{attempt?.approval?'确认并继续':attempt?.resume?'继续执行':m.retryable?'重新查询':'重试'}</Btn>}
      {m.answer&&!m.retryable&&<button type="button" className="chat-mini" aria-label="复制 Markdown" title="复制回答" onClick={copyText}><Copy size={14}/></button>}

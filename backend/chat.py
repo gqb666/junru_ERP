@@ -324,6 +324,10 @@ class Turn:
     plans:shop_ads.PlanReports|None=None
     concurrency:int=acl.DEFAULT_QUERY_CONCURRENCY
     partial:bool=False
+    # Set when exploratory shared-VM Shell calls have reached their bounded
+    # probe budget.  This stops another tool round without marking the user
+    # task as failed or incomplete.
+    shell_probe_limited:bool=False
     documents:tuple=()
     attachments:tuple=()
     images:tuple=()

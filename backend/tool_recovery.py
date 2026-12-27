@@ -20,6 +20,27 @@ TRANSIENT={
 # bound small so a malformed plan cannot consume the whole turn or loop forever.
 # This is a count of failed tool calls, including the first attempt.
 MAX_REPAIR_ATTEMPTS=3
+MAX_SHELL_PROBES=4
+
+# Commands which only inspect the shared VM.  A no-output command that can
+# mutate the workspace (pip/npm install, git clone, arbitrary Python, etc.) is
+# still allowed to run as part of a real task and must not consume this budget.
+_SHELL_PROBE=re.compile(
+    r"^(?:pwd|ls(?:\s|$)|find(?:\s|$)|which(?:\s|$)|where(?:\s|$)|"
+    r"command\s+-v(?:\s|$)|type(?:\s|$)|uname(?:\s|$)|whoami(?:\s|$)|"
+    r"id(?:\s|$)|env(?:\s|$)|printenv(?:\s|$)|"
+    r"git\s+(?:status|branch|log|diff)(?:\s|$)|"
+    r"(?:python|python3|node|npm|pip|pip3)\s+--version(?:\s|$))",
+    re.I,
+)
+
+
+def _is_shell_probe(command):
+    command=str(command or "").strip()
+    # A compound command can hide a write after a harmless-looking prefix.
+    # Let the model run it when needed instead of spending the probe budget.
+    return bool(command and not re.search(r"[;&|<>]", command)
+                and _SHELL_PROBE.match(command))
 
 _USER_INPUT_ERRORS={"AMBIGUOUS","GUIDE_LOOKUP","ATTACHMENT_INDEX","CONFLICT",
                     "FORBIDDEN","STALE_VERSION","SHOP_AUTH_REQUIRED",
@@ -30,6 +51,29 @@ def repair_attempts(name, records):
     """Return the number of failed attempts for one tool in this turn."""
     return sum(1 for row in records
                if row.get("tool")==name and not row.get("result",{}).get("success"))
+
+
+def shell_probe_limit(records, args):
+    """Stop endless exploratory Shell calls after useful probes are done."""
+    args = args or {}
+    if args.get("outputs"):
+        return False
+    command = str(args.get("command", "")).strip()
+    # Older records and unit callers may omit the command.  Keep their
+    # conservative behaviour, while real calls classify the command itself.
+    if command and not _is_shell_probe(command):
+        return False
+    probes = 0
+    for row in records:
+        if row.get("tool") != "project_shell" or not row.get("result", {}).get("success"):
+            continue
+        if (row.get("result", {}).get("data") or {}).get("files"):
+            continue
+        previous = str(row.get("args", {}).get("command", "")).strip()
+        if previous and not _is_shell_probe(previous):
+            continue
+        probes += 1
+    return probes >= MAX_SHELL_PROBES
 
 
 def auto_repairable(record):
@@ -59,6 +103,8 @@ def stops_scope(turn, job, code):
     # scope failure made a resumed task fall into the generic INVALID_ARGUMENT
     # fallback instead of repairing the request.
     if job.name == "install_cli" and code == "CLI_FAILED":
+        return False
+    if code == "REPEAT_LIMIT":
         return False
     if job.name in {"create_presentation", "create_document"} and code in {
             "TASK_INPUT", "OUTPUT_INVALID", "JOB_FAILED", "INVALID_ARGUMENT"}:
