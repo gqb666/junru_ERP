@@ -135,6 +135,20 @@ def test_timeout_after_external_tool_only_retries_prose(web,provider,remote_serv
     assert not provider.tools() and "模拟工程已发货" in str(provider.requests[-1]["messages"])
 
 
+def test_timeout_after_a_partial_native_tool_call_retries_with_saved_records(web,provider):
+    """A tool call followed by a broken provider stream must not lose prior facts."""
+    provider.reply(fn("cash_summary",month="2027-09"))
+    # The provider emits a new call, then times out before its terminal frame.
+    # The call has not been dispatched by the graph and is safe to discard.
+    provider.reply(fn("list_orders",month="2027-09"),chat_model.model_timeout())
+    provider.reply("已保留回款结果，订单查询稍后再做。")
+    result=ask(web,"同时看 9 月回款和订单")
+    assert result["type"]=="done"
+    assert "已保留回款结果" in result["body"]
+    assert any("超时" in step["title"] for step in result["steps"])
+    assert len(provider.requests)==3
+
+
 @pytest.mark.parametrize("budget,expected",[(2,2),(3,3)])
 def test_final_timeout_keeps_verified_facts_within_budget(web,provider,monkeypatch,budget,expected):
     monkeypatch.setattr(agent_flow,"MAX_REQUESTS",budget)

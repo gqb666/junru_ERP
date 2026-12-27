@@ -402,7 +402,14 @@ async def invoke(turn,records,allow_tools,*,repairing=False,retry_length=False):
             turn.work_pending=("只选本轮已提供的检索工具，补齐 query，查正文后再答复。"
                                if allow_tools else "保留已检索的资料，直接给出有依据的答复。")
             yield "recovery","重新核对知识库请求" if allow_tools else "根据已读资料重新组织答复"
-        elif (timeout or exc.code in ("CONTEXT_LIMIT","OUTPUT_LIMIT","MODEL_PACKET_LIMIT")) and not native_call:
+        # A provider can emit a complete-looking tool call and then time out
+        # before the response stream reaches its terminal frame.  The graph
+        # has not dispatched ``ctx.pending`` yet in that case, so no tool
+        # side-effect occurred.  When earlier records exist, retry once with
+        # a compact prompt instead of turning a recoverable timeout into a
+        # terminal error.  Keep the no-record path strict because an
+        # incomplete first call has not produced usable evidence.
+        elif (timeout or exc.code in ("CONTEXT_LIMIT","OUTPUT_LIMIT","MODEL_PACKET_LIMIT")) and (not native_call or records):
             if content.has_prose:yield "reset",None
             # Timeouts and capacity failures share a single compact retry for this
             # step. The graph meters it normally and reserves the last request for facts.

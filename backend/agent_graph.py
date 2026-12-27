@@ -153,6 +153,13 @@ async def model(state: ChatState, runtime: Runtime[TurnContext]):
                 need(not ctx.pending,"未能完整核对工具请求。",502)
                 return ChatState(decision="retry",retrying=True,**value)
             if kind=="recovery":
+                # The preceding model stream may already have yielded a
+                # partial tool call before timing out.  It has not reached
+                # dispatch, so retaining it would make the following
+                # retry_model branch treat a recoverable timeout as a broken
+                # request.  Drop the unexecuted proposal and let the compact
+                # retry choose again from the saved records.
+                ctx.pending.clear()
                 emit(log.finish("模型未完整返回，正在调整本次请求。"))
                 progress_size=0
                 note="Retrying with a shorter request." if step_notes.english(turn.text) else "正在精简本轮请求。"
