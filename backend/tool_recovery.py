@@ -21,6 +21,11 @@ TRANSIENT={
 # This is a count of failed tool calls, including the first attempt.
 MAX_REPAIR_ATTEMPTS=3
 MAX_SHELL_PROBES=4
+# A real script or build may legitimately take several Shell calls.  When
+# none of those calls produces a declared artifact, however, continuing to
+# invent another script is a no-progress loop.  Keep this bound separate from
+# the smaller read-only probe budget so pip/npm/build commands remain open.
+MAX_SHELL_NO_PROGRESS=12
 
 # Commands which only inspect the shared VM.  A no-output command that can
 # mutate the workspace (pip/npm install, git clone, arbitrary Python, etc.) is
@@ -54,26 +59,33 @@ def repair_attempts(name, records):
 
 
 def shell_probe_limit(records, args):
-    """Stop endless exploratory Shell calls after useful probes are done."""
+    """Stop endless exploratory or no-progress Shell calls.
+
+    Read-only environment probes have a small budget.  Productive commands
+    retain a larger budget, but a dozen successful calls without a declared
+    output is also treated as a loop and handed back to the model for a final
+    response.
+    """
     args = args or {}
     if args.get("outputs"):
         return False
     command = str(args.get("command", "")).strip()
     # Older records and unit callers may omit the command.  Keep their
     # conservative behaviour, while real calls classify the command itself.
-    if command and not _is_shell_probe(command):
-        return False
     probes = 0
+    no_progress = 0
     for row in records:
         if row.get("tool") != "project_shell" or not row.get("result", {}).get("success"):
             continue
-        if (row.get("result", {}).get("data") or {}).get("files"):
+        data = row.get("result", {}).get("data") or {}
+        if data.get("files"):
             continue
+        no_progress += 1
         previous = str(row.get("args", {}).get("command", "")).strip()
         if previous and not _is_shell_probe(previous):
             continue
         probes += 1
-    return probes >= MAX_SHELL_PROBES
+    return probes >= MAX_SHELL_PROBES or no_progress >= MAX_SHELL_NO_PROGRESS
 
 
 def auto_repairable(record):
