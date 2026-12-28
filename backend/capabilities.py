@@ -1,4 +1,5 @@
 """One search over the same catalogs the current turn can actually invoke."""
+import re
 from . import db,playbooks,shop_registry,skill_hub
 from .core import Rule,need
 
@@ -16,7 +17,7 @@ def run(turn,args):
     from . import shop_agent,ai_access,agent_runtime,tool_registry
     query=args["query"].strip()
     need(query,"请输入要查找的业务关键词。",422,"TASK_INPUT")
-    terms=query.casefold().split()
+    normalized=query.casefold()
     results=[]
     with db.Session() as s:
         u=turn.verify(s)
@@ -44,7 +45,19 @@ def run(turn,args):
         title=(service["name"]+" · "+service["spec"]["name"] if service else
                agent_runtime.LABELS.get(key) or ai_access.TOOL_NAMES.get(key,key))
         match=" ".join((title,key,descriptor.description,descriptor.group)).casefold()
-        if not all(t in match for t in terms):continue
+        # Chinese business queries are usually entered without spaces.  A
+        # literal full-string match made harmless queries such as
+        # “广告数据来源” return zero even when the catalog contained the
+        # relevant source and ad tools.  Keep exact/space-separated matching
+        # strict, and use two-character evidence for unspaced CJK text so the
+        # model can discover a useful tool without repeatedly guessing names.
+        terms=normalized.split()
+        if len(terms)==1 and not re.search(r"[a-z0-9]",normalized) and len(normalized)>=2:
+            if normalized not in match:
+                grams={normalized[i:i+2] for i in range(len(normalized)-1)}
+                if sum(g in match for g in grams)<min(2,len(grams)):continue
+        elif not all(t in match for t in terms):
+            continue
         schema=descriptor.schema
         row=dict(kind="mcp" if service else "tool",name=key,title=title,
                  required=schema.get("required",[])[:32],fields=list(schema.get("properties",{}))[:40],
