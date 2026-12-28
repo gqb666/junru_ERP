@@ -347,6 +347,8 @@ async def invoke(turn,records,allow_tools,*,repairing=False,retry_length=False):
             prompt[0]["content"] += ("\n请根据工具错误修改调用参数或选择另一种已授权方法，勿重复相同调用。"
                                      "有 repair_ref 时可只传 repair 修改出错位置，保留已有数据。"
                                      "不要重放已成功或结果不明的写操作。")
+    if (tools or records) and not planner and not repairing:
+        prompt[0]["content"]+="\n如需简短阶段标题，可单独写一行【进度】开头。"
     prompt[0]["content"] += tool_note
     if planner:prompt[0]["content"]+=json_instructions(turn,catalog)
     if repairing:

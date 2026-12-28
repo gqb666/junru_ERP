@@ -1268,7 +1268,7 @@ class DetachedChatStream(StreamingResponse):
     def __init__(self, turn):
         from .agent_core.events import broker
         self.turn=turn
-        self.stream=broker.open(turn.archive.key, actor_id=turn.actor, thread_id=turn.thread)
+        self.stream=broker.open(turn.archive.key, actor_id=getattr(turn,"actor",""), thread_id=turn.thread)
         super().__init__(self._body(),media_type="text/event-stream",
                          headers={"X-Accel-Buffering":"no",
                                   "X-Junru-Session-ID":turn.thread,

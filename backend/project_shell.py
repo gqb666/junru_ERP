@@ -160,7 +160,8 @@ def run(turn,args,records):
     body=config.serialize(job).encode()
     need(len(body)<24*1024**2,"请先筛选命令输入。",422,"TASK_INPUT")
     on_chunk=getattr(turn,"_tool_output_cb",None)
-    try:result=cloud.request(dict(action="shell",payload=base64.b64encode(zlib.compress(body,3)).decode("ascii")),on_chunk=on_chunk)
+    wire=dict(action="shell",payload=base64.b64encode(zlib.compress(body,3)).decode("ascii"))
+    try:result=cloud.request(wire,on_chunk=on_chunk) if on_chunk is not None else cloud.request(wire)
     except Rule as e:
         if e.code=="CLOUD_UNAVAILABLE":turn.unknown_effect=True
         raise

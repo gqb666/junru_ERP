@@ -400,7 +400,7 @@ def test_skill_packages_read_all_uploads_preserves_scripts_per_skill():
 
 def test_step_log_tool_output_emits_sse_and_caps_buffer():
     from backend import chat
-    log = chat.StepLog()
+    log = chat.Timeline()
     log.begin("运行项目 Shell", "pytest", tool="project_shell")
     step = log.steps[-1]
     frame = log.tool_output(step, "line 1\n")
