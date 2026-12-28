@@ -152,9 +152,10 @@ async def model(state: ChatState, runtime: Runtime[TurnContext]):
         ctx.delta(emit,turn.evidence.visible(ctx.masked,True))
         return ChatState(decision="reply")
     ungrounded = lifecycle.missing_evidence(turn, ctx.records)
-    missing=agent_tasks.outstanding(turn,ctx.records) or turn.task.outstanding(turn,ctx.records)
-    # Do not stream a premature "done" while a requested result is still missing.
-    hold=bool(missing)
+    # Native agent behavior: never withhold the model's answer based on regex
+    # file guessing. If the model chose to reply directly, stream it immediately.
+    missing=""
+    hold=False
     retryable = (tool_recovery.retry_candidate(ctx.records, ctx.repair_prompts)
                  if state["allow_tools"] and turn.requests < agent_flow.MAX_REQUESTS - 2
                  and turn.attempts < agent_flow.MAX_CALLS and not turn.unknown_effect else None)

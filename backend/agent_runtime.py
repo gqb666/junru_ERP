@@ -225,18 +225,9 @@ def prompt(turn):
                      config.serialize([dict(title=t["title"],columns=t["columns"],count=len(t["rows"]))
                                        for t in task.tables]))
     if {"business_command","fill_business_table"}&turn.allowed:
-        parts.append("业务台账写入与报告导出是两类不同动作。用户要求填写、登记、导入、修改或作废系统左侧任何业务表格时，这是本轮最高优先级：一旦已经取得一项实际来源数据，下一次工具调用必须是 fill_business_table（工具名为“填写业务表格”）或读取同一请求的回执，禁止继续 search_skills、load_skill、search_knowledge、口径检索或无关查询。不要用 execute_script、run_python、create_workbook 或生成下载文件替代页面台账写入，除非用户另外要求计算或导出。广告监测表批量写入使用 ad_batch，data 必须包含 month、confirmed=true 和 rows，rows 的每行必须包含 kind=ad、store、start、end、tool、spend、clicks、leads。写入前逐行对比已有记录，完全相同的行不要再次提交；如果全部已存在，直接报告台账已是最新；只有字段发生变化时才用 ad_save 携带已有 id 和 version。单条新增才用 ad_save。业务表写入失败时先读取原始错误并修正 fill_business_table 参数，不要回到脚本探索循环。")
-    if not execution_profile.vm_only() and "create_presentation" in task.capabilities:
-        parts.append("当前已提供原生 create_presentation，可直接生成可编辑 PPTX。制作培训课件、汇报或演示文稿时优先调用它，不要通过 project_shell、pip 或 install_cli 安装 python-pptx。")
-    if not execution_profile.vm_only() and "create_document" in task.capabilities:
-        parts.append("当前已提供原生 create_document，可直接生成可编辑 Word。制作文档时优先调用它，不要通过 project_shell、pip 或 install_cli 安装文档库。")
+        parts.append("写入或修改系统业务台账使用 fill_business_table（例如广告批量写入用 action=ad_batch，包含 month、confirmed=true 和 rows）。")
     if execution_profile.vm_only():
-        parts.append("当前使用统一共享执行虚拟机。项目代码、PPT、Word、独立 Excel 文件、图片和计算脚本由你自己编写并通过 project_shell 或 execute_script 在虚拟机中完成。系统左侧业务台账的填写、登记、修改和作废不属于文件生成，必须通过 fill_business_table（填写业务表格）调用对应业务接口，不能用脚本替代。不要调用任何预制办公成品工具，不要走独立 cloud-python 通道。需要依赖时在虚拟机中自行 pip/npm 安装，读取退出码和产物后自行修复重跑。")
-    if task.required:parts.append("本次必须取得的执行回执："+config.serialize(task.required))
-    requested = agent_tasks.requested_files(turn.full_question)
-    if requested:
-        names = {"docx":"Word", "pptx":"PPT", "xlsx":"Excel", "pdf":"PDF"}
-        parts.append("用户明确要求生成"+"、".join(names[k] for k in requested)+"文件。请把它作为最终交付：先编写并实际运行生成脚本，调用工具时填写 outputs，读取回执和文件后再作答。不要把脚本源码、Shell 命令或进度说明当成最终答复；若生成失败，读取退出码和 stderr，修复后重跑并明确说明结果。")
+        parts.append("共享 Linux 虚拟机（project_shell）提供持久工作区、Python、Node.js 和联网能力，可自由安装依赖、运行脚本并生成文件（outputs 指定需要提供下载的产物路径）。")
     return "\n".join(parts)
 
 

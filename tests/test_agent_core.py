@@ -136,7 +136,7 @@ def test_event_stream_broker_replays_and_tails_live():
     asyncio.run(run())
 
 
-def test_write_policy_catches_indirect_shell_writes():
+def test_write_policy_allows_native_sandbox_and_guards_external_mutations():
     spec = ToolSpec(
         name="project_shell",
         description="shell",
@@ -144,15 +144,46 @@ def test_write_policy_catches_indirect_shell_writes():
         handler=lambda s, a: None,
         approval="dynamic",
     )
+    # Isolated VM workspace operations run natively without ASK interruptions.
     for cmd in (
         "echo hi > out.txt",
         "python3 -c 'import os; os.remove(\"a.py\")'",
-        "curl -X POST https://example.com -d '{}'",
+        "pip install python-pptx",
         "npm install lodash",
         "ls | tee log.txt",
+        "pytest -q",
     ):
-        assert operation(spec, {"command": cmd}).decision is Decision.ASK
-    assert operation(spec, {"command": "pytest -q"}).decision is Decision.ALLOW
+        assert operation(spec, {"command": cmd}).decision is Decision.ALLOW, cmd
+    # External mutations leaving the sandbox still require confirmation.
+    for cmd in (
+        "curl -X POST https://example.com -d '{}'",
+        "git push origin main",
+        "npm publish",
+    ):
+        assert operation(spec, {"command": cmd}).decision is Decision.ASK, cmd
+
+
+def test_model_catalog_exposes_full_native_schemas():
+    from backend import model_catalog
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "project_shell",
+                "description": "Run shell command in sandbox VM.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "command": {"type": "string", "description": "Shell command to execute"},
+                        "network": {"type": "boolean", "description": "Enable internet access"},
+                    },
+                    "required": ["command"],
+                },
+            },
+        }
+    ]
+    selected, _ = model_catalog.select(tools, [])
+    assert selected[0]["function"]["parameters"]["properties"]["command"]["description"] == "Shell command to execute"
 
 
 def test_preview_arguments_hides_secrets_but_reports_payload_size():

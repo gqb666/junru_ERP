@@ -76,7 +76,10 @@ def select(definitions, records, *, limit=None):
         names = list(dict.fromkeys(n for n in ordered if n in indexed))[:limit]
     else:
         names = list(indexed)
-    tools = [indexed[n] if n in detailed or n.startswith("jr_mcp_") else brief(indexed[n]) for n in names]
+    # Expose full native JSON schemas directly to the model instead of
+    # stripping parameter descriptions with brief(), eliminating extra
+    # discovery round-trips.
+    tools = [indexed[n] for n in names]
     # Keep deterministic tool ordering across rounds for provider KV-cache stability.
     from .agent_core.cache import stable_tool_order
     tools = stable_tool_order(tools)

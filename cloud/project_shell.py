@@ -72,17 +72,36 @@ def launch(argv,cwd,until,online=False,input_bytes=None,packages=None,installer=
         proc=subprocess.Popen(argv,cwd=cwd,env={**env,**routing},stdin=stdin,start_new_session=True,preexec_fn=lambda:restrict(installer),
                               stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
         out=bytearray()
+        truncated=False
+        max_out=131072
+        head_keep=24576
+        tail_keep=81920
         try:
             while True:
                 left=until-time.monotonic()
                 if left<=0 or not select.select([proc.stdout],[],[],left)[0]:return 124,"执行超时"
                 block=os.read(proc.stdout.fileno(),8192)
                 if not block:break
-                out.extend(block)
-                if len(out)>60000:return 125,"命令输出过长，请过滤后再运行。"
+                if not truncated:
+                    out.extend(block)
+                    if len(out)>max_out:
+                        truncated=True
+                        head=bytes(out[:head_keep])
+                        tail=bytearray(out[-tail_keep:])
+                        out=tail
+                else:
+                    out.extend(block)
+                    if len(out)>tail_keep*2:
+                        del out[:-tail_keep]
             try:rc=proc.wait(timeout=max(.01,until-time.monotonic()))
             except subprocess.TimeoutExpired:return 124,"执行超时"
-            return rc,out.decode("utf8","replace").replace(str(cwd),".").replace(str(packages) if packages else "/environments","[环境]")
+            if truncated:
+                text=(head.decode("utf8","replace")
+                      +"\n...[输出较长，已保留首尾内容]...\n"
+                      +bytes(out[-tail_keep:]).decode("utf8","replace"))
+            else:
+                text=out.decode("utf8","replace")
+            return rc,text.replace(str(cwd),".").replace(str(packages) if packages else "/environments","[环境]")
         finally:
             if proc.poll() is None:proc.kill()
             proc.wait()
@@ -109,8 +128,8 @@ def install(base,requests,until,probe=""):
         cwd=Path(folder)
         owned(cwd)
         argv=[sys.executable,"-I","-m","pip","--disable-pip-version-check","--no-input","--no-cache-dir",
-              "install","-q","--index-url","https://pypi.org/simple","--no-compile","--only-binary=:all:",
-              "--target=libs","--ignore-installed","--timeout=10","--retries=1",*pinned.values()]
+              "install","-q","--index-url","https://pypi.org/simple","--no-compile",
+              "--target=libs","--ignore-installed","--timeout=30","--retries=2",*pinned.values()]
         rc,output=launch(argv,cwd,until,online=True,installer=True)
         if rc:return rc,output[-2000:]
         libs=cwd/"libs"

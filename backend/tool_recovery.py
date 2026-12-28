@@ -52,33 +52,19 @@ def retry_candidate(records, prompted):
 
 
 def stops_scope(turn, job, code):
-    """Only a scope/authority failure or an uncertain effect closes the tool path."""
-    # Installing a package that has no executable is a failed preparation step.
-    # It produces no side effect and must leave the ReAct loop free to choose a
-    # native office tool or another valid implementation. Treating this as a
-    # scope failure made a resumed task fall into the generic INVALID_ARGUMENT
-    # fallback instead of repairing the request.
-    if job.name == "install_cli" and code == "CLI_FAILED":
-        return False
-    if job.name in {"create_presentation", "create_document"} and code in {
-            "TASK_INPUT", "OUTPUT_INVALID", "JOB_FAILED", "INVALID_ARGUMENT"}:
-        return False
+    """Only hard authority/auth/conflict failures close the tool path.
+
+    Native agent loop behavior: every ordinary parameter, script, shell, or
+    runtime error is returned as a standard tool_result so the model can
+    inspect the error and self-recover instead of locking out the turn.
+    """
     if turn.scope_state.blocked or code in {"FORBIDDEN", "AMBIGUOUS", "STALE_VERSION",
                                             "CONFLICT", "SHOP_AUTH_REQUIRED", "CONNECTOR_STALE",
                                             "CONNECTOR_LOGIN_REQUIRED"}:
         return True
     if job.name in turn.external:
         return not turn.external[job.name]["spec"].get("readonly", False)
-    if code == "SOURCE_SCOPE" or code in TRANSIENT or job.name in {"web_fetch", "web_search"}:
-        return False
-    if job.name == "fill_business_table" and code in {"INVALID_ARGUMENT", "TASK_INPUT"}:
-        return False
-    if job.name in {"create_workbook", "extend_workbook", "draw_chart", "run_python", "execute_script",
-                   "load_skill", "search_skills", "inspect_tables", "batch_read_tools", "run_skill_script"}:
-        return False
-    # Preserve the existing protections on unresolved ledger objects, store
-    # bindings and unfamiliar write outcomes. These are not network failures.
-    return not job.repair
+    return False
 
 
 def reopen_after_safe_failure(turn, records):

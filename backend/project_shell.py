@@ -29,7 +29,7 @@ def capability(tool):
         "不要把表名写进脚本或凭空猜测。系统原样回传退出码与全部输出，由模型判断每一步是否成功。",dict(
             skill_id=dict(type="string",minLength=1,maxLength=48),
             skill_version=dict(type="integer",minimum=1),
-            command=dict(type="string",minLength=1,maxLength=8192),
+            command=dict(type="string",minLength=1,maxLength=65536),
             network=dict(type="boolean",description="联网时设为 true。本地计算和传入业务数据时关闭。"),
             source=dict(type="string",enum=["results","current","previous","documents","inputs","ledger"]),
             tables=dict(type="array",minItems=1,uniqueItems=True,items=dict(type="string",maxLength=31),
