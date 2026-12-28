@@ -23275,6 +23275,176 @@
         "idempotentHint": true,
         "openWorldHint": false
       }
+    },
+    {
+      "name": "business_command",
+      "description": "调用君如协同已授权的业务写接口。action 对应业务工作台的增改、审核、分配、作废或管理操作，data 原样传给同一业务校验器。必须提供新的 key，重复请求会返回同一回执。接口会再次按当前账号、角色、表权限和版本校验。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "ad_batch",
+              "ad_save",
+              "ad_void",
+              "inquiry",
+              "inquiry_review",
+              "inquiry_store",
+              "customer",
+              "follow",
+              "assign",
+              "order",
+              "review",
+              "goal",
+              "budget",
+              "slip",
+              "deal",
+              "verify_deal",
+              "receipt",
+              "allocate",
+              "change",
+              "draft_confirm",
+              "draft_save",
+              "personal_save",
+              "personal_change",
+              "assistant_policy",
+              "permissions",
+              "table_note",
+              "user",
+              "department",
+              "provider",
+              "rule",
+              "revoke_token"
+            ]
+          },
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 96,
+            "pattern": "^[a-zA-Z0-9_-]{8,96}$"
+          },
+          "data": {
+            "type": "object",
+            "additionalProperties": true,
+            "maxProperties": 80
+          }
+        },
+        "required": [
+          "action",
+          "key",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "trace_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "source": {
+            "enum": [
+              "demo",
+              "mysql-test",
+              "business-api"
+            ],
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "ad_batch",
+                  "ad_save",
+                  "ad_void",
+                  "inquiry",
+                  "inquiry_review",
+                  "inquiry_store",
+                  "customer",
+                  "follow",
+                  "assign",
+                  "order",
+                  "review",
+                  "goal",
+                  "budget",
+                  "slip",
+                  "deal",
+                  "verify_deal",
+                  "receipt",
+                  "allocate",
+                  "change",
+                  "draft_confirm",
+                  "draft_save",
+                  "personal_save",
+                  "personal_change",
+                  "assistant_policy",
+                  "permissions",
+                  "table_note",
+                  "user",
+                  "department",
+                  "provider",
+                  "rule",
+                  "revoke_token"
+                ]
+              },
+              "key": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 96,
+                "pattern": "^[a-zA-Z0-9_-]{8,96}$"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 96,
+                "pattern": "\\S"
+              },
+              "message": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500,
+                "pattern": "\\S"
+              },
+              "replayed": {
+                "type": "boolean"
+              },
+              "status": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40,
+                "pattern": "\\S"
+              }
+            },
+            "required": [
+              "action",
+              "key",
+              "id",
+              "message",
+              "replayed",
+              "status"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "trace_id",
+          "source",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
     }
   ]
 }

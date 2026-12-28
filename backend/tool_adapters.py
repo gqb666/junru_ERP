@@ -61,7 +61,11 @@ def register(turn, definitions, *, registry=None):
         remote = turn.external.get(name)
         writing = bool(remote and not remote["spec"].get("readonly", False))
         handler = coordinators.get(name)
-        if handler is None and remote:
+        if handler is None and name=="business_command":
+            def handler(session, values):
+                from . import business_command
+                return anyio.to_thread.run_sync(business_command.run, turn, values)
+        elif handler is None and remote:
             def handler(session, values, key=name):
                 return dispatch(session, key, values)
         elif handler is None and name in turn.task.capabilities:

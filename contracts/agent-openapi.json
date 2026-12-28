@@ -57814,6 +57814,471 @@
         "x-read-only": false
       }
     },
+    "/agent/business_command": {
+      "post": {
+        "operationId": "business_command",
+        "summary": "调用君如协同已授权的业务写接口。action 对应业务工作台的增改、审核、分配、作废或管理操作，data 原样传给同一业务校验器。必须提供新的 key，重复请求会返回同一回执。接口会再次按当前账号、角色、表权限和版本校验。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "ad_batch",
+                      "ad_save",
+                      "ad_void",
+                      "inquiry",
+                      "inquiry_review",
+                      "inquiry_store",
+                      "customer",
+                      "follow",
+                      "assign",
+                      "order",
+                      "review",
+                      "goal",
+                      "budget",
+                      "slip",
+                      "deal",
+                      "verify_deal",
+                      "receipt",
+                      "allocate",
+                      "change",
+                      "draft_confirm",
+                      "draft_save",
+                      "personal_save",
+                      "personal_change",
+                      "assistant_policy",
+                      "permissions",
+                      "table_note",
+                      "user",
+                      "department",
+                      "provider",
+                      "rule",
+                      "revoke_token"
+                    ]
+                  },
+                  "key": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 96,
+                    "pattern": "^[a-zA-Z0-9_-]{8,96}$"
+                  },
+                  "data": {
+                    "type": "object",
+                    "additionalProperties": true,
+                    "maxProperties": 80
+                  }
+                },
+                "required": [
+                  "action",
+                  "key",
+                  "data"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "已授权业务投影",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "trace_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "\\S"
+                    },
+                    "source": {
+                      "enum": [
+                        "demo",
+                        "mysql-test",
+                        "business-api"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "action": {
+                          "type": "string",
+                          "enum": [
+                            "ad_batch",
+                            "ad_save",
+                            "ad_void",
+                            "inquiry",
+                            "inquiry_review",
+                            "inquiry_store",
+                            "customer",
+                            "follow",
+                            "assign",
+                            "order",
+                            "review",
+                            "goal",
+                            "budget",
+                            "slip",
+                            "deal",
+                            "verify_deal",
+                            "receipt",
+                            "allocate",
+                            "change",
+                            "draft_confirm",
+                            "draft_save",
+                            "personal_save",
+                            "personal_change",
+                            "assistant_policy",
+                            "permissions",
+                            "table_note",
+                            "user",
+                            "department",
+                            "provider",
+                            "rule",
+                            "revoke_token"
+                          ]
+                        },
+                        "key": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 96,
+                          "pattern": "^[a-zA-Z0-9_-]{8,96}$"
+                        },
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 96,
+                          "pattern": "\\S"
+                        },
+                        "message": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 500,
+                          "pattern": "\\S"
+                        },
+                        "replayed": {
+                          "type": "boolean"
+                        },
+                        "status": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 40,
+                          "pattern": "\\S"
+                        }
+                      },
+                      "required": [
+                        "action",
+                        "key",
+                        "id",
+                        "message",
+                        "replayed",
+                        "status"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "trace_id",
+                    "source",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "受控错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "INVALID_ARGUMENT",
+                        "CONFLICT",
+                        "NOT_FOUND",
+                        "FORBIDDEN",
+                        "PERIOD_NOT_AVAILABLE",
+                        "UNAVAILABLE",
+                        "BAD_RESPONSE",
+                        "CONNECTOR_LOGIN_REQUIRED",
+                        "CONNECTOR_PENDING",
+                        "CONNECTOR_TIMEOUT",
+                        "CONNECTOR_CONFIG",
+                        "CONNECTOR_STALE",
+                        "CONNECTOR_PROVIDER_FAILED",
+                        "CLOUD_UNAVAILABLE",
+                        "SHOP_AUTH_REQUIRED",
+                        "RANK_UNAVAILABLE",
+                        "SHOP_FAILED",
+                        "CONNECTOR_TOO_LARGE",
+                        "JOB_FAILED"
+                      ]
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "\\S"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "trace_id"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "受控错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "INVALID_ARGUMENT",
+                        "CONFLICT",
+                        "NOT_FOUND",
+                        "FORBIDDEN",
+                        "PERIOD_NOT_AVAILABLE",
+                        "UNAVAILABLE",
+                        "BAD_RESPONSE",
+                        "CONNECTOR_LOGIN_REQUIRED",
+                        "CONNECTOR_PENDING",
+                        "CONNECTOR_TIMEOUT",
+                        "CONNECTOR_CONFIG",
+                        "CONNECTOR_STALE",
+                        "CONNECTOR_PROVIDER_FAILED",
+                        "CLOUD_UNAVAILABLE",
+                        "SHOP_AUTH_REQUIRED",
+                        "RANK_UNAVAILABLE",
+                        "SHOP_FAILED",
+                        "CONNECTOR_TOO_LARGE",
+                        "JOB_FAILED"
+                      ]
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "\\S"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "trace_id"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "受控错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "INVALID_ARGUMENT",
+                        "CONFLICT",
+                        "NOT_FOUND",
+                        "FORBIDDEN",
+                        "PERIOD_NOT_AVAILABLE",
+                        "UNAVAILABLE",
+                        "BAD_RESPONSE",
+                        "CONNECTOR_LOGIN_REQUIRED",
+                        "CONNECTOR_PENDING",
+                        "CONNECTOR_TIMEOUT",
+                        "CONNECTOR_CONFIG",
+                        "CONNECTOR_STALE",
+                        "CONNECTOR_PROVIDER_FAILED",
+                        "CLOUD_UNAVAILABLE",
+                        "SHOP_AUTH_REQUIRED",
+                        "RANK_UNAVAILABLE",
+                        "SHOP_FAILED",
+                        "CONNECTOR_TOO_LARGE",
+                        "JOB_FAILED"
+                      ]
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "\\S"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "trace_id"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "受控错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "INVALID_ARGUMENT",
+                        "CONFLICT",
+                        "NOT_FOUND",
+                        "FORBIDDEN",
+                        "PERIOD_NOT_AVAILABLE",
+                        "UNAVAILABLE",
+                        "BAD_RESPONSE",
+                        "CONNECTOR_LOGIN_REQUIRED",
+                        "CONNECTOR_PENDING",
+                        "CONNECTOR_TIMEOUT",
+                        "CONNECTOR_CONFIG",
+                        "CONNECTOR_STALE",
+                        "CONNECTOR_PROVIDER_FAILED",
+                        "CLOUD_UNAVAILABLE",
+                        "SHOP_AUTH_REQUIRED",
+                        "RANK_UNAVAILABLE",
+                        "SHOP_FAILED",
+                        "CONNECTOR_TOO_LARGE",
+                        "JOB_FAILED"
+                      ]
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "\\S"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "trace_id"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "受控错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "INVALID_ARGUMENT",
+                        "CONFLICT",
+                        "NOT_FOUND",
+                        "FORBIDDEN",
+                        "PERIOD_NOT_AVAILABLE",
+                        "UNAVAILABLE",
+                        "BAD_RESPONSE",
+                        "CONNECTOR_LOGIN_REQUIRED",
+                        "CONNECTOR_PENDING",
+                        "CONNECTOR_TIMEOUT",
+                        "CONNECTOR_CONFIG",
+                        "CONNECTOR_STALE",
+                        "CONNECTOR_PROVIDER_FAILED",
+                        "CLOUD_UNAVAILABLE",
+                        "SHOP_AUTH_REQUIRED",
+                        "RANK_UNAVAILABLE",
+                        "SHOP_FAILED",
+                        "CONNECTOR_TOO_LARGE",
+                        "JOB_FAILED"
+                      ]
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "\\S"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "trace_id"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "受控错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "INVALID_ARGUMENT",
+                        "CONFLICT",
+                        "NOT_FOUND",
+                        "FORBIDDEN",
+                        "PERIOD_NOT_AVAILABLE",
+                        "UNAVAILABLE",
+                        "BAD_RESPONSE",
+                        "CONNECTOR_LOGIN_REQUIRED",
+                        "CONNECTOR_PENDING",
+                        "CONNECTOR_TIMEOUT",
+                        "CONNECTOR_CONFIG",
+                        "CONNECTOR_STALE",
+                        "CONNECTOR_PROVIDER_FAILED",
+                        "CLOUD_UNAVAILABLE",
+                        "SHOP_AUTH_REQUIRED",
+                        "RANK_UNAVAILABLE",
+                        "SHOP_FAILED",
+                        "CONNECTOR_TOO_LARGE",
+                        "JOB_FAILED"
+                      ]
+                    },
+                    "trace_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "\\S"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "trace_id"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "x-read-only": false
+      }
+    },
     "/agent/catalog": {
       "post": {
         "operationId": "agent_catalog",
@@ -57960,7 +58425,8 @@
                           "search_skills",
                           "load_skill",
                           "create_inquiry_draft",
-                          "create_slip_draft"
+                          "create_slip_draft",
+                          "business_command"
                         ]
                       },
                       "maxItems": 256

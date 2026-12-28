@@ -64,6 +64,7 @@ def provider_index(value):
     return dict(items=items)
 
 def tool_category(name):
+    if name=="business_command":return "业务接口写操作"
     from agent.merchant import SPECS
     if name in COMMERCE:return "平台工具目录"
     if name.startswith("shop_1688_"):return "1688 · "+SPECS[name[10:]].group
@@ -93,6 +94,9 @@ def handle(s,token,u,tool,args):
         from .worktools import intake
         need(token is not None,"仅限授权草稿令牌",403,"FORBIDDEN")
         return intake(s,u,token,tool,args)
+    if tool=="business_command":
+        from . import business_command
+        return business_command.run_in_session(s,u,args)
     if tool in (WRITE,'get_order_draft'):
         if tool=='get_order_draft':
             require(u,'view_orders')
@@ -161,7 +165,7 @@ def run(value,tool,args,request_id):
     try:check(tool,args)
     except ValueError:raise Rule("工具参数有误")from None
     request_id=request_id if re.fullmatch('[a-zA-Z0-9_-]{8,48}',request_id) else uid()
-    if tool in EXTRA or tool in REPORTS:
+    if (tool in EXTRA and tool!="business_command") or tool in REPORTS:
         # No external tool, file read or calculation holds the workspace write lock.
         with db.external_reader() as s:
             token,u=auth(s,value)

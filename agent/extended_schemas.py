@@ -49,7 +49,17 @@ COMMERCE={"search_accio_tools":"检索平台工具","describe_accio_tool":"查�
 WEB={"web_search":"联网搜索","web_fetch":"读取网页"}
 SKILL_TOOLS={"run_skill_script":"运行技能脚本"}
 EXTRA={**COMMERCE,**NATIVE,**GUIDES,**FILES,**SHOP,**WEB,**SKILL_TOOLS,"run_python":"云端 Python 计算"}
-WRITES={"request_accio_action","run_skill_script",*NATIVE,"write_file","create_workbook","draw_chart","run_python","create_inquiry_draft","create_slip_draft"}
+# First-party write endpoints are exposed through one typed bridge and still
+# delegate to the same COMMANDS handlers used by the browser UI.
+BUSINESS_ACTIONS=(
+    "ad_batch","ad_save","ad_void","inquiry","inquiry_review","inquiry_store",
+    "customer","follow","assign","order","review","goal","budget","slip",
+    "deal","verify_deal","receipt","allocate","change","draft_confirm","draft_save",
+    "personal_save","personal_change","assistant_policy","permissions","table_note",
+    "user","department","provider","rule","revoke_token",
+)
+EXTRA={**EXTRA,"business_command":"执行已授权业务接口"}
+WRITES={"request_accio_action","run_skill_script",*NATIVE,"write_file","create_workbook","draw_chart","run_python","create_inquiry_draft","create_slip_draft","business_command"}
 DRAFTS={"create_inquiry_draft":"起草线上询盘","create_slip_draft":"起草历史群报单"}
 SCOPES={"accio":set(COMMERCE),"native":set(NATIVE),"playbooks":set(GUIDES)|set(SKILL_TOOLS),"files":set(FILES),"compute":{"run_python"},"shop":set(SHOP),"web":set(WEB),"intake":set(DRAFTS)}
 TABS={"daily":"每日下单登记","inquiries":"运营询盘","cash":"财务回款","contracts":"已审合同","follows":"跟进明细"}
@@ -230,3 +240,10 @@ def register(add,obj,text,nullable,array,ident,day,month,money,num,limit):
         request_id=request,placed_on=day,lead_on=day,channel=text(60),category=enum("首购","复购","待核"),store=text(64),product=text(120),
         address=text(200),amount=money,rate=text(15),client_type=text(80),name=text(140),number=text(100),owner_id=ident,note=text(300)),
         ["request_id","placed_on","name","amount","product"]),receipt)
+    action_enum=enum(*BUSINESS_ACTIONS)
+    command_data={"type":"object","additionalProperties":True,"maxProperties":80}
+    add("business_command",
+        "调用君如协同已授权的业务写接口。action 对应业务工作台的增改、审核、分配、作废或管理操作，data 原样传给同一业务校验器。"
+        "必须提供新的 key，重复请求会返回同一回执。接口会再次按当前账号、角色、表权限和版本校验。",
+        obj(dict(action=action_enum,key=request,data=command_data)),
+        obj(dict(action=action_enum,key=request,id=text(96),message=text(500),replayed={"type":"boolean"},status=text(40))))

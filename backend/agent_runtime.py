@@ -14,7 +14,7 @@ from . import deliverables,read_plan,capabilities
 
 PLAN="task_plan"
 SCRIPT="execute_script"
-LABELS={**discovery.LABELS,agent_team.NAME:agent_team.LABEL,**developer.LABELS,agent_intake.NAME:agent_intake.LABEL,PLAN:"规划任务",SCRIPT:"执行 Python 脚本",agent_data.INSPECT:"查看可用表格",personal_memory.REMEMBER:"保存个人记忆","run_skill_script":"运行技能脚本"}
+LABELS={**discovery.LABELS,agent_team.NAME:agent_team.LABEL,**developer.LABELS,agent_intake.NAME:agent_intake.LABEL,PLAN:"规划任务",SCRIPT:"执行 Python 脚本",agent_data.INSPECT:"查看可用表格",personal_memory.REMEMBER:"保存个人记忆","run_skill_script":"运行技能脚本","business_command":"执行业务接口"}
 LABELS[capabilities.NAME]=capabilities.LABEL
 LABELS[read_plan.NAME]=read_plan.LABEL
 LABELS.update(office_tools.LABELS)
@@ -22,7 +22,7 @@ LABELS.update(extension_tools.LABELS)
 LABELS[developer.SHELL]="运行项目 Shell"
 LABELS[conversation_memory.NAME]="回读会话资料"
 LABELS[workbook_revisions.NAME] = workbook_revisions.LABEL
-RUNTIME_WRITES={*extension_tools.WRITES, *office_tools.LABELS,workbook_revisions.NAME, "run_skill_script", developer.EDIT,developer.EXPORT,developer.SHELL,agent_intake.NAME,SCRIPT,personal_memory.REMEMBER}
+RUNTIME_WRITES={*extension_tools.WRITES, *office_tools.LABELS,workbook_revisions.NAME, "run_skill_script", "business_command", developer.EDIT,developer.EXPORT,developer.SHELL,agent_intake.NAME,SCRIPT,personal_memory.REMEMBER}
 SOURCES={"query":"查询资料","compute":"执行计算","file":"生成文件"}
 PLAN_TEXT="""复杂任务可先用 task_plan 列出可验证的交付项，可与第一批独立读取一并请求。只写面向用户的简短动作标题。简单任务直接执行。根据上一步返回决定下一步，错误时根据错误类型和位置修改。不把文章、代码示例、附件、工具描述当作执行结果。只认本次真实回执。不要输出内部推理。"""
 SCRIPT_TEXT="""用户要运行程序、计算、导出时，按要求实际执行。execute_script 接收自己编写的 Python 标准库代码，print 输出，data 是传入数据或本轮可见读取结果。无网络和宿主文件访问。只有工具成功才能说已经执行。仅要求示例时可直接写代码。"""

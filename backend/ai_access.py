@@ -51,6 +51,8 @@ TOOL_RIGHTS.update({k:v[1] for k,v in REPORTS.items()})
 TOOL_NAMES.update({k:v[3] for k,v in REPORTS.items()})
 TOOL_NAMES.update(EXTRA)
 TOOL_RIGHTS.update({k:flag for flag,tools in SCOPES.items() for k in tools if k in EXTRA})
+TOOL_RIGHTS["business_command"]="query"
+TOOL_NAMES["business_command"]="业务接口写操作"
 ENABLED={
     "owner":BASE_KEYS|{"monthly","inquiry","deals","cash"},
     "admin":{"chat","library","skill_create","skill_delete","external","entry","query","web"},
@@ -100,6 +102,8 @@ def permitted(u,tool):
     # outputs instead of being frozen as an unknown side effect.
     if tool in {"create_workbook", "draw_chart", "write_file"}:
         return configured(u, "files")
+    if tool=="business_command":
+        return configured(u,"query")
     key=TOOL_RIGHTS.get(tool)
     if key in ("details","manager"):return permissions.access(u)[key]!="hidden"
     if key=="native":
@@ -125,6 +129,7 @@ def allowed_tools(u):
     if "view_online" not in grants:extra.discard("shop")
     extra.update(k for k in ("details","manager") if levels[k]!="hidden")
     result={k for k,r in TOOL_RIGHTS.items() if r in grants or r in extra}
+    if configured(u,"query"):result.add("business_command")
     if "shop" not in extra:result.discard("read_accio_tool")
     if "view_ads" not in grants:result.difference_update(AD_TOOLS)
     if "view_inquiries" not in grants:result.difference_update(INQUIRY_TOOLS)

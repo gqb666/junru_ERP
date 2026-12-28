@@ -430,6 +430,9 @@ class Turn:
 
     def resolve_sync(self,name,raw):
         knowledge.check_source(self, name, raw)
+        if name=="business_command":
+            check(name,raw)
+            return raw
         if name==table_details.TOOL and self.prior_book and name in self.allowed:
             check(name,raw,catalog={name:dict(inputSchema=table_details.definition(self)["function"]["parameters"])})
             return raw
