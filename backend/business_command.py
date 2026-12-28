@@ -74,6 +74,11 @@ def run_in_session(session, user, args: dict):
     if action == "ad_batch":
         from . import operations
         month = operations.period(data.get("month"))
+        # The model may carry harmless display metadata beside the batch
+        # payload.  The business endpoint accepts only these three fields.
+        # Strip that metadata before the strict command validator so a valid
+        # batch is not rejected after the data has already been read.
+        data = {k:v for k,v in data.items() if k in {"month", "confirmed", "rows"}}
         existing = operations.entries(session, user, month, month, conflicts=True)
         fields = ("kind", "store", "start", "end", "tool", "spend", "clicks", "leads", "note")
         writable = {"kind", "store", "start", "end", "tool", "spend", "clicks", "leads", "note"}
