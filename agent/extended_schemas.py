@@ -56,6 +56,7 @@ BUSINESS_ACTIONS=(
     "customer","follow","assign","order","review","goal","budget","slip",
     "deal","verify_deal","receipt","allocate","change","draft_confirm","draft_save",
     "personal_save","personal_change","assistant_policy","permissions","table_note",
+    "skill_create","skill_edit","skill_publish","skill_disable","skill_restore","skill_delete",
     "user","department","provider","rule","revoke_token",
 )
 EXTRA={**EXTRA,"business_command":"执行已授权业务接口"}
