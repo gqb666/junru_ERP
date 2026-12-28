@@ -57987,10 +57987,7 @@
                       "required": [
                         "action",
                         "key",
-                        "id",
-                        "message",
-                        "replayed",
-                        "status"
+                        "replayed"
                       ],
                       "additionalProperties": false
                     }
