@@ -19,6 +19,21 @@ def run(turn,args):
     need(query,"请输入要查找的业务关键词。",422,"TASK_INPUT")
     normalized=query.casefold()
     results=[]
+    # Once a turn has already obtained a business table, directory searching
+    # should expose the write path directly. This prevents a model from
+    # repeatedly searching skills after it has enough rows to complete a
+    # requested table fill.
+    if "fill_business_table" in turn.allowed and any(
+        r.get("result",{}).get("success") and r.get("tool") not in {NAME,"search_skills","load_skill"}
+        for r in getattr(turn,"task_records",())
+    ):
+        descriptor=(getattr(turn,"tool_catalog",None) or tool_registry.build_catalog(turn)).get("fill_business_table")
+        if descriptor:
+            return dict(summary="已取得业务数据，下一步请调用填写业务表格。",
+                        items=[dict(kind="tool",name="fill_business_table",title="填写业务表格",
+                                    required=descriptor.schema.get("required",[])[:32],
+                                    fields=list(descriptor.schema.get("properties",{}))[:40],
+                                    group=descriptor.group,origin=descriptor.origin)])
     with db.Session() as s:
         u=turn.verify(s)
         bound = bool(getattr(turn, "knowledge", None) and turn.knowledge.public)
