@@ -23452,11 +23452,8 @@
                 "description": "ad_batch 的广告明细行。每行都要含 kind、店铺、同月开始/结束日期、工具、消耗、点击次数和广告询盘量。"
               },
               "target": {
-                "type": [
-                  "integer",
-                  "null"
-                ],
-                "minimum": 0
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
               },
               "phone_leads": {
                 "type": [
@@ -23507,11 +23504,377 @@
                 "minLength": 1,
                 "maxLength": 240,
                 "pattern": "\\S"
+              },
+              "date": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+              },
+              "account": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "\\S"
+              },
+              "platform": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "\\S"
+              },
+              "team": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 48,
+                "pattern": "\\S"
+              },
+              "owner_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[a-zA-Z0-9_-]+$"
+              },
+              "phone": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 38,
+                "pattern": "\\S"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "有效",
+                  "重复",
+                  "无效",
+                  "待核"
+                ]
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 240,
+                "pattern": "\\S"
+              },
+              "first_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[a-zA-Z0-9_-]+$"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 140,
+                "pattern": "\\S"
+              },
+              "contact": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "\\S"
+              },
+              "bucket": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 48,
+                "pattern": "\\S"
+              },
+              "next_on": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+              },
+              "stage": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 48,
+                "pattern": "\\S"
+              },
+              "content": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1000,
+                "pattern": "\\S"
+              },
+              "agreed": {
+                "type": "boolean"
+              },
+              "number": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "pattern": "\\S"
+              },
+              "signed_on": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+              },
+              "unit": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 140,
+                "pattern": "\\S"
+              },
+              "channel": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "\\S"
+              },
+              "category": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 32,
+                "pattern": "\\S"
+              },
+              "lines": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 32,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "product": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 120,
+                      "pattern": "\\S"
+                    },
+                    "amount": {
+                      "type": "string",
+                      "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                    }
+                  },
+                  "required": [
+                    "product",
+                    "amount"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "amount": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "discount": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "payment_terms": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160,
+                "pattern": "\\S"
+              },
+              "inquiry_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[a-zA-Z0-9_-]+$"
+              },
+              "edit_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[a-zA-Z0-9_-]+$"
+              },
+              "deal": {
+                "type": "object",
+                "properties": {
+                  "won_on": {
+                    "type": "string",
+                    "format": "date",
+                    "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+                  },
+                  "lead_on": {
+                    "type": "string",
+                    "format": "date",
+                    "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+                  },
+                  "store": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80,
+                    "pattern": "\\S"
+                  },
+                  "client_type": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80,
+                    "pattern": "\\S"
+                  },
+                  "address": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 240,
+                    "pattern": "\\S"
+                  },
+                  "rate": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 20,
+                    "pattern": "\\S"
+                  },
+                  "period_label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80,
+                    "pattern": "\\S"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "decision": {
+                "type": "string",
+                "enum": [
+                  "approve",
+                  "reject"
+                ]
+              },
+              "extra": {
+                "type": "object",
+                "properties": {
+                  "won_on": {
+                    "type": "string",
+                    "format": "date",
+                    "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+                  },
+                  "lead_on": {
+                    "type": "string",
+                    "format": "date",
+                    "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+                  },
+                  "store": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80,
+                    "pattern": "\\S"
+                  },
+                  "client_type": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80,
+                    "pattern": "\\S"
+                  },
+                  "address": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 240,
+                    "pattern": "\\S"
+                  },
+                  "rate": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 20,
+                    "pattern": "\\S"
+                  },
+                  "period_label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80,
+                    "pattern": "\\S"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "check": {
+                "type": "string",
+                "enum": [
+                  "待核",
+                  "一致",
+                  "有差异"
+                ]
+              },
+              "basis": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 250,
+                "pattern": "\\S"
+              },
+              "payer": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 140,
+                "pattern": "\\S"
+              },
+              "posted_on": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+              },
+              "original_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[a-zA-Z0-9_-]+$"
+              },
+              "splits": {
+                "type": "array",
+                "maxItems": 64,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "sale_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^[a-zA-Z0-9_-]+$"
+                    },
+                    "amount": {
+                      "type": "string",
+                      "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                    }
+                  },
+                  "required": [
+                    "sale_id",
+                    "amount"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "effective_on": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+              },
+              "direction": {
+                "type": "string",
+                "enum": [
+                  "增加",
+                  "减少"
+                ]
+              },
+              "customer_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[a-zA-Z0-9_-]+$"
+              },
+              "table": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "\\S"
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 400,
+                "pattern": "\\S"
+              },
+              "sales": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+              },
+              "cash": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
               }
             },
             "additionalProperties": true,
             "maxProperties": 80,
-            "description": "ad_batch 批量填写广告监测表必须传 month、confirmed=true 和 rows。ad_save 单条新增/修改直接传一条 kind=ad 记录。不要只传空对象。"
+            "description": "按 action 传业务字段，不要只传空对象。ad_batch 批量填写广告监测表必须传 month、confirmed=true 和 rows，每行含 kind=ad、store、start、end、tool、spend、clicks、leads；ad_save 单条新增/修改直接传一条 kind=ad 或 kind=plan 记录。inquiry 传 date、account、platform、team、owner_id、phone；inquiry_review 传 id、version、status、reason、first_id；customer 传 name、owner_id、date、contact、phone、bucket；follow 传 customer_id、version、stage、content、date；assign 传 customer_id、version、owner_id、reason、agreed。order 传合同字段及 lines=[{product,amount}]；review 传 id、version、decision、reason；deal 传 id、version、extra（won_on、lead_on、store、client_type、address、rate、period_label）；receipt 传 number、payer、posted_on、amount、splits=[{sale_id,amount}]，退款再传 original_id；allocate 传 id、version、splits；change 传 id、version、effective_on、direction、amount、reason；goal 传 owner_id、month、target；budget 传 customer_id、version、bucket、month、sales、cash；table_note 传 table、month、version、text。"
           }
         },
         "required": [

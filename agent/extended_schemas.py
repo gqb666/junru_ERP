@@ -249,6 +249,16 @@ def register(add,obj,text,nullable,array,ident,day,month,money,num,limit):
         "leads":{"type":"integer","minimum":0},"note":text(240)},
         "required":["kind","store","start","end","tool","spend","clicks","leads"],
         "additionalProperties":False}
+    inquiry_fields={"date":day,"account":text(128),"platform":text(64),"team":text(48),
+                    "owner_id":ident,"phone":text(38),"status":enum("有效","重复","无效","待核"),
+                    "reason":text(240),"first_id":ident}
+    order_line={"type":"object","properties":{"product":text(120),"amount":money},
+                "required":["product","amount"],"additionalProperties":False}
+    deal_extra={"type":"object","properties":{
+        "won_on":day,"lead_on":day,"store":text(80),"client_type":text(80),
+        "address":text(240),"rate":text(20),"period_label":text(80)},"additionalProperties":False}
+    split={"type":"object","properties":{"sale_id":ident,"amount":money},
+           "required":["sale_id","amount"],"additionalProperties":False}
     command_data={"type":"object","properties":{
         "kind":{"type":"string","enum":["ad","plan"]},"store":text(64),
         "start":day,"end":day,"tool":text(60),"spend":money,
@@ -263,8 +273,20 @@ def register(add,obj,text,nullable,array,ident,day,month,money,num,limit):
         "ad_discount":money,"platform_discount":money,
         "id":ident,"version":{"type":"integer","minimum":0},"note":text(240)},
         "additionalProperties":True,"maxProperties":80,
-        "description":"ad_batch 批量填写广告监测表必须传 month、confirmed=true 和 rows。ad_save 单条新增/修改直接传一条 kind=ad 记录。不要只传空对象。"
+        "description":"按 action 传业务字段，不要只传空对象。ad_batch 批量填写广告监测表必须传 month、confirmed=true 和 rows，每行含 kind=ad、store、start、end、tool、spend、clicks、leads；ad_save 单条新增/修改直接传一条 kind=ad 或 kind=plan 记录。inquiry 传 date、account、platform、team、owner_id、phone；inquiry_review 传 id、version、status、reason、first_id；customer 传 name、owner_id、date、contact、phone、bucket；follow 传 customer_id、version、stage、content、date；assign 传 customer_id、version、owner_id、reason、agreed。order 传合同字段及 lines=[{product,amount}]；review 传 id、version、decision、reason；deal 传 id、version、extra（won_on、lead_on、store、client_type、address、rate、period_label）；receipt 传 number、payer、posted_on、amount、splits=[{sale_id,amount}]，退款再传 original_id；allocate 传 id、version、splits；change 传 id、version、effective_on、direction、amount、reason；goal 传 owner_id、month、target；budget 传 customer_id、version、bucket、month、sales、cash；table_note 传 table、month、version、text。"
     }
+    command_data["properties"].update(inquiry_fields,
+        name=text(140),contact=text(64),phone=text(38),bucket=text(48),next_on=day,
+        stage=text(48),content=text(1000),agreed={"type":"boolean"},
+        number=text(100),signed_on=day,unit=text(140),channel=text(64),category=text(32),
+        lines={"type":"array","minItems":1,"maxItems":32,"items":order_line},
+        amount=money,discount=money,payment_terms=text(160),inquiry_id=ident,edit_id=ident,
+        deal=deal_extra,decision={"type":"string","enum":["approve","reject"]},
+        extra=deal_extra,check={"type":"string","enum":["待核","一致","有差异"]},basis=text(250),
+        payer=text(140),posted_on=day,original_id=ident,
+        splits={"type":"array","maxItems":64,"items":split},
+        effective_on=day,direction={"type":"string","enum":["增加","减少"]},
+        target=money,customer_id=ident,table=text(64),text=text(400),sales=money,cash=money)
     command_output={"type":"object","properties":dict(
         action=action_enum,key=request,id=text(96),message=text(500),
         replayed={"type":"boolean"},status=text(40)),
