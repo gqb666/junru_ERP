@@ -86,11 +86,16 @@ def run_in_session(session, user, args: dict):
         # ctr, source or label. They are useful for reasoning but cannot be
         # written to the ledger. Keep the writable subset before applying the
         # normal business validator.
-        normalized = [operations.clean({k: v for k, v in item.items() if k in writable})
-                      for item in data.get("rows", [])]
+        # Keep the raw writable row for save_batch.  `operations.clean` adds a
+        # derived month field, which is valid in its return projection but is
+        # intentionally rejected when passed back as an input row.
+        raw_rows = [{k: v for k, v in item.items() if k in writable}
+                    for item in data.get("rows", [])]
+        normalized = [operations.clean(item) for item in raw_rows]
         def same(left, right):
             return all(left.get(k) == right.get(k) for k in fields)
-        fresh = [item for item in normalized if not any(same(item, row) for row in existing)]
+        fresh = [raw for raw, item in zip(raw_rows, normalized)
+                 if not any(same(item, row) for row in existing)]
         if not fresh:
             result = dict(count=0, date=month+"-01", message="相同投放记录已存在，无需重复登记")
         else:
