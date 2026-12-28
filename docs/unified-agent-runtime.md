@@ -1,4 +1,6 @@
-# 统一智能体运行时（特性分支阶段一）
+# 统一智能体运行时（历史阶段一记录）
+
+> 本文记录 `feat/unified-agent-runtime` 的阶段一设计和验收，不是当前主线的完整状态。当前主线为 `bf835427c71119a58f7c747904f19ad7e839fc28`，请以 `docs/agent-architecture.md`、`docs/operations-handoff.md` 和当前代码为准。文中“分支未合并”“待后续处理”等结论属于当时的历史快照。
 
 分支：`feat/unified-agent-runtime`。目标架构参考 DSH、opencode、pi-agent：模型只面对一个工具目录和一个技能目录，模型自主选择下一步；注册、校验、权限、审批、执行和回执由统一运行时负责。
 
