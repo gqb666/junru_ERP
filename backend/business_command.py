@@ -38,7 +38,7 @@ def _check_action(session, user, action: str, data: dict):
     elif action == "table_note":
         permissions.require_note(user, data)
     elif action in ("draft_save", "draft_confirm"):
-        assistant.read_draft(session, data.get("id"), write=True)
+        assistant.read_draft(session, user, data.get("id"), write=True)
     else:
         right = app.COMMAND_RIGHTS.get(action)
         need(right, "该业务接口没有授权映射。", 403, "FORBIDDEN")
