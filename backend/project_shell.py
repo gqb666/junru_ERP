@@ -36,6 +36,8 @@ def capability(tool):
                         description="从本轮可用表清单中选择完整表名"),
             columns=dict(type="array",minItems=1,uniqueItems=True,items=dict(type="string",maxLength=100),
                          description="只选择所选表实际存在的列"),
+            primary_table=dict(type="string",maxLength=31,
+                               description="用户最关心的结果表完整表名，用于交付时定位主表"),
             outputs=dict(type="array",maxItems=10,uniqueItems=True,items=dict(type="string",maxLength=240))),["command"])
 
 
