@@ -25,7 +25,7 @@ def capability(tool):
         "导入的个人技能可用 skill_id 临时挂载到 skill/，如 python skill/scripts/main.py。"
         "outputs 只填写要交付的相对文件路径。命令可以自由组合 pip、npm、curl、脚本和文件生成，"
         "联网命令不能同时携带内部业务数据，避免把授权数据发送到公网。"
-        "处理本轮业务表时，使用 source=current 或 source=inputs，并在 tables 中填写完整表名，columns 只填写实际列名。"
+        "处理本轮工具结果时使用 source=results；处理已有业务表时使用 source=current 或 source=inputs，并在 tables 中填写完整表名，columns 只填写实际列名。"
         "不要把表名写进脚本或凭空猜测。系统原样回传退出码与全部输出，由模型判断每一步是否成功。",dict(
             skill_id=dict(type="string",minLength=1,maxLength=48),
             skill_version=dict(type="integer",minimum=1),
