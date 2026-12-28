@@ -292,7 +292,7 @@ def register(add,obj,text,nullable,array,ident,day,month,money,num,limit):
         replayed={"type":"boolean"},status=text(40)),
         "required":["action","key","replayed"],"additionalProperties":True}
     add("business_command",
-        "调用君如协同已授权的业务写接口。action 对应业务工作台的增改、审核、分配、作废或管理操作，data 原样传给同一业务校验器。"
+        "调用君如协同已授权的业务写入接口。action 对应业务工作台的增改、审核、分配、作废或管理操作，data 原样传给同一业务校验器。"
         "用户说填写、登记、导入或修改运营分析页面的广告监测表时，先读取当月广告明细，再使用 action=ad_batch（data 传 month、confirmed=true、rows，每行含 kind=ad、store、start、end、tool、spend、clicks、leads）或 action=ad_save（单条新增/修改），不要把只读的 accio_ad_monitor 当成写入接口。"
         "accio_ad_monitor 只用于另行导出广告监测 Excel 报告。必须提供新的 key，重复请求会返回同一回执。接口会再次按当前账号、角色、表权限和版本校验。",
         obj(dict(action=action_enum,key=request,data=command_data)),

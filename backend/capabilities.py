@@ -55,7 +55,10 @@ def run(turn,args):
         if len(terms)==1 and not re.search(r"[a-z0-9]",normalized) and len(normalized)>=2:
             if normalized not in match:
                 grams={normalized[i:i+2] for i in range(len(normalized)-1)}
-                if sum(g in match for g in grams)<min(2,len(grams)):continue
+                # Prefer a useful catalog candidate over an empty result. A
+                # distinctive Chinese bigram such as “广告” is enough to
+                # surface the exact tool and schema for the next step.
+                if not any(g in match for g in grams):continue
         elif not all(t in match for t in terms):
             continue
         schema=descriptor.schema
