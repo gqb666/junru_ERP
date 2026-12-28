@@ -62,7 +62,26 @@ def run_in_session(session, user, args: dict):
         need(existing.payload_hash == fingerprint, "请求号已使用，请换一个新的请求号。", 409, "CONFLICT")
         return dict(action=action, key=key, **existing.reply, replayed=True)
     _check_action(session, user, action, data)
-    result = app.COMMANDS[action](session, user, data)
+    # A model may re-read the current advertising rows and submit the same
+    # batch while trying to satisfy a "fill this table" request. Treat exact
+    # matches as an idempotent no-op, but leave changed overlapping rows to the
+    # normal business validator so the model must choose ad_save explicitly.
+    if action == "ad_batch":
+        from . import operations
+        month = operations.period(data.get("month"))
+        existing = operations.entries(session, user, month, month, conflicts=True)
+        fields = ("kind", "store", "start", "end", "tool", "spend", "clicks", "leads", "note")
+        normalized = [operations.clean(item) for item in data.get("rows", [])]
+        def same(left, right):
+            return all(left.get(k) == right.get(k) for k in fields)
+        fresh = [item for item in normalized if not any(same(item, row) for row in existing)]
+        if not fresh:
+            result = dict(count=0, date=month+"-01", message="相同投放记录已存在，无需重复登记")
+        else:
+            data = dict(data, rows=fresh)
+            result = app.COMMANDS[action](session, user, data)
+    else:
+        result = app.COMMANDS[action](session, user, data)
     reply = dict(result or {})
     record = RequestLog(id=uid(), actor_id=user.id, key="agent:" + key,
                         payload_hash=fingerprint, reply=reply)
