@@ -158,6 +158,14 @@ def verify_job(turn, job):
 def observe(turn, job):
     """Track actual file operations independently of whether a plan was written."""
     kind = OUTPUT_TOOLS.get(job.name)
+    if not job.error and job.name in ("project_shell", "project_command"):
+        # A shell process can exit successfully while an explicitly requested
+        # output was never returned by the VM. Keep that gap in the task
+        # contract so another artifact cannot make the answer claim that the
+        # requested Word/PPT/PDF was delivered.
+        for name in (job.data or {}).get("missing_outputs", ()):
+            suffix = name.rsplit(".", 1)[-1].lower() if "." in name else "file"
+            turn.task.file_gaps.setdefault(file_target(suffix, name), f"「{name}」文件未生成")
     if job.name == "batch_shop_data" and job.raw.get("export"):
         kind = "xlsx"
     if job.error and kind and getattr(job.error, "code", "") != "OUTPUT_INVALID":

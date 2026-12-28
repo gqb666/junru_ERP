@@ -164,6 +164,17 @@ def test_repeated_shell_discovery_deduplicates_same_artifact(web,provider,monkey
     assert len(files)==1 and files[0]["title"]=="training.pptx"
 
 
+def test_missing_shell_word_output_keeps_delivery_partial():
+    from types import SimpleNamespace
+    from backend import deliverables
+
+    turn=SimpleNamespace(task=SimpleNamespace(file_gaps={}))
+    job=SimpleNamespace(name="project_shell",error=None,
+                        data={"missing_outputs":["报告.docx"]},outputs=[])
+    deliverables.observe(turn,job)
+    assert turn.task.file_gaps=={"docx/报告.docx":"「报告.docx」文件未生成"}
+
+
 def test_shell_raw_failure_is_left_for_model_judgment(web,provider,monkeypatch):
     attempts=iter([0,1])
     monkeypatch.setattr(cloud,"request",lambda job:dict(exit_code=next(attempts),network=False,output="test"))
