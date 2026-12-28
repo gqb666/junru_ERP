@@ -85,3 +85,15 @@ flowchart TD
 
 系统能验证明确的交付项及执行结果。自然语言中没有被模型识别或纳入计划的要求，仍需通过实际数据和文件核对。模型接入质量、网络、店铺数据质量和对客判断需在相应环境另行评测。
 
+### 近期核心架构演进（2026-12-28）
+
+1. **核心运行时解耦（`backend/agent_core/`）**：将 `TokenUsage / UsageTracker`（模型真实 Token 窗口与缓存命中统计）、`DoomLoopDetector`（含跨只读调用的同类错误预算熔断）、`EventStreamBroker`（任务级单调 `event_id` 环缓冲与 `GET /api/tasks/{key}/events` SSE 断线重连续播）及 `cache`（KV-Cache 稳定前缀拼装）抽离为无框架/无业务依赖的纯 Python 包。
+2. **原生化与去条条框框**：
+   - `chat_model.stream` 保留并回传多轮 `reasoning_content`（解决 DeepSeek/Qwen/Kimi 思考模型多轮工具调用退化），并通过 `stream_reasoning=True` 向前端实时流式推送思考过程（自动展开、滚动跟随、完成后自动折叠）。
+   - `model_catalog.select` 暴露完整原生 JSON Schema（不再裁剪参数描述）；`tool_recovery.stops_scope` 仅在真实授权/冲突类错误时停止，不再一刀切锁死整轮工具；移除回答扣留（`hold`）与 `vm_only` 模式下过时的 `"不要用未安装的第三方库"` 提示。
+   - `cloud/project_shell.py` 放开输出截断而不强杀进程（保留头 24KB + 尾 80KB）、移除 `pip install --only-binary=:all:` 限制；`write_policy.py` 默认放行隔离 VM 内原生文件/Shell/装包操作，仅对外部写副作用与业务台账写入保留确认策略。
+3. **关键缺陷修复与扩展模块一键导入**：
+   - `chat_protocol.py` 兼容双/多全角竖线 DSML（`<｜｜DSML｜｜ calls>`）；`chat.outcome` 与 `business_command.py` 统一 `summary/message` 修复 `fill_business_table` 写入后 `KeyError('summary')`；`upload_validation.py` 放行标准 OOXML `printerSettings*.bin` 并在拦截时输出具体部件名。
+   - `mcp_import.py` 与 `add_mcp` 支持 `mcpServers / servers / mcp`、单服务对象、JSONC 注释、非 Bearer 鉴权头及对话内直接粘贴 JSON 导入；`skill_packages.py` 上限提升至 20 MB / 600 文件并在技能库顶栏暴露「导入技能包」一键入口；`workspace_cli.py` 移除联网与附件互斥限制。
+
+

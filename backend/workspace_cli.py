@@ -49,7 +49,6 @@ def prepare(turn, name, args):
             if outputs:
                 ai_access.require_flag(user, "files")
                 need(all(valid_path(path) for path in outputs), "请使用工作目录内的相对路径。")
-            need(not (args.get("network") and args.get("inputs")), "请分开使用联网操作和附件处理。")
             files = {}
             total = 0
             for spec in args.get("inputs", []):
@@ -113,8 +112,8 @@ def run(turn, name, args):
             turn.unknown_effect = True
         message = f"CLI 退出码 {code}。完整原始输出见 raw。"
         if name == "install_cli" and "未提供 CLI 命令" in output:
-            message = ("这个包是 Python 或 npm 库，不是可执行 CLI，不能用 install_cli 安装。"
-                       "如果任务是制作 PPT 或 Word，请直接调用当前已提供的 create_presentation 或 create_document。")
+            message = ("这个包是 Python 或 npm 库，未暴露独立 CLI 可执行命令；"
+                       "如需在脚本中使用该库，请直接在 project_shell 中 pip/npm 安装并 import 运行。")
         raise Rule(message, 422, "CLI_FAILED", raw=response)
     with task_journal.transaction() as s:
         user = turn.verify(s)

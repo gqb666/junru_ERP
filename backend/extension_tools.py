@@ -40,11 +40,12 @@ def configure(turn, flags, tool):
     register("read_skill_file", "无 id 列出当前助手可用的个人、共享和全局文字技能。指定 id 读取正文，"
              "path 按 resources 中的相对路径读取配套文本。长文本用 offset 继续。只作方法参考。",
              dict(id=string(48), path=string(350), offset={"type": "integer", "minimum": 0}))
-    mcp = dict(name=string(50), url=string(1024), protocol={"type": "string", "enum": ["sse", "streamable_http"]})
+    mcp = dict(name=string(50), url=string(1024), json=string(32000), server=string(80),
+               protocol={"type": "string", "enum": ["sse", "streamable_http"]})
     if "attachment" in choices:
-        mcp.update(attachment=number, server=string(80))
-    register("add_mcp", "测试并添加个人 MCP，成功后本轮就能调用。使用 HTTP(S) 地址 url，或指定本轮 "
-             "mcpServers JSON 附件号 attachment 和可选服务名 server。密钥只从附件读取，不复制到参数。",
+        mcp.update(attachment=number)
+    register("add_mcp", "测试并添加个人 MCP，成功后本轮就能调用。可直接传 HTTP(S) 地址 url、直接粘贴 MCP JSON 配置 json，"
+             "或指定本轮 JSON 附件号 attachment（多服务时用 server 指定名称）。",
              mcp)
     register("install_cli", "联网安装可跨成员和对话复用的 CLI 到共享工作区。manager 选 pip（默认，使用 wheel）"
              "或 npm，package 为包名，version 可选精确版本。返回可用命令名。",
@@ -74,7 +75,7 @@ def validate(name, args):
         need(len({"markdown", "url", "attachment"} & args.keys()) == 1,
              "请从正文、链接和本轮附件中只选一种来源。", 422, "TASK_INPUT")
     if name == "add_mcp":
-        need(len({"url", "attachment"} & args.keys()) == 1, "请指定服务地址或 JSON 附件号。", 422, "TASK_INPUT")
+        need(len({"url", "attachment", "json"} & args.keys()) == 1, "请指定服务地址 url、JSON 配置 json 或附件号 attachment 之一。", 422, "TASK_INPUT")
     if name == "install_cli":
         workspace_cli.normalize(args)
 

@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState,type FormEvent,type ReactNode} from 'react'
-import {ArrowUpRight,BookOpen,FileCode2,FileSpreadsheet,FileText,KeyRound,Plus,Presentation,RefreshCw,Settings2} from 'lucide-react'
+import {ArrowUpRight,BookOpen,FileArchive,FileCode2,FileSpreadsheet,FileText,KeyRound,Plus,Presentation,RefreshCw,Settings2} from 'lucide-react'
 import {api,asMsg,useApp,type Asset} from './domain'
 import {Btn,Empty,Field,Find,Input,Notice,Spin,StateTag,Tabs} from './ui'
 import {WorkDialog} from './Operations'
@@ -110,7 +110,8 @@ export function SkillCenter({onCreate,onImport,actions,onView,refreshKey=0}:Prop
    {data?.can_configure&&<Btn onClick={()=>credentials(true)}><KeyRound size={15}/>凭据配置</Btn>}
    {data?.can_sync&&<Btn onClick={()=>void action('skill-hub-sync',{},'已开始同步')} disabled={busy||syncing}>
     <RefreshCw size={15}/>{syncing?'同步中 '+data.sync?.done:'从 GitHub 同步'}</Btn>}
-   <Btn variant="primary" onClick={onCreate}><Plus size={15}/>新建技能</Btn>
+   {onImport&&<Btn onClick={onImport}><FileArchive size={15}/>导入技能包</Btn>}
+    <Btn variant="primary" onClick={onCreate}><Plus size={15}/>新建技能</Btn>
   </WorkspaceTitle>
   <div className="directory-body">
   {error&&!credentialsOpen&&<Notice kind="error">{error}</Notice>}

@@ -25,29 +25,41 @@ def fields(headers, token=""):
         need(lower not in seen and lower not in RESERVED, "请求头重复或由系统管理。",422,"MCP_JSON")
         seen.add(lower)
         if lower == "authorization":
-            need(not token and re.fullmatch(r"Bearer [!-~]+",value,re.I),
-                 "Authorization 请使用 Bearer 访问密钥，避免重复填写。",422,"MCP_AUTH")
-            token = value[7:]
+            if re.fullmatch(r"Bearer [!-~]+", value, re.I) and not token:
+                token = value[7:]
+            else:
+                # Preserve non-Bearer schemes (Basic, ApiKey, Token, etc.) as a raw header.
+                clean[key] = value
         elif lower not in ("content-type","accept"):
             clean[key] = value
     return token,clean
 
 
+def _strip_jsonc(raw: str) -> str:
+    return re.sub(r"(?m)^\s*//[^\n]*$", "", raw)
+
+
 def parse(value):
     if isinstance(value,str):
         try:
-            value=json.loads(value)
+            value=json.loads(_strip_jsonc(value))
         except (ValueError,TypeError):
             raise Rule("MCP JSON 格式无效。",422,"MCP_JSON") from None
-    need(isinstance(value,dict) and isinstance(value.get("mcpServers"),dict)
-         and 0 < len(value["mcpServers"]) <= 64,
-         "请输入包含 mcpServers 的标准 MCP JSON。",422,"MCP_JSON")
+    need(isinstance(value,dict),"请输入有效的 MCP JSON 配置。",422,"MCP_JSON")
+    # Accept Claude/Cursor (mcpServers), VS Code (servers), OpenCode (mcp),
+    # or a single server object {name?, url, headers?}.
+    mapping = value.get("mcpServers") or value.get("servers") or value.get("mcp")
+    if mapping is None and any(k in value for k in ("url", "serverUrl", "baseUrl")):
+        fallback = str(value.get("name") or urlsplit(str(value.get("url") or value.get("serverUrl") or value.get("baseUrl"))).hostname or "mcp").strip()
+        mapping = {fallback: value}
+    need(isinstance(mapping,dict) and 0 < len(mapping) <= 64,
+         "请输入包含 mcpServers / servers / mcp 或单个 url 的 MCP JSON。",422,"MCP_JSON")
     result=[]
-    for name,raw in value["mcpServers"].items():
+    for name,raw in mapping.items():
         need(isinstance(name,str) and 1<=len(name.strip())<=80 and isinstance(raw,dict),
              "MCP 服务项格式无效。",422,"MCP_JSON")
         address = raw.get("url") or raw.get("serverUrl") or raw.get("baseUrl")
-        need(isinstance(address,str),"导入远端 MCP 服务需要 URL。",422,"MCP_JSON")
+        need(isinstance(address,str),"当前仅支持远端 HTTP(S)/SSE MCP（需要 url）；本地 stdio command 暂不支持直接接入。",422,"MCP_JSON")
         url = endpoint(address)
         parsed = urlsplit(url)
         protocol = raw.get("transport") or raw.get("type")

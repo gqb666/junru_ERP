@@ -35,8 +35,8 @@ export function SkillPackage({value,locked,onLoad,loading,error}:Props){
   error('')
   const form=new FormData()
   const list=selected.filter(file=>!ignored.test(file.webkitRelativePath||file.name))
-  if(!list.length||list.length>400||list.reduce((n,f)=>n+f.size,0)>6*1024*1024){
-   error('请选择 6 MB 以内的技能包，最多 400 个文件。')
+  if(!list.length||list.length>600||list.reduce((n,f)=>n+f.size,0)>20*1024*1024){
+   error('请选择 20 MB 以内的技能包，最多 600 个文件。')
    return
   }
   for(const file of list)form.append('files',file,file.webkitRelativePath||file.name)
@@ -61,7 +61,7 @@ export function SkillPackage({value,locked,onLoad,loading,error}:Props){
    <Btn className="sm" disabled={locked} onClick={()=>directory.current?.click()}><FolderOpen size={16}/>选择文件夹</Btn>
    <input ref={picker} type="file" hidden aria-label="ZIP 或 Markdown 文件" accept=".zip,.md" onChange={e=>choose(e.currentTarget)}/>
    <input ref={directory} type="file" hidden aria-label="技能文件夹" multiple {...{webkitdirectory:''}} onChange={e=>choose(e.currentTarget)}/>
-   {pending?<Spin/>:<small>{value?.entry||'含 .md 文件，最大 6 MB'}</small>}
+   {pending?<Spin/>:<small>{value?.entry||'含 .md 文件与配套脚本，最大 20 MB'}</small>}
   </div>
   {entries.length>1&&<label>选择要导入的技能
    <span className="package-select"><select className="control" disabled={locked} value={value?.entry}

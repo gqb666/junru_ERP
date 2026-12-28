@@ -12,7 +12,7 @@ from .core import need,Rule
 
 RUNTIME=(config.ROOT/"cloud"/"program_io.py").read_text(encoding="utf8")
 OUTPUTS={"txt","md","json","csv","tsv","png","xlsx","py","js","ts","html","css","xml","sql","log","diff"}
-GUIDE="""脚本可以直接交付多个文件。用 emit_file('名称.txt',文本或字节) 生成文本、Markdown、JSON、CSV、Python 源码等。要图片使用 emit_png('图.png',宽,高,像素字节)，按行连续 RGB 或 RGBA，每通道 0 至 255；可用标准库，也可 emit_file 输出有效 PNG 字节。不要用未安装的第三方库、写磁盘或输出 Base64。用 emit_workbook('报告.xlsx',表列表)，每张表含 title、columns、rows，可含 formats（s、#、¥、%）。附件按传入的文档编号顺序出现在 documents，元素含 name 与 content 字节。"""
+GUIDE="""脚本可以直接交付多个文件。用 emit_file('名称.txt',文本或字节) 生成文本、Markdown、JSON、CSV、Python 源码等。要图片使用 emit_png('图.png',宽,高,像素字节) 或 emit_file 输出有效 PNG 字节。需要第三方依赖、完整磁盘工作区或生成 PPT/Word/PDF 时，直接使用 project_shell 在共享 Linux 虚拟机中安装依赖并运行脚本。用 emit_workbook('报告.xlsx',表列表)，每张表含 title、columns、rows，可含 formats（s、#、¥、%）。附件按传入的文档编号顺序出现在 documents，元素含 name 与 content 字节。"""
 
 
 def png(raw):

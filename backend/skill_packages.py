@@ -17,11 +17,11 @@ from cryptography.fernet import InvalidToken
 from . import config
 from .core import Rule, need, txt
 
-MAX_UPLOAD = 6 * 1024 * 1024
-MAX_UNPACKED = 18 * 1024 * 1024
-MAX_FILES = 400
+MAX_UPLOAD = 20 * 1024 * 1024
+MAX_UNPACKED = 40 * 1024 * 1024
+MAX_FILES = 600
 MAX_BODY = 120_000
-MAX_TICKET = 6_000_000
+MAX_TICKET = 16_000_000
 IGNORED = {"__macosx", ".ds_store", "thumbs.db", ".git", "node_modules", ".venv", "__pycache__"}
 PRIVATE = {".env", ".npmrc", ".pypirc", ".netrc", "id_rsa", "id_ed25519", ".ssh", ".aws"}
 
@@ -41,7 +41,7 @@ def skip(path: str) -> bool:
 
 
 def unpack_zip(raw: bytes, *, repository=None) -> list[tuple[str, bytes]]:
-    need(0 < len(raw) <= (64 * 1024**2 if repository else MAX_UPLOAD), "ZIP 文件须在 6 MB 以内。")
+    need(0 < len(raw) <= (64 * 1024**2 if repository else MAX_UPLOAD), "ZIP 文件须在 20 MB 以内。")
     files = []
     total = 0
     try:
@@ -73,7 +73,7 @@ def unpack_zip(raw: bytes, *, repository=None) -> list[tuple[str, bytes]]:
                     except UnicodeError:
                         pass
                 total += entry.file_size
-                need(total <= MAX_UNPACKED and len(files) < MAX_FILES, "解压后最多 18 MB、400 个文件。")
+                need(total <= MAX_UNPACKED and len(files) < MAX_FILES, "解压后最多 40 MB、600 个文件。")
                 with archive.open(entry) as stream:
                     data = stream.read(entry.file_size + 1)
                 need(len(data) == entry.file_size, "压缩包数据不完整。")
@@ -85,7 +85,7 @@ def unpack_zip(raw: bytes, *, repository=None) -> list[tuple[str, bytes]]:
 
 def collect(files: list[tuple[str, bytes]]) -> dict[str, bytes]:
     need(0 < len(files) <= MAX_FILES and sum(len(v) for _, v in files) <= MAX_UPLOAD,
-         "请选择 6 MB 以内的技能包，最多 400 个文件。")
+         "请选择 20 MB 以内的技能包，最多 600 个文件。")
     if len(files) == 1 and files[0][0].lower().endswith(".zip"):
         files = unpack_zip(files[0][1])
     index = {}
@@ -198,7 +198,7 @@ def read_uploads(uploads, actor, entry=""):
     for upload in uploads:
         data = upload.file.read(remaining + 1)
         remaining -= len(data)
-        need(remaining >= 0, "导入文件合计不能超过 6 MB。")
+        need(remaining >= 0, "导入文件合计不能超过 20 MB。")
         files.append((upload.filename or "", data))
     return preview(files, actor, entry)
 

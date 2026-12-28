@@ -100,10 +100,14 @@ def read_skill_file(turn, args):
 
 
 def mcp_fields(turn, args, user):
-    if "attachment" in args:
-        meta, content = attachment(turn, user, args["attachment"])
-        need(meta["kind"] == "json", "含密钥的 MCP 配置请用标准 mcpServers JSON 附件。")
-        servers = mcp_import.parse(skill_packages.decode(content))
+    if "attachment" in args or "json" in args:
+        if "attachment" in args:
+            meta, content = attachment(turn, user, args["attachment"])
+            need(meta["kind"] == "json", "含密钥的 MCP 配置请用标准 mcpServers JSON 附件。")
+            raw_json = skill_packages.decode(content)
+        else:
+            raw_json = args["json"]
+        servers = mcp_import.parse(raw_json)
         if args.get("server"):
             servers = [x for x in servers if x["name"] == args["server"]]
         need(len(servers) == 1, "请用 server 指定 JSON 中要添加的一个服务名称。")
