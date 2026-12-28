@@ -431,8 +431,13 @@ class Turn:
     def resolve_sync(self,name,raw):
         knowledge.check_source(self, name, raw)
         if name in {"business_command","fill_business_table"}:
-            check(name,raw)
-            return raw
+            # `progress` is a model-facing caption field added to the compact
+            # chat schema.  It is consumed by the stream layer and must never
+            # reach the stricter first-party business-command schema or the
+            # idempotency fingerprint.
+            args={k:v for k,v in raw.items() if k!="progress"}
+            check(name,args)
+            return args
         if name==table_details.TOOL and self.prior_book and name in self.allowed:
             check(name,raw,catalog={name:dict(inputSchema=table_details.definition(self)["function"]["parameters"])})
             return raw

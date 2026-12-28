@@ -222,6 +222,16 @@ async def model(state: ChatState, runtime: Runtime[TurnContext]):
             elif kind=="text" and not ctx.pending:
                 need(isinstance(value,str) and len(ctx.masked)+len(value)<=agent_flow.MAX_ANSWER,
                      "模型回复过长，请缩小范围。")
+                # A provider may emit a legacy DSML control packet as ordinary
+                # text after a failed tool call.  Never stream or persist that
+                # packet as the assistant's answer.  Let the normal repair
+                # loop choose a valid JSON/tool call instead.
+                if chat.contains_packet(value):
+                    ctx.masked=""
+                    turn.work_pending="上一轮返回了未执行的工具控制包，已丢弃。请使用已开放工具的 JSON 参数重试，不要输出 XML 或 DSML。"
+                    emit(log.finish("丢弃未执行的控制包，正在重新选择"))
+                    return ChatState(decision="retry",stage="修复工具调用",description="重新选择已开放的工具并校验参数。",
+                                     round_no=turn.requests+1,retrying=False,repairing=True,retry_length=False)
                 if not ctx.masked or clock()-last_at>0.7:
                     await anyio.to_thread.run_sync(turn.checkpoint)
                     last_at=clock()

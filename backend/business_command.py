@@ -50,6 +50,11 @@ def run_in_session(session, user, args: dict):
     action = args.get("action")
     key = args.get("key")
     data = args.get("data")
+    # Keep the model-only caption out of the business payload even when a
+    # provider bypasses the compact-call adapter and includes it at the top
+    # level.  It has no business meaning and must not affect idempotency.
+    args = {k:v for k,v in args.items() if k!="progress"}
+    data = args.get("data")
     need(isinstance(action, str) and action in BUSINESS_ACTIONS, "未知业务接口。", 404, "NOT_FOUND")
     need(isinstance(key, str) and re.fullmatch(r"\S{1,96}", key), "请求号无效。", 422, "INVALID_ARGUMENT")
     need(isinstance(data, dict), "业务接口 data 必须是对象。", 422, "INVALID_ARGUMENT")

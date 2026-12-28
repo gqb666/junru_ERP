@@ -228,11 +228,22 @@ def project(data):
 
 def query_plan(turn, queries):
     planned={}
+    # The platform cannot settle the current day or future dates.  A request
+    # for the current calendar month commonly arrives as YYYY-MM-01 through
+    # YYYY-MM-31, so clamp only the unqueryable tail and keep past ranges
+    # untouched.  This avoids turning a valid monthly task into a hard
+    # "请核对批量查询期间" failure.
+    today=date.fromisoformat(day())
+    latest=today-timedelta(days=1)
     for q in queries:
         name=q["tool"]
         need(name in READS & turn.allowed,"没有该报表的权限。",403)
         start,end=date.fromisoformat(q["start"]),date.fromisoformat(q["end"])
-        need(start<=end<=date.fromisoformat(day()),"请核对批量查询期间。")
+        if end>latest and start<=latest:
+            end=latest
+            q=dict(q,end=str(end))
+            turn.batch.warnings.add(f"{name} 已按最近可结算日期 {end} 查询")
+        need(start<=end<=today,"请核对批量查询期间。")
         period=dict(start=q["start"],end=q["end"])
         turn.scope_state._check_calendar(period)
         if period not in turn.scope_state.dates:turn.scope_state.dates.append(period)
