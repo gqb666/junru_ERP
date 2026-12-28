@@ -280,6 +280,19 @@ export function StudioDialog({kind,picked:{item,mode,seed},done}:{kind:AssetKind
   }catch(e){fail(asMsg(e))}
   finally{setImporting(false)}
  }
+ async function importMcpBatch(){
+  setImporting(true);fail('')
+  try{
+   const res=await api<{imported:{name:string;tools:number}[];failed:{name:string;error:string}[]}>('personal/import-mcp-batch',{json:mcpJson})
+   if(res.imported.length){
+    if(res.failed.length)fail(`已导入 ${res.imported.length} 个服务；失败：${res.failed.map(x=>x.name+'('+x.error+')').join('、')}`)
+    else{done(true);return}
+   }else if(res.failed.length){
+    fail(res.failed.map(x=>x.name+'：'+x.error).join('；'))
+   }
+  }catch(e){fail(asMsg(e))}
+  finally{setImporting(false)}
+ }
  function setTool(key:string,names:string[]){
   const next={...bindings}
   if(names.length)next[key]=names
@@ -322,7 +335,7 @@ export function StudioDialog({kind,picked:{item,mode,seed},done}:{kind:AssetKind
    </div>
    <div className="skill-body">
     {kind==='skill'&&!stale&&!discard&&['new','import'].includes(mode)&&
-     <SkillPackage value={bundle} locked={locked} onLoad={loadSkill} loading={setImporting} error={fail}/>}
+     <SkillPackage value={bundle} locked={locked} channel={channel} onLoad={loadSkill} onBatchDone={()=>done(true)} loading={setImporting} error={fail}/>}
     {item?.kind==='skill'&&!action&&!discard&&<ResourceNames names={item.resources}/>}
     {stale?<Notice kind="warn">内容已更新或不再共享，请关闭后重新打开。</Notice>:discard?<p>关闭后会丢失这次修改。</p>:
      view&&item?<>
@@ -353,7 +366,10 @@ export function StudioDialog({kind,picked:{item,mode,seed},done}:{kind:AssetKind
         <textarea className="control" rows={5} aria-label="标准 MCP JSON" value={mcpJson}
          onChange={e=>{setMcpJson(e.currentTarget.value);setCandidates([])}}
          placeholder={'{"mcpServers":{"资料":{"url":"https://example.com/mcp"}}}'}/>
-        <Btn className="sm" onClick={()=>void importMcp()} busy={importing} disabled={!mcpJson.trim()}>导入并回填</Btn>
+        <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+         <Btn className="sm" onClick={()=>void importMcp()} busy={importing} disabled={!mcpJson.trim()}>导入并回填</Btn>
+         <Btn className="sm" variant="primary" onClick={()=>void importMcpBatch()} busy={importing} disabled={!mcpJson.trim()}>一键测试并全部导入</Btn>
+        </div>
         {candidates.length>1&&<div className="mcp-candidates"><small>选择要配置的服务</small>
          {candidates.map(row=><Btn key={row.name} className="sm" variant="soft" onClick={()=>applyImport(row)}>{row.name}</Btn>)}
         </div>}

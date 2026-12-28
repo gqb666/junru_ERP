@@ -56,7 +56,7 @@ def proxy(online):
         process.stdout.close()
 
 
-def launch(argv,cwd,until,online=False,input_bytes=None,packages=None,installer=False):
+def launch(argv,cwd,until,online=False,input_bytes=None,packages=None,installer=False,on_chunk=None):
     env=dict(PATH="/usr/local/bin:/usr/bin:/bin",HOME=str(cwd),LANG="C.UTF-8",TMPDIR=str(cwd),
              PYTHONDONTWRITEBYTECODE="1",PYTHONNOUSERSITE="1",GIT_CONFIG_NOSYSTEM="1",
              GIT_CONFIG_GLOBAL="/dev/null",PYTEST_DISABLE_PLUGIN_AUTOLOAD="1",NODE_DISABLE_COLORS="1")
@@ -82,6 +82,14 @@ def launch(argv,cwd,until,online=False,input_bytes=None,packages=None,installer=
                 if left<=0 or not select.select([proc.stdout],[],[],left)[0]:return 124,"执行超时"
                 block=os.read(proc.stdout.fileno(),8192)
                 if not block:break
+                if on_chunk is not None:
+                    try:
+                        chunk_text = block.decode("utf8","replace").replace(str(cwd),".")
+                        if packages:
+                            chunk_text = chunk_text.replace(str(packages),"[环境]")
+                        on_chunk(chunk_text)
+                    except Exception:
+                        pass
                 if not truncated:
                     out.extend(block)
                     if len(out)>max_out:
@@ -181,7 +189,7 @@ def materialize(cwd, files, data):
     owned(cwd)
 
 
-def run(data):
+def run(data,on_chunk=None):
     reap()
     if not re.fullmatch("[a-f0-9]{64}",data["environment"]):raise ValueError("invalid project")
     files=data["files"]
@@ -199,7 +207,7 @@ def run(data):
     if type(online) is not bool:raise ValueError("invalid network mode")
     if "input" in data and (online or data.get("packages")):raise ValueError("networked input")
     command=data["command"]
-    if not 0<len(command)<=8192 or "\x00" in command:raise ValueError("bad command")
+    if not 0<len(command)<=65536 or "\x00" in command:raise ValueError("bad command")
     until=time.monotonic()+105
     changes=[]
     output_files=[]
@@ -218,7 +226,7 @@ def run(data):
     owned(cwd)
     materialize(cwd, files, data)
     before=_workspace_snapshot(cwd)
-    rc,output=launch(argv,cwd,until,online,input_bytes,active/"libs")
+    rc,output=launch(argv,cwd,until,online,input_bytes,active/"libs",on_chunk=on_chunk)
     if rc and data.get("repair") and not online and re.fullmatch(r"python3? (?:[\w./-]+\.py|-m (?:pytest|unittest)(?: [\w./-]+)*)",command):
         match=re.search(r"ModuleNotFoundError: No module named '([a-zA-Z_]\w*)'",output)
         if match:

@@ -78,24 +78,44 @@ async def exchange(payload,profile,*,long_job=False):
                 finally:
                     await call("session_close",sessionId=sid)
 
-def server(payload,action):
+def server(payload,action,on_chunk=None):
     if action in ("python","approved","project","shell"):
         with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as client:
             client.settimeout(125 if action=="shell" else 35);client.connect("/srv/tasks/skills.sock" if action=="approved" else "/srv/channel/python.sock")
             client.sendall(payload);client.shutdown(socket.SHUT_WR)
+            if on_chunk is not None and action=="shell":
+                reader=client.makefile("rb")
+                final=None
+                while True:
+                    line=reader.readline(7*1024*1024+1)
+                    if not line:break
+                    msg=json.loads(line)
+                    if isinstance(msg,dict) and msg.get("stream")=="chunk":
+                        try:on_chunk(str(msg.get("text","")))
+                        except Exception:pass
+                    elif isinstance(msg,dict) and msg.get("stream")=="result":
+                        final=msg.get("data")
+                        break
+                    else:
+                        # Fallback if worker returned plain JSON without streaming
+                        final=msg
+                        break
+                return final
             return json.loads(client.makefile("rb").read(7*1024*1024+1))
     if action=="health":return dict(ok=True,version=2,compute=True)
     raise Rule("不支持的云端任务。",422)
 
-def request(job):
+def request(job,*,on_chunk=None):
     need(job.get("action") in ("python","approved","project","shell","health"),"不支持的云端任务。")
-    payload=json.dumps(job,ensure_ascii=False,allow_nan=False).encode()
+    use_stream=bool(on_chunk is not None and mode()=="server" and job.get("action")=="shell")
+    wire={**job,"stream":True} if use_stream else job
+    payload=json.dumps(wire,ensure_ascii=False,allow_nan=False).encode()
     large=job["action"] in ("project","shell") or (job["action"],job.get("entry")) in (("approved","workbook"),("approved","office"),("python","tables"),("python","program"))
     limit=7*1024*1024 if large else 196608
     need(len(payload)<=limit,"输入数据过多，请先筛选")
     need(LOCK.acquire(timeout=4),"云端正在执行其他任务，请稍后再试",503,"CLOUD_UNAVAILABLE")
     try:
-        if mode()=="server":res=server(payload,job["action"])
+        if mode()=="server":res=server(payload,job["action"],on_chunk=on_chunk if use_stream else None)
         elif mode()=="netcatty":
             profile=config.read_secret(config.HOME/PROFILE)
             res=asyncio.run(asyncio.wait_for(exchange(payload,profile,long_job=job["action"]=="shell"),timeout=150 if job["action"]=="shell" else 65))

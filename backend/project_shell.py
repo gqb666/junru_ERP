@@ -100,14 +100,30 @@ def resolve_skill(turn, args):
 
 
 def skill_files(session, user, turn, args, files):
-    if not args.get("skill_id"):
+    skill_id = args.get("skill_id") or ""
+    auto_mounted = False
+    if not skill_id and getattr(turn, "skill_id", ""):
+        # Auto-mount the selected personal skill's packaged scripts/assets into
+        # skill/ when the project does not already have a skill/ directory.
+        if not any(k.split("/")[0] == "skill" for k in files):
+            skill_id = turn.skill_id
+            auto_mounted = True
+    if not skill_id:
         return {}
     from . import personal_install, skill_packages
     ai_access.require_flag(user, "library")
-    doc, data = personal_install.selected(session, user, turn, args["skill_id"])
-    need(args.get("skill_version") == doc.version, "技能版本已更改。", 409, "STALE_VERSION")
-    need(not any(k.split("/")[0] == "skill" for k in files), "项目中已有 skill 目录，请先更换目录名。")
+    try:
+        doc, data = personal_install.selected(session, user, turn, skill_id)
+    except Rule:
+        if auto_mounted:
+            return {}
+        raise
+    if not auto_mounted:
+        need(args.get("skill_version") == doc.version, "技能版本已更改。", 409, "STALE_VERSION")
+        need(not any(k.split("/")[0] == "skill" for k in files), "项目中已有 skill 目录，请先更换目录名。")
     values = skill_packages.resources(doc.actor_id, (doc.result or {}).get("package", ""))
+    if auto_mounted and not values:
+        return {}
     values["SKILL.md"] = data["content"].encode("utf8")
     return {path: base64.b64encode(body).decode("ascii") for path, body in values.items()
             if valid_path(path)}
@@ -143,7 +159,8 @@ def run(turn,args,records):
         job["input"]=agent_tasks.results(records,queries_only=True) if source=="results" else agent_data.resolve(turn,args,records)
     body=config.serialize(job).encode()
     need(len(body)<24*1024**2,"请先筛选命令输入。",422,"TASK_INPUT")
-    try:result=cloud.request(dict(action="shell",payload=base64.b64encode(zlib.compress(body,3)).decode("ascii")))
+    on_chunk=getattr(turn,"_tool_output_cb",None)
+    try:result=cloud.request(dict(action="shell",payload=base64.b64encode(zlib.compress(body,3)).decode("ascii")),on_chunk=on_chunk)
     except Rule as e:
         if e.code=="CLOUD_UNAVAILABLE":turn.unknown_effect=True
         raise

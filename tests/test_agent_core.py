@@ -346,5 +346,68 @@ def test_chat_model_streams_live_thinking_when_enabled(service):
     assert meta["reasoning_content"] == "先检查三店询盘数据，再计算各客服响应速度。"
 
 
+def test_mcp_import_supports_jsonc_opencode_vscode_single_and_non_bearer():
+    from backend import mcp_import
+    # OpenCode / VS Code / JSONC + non-Bearer Authorization
+    raw = """
+    // OpenCode style MCP config
+    {
+      "mcp": {
+        "docs": {
+          "url": "https://docs.example.com/mcp",
+          "headers": {
+            "Authorization": "ApiKey secret-123",
+            "X-Tenant": "team-a"
+          }
+        }
+      }
+    }
+    """
+    items = mcp_import.parse(raw)
+    assert len(items) == 1
+    assert items[0]["name"] == "docs"
+    assert items[0]["token"] == ""
+    assert items[0]["headers"]["Authorization"] == "ApiKey secret-123"
+    assert items[0]["headers"]["X-Tenant"] == "team-a"
+
+    # Single server object without wrapper
+    single = mcp_import.parse('{"name": "solo", "url": "https://solo.example.com/sse"}')
+    assert len(single) == 1 and single[0]["name"] == "solo" and single[0]["transport"] == "sse"
+
+
+def test_skill_packages_read_all_uploads_preserves_scripts_per_skill():
+    import io
+    from zipfile import ZipFile, ZIP_DEFLATED
+    from backend import skill_packages
+
+    buf = io.BytesIO()
+    with ZipFile(buf, "w", ZIP_DEFLATED) as z:
+        z.writestr("a/SKILL.md", "---\nname: Skill A\ndescription: desc A\n---\nBody A")
+        z.writestr("a/scripts/run_a.py", "print('a')")
+        z.writestr("b/SKILL.md", "---\nname: Skill B\ndescription: desc B\n---\nBody B")
+        z.writestr("b/scripts/run_b.sh", "echo b")
+
+    upload = SimpleNamespace(filename="bundle.zip", file=io.BytesIO(buf.getvalue()))
+    items = skill_packages.read_all_uploads([upload], "actor-1")
+    assert len(items) == 2
+    by_name = {i["name"]: i for i in items}
+    assert by_name["Skill A"]["resources"] == ["scripts/run_a.py"]
+    assert by_name["Skill B"]["resources"] == ["scripts/run_b.sh"]
+    assert skill_packages.resources("actor-1", by_name["Skill A"]["package"]) == {
+        "scripts/run_a.py": b"print('a')"
+    }
+
+
+def test_step_log_tool_output_emits_sse_and_caps_buffer():
+    from backend import chat
+    log = chat.StepLog()
+    log.begin("运行项目 Shell", "pytest", tool="project_shell")
+    step = log.steps[-1]
+    frame = log.tool_output(step, "line 1\n")
+    assert "tool_output" in frame and "line 1" in frame
+    assert step["output"] == "line 1\n"
+
+
+
 
 

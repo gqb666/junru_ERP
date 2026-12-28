@@ -17,6 +17,7 @@ type Update=
  | {type:'step';step:ChatStep}
  | {type:'progress';id:string;text:string}
  | {type:'thinking';id:string;text:string}
+ | {type:'tool_output';id:string;text:string}
  | {type:'reply';duration_ms:number}
  | {type:'delta';text:string}
  | {type:'reset'}
@@ -324,6 +325,12 @@ function useChannel(shop:boolean){
          const next=(prior.steps||[]).map(s=>s.id===event.id?{...s,thinking:((s.thinking||'')+event.text).slice(-16000)}:s)
          return {...prior,steps:next}
         })
+       }else if(event.type==='tool_output'){
+        setAttempt(prior=>{
+         if(!prior||prior.taskId!==taskId)return prior
+         const next=(prior.steps||[]).map(s=>s.id===event.id?{...s,output:((s.output||'')+event.text).slice(-16000)}:s)
+         return {...prior,steps:next}
+        })
        }else if(event.type==='delta'){
         setAttempt(prior=>prior&&prior.taskId===taskId?{...prior,answer:prior.answer+event.text}:prior)
        }else if(event.type==='reset'){
@@ -468,7 +475,7 @@ function useChannel(shop:boolean){
     if(event.type==='done'){
      finished=true
      bindAccess(event.thread_id)
-     const message:Message={turn_id:event.turn_id,renderKey:turn.renderKey,delivery:event.delivery,incomplete:event.incomplete,details:event.details,media:event.media,attachments:event.attachments||attachments,question:event.question||value,answer:turn.answer,sources:event.sources||[],skill:event.skill||'',
+     const message:Message={turn_id:event.turn_id,renderKey:turn.renderKey,delivery:event.delivery,usage:event.usage,incomplete:event.incomplete,details:event.details,media:event.media,attachments:event.attachments||attachments,question:event.question||value,answer:turn.answer,sources:event.sources||[],skill:event.skill||'',
        model:event.model,month:event.month,steps:event.steps||turn.steps}
      const thread:ChatThread={id:event.thread_id,project:event.project,folder:event.folder,title:selected?.title||value.slice(0,60),updated_at:new Date().toISOString(),
        messages:[...(selected?.messages||[]),message]}
@@ -491,6 +498,8 @@ function useChannel(shop:boolean){
      turn.steps=turn.steps?.map(s=>s.id===event.id?{...s,caption:(s.caption||'')+event.text}:s)
     }else if(event.type==='thinking'){
      turn.steps=turn.steps?.map(s=>s.id===event.id?{...s,thinking:((s.thinking||'')+event.text).slice(-16000)}:s)
+    }else if(event.type==='tool_output'){
+     turn.steps=turn.steps?.map(s=>s.id===event.id?{...s,output:((s.output||'')+event.text).slice(-16000)}:s)
     }else if(event.type==='reply')turn.replyMs=event.duration_ms
     else if(event.type==='delta')turn.answer+=event.text
     else if(event.type==='reset'){turn.answer='';turn.replyMs=undefined}

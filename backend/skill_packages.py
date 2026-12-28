@@ -203,6 +203,63 @@ def read_uploads(uploads, actor, entry=""):
     return preview(files, actor, entry)
 
 
+def read_all_uploads(uploads, actor) -> list[dict]:
+    files = []
+    remaining = MAX_UPLOAD
+    for upload in uploads:
+        data = upload.file.read(remaining + 1)
+        remaining -= len(data)
+        need(remaining >= 0, "导入文件合计不能超过 20 MB。")
+        files.append((upload.filename or "", data))
+    index = collect(files)
+    return [package(index, path, actor) for path in entries(index)]
+
+
+def fetch_url(url: str, actor: str, entry: str = "") -> dict:
+    """Download a public HTTPS .md, .zip, or GitHub repository URL and preview its skills."""
+    import httpx
+    from urllib.parse import urlsplit
+    raw_url = (url or "").strip()
+    parsed = urlsplit(raw_url)
+    need(parsed.scheme == "https" and bool(parsed.hostname), "请提供有效的 HTTPS 地址。")
+    host = parsed.hostname.casefold()
+    need(host not in ("localhost", "127.0.0.1", "0.0.0.0") and not host.endswith(".local"),
+         "不支持内网地址。")
+    targets = [raw_url]
+    gh = re.fullmatch(r"/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?", parsed.path)
+    if host == "github.com" and gh:
+        owner, repo = gh.group(1), gh.group(2)
+        targets = [
+            f"https://github.com/{owner}/{repo}/archive/refs/heads/main.zip",
+            f"https://github.com/{owner}/{repo}/archive/refs/heads/master.zip",
+        ]
+    last_err = "无法拉取该地址的技能包。"
+    with httpx.Client(follow_redirects=True, timeout=25) as client:
+        for target in targets:
+            try:
+                with client.stream("GET", target, headers={"User-Agent": "Junru-Skill-Importer/1.0"}) as resp:
+                    if resp.status_code == 404 and len(targets) > 1:
+                        continue
+                    need(200 <= resp.status_code < 300, f"远程地址返回状态 {resp.status_code}。")
+                    buf = bytearray()
+                    for chunk in resp.iter_bytes(65536):
+                        buf.extend(chunk)
+                        need(len(buf) <= MAX_UPLOAD, "远程技能包不能超过 20 MB。")
+                    filename = PurePosixPath(urlsplit(str(resp.url)).path).name or "skill.md"
+                    ctype = (resp.headers.get("content-type") or "").casefold()
+                    if "zip" in ctype or bytes(buf[:2]) == b"PK":
+                        if not filename.lower().endswith(".zip"):
+                            filename = "skill.zip"
+                    elif not filename.lower().endswith((".md", ".markdown", ".txt", ".zip")):
+                        filename = "SKILL.md"
+                    return preview([(filename, bytes(buf))], actor, entry)
+            except Rule:
+                raise
+            except Exception as exc:
+                last_err = f"拉取失败：{type(exc).__name__}"
+    raise Rule(last_err)
+
+
 def export_zip(data, files):
     """Regenerate the current edited entry, preserving the resource paths and binary bytes."""
     header = {k: data[k] for k in ("name", "description", "channel", "auto") if k in data}

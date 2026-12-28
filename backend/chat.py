@@ -590,6 +590,8 @@ class Turn:
         if self.task.items or self.task.required:msg["plan"]=self.task.checklist(self,self.task_records)
         if self.task.incomplete:msg["incomplete"]=self.task.incomplete
         msg["delivery"] = self.task.delivery
+        if getattr(self.window, "usage", None) and self.window.usage.requests:
+            msg["usage"] = self.window.usage.snapshot()
         if self.attachments:msg["attachments"]=list(self.attachments)
         if self.images and self.template and any(self.template.styles):
             msg["sheet_styles"]=self.template.styles
@@ -881,6 +883,13 @@ class Timeline:
         if len(cur)<16000:
             row["thinking"]=(cur+part)[:16000]
         return event("thinking",id=row["id"],text=part)
+
+    def tool_output(self,step,part):
+        row=step or self.steps[-1]
+        cur=row.get("output","")
+        if len(cur)<16000:
+            row["output"]=(cur+part)[-16000:]
+        return event("tool_output",id=row["id"],text=part)
 
     def reply(self):
         # Thinking time ends at the first displayable token, not at the end

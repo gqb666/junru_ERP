@@ -94,6 +94,12 @@ flowchart TD
    - `cloud/project_shell.py` 放开输出截断而不强杀进程（保留头 24KB + 尾 80KB）、移除 `pip install --only-binary=:all:` 限制；`write_policy.py` 默认放行隔离 VM 内原生文件/Shell/装包操作，仅对外部写副作用与业务台账写入保留确认策略。
 3. **关键缺陷修复与扩展模块一键导入**：
    - `chat_protocol.py` 兼容双/多全角竖线 DSML（`<｜｜DSML｜｜ calls>`）；`chat.outcome` 与 `business_command.py` 统一 `summary/message` 修复 `fill_business_table` 写入后 `KeyError('summary')`；`upload_validation.py` 放行标准 OOXML `printerSettings*.bin` 并在拦截时输出具体部件名。
-   - `mcp_import.py` 与 `add_mcp` 支持 `mcpServers / servers / mcp`、单服务对象、JSONC 注释、非 Bearer 鉴权头及对话内直接粘贴 JSON 导入；`skill_packages.py` 上限提升至 20 MB / 600 文件并在技能库顶栏暴露「导入技能包」一键入口；`workspace_cli.py` 移除联网与附件互斥限制。
+   - `mcp_import.py`、`add_mcp` 与 `POST /api/personal/import-mcp-batch` 支持 `mcpServers / servers / mcp`、单服务对象、JSONC 注释、非 Bearer 鉴权头、对话内直接粘贴 JSON 导入及前端「一键测试并全部导入」；
+   - `skill_packages.py`、`POST /api/personal/skill-package-batch`、`POST /api/personal/skill-from-url` 及 `project_shell.py` 实现 20 MB / 600 文件上限、技能库顶栏「导入技能包」一键入口、从 GitHub/HTTPS 链接直接拉取、多技能 ZIP「一键导入全部」，以及选中技能后自动将配套脚本挂载到工作区 `skill/` 目录；
+   - `GET /api/work/cli`、`POST /api/work/cli/install` 与 `SkillCenter.tsx` 新增 Web 端「工作区 CLI 工具箱」一键查看与安装 `pip/npm` 命令。
+4. **流式 Shell 终端、Token 状态栏与即时 Steering**：
+   - `cloud/sandbox.py`、`cloud/developer_worker.py`、`cloud/project_shell.py`、`backend/cloud.py` 与 `AgentSteps.tsx` 打通 Unix Socket NDJSON 流式 `tool_output` 事件，运行 `project_shell` 时在步骤卡片内实时滚屏展示 stdout/stderr 终端输出。
+   - `Turn.save` 持久化每轮 `usage` 快照，`AgentSteps.tsx` 头部展示 Token 总量、缓存命中率与上下文窗口悬浮明细。
+   - `agent_graph.py` 在模型思考/正文流式期间检测到 `turn_updates.pending` 时立即软中止陈旧生成并切换至用户最新补充指令；审批卡片新增「本对话自动允许」一键切入完全访问并继续。
 
 

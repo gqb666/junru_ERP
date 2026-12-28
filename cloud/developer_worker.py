@@ -109,7 +109,7 @@ def launch(argv,root,deadline,input_bytes=None):
         reap()
 
 
-def job(request):
+def job(request,on_chunk=None):
     reap()
     dec=zlib.decompressobj()
     raw=dec.decompress(base64.b64decode(request["payload"],validate=True),24*1024*1024)
@@ -120,7 +120,7 @@ def job(request):
             from cli_job import run
             return run(data)
         from project_shell import run
-        return run(data)
+        return run(data,on_chunk=on_chunk)
     deadline=time.monotonic()+12
     with tempfile.TemporaryDirectory(dir=WORK,prefix="repo-") as folder:
         value=json.dumps(data["input"],ensure_ascii=False,allow_nan=False).encode("utf8") if "input" in data else None

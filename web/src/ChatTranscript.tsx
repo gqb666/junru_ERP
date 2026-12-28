@@ -59,7 +59,7 @@ function SourceLink({source:s}:{source:ChatSource}){
 
 
 
-export function Answer({message:m,attempt,locked,retry,recheck,decline,onUse,profile}:{message:Message;attempt?:Attempt;locked:boolean;retry?:()=>void;recheck?:()=>void;decline?:()=>void;onUse?:(text:string)=>void;profile?:string}){
+export function Answer({message:m,attempt,locked,retry,approveSession,recheck,decline,onUse,profile}:{message:Message;attempt?:Attempt;locked:boolean;retry?:()=>void;approveSession?:()=>void;recheck?:()=>void;decline?:()=>void;onUse?:(text:string)=>void;profile?:string}){
  const [editing,edit]=useState(false)
  const {can,assistant,notice,go,route}=useApp()
  const fresh=useRef(!!attempt)
@@ -85,7 +85,7 @@ export function Answer({message:m,attempt,locked,retry,recheck,decline,onUse,pro
    classNames={{avatar:'jr-answer-avatar',body:'jr-answer-body',content:'jr-answer-content'}} avatar={<Mark size={29}/>}
    content={m.answer} contentRender={()=><div className={'chat-reply'+(fresh.current?' chat-fresh':'')}>
     {streaming&&attempt.transfer?<span role="status" className="photo-transfer">{attempt.transfer}</span>:
-     (streaming||!!steps.length)&&<AgentSteps steps={steps} delivery={m.delivery} waiting={!!attempt?.approval} question={m.question} live={streaming&&!answering} answering={answering}
+     (streaming||!!steps.length)&&<AgentSteps steps={steps} delivery={m.delivery} usage={m.usage} waiting={!!attempt?.approval} question={m.question} live={streaming&&!answering} answering={answering}
       startedAt={attempt?.startedAt} replyMs={attempt?.replyMs} stopped={!!attempt?.stopped} error={!!attempt?.error}/>}
     {m.answer&&<MessageBody text={m.answer} media={m.media} streaming={streaming} buyers={buyers} onBuyer={buyers?.length?openBuyer:undefined}/>}
     {m.details&&can('query')&&(m.details.books?can('files'):route==='agent1688'&&can('shop'))&&<Suspense fallback={null}><ResultTables key={m.details.turn} details={m.details}/></Suspense>}
@@ -111,6 +111,7 @@ export function Answer({message:m,attempt,locked,retry,recheck,decline,onUse,pro
      {attempt?.resume&&decline&&<Btn className="sm" variant="ghost" disabled={locked} onClick={decline}>{attempt.approval?'取消操作':'归档任务'}</Btn>}
      {attempt?.recovery==='review'&&recheck&&<Btn className="sm" variant="soft" disabled={locked} onClick={recheck}>重新核对任务</Btn>}
      {retry&&!attempt?.recovery&&<Btn className="sm" variant={attempt?.approval?'warn':'link'} disabled={locked} onClick={retry}><RotateCcw size={14}/>{attempt?.approval?'确认并继续':attempt?.resume?'继续执行':m.retryable?'重新查询':'重试'}</Btn>}
+     {attempt?.approval&&approveSession&&!attempt.recovery&&<Btn className="sm" variant="soft" disabled={locked} onClick={approveSession}>本对话自动允许</Btn>}
      {m.answer&&!m.retryable&&<button type="button" className="chat-mini" aria-label="复制 Markdown" title="复制回答" onClick={copyText}><Copy size={14}/></button>}
      {m.turn_id&&m.answer&&!m.retryable&&!streaming&&onUse&&<button type="button" className="chat-mini" aria-label="编辑答复" title="编辑、预览和对比版本" onClick={()=>edit(true)}><PanelsTopLeft size={15}/></button>}
      {route==='chat'&&can('entry')&&m.answer&&!m.retryable&&<button type="button" className="chat-mini" aria-label="转到录单助手" title="把原问题带到录单助手" disabled={locked}

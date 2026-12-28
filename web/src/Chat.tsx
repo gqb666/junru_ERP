@@ -323,6 +323,11 @@ export function Chat(){
        {(attempt?[...messages,attempt]:messages).map((m,index)=><Answer key={m.renderKey||current+'-'+index}
         message={m} attempt={m===attempt?attempt:undefined} locked={locked} decline={chat.decline}
         recheck={m===attempt?chat.recheck:undefined}
+        approveSession={m===attempt&&attempt.approval?()=>{
+         chooseAccess('full')
+         if(attempt.resume)void chat.send(m.question,'','',[],attempt.approval?.approval_id,attempt.sessionId)
+         else send(m.question,attempt.selection,attempt.skill,attempt.files,attempt.approval?.approval_id,attempt.sessionId)
+        }:undefined}
         profile={chat.profile} onUse={locked?undefined:text=>{write(prev=>prev?prev+'\n\n'+text:text);focus()}}
         retry={m===attempt?attempt.resume?
          ()=>void chat.send(m.question,'','',[],attempt.approval?.approval_id,attempt.sessionId):

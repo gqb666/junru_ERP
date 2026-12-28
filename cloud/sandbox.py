@@ -29,12 +29,12 @@ def restrict():
     resource.setrlimit(resource.RLIMIT_CORE,(0,0))
     resource.setrlimit(resource.RLIMIT_FSIZE,(0,0))
 
-def job(raw):
+def job(raw,on_chunk=None):
     body=json.loads(raw)
     if body.get("action") in ("project","shell"):
         if "/srv" not in sys.path:sys.path.insert(0,"/srv")
         import developer_worker
-        return developer_worker.job(body)
+        return developer_worker.job(body,on_chunk=on_chunk)
     tables=body.get("entry") in ("tables","program")
     if len(raw)>196608 and not tables:return dict(ok=False,error="SIZE_LIMIT")
     if not isinstance(body.get("code"),str) or not 1<=len(body["code"])<=12000:return dict(ok=False,error="INVALID_CODE")
@@ -75,8 +75,29 @@ def main():
                 sock.settimeout(12)
                 try:
                     raw=sock.makefile("rb").read(7*1024*1024+1)
-                    result=job(raw) if len(raw)<=7*1024*1024 else dict(ok=False,error="SIZE_LIMIT")
+                    stream_mode=False
+                    if len(raw)<=7*1024*1024:
+                        try:
+                            meta=json.loads(raw)
+                            stream_mode=bool(meta.get("action")=="shell" and meta.get("stream") is True)
+                        except Exception:
+                            stream_mode=False
+                        if stream_mode:
+                            def send_chunk(text):
+                                try:
+                                    sock.sendall((json.dumps({"stream":"chunk","text":text},ensure_ascii=False)+"\n").encode("utf8"))
+                                except OSError:
+                                    pass
+                            result=job(raw,on_chunk=send_chunk)
+                        else:
+                            result=job(raw)
+                    else:
+                        result=dict(ok=False,error="SIZE_LIMIT")
                 except Exception:result=dict(ok=False,error="EXEC_FAILED")
-                try:sock.sendall(json.dumps(result,ensure_ascii=False).encode("utf8"))
+                try:
+                    if stream_mode:
+                        sock.sendall((json.dumps({"stream":"result","data":result},ensure_ascii=False)+"\n").encode("utf8"))
+                    else:
+                        sock.sendall(json.dumps(result,ensure_ascii=False).encode("utf8"))
                 except OSError:pass
 if __name__=="__main__":main()

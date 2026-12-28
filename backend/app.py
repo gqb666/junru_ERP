@@ -65,7 +65,7 @@ async def protect(req:Request,call_next):
         elif req.headers.get('x-junru')!="workspace":return fail("缺少请求标识",403)
         size=req.headers.get("content-length","")
         if not size.isdigit() or len(size)>9 or int(size)>7300000:return fail("请求过大或缺少长度",413)
-        if path not in ('/api/assistant/read-file','/api/work/upload','/api/work/ad-preview','/api/personal/skill-package') and "application/json" not in req.headers.get("content-type",""):
+        if path not in ('/api/assistant/read-file','/api/work/upload','/api/work/ad-preview','/api/personal/skill-package','/api/personal/skill-package-batch') and "application/json" not in req.headers.get("content-type",""):
             return fail("请求格式应为 JSON",415)
     if path.startswith("/api/") and req.headers.get("sec-fetch-site") in ('cross-site','same-site'):
         return fail("请返回当前工作区",403)
@@ -279,6 +279,47 @@ def preview_skill(req: Request, files: list[UploadFile] = File(...), entry: str 
     return skill_packages.read_uploads(files, actor, entry)
 
 
+@app.post("/api/personal/skill-package-batch")
+def import_skill_batch(req: Request, files: list[UploadFile] = File(...), channel: str = Form("chat")):
+    from . import skill_packages
+    with db.Session() as s:
+        user = auth.current(req, s)
+        ai_access.require_flag(user, "library")
+        actor = user.id
+    items = skill_packages.read_all_uploads(files, actor)
+    need(0 < len(items) <= 30, "单次最多批量导入 30 个技能。")
+    saved = []
+    with db.write() as (s, ws):
+        u = auth.current(req, s)
+        ai_access.require_flag(u, "library")
+        for item in items:
+            target = item.get("channel") or (channel if channel in ("chat", "agent1688") else "chat")
+            payload = dict(
+                kind="skill",
+                name=item["name"],
+                description=item.get("description", ""),
+                content=item["content"],
+                channel=target,
+                auto=True,
+                publish=False,
+                **({"package": item["package"]} if item.get("package") else {}),
+            )
+            res = agent_space.save(s, u, payload)
+            saved.append(dict(id=res["id"], name=item["name"], resources=len(item.get("resources", []))))
+    return {"imported": saved, "count": len(saved)}
+
+
+@app.post("/api/personal/skill-from-url")
+def preview_skill_url(req: Request, d: dict):
+    from . import skill_packages
+    only(d, ("url", "entry"))
+    with db.Session() as s:
+        user = auth.current(req, s)
+        ai_access.require_flag(user, "library")
+        actor = user.id
+    return skill_packages.fetch_url(d.get("url", ""), actor, d.get("entry", ""))
+
+
 @app.get("/api/personal/skill-package/{identifier}")
 def download_skill(req: Request, identifier: str, version: int):
     from . import skill_packages
@@ -309,6 +350,78 @@ def import_mcp(req:Request,d:dict):
         u=auth.current(req,s)
         ai_access.require_flag(u,"external")
     return {"items":mcp_import.parse(d.get("json"))}
+
+
+@app.post("/api/personal/import-mcp-batch")
+async def import_mcp_batch(req: Request, d: dict):
+    only(d, ("json",))
+    with db.Session() as s:
+        u = auth.current(req, s)
+        ai_access.require_flag(u, "external")
+        actor = u.id
+    servers = mcp_import.parse(d.get("json"))
+    imported, failed = [], []
+    for item in servers:
+        try:
+            protocol = "sse" if item["transport"] == "sse" else "streamable_http"
+            conn = dict(url=item["url"], token=item.get("token", ""), headers=item.get("headers", {}), protocol=protocol)
+            probed = await remote_mcp.probe(actor, conn)
+            tool_names = [t["name"] for t in probed.get("tools", [])]
+            with db.write() as (s, ws):
+                u = auth.current(req, s)
+                ai_access.require_flag(u, "external")
+                res = agent_space.save(s, u, dict(
+                    kind="mcp",
+                    name=item["name"],
+                    url=item["url"],
+                    token=item.get("token", ""),
+                    headers=item.get("headers", {}),
+                    protocol=protocol,
+                    probe=probed["probe"],
+                    enabled_tools=tool_names,
+                    publish=False,
+                ))
+            imported.append(dict(id=res["id"], name=item["name"], tools=len(tool_names)))
+        except Exception as exc:
+            msg = exc.message if isinstance(exc, Rule) else str(exc) or type(exc).__name__
+            failed.append(dict(name=item["name"], error=msg))
+    return {"imported": imported, "failed": failed}
+
+
+@app.get("/api/work/cli")
+def list_work_cli(req: Request, folder: str = ""):
+    from types import SimpleNamespace
+    from . import workspace_cli
+    with db.Session() as s:
+        u = auth.current(req, s)
+        ai_access.require_flag(u, "shell")
+        actor = u.id
+    turn = SimpleNamespace(
+        actor=actor,
+        directory_id=folder,
+        verify=lambda session: auth.current(req, session),
+    )
+    return workspace_cli.run(turn, "list_cli", {})
+
+
+@app.post("/api/work/cli/install")
+def install_work_cli(req: Request, d: dict):
+    from types import SimpleNamespace
+    from . import workspace_cli
+    only(d, ("ecosystem", "package", "version", "folder"))
+    with db.Session() as s:
+        u = auth.current(req, s)
+        ai_access.require_flag(u, "shell")
+        actor = u.id
+    turn = SimpleNamespace(
+        actor=actor,
+        directory_id=d.get("folder") or "",
+        verify=lambda session: auth.current(req, session),
+    )
+    args = dict(ecosystem=d.get("ecosystem", "python"), package=d.get("package", ""))
+    if d.get("version"):
+        args["version"] = d["version"]
+    return workspace_cli.run(turn, "install_cli", args)
 
 
 @app.get("/api/chat/revisions/{turn}")

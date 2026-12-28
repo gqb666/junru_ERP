@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState,type FormEvent,type ReactNode} from 'react'
-import {ArrowUpRight,BookOpen,FileArchive,FileCode2,FileSpreadsheet,FileText,KeyRound,Plus,Presentation,RefreshCw,Settings2} from 'lucide-react'
+import {ArrowUpRight,BookOpen,FileArchive,FileCode2,FileSpreadsheet,FileText,KeyRound,Plus,Presentation,RefreshCw,Settings2,Terminal} from 'lucide-react'
 import {api,asMsg,useApp,type Asset} from './domain'
 import {Btn,Empty,Field,Find,Input,Notice,Spin,StateTag,Tabs} from './ui'
 import {WorkDialog} from './Operations'
@@ -45,6 +45,33 @@ export function SkillCenter({onCreate,onImport,actions,onView,refreshKey=0}:Prop
  const [draft,setDraft]=useState<Record<string,string>>({}),[store,selectStore]=useState('')
  const [version,refresh]=useState(0)
  const [extensions,openExtensions]=useState(false)
+ const [cliOpen,setCliOpen]=useState(false)
+ const [cliData,setCliData]=useState<{summary?:string;packages?:Record<string,string>;commands?:string[];output?:string}>()
+ const [cliBusy,setCliBusy]=useState(false)
+ const [cliErr,setCliErr]=useState('')
+ const [cliEco,setCliEco]=useState<'python'|'node'>('python')
+ const [cliPkg,setCliPkg]=useState('')
+ const [cliVer,setCliVer]=useState('')
+ async function loadCli(){
+  setCliBusy(true);setCliErr('')
+  try{setCliData(await api('work/cli'))}
+  catch(e){setCliErr(asMsg(e))}
+  finally{setCliBusy(false)}
+ }
+ async function installCli(e:FormEvent){
+  e.preventDefault()
+  if(!cliPkg.trim()||cliBusy)return
+  setCliBusy(true);setCliErr('')
+  try{
+   const res=await api<{summary?:string;output?:string}>('work/cli/install',{
+    ecosystem:cliEco,package:cliPkg.trim(),...(cliVer.trim()?{version:cliVer.trim()}:{})
+   })
+   notice(res.summary||'CLI 安装完成')
+   setCliPkg('');setCliVer('')
+   await loadCli()
+  }catch(e){setCliErr(asMsg(e))}
+  finally{setCliBusy(false)}
+ }
  const seq=useRef(0)
  const fetchHub=(target:string,signal?:AbortSignal)=>api<Hub>(
   'work/skill-center'+(target?'?store='+encodeURIComponent(target):''),undefined,signal)
@@ -110,6 +137,7 @@ export function SkillCenter({onCreate,onImport,actions,onView,refreshKey=0}:Prop
    {data?.can_configure&&<Btn onClick={()=>credentials(true)}><KeyRound size={15}/>凭据配置</Btn>}
    {data?.can_sync&&<Btn onClick={()=>void action('skill-hub-sync',{},'已开始同步')} disabled={busy||syncing}>
     <RefreshCw size={15}/>{syncing?'同步中 '+data.sync?.done:'从 GitHub 同步'}</Btn>}
+   <Btn onClick={()=>{setCliOpen(true);void loadCli()}}><Terminal size={15}/>CLI 工具</Btn>
    {onImport&&<Btn onClick={onImport}><FileArchive size={15}/>导入技能包</Btn>}
     <Btn variant="primary" onClick={onCreate}><Plus size={15}/>新建技能</Btn>
   </WorkspaceTitle>
@@ -183,6 +211,30 @@ export function SkillCenter({onCreate,onImport,actions,onView,refreshKey=0}:Prop
     </article>
    })}</section>}
   </div>
+  {cliOpen&&<WorkDialog title="工作区 CLI 工具箱" close={()=>{if(!cliBusy)setCliOpen(false)}}>
+   <div className="skill-form skill-body">
+    {cliErr&&<Notice kind="error">{cliErr}</Notice>}
+    <form onSubmit={installCli} style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'flex-end'}}>
+     <Field label="生态"><select className="control" value={cliEco} disabled={cliBusy} onChange={e=>setCliEco(e.target.value as 'python'|'node')}>
+      <option value="python">Python (pip)</option>
+      <option value="node">Node.js (npm)</option>
+     </select></Field>
+     <Field label="包名"><Input value={cliPkg} on={setCliPkg} disabled={cliBusy} placeholder="例如 markitdown / yt-dlp / csvkit"/></Field>
+     <Field label="版本（可选）"><Input value={cliVer} on={setCliVer} disabled={cliBusy} placeholder="留空取最新"/></Field>
+     <Btn type="submit" variant="primary" busy={cliBusy} disabled={!cliPkg.trim()}>一键安装</Btn>
+    </form>
+    <div style={{marginTop:12}}>
+     <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:6}}>
+      <strong>已安装命令与依赖</strong>
+      <Btn className="sm" disabled={cliBusy} onClick={()=>void loadCli()}><RefreshCw size={14}/>刷新</Btn>
+     </div>
+     {cliBusy&&!cliData?<Spin/>:<>
+      {cliData?.summary&&<p className="skill-detail-desc">{cliData.summary}</p>}
+      {cliData?.output&&<pre style={{maxHeight:220,overflow:'auto',fontSize:12,padding:10,borderRadius:8,background:'rgba(148,163,184,.1)'}}>{cliData.output}</pre>}
+     </>}
+    </div>
+   </div>
+  </WorkDialog>}
   {credentialsOpen&&<WorkDialog title="配置技能凭据" close={()=>{if(!busy)credentials(false)}}>
    <form className="skill-form skill-body" onSubmit={saveCredentials}>
     {error&&<Notice kind="error">{error}</Notice>}

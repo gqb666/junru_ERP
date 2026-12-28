@@ -130,6 +130,24 @@ function Outcome({text}:{text:string}){
  </span>
 }
 
+function TerminalStream({text,live}:{text:string;live:boolean}){
+ const box=useRef<HTMLPreElement>(null)
+ useEffect(()=>{
+  const el=box.current
+  if(el&&live)el.scrollTop=el.scrollHeight
+ },[text,live])
+ return <div className={'agent-terminal'+(live?' is-streaming':'')}>
+  <pre className="agent-terminal-body" ref={box}>
+   {text}
+   {live&&<span className="agent-thinking-cursor" aria-hidden="true"/>}
+  </pre>
+ </div>
+}
+
+function formatTokens(n:number){
+ return n>=1000?(n/1000).toFixed(n>=10000?1:1)+'k':String(n)
+}
+
 const Activity=memo(function Activity({step:s,live,stopped}:State&{step:ChatStep}){
  const [expanded,expand]=useState(false)
  const reduce=useReducedMotion()
@@ -139,6 +157,7 @@ const Activity=memo(function Activity({step:s,live,stopped}:State&{step:ChatStep
  const Icon=error?CircleAlert:interrupted?Square:s.title==='核对会话权限'?ShieldCheck:running?Sparkles:Check
  const icon=s.tool&&!error&&!interrupted?<ToolIcon name={s.tool}/>:<Icon size={14}/>
  const hint=s.recovered?'已通过重试恢复':s.skipped?'已跳过，沿用本轮资料':running?s.summary:(s.summary?.includes('，共 ')?s.summary:s.summary?.split('，')[0])||s.detail
+ const liveOut=s.output?.trim()||''
  return <li className={'agent-row'+(running?' running':'')+(error?' step-error':'')} data-tool={s.tool} data-status={interrupted?'stopped':s.status}>
   {s.tool?
    <details className="agent-tool" onToggle={e=>expand(e.currentTarget.open)}>
@@ -149,9 +168,10 @@ const Activity=memo(function Activity({step:s,live,stopped}:State&{step:ChatStep
       {!interrupted&&hint&&<Outcome text={hint}/>}
       <ChevronRight size={13} className="agent-more"/>
      </span>
-     <Branch show={(running||expanded)&&!interrupted&&!error&&!!(s.purpose||s.finding)}>
+     <Branch show={(running||expanded)&&!interrupted&&!error&&!!(s.purpose||s.finding||liveOut)}>
       {s.purpose&&<span className="agent-purpose">{s.purpose}</span>}
       {s.finding&&<span className="agent-finding">{s.finding}</span>}
+      {liveOut&&running&&<TerminalStream text={liveOut} live={true}/>}
      </Branch>
     </summary>
     {s.assignments&&<div className="agent-plan" aria-label="任务分工">{s.assignments.map((a,i)=>
@@ -172,8 +192,8 @@ const Activity=memo(function Activity({step:s,live,stopped}:State&{step:ChatStep
  </li>
 })
 
-type Props=State&{steps:ChatStep[];delivery?:Delivery;waiting?:boolean;question:string;error:boolean;startedAt?:number;replyMs?:number}
-const AgentSteps=memo(function AgentSteps({steps,delivery,waiting,question,live,answering,stopped,error,startedAt,replyMs}:Props){
+type Props=State&{steps:ChatStep[];delivery?:Delivery;usage?:{prompt_tokens:number;completion_tokens:number;total_tokens:number;cached_tokens:number;reasoning_tokens:number;cache_hit_rate:number;context_window:number};waiting?:boolean;question:string;error:boolean;startedAt?:number;replyMs?:number}
+const AgentSteps=memo(function AgentSteps({steps,delivery,usage,waiting,question,live,answering,stopped,error,startedAt,replyMs}:Props){
  const id=useId()
  const reduce=useReducedMotion()
  const [manual,setManual]=useState<{live:boolean;open:boolean}>()
@@ -211,6 +231,10 @@ const AgentSteps=memo(function AgentSteps({steps,delivery,waiting,question,live,
    {failed&&!live&&<CircleAlert size={14}/>}
    <span className="agent-heading" role="status">{heading}</span>
    {summary&&<span className="agent-count">{summary}</span>}
+   {!live&&usage&&usage.total_tokens>0&&<span className="agent-usage"
+     title={`输入 ${usage.prompt_tokens.toLocaleString()} · 输出 ${usage.completion_tokens.toLocaleString()} · 缓存 ${usage.cached_tokens.toLocaleString()} · 窗口 ${formatTokens(usage.context_window)}`}>
+     {formatTokens(usage.total_tokens)} tok{usage.cache_hit_rate>0?` · 缓存 ${Math.round(usage.cache_hit_rate*100)}%`:''}
+   </span>}
    {live&&startedAt!==undefined?<LiveClock start={startedAt}/>:elapsed>0&&<span className="agent-time">{duration(elapsed)}</span>}
    <ChevronRight size={14} className="agent-chevron"/>
   </button>

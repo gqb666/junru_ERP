@@ -170,6 +170,11 @@ async def model(state: ChatState, runtime: Runtime[TurnContext]):
                                repairing=state["repairing"],retry_length=state["retry_length"])
     async with aclosing(response):
         async for kind,value in response:
+            if kind in ("thinking","text","progress") and turn_updates.pending(turn):
+                # Instant OpenCode-style steering: abort the stale in-flight
+                # model stream as soon as the user submits a mid-turn update.
+                ctx.pending.clear()
+                break
             if kind=="retry_model":
                 need(not ctx.pending,"未能完整核对工具请求。",502)
                 return ChatState(decision="retry",retrying=True,**value)
@@ -507,10 +512,19 @@ async def dispatch(ctx,jobs,emit,*,can_retry):
                 job.error = exc
         await finish_job(ctx, job, emit, False)
         return
+    loop = asyncio.get_running_loop()
     async with aclosing(chat.dispatch_queries(ctx.turn,jobs)) as stream:
         async for job,started in stream:
-            if started:begin_job(ctx,job,emit)
-            else:await finish_job(ctx, job, emit, can_retry)
+            if started:
+                begin_job(ctx,job,emit)
+                if job.name == "project_shell" and job.step:
+                    ctx.turn._tool_output_cb = lambda text, s=job.step: loop.call_soon_threadsafe(
+                        emit, ctx.log.tool_output(s, text)
+                    )
+            else:
+                if job.name == "project_shell":
+                    ctx.turn._tool_output_cb = None
+                await finish_job(ctx, job, emit, can_retry)
 
 
 async def tools(state: ChatState, runtime: Runtime[TurnContext]):
