@@ -33,7 +33,9 @@ def run(turn,args):
                         items=[dict(kind="tool",name="fill_business_table",title="填写业务表格",
                                     required=descriptor.schema.get("required",[])[:32],
                                     fields=list(descriptor.schema.get("properties",{}))[:40],
-                                    group=descriptor.group,origin=descriptor.origin)])
+                                    group=descriptor.group,origin=descriptor.origin,
+                                    description=descriptor.description,
+                                    parameters=descriptor.schema)])
     with db.Session() as s:
         u=turn.verify(s)
         bound = bool(getattr(turn, "knowledge", None) and turn.knowledge.public)
