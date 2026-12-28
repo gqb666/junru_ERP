@@ -400,12 +400,16 @@ def test_skill_packages_read_all_uploads_preserves_scripts_per_skill():
 
 def test_step_log_tool_output_emits_sse_and_caps_buffer():
     from backend import chat
-    log = chat.Timeline()
-    log.begin("运行项目 Shell", "pytest", tool="project_shell")
-    step = log.steps[-1]
-    frame = log.tool_output(step, "line 1\n")
-    assert "tool_output" in frame and "line 1" in frame
-    assert step["output"] == "line 1\n"
+
+    async def run():
+        log = chat.Timeline()
+        log.begin("运行项目 Shell", "pytest", tool="project_shell")
+        step = log.steps[-1]
+        frame = log.tool_output(step, "line 1\n")
+        assert "tool_output" in frame and "line 1" in frame
+        assert step["output"] == "line 1\n"
+
+    asyncio.run(run())
 
 
 
