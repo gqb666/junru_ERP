@@ -920,7 +920,8 @@ def outcome(name,d):
         return f"找到 {len(d['results'])} 条网页结果"
     if name == "web_fetch":
         return "已读取网页 · " + str(len(d["text"])) + " 字"
-    if name in agent_runtime.LABELS or name in (shop_batch.NAME,table_details.TOOL):return d["summary"]
+    if name in agent_runtime.LABELS or name in (shop_batch.NAME,table_details.TOOL):
+        return str(d.get("summary") or d.get("message") or "已完成")
     if name.startswith(remote_mcp.PREFIX):return "已收到外部工具结果"
     if name=="read_file":return "已读取 "+str(len(d.get("text","")))+" 字"
     if d.get("action")=="ad_solution_detail":
@@ -1179,9 +1180,13 @@ async def generate(turn):
                 yield event("step",step=step)
         yield event("error",message=exc.message)
     except Exception as exc:
-        import logging
+        import logging, os
+        tb = exc.__traceback__
+        while tb and tb.tb_next:
+            tb = tb.tb_next
+        where = f"{os.path.basename(tb.tb_frame.f_code.co_filename)}:{tb.tb_lineno}" if tb else "unknown"
         await anyio.to_thread.run_sync(log_interruption,turn,"INTERNAL")
-        logging.getLogger("junru").warning("chat incomplete session=%s (%s)",turn.thread,type(exc).__name__)
+        logging.getLogger("junru").warning("chat incomplete session=%s (%s at %s)",turn.thread,type(exc).__name__,where)
         for step in log.steps:
             had_detail=step.pop("inspect",None)
             if step["status"]=="running":yield log.finish("此步骤未完成",True,step=step)

@@ -229,3 +229,15 @@ def test_double_pipe_dsml_packet_is_detected_and_decoded():
     with pytest.raises(ProtocolError):
         mc2.finish(set(), native=False)
 
+
+def test_fill_business_table_outcome_handles_message_without_summary():
+    from backend import chat
+    assert chat.outcome("fill_business_table", {
+        "action": "ad_batch",
+        "key": "k1",
+        "count": 3,
+        "message": "已导入 3 条投放",
+        "replayed": False,
+    }) == "已导入 3 条投放"
+
+

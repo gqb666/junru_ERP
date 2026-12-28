@@ -319,8 +319,8 @@ async def stream(provider, model, messages, tools=None, *, streaming=True, meta=
                     parsed_usage = parse_usage(frame.get("usage"))
                     if parsed_usage is not None:
                         last_usage = parsed_usage
-                choices = frame["choices"]
-                if choices == []:  # Usage-only frame.
+                choices = frame.get("choices") or []
+                if not choices:  # Usage-only or heartbeat frame.
                     continue
                 choice = choices[0]
                 finish = choice.get("finish_reason")

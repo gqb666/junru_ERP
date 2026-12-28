@@ -108,7 +108,9 @@ def run_in_session(session, user, args: dict):
                         payload_hash=fingerprint, reply=reply)
     session.add(record)
     trace(session, user, "智能体业务接口", str(reply.get("id", record.id)), action)
-    return dict(action=action, key=key, **reply, replayed=False)
+    out = dict(action=action, key=key, **reply, replayed=False)
+    out.setdefault("summary", str(reply.get("message") or "业务操作已完成"))
+    return out
 
 
 def run(turn, args: dict):
