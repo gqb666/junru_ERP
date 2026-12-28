@@ -11,8 +11,8 @@ from .agent_context import tool_definitions
 from .chat_protocol import ModelContent,ProtocolError
 from agent.extended_schemas import WRITES
 
-MAX_REQUESTS=60
-MAX_CALLS=60
+MAX_REQUESTS=120
+MAX_CALLS=120
 MAX_QUESTION=512*1024
 MAX_ANSWER=512*1024
 # Keep the provider request below the common 1 MiB context boundary. The full

@@ -67,7 +67,7 @@ function AboutChat(){
    {can('files')&&<p>原图只在本轮读取。同一对话里导出表格可沿用模板样式。明确要求参考之前的图片格式时，模型会读取对应的缩略图。</p>}
    {shop?<p>仅查已授权的 1688 店铺。询盘按店内买家去重，查询明细会向当前模型提供旺旺账号。查询聊天记录时会按需提供对话原文，可能含联系方式。侧栏展示所有助手的历史，当前对话只接续自己的记录。</p>:can('query')&&<p>默认查询 {month}。可直接说月份和对象。仅按本人权限查表，发送必要数字与脱敏明细。</p>}
    {model.plaintext&&<p className="chat-warning">当前服务使用 HTTP 明文连接，请勿发送敏感信息。</p>}
-   <p>每次提问可请求模型 60 轮、执行工具 60 次。新对话会重置上下文。</p>
+   <p>每次提问可请求模型 120 轮、执行工具 120 次。新对话会重置上下文。</p>
    {can('query')&&<p>{query_concurrency===1?'当前逐个执行查询。':`各助手共用 ${query_concurrency} 个并发查询名额。`}{shop&&'店铺连接共 3 路。'}有先后依赖的任务按序执行。</p>}
    {boundSkills.length>0&&<p>已绑定技能　{boundSkills.map(s=>s.name).join('、')}</p>}
    {services.length>0&&<p>已接入 MCP　{services.map(s=>s.name).join('、')}</p>}
