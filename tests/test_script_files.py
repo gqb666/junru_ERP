@@ -58,6 +58,18 @@ def test_model_script_delivers_real_image_and_checks_completion(web,provider,pla
     assert web.c.get(url+"/image").status_code==404
 
 
+def test_project_shell_png_preview_is_readable(web):
+    from pathlib import Path
+    from backend import artifacts,db
+    from backend.models import User
+
+    with db.Session() as s:
+        user=s.get(User,"U0")
+        item=artifacts.save(user,"项目图表.png",Path("web/public/junru-icon.png").read_bytes(),"project")
+    response=web.c.get("/api/work/files/"+item["id"]+"/image")
+    assert response.status_code==200 and response.headers["content-type"]=="image/png"
+
+
 def test_script_returns_several_products_including_workbook_with_preview(web,provider,monkeypatch):
     monkeypatch.setattr(cloud,"request",synthetic)
     provider.reply(fn("execute_script",code=MANY))

@@ -197,7 +197,11 @@ def view_output_image(req:Request,key:str):
     with db.Session() as s:
         u=auth.current(req,s)
         meta,data=artifacts.read(u,key)
-        need(meta.get("source")=="program" and meta.get("kind")=="png","图片不可用。",404)
+        # Shell-generated images are stored as project artifacts.  They still
+        # pass artifacts.read(), which enforces the developer permission and
+        # signed scope, so allow the same authenticated preview path used by
+        # program-generated images instead of making the card look deleted.
+        need(meta.get("source") in ("program", "project") and meta.get("kind")=="png","图片不可用。",404)
         return Response(data,media_type="image/png")
 
 
