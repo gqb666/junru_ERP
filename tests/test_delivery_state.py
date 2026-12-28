@@ -173,3 +173,12 @@ def test_replan_changes_means_and_keeps_explicit_goals(web, provider):
     result = ask(web, "核查九月回款")
     assert len(result["plan"]) == 1 and result["plan"][0]["done"]
     assert result["delivery"]["status"] == "completed"
+
+
+def test_first_plan_requirements_cannot_be_erased_as_temporary(web, provider):
+    from types import SimpleNamespace
+    from backend import agent_runtime
+    turn=SimpleNamespace(text="生成 Word 报告",allowed={"execute_script"},task=SimpleNamespace(items=[],version=0))
+    agent_runtime.plan(turn,dict(items=[dict(title="Word 报告",proof="file",file="docx",temporary=True)]))
+    agent_runtime.plan(turn,dict(items=[dict(title="中间计算",proof="tool",tool="execute_script",temporary=True)],replace_steps=True))
+    assert any(item["title"]=="Word 报告" and not item.get("temporary") for item in turn.task.items)

@@ -241,6 +241,7 @@ def validate(turn,name,args):
 
 
 def plan(turn,args):
+    first_plan=not turn.task.items
     items=[]
     for item in args["items"]:
         title=item["title"].strip()
@@ -254,7 +255,13 @@ def plan(turn,args):
             suffix=item["file"].lower().strip(".")
             need(re.fullmatch("[a-z0-9]{1,9}",suffix),"请填写有效文件格式。",422,"TASK_INPUT")
             proof+="/"+suffix
-        items.append(dict(title=title,proof=proof,temporary=item.get("temporary",False),**{k:item[k] for k in ("store","date","operation","filename","sheets","columns","min_rows") if k in item}))
+        # The first plan is the user's delivery contract. A model cannot mark
+        # a requested file/query as temporary and erase it in a later replan.
+        # Temporary steps are available only for later working notes.
+        keep_requested_file = first_plan and proof.startswith("file") and (
+            item.get("file") or re.search(r"报告|文件|导出|生成|Word|Excel|PPT|PDF", turn.text, re.I))
+        temporary=False if keep_requested_file else item.get("temporary",False)
+        items.append(dict(title=title,proof=proof,temporary=temporary,**{k:item[k] for k in ("store","date","operation","filename","sheets","columns","min_rows") if k in item}))
     # Repeating the same plan is idempotent. Preserve multiplicity within one plan.
     if args.get("replace_steps"):
         turn.task.items[:] = [item for item in turn.task.items if not item.get("temporary")]

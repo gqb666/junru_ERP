@@ -14,6 +14,7 @@ _MARKER = re.compile(r"(?:[<＜]|&lt;)\s*/?\s*[|｜]\s*DSML", re.I)
 _OPEN = re.compile(r"[<＜]\s*(/?)\s*[|｜]\s*DSML\s*[|｜]\s*(?=[a-z_])", re.I)
 # One complete structured response, including multi-sheet workbook cells.
 MAX_PACKET_CHARS = 2 * 1024 * 1024
+_CONTROL_LEAK = re.compile(r"【动作】|执行项目\s*Shell|```json\s*\{\s*['\"]command['\"]", re.I)
 
 
 class ProtocolError(Exception):
@@ -36,8 +37,16 @@ class ModelContent:
         self.hold = ""
         self.packet = ""
         self.has_prose = False
+        self.recent = ""
 
     def feed(self, text: str) -> str:
+        self.recent=(self.recent+text)[-512:]
+        # Tool plans and shell payloads belong in execution details. If a
+        # provider starts emitting them as answer prose, reject the response
+        # so the graph retries or falls back to verified facts instead of
+        # storing internal command text as the user-facing answer.
+        if _CONTROL_LEAK.search(self.recent):
+            raise ProtocolError
         if self.packet:
             self.packet += text
             if len(self.packet) > MAX_PACKET_CHARS:

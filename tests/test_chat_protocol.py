@@ -182,6 +182,12 @@ def test_repeated_malformed_output_fails_cleanly(web,provider):
     assert any(e["type"]=="reset" for e in events)
 
 
+def test_internal_action_payload_is_not_saved_as_answer_text():
+    buf=ModelContent()
+    with pytest.raises(ProtocolError):
+        buf.feed("【动作】创建 Word 报告\\n```json {\\\"command\\\":\\\"python3 build.py\\\"}```")
+
+
 def test_dsml_cannot_call_non_readonly_or_unauthorized_tools(web,provider):
     for tool in ("create_order_draft","not_allowed"):
         provider.reply(packet(tool))
