@@ -348,7 +348,7 @@ def parameters(name,args):
     if name=="run_skill_script":return {k:args[k] for k in ("skill_name","script_path","store") if k in args}
     if name==capabilities.NAME:return {"query":args.get("query","")}
     if name==conversation_memory.NAME:return {k:args[k] for k in ("section","number","offset") if k in args}
-    if name==developer.SHELL:return {k:args[k] for k in ("source","network","command","outputs","skill_id","skill_version") if k in args}
+    if name==developer.SHELL:return {k:args[k] for k in ("source","network","command","tables","columns","primary_table","outputs","skill_id","skill_version") if k in args}
     if name in discovery.LABELS:return {k:v for k,v in args.items() if k in ("query","operation","params","store")}
     if name==agent_team.NAME and isinstance(args.get('tasks'),list):return dict(tasks=[t['title'] for t in args['tasks'] if isinstance(t,dict) and 'title' in t])
     if name in developer.LABELS:return developer.parameters(name,args)
