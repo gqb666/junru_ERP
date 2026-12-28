@@ -7,6 +7,7 @@ objects, tool payloads, member credentials, attachments or model input.
 from __future__ import annotations
 
 import asyncio
+import re
 from contextlib import aclosing
 from dataclasses import dataclass, field, replace
 from typing import Literal, TypedDict
@@ -73,6 +74,14 @@ class TurnContext:
         if not self.answer.strip() and part.strip():emit(self.log.reply())
         self.answer+=part
         emit(chat.event("delta",text=part))
+
+
+def _progress_only(text):
+    """A progress caption is never a completed assistant answer."""
+    if not isinstance(text,str) or not text.strip():
+        return False
+    value=re.sub(r"\s+", " ", text).strip()
+    return bool(re.fullmatch(r"(?:【进度】[^【】]{2,240})+", value))
 
 
 async def authorize(state: ChatState, runtime: Runtime[TurnContext]):
@@ -235,6 +244,14 @@ async def model(state: ChatState, runtime: Runtime[TurnContext]):
                          description="沿用已有数据，核对新要求。", round_no=turn.requests+1,
                          retrying=False, repairing=False, retry_length=False)
     if not ctx.pending:
+        # Some providers finish a long run by emitting only public progress
+        # captions.  They are useful in the live trace, but cannot be stored
+        # as the assistant's final answer.  Re-render the verified records so
+        # the user receives a real result and the turn is not falsely closed.
+        if _progress_only(ctx.answer) or _progress_only(ctx.masked):
+            ctx.reset(emit)
+            turn.task.incomplete = turn.task.incomplete or "模型未完成最终答复"
+            return ChatState(decision="fallback")
         if ungrounded:
             ctx.masked = lifecycle.knowledge_gap(turn, ctx.records)
             turn.task.incomplete = "知识库正文未取得可核实内容"
@@ -579,6 +596,16 @@ async def review(state: ChatState, runtime: Runtime[TurnContext]):
 async def save(state: ChatState, runtime: Runtime[TurnContext]):
     ctx=runtime.context
     turn=ctx.turn
+    # Keep explicit output formats in the final delivery contract even when
+    # the model forgot to emit task_plan.  The model still chooses the tool
+    # and filename, while a missing requested artifact is never reported as a
+    # completed turn.
+    requested=agent_tasks.requested_files(turn.full_question)
+    delivered={s.get("file_kind") for s in turn.evidence.sources if s.get("file_id")}
+    labels={"docx":"Word", "pptx":"PPT", "xlsx":"Excel", "pdf":"PDF"}
+    for kind in requested:
+        if kind not in delivered:
+            turn.task.file_gaps.setdefault(kind, f"未生成{labels[kind]}文件")
     need(ctx.answer.strip(),"模型未完成答复，请重新提问。")
     if not turn.task.incomplete and turn.task.outstanding(turn,ctx.records):
         note="\n\n> "+turn.task.mark_incomplete(turn,ctx.records)
