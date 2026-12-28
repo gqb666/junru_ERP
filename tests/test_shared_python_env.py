@@ -61,3 +61,23 @@ def test_current_table_schema_selects_named_table_and_columns():
         dict(title="汇总",columns=["数量"],rows=[[1]],formats=["#"])]),batch=None)
     result=agent_data.resolve(turn,dict(source="current",tables=["按客服"],columns=["客服"]),[])
     assert result == [dict(title="按客服",columns=["客服"],rows=[["甲"]],formats=["s"])]
+
+
+def test_compound_pip_install_is_staged_in_shared_environment(web, provider, monkeypatch):
+    import base64
+    import json
+    import zlib
+    from backend import cloud, project_shell
+    from test_langgraph import prepare
+
+    jobs=[]
+    def execute(job):
+        raw=json.loads(zlib.decompress(base64.b64decode(job["payload"])))
+        jobs.append(raw)
+        return dict(exit_code=0,network=raw["network"],installed=raw["packages"],versions={},files=[],output="ok")
+
+    monkeypatch.setattr(cloud,"request",execute)
+    turn=prepare(web,"安装并检查文档依赖")
+    project_shell.run(turn,dict(command="pip install python-docx matplotlib -q 2>&1 | tail -5; python -c \"import docx, matplotlib\"",network=True),[])
+    assert jobs[0]["packages"]==["python-docx","matplotlib"]
+    assert jobs[0]["command"].startswith("true| tail -5;")

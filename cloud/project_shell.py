@@ -187,34 +187,35 @@ def run(data):
     deps=data.get("packages",[])
     if deps:
         rc,output=install(base,deps,until)
-        if not rc:changes=deps
-    else:
-        input_bytes=json.dumps(data["input"],ensure_ascii=False).encode() if "input" in data else None
-        argv=["/bin/sh","-c",command]
-        cwd=SHARED_WORKSPACE
-        cwd.mkdir(mode=0o711,exist_ok=True)
-        owned(cwd)
-        materialize(cwd, files, data)
-        before=_workspace_snapshot(cwd)
-        rc,output=launch(argv,cwd,until,online,input_bytes,active/"libs")
-        # Retry only a simple local script/test, never an arbitrary shell
-        # pipeline, connected operation or a command with unknown effects.
-        if rc and data.get("repair") and not online and re.fullmatch(r"python3? (?:[\w./-]+\.py|-m (?:pytest|unittest)(?: [\w./-]+)*)",command):
-            match=re.search(r"ModuleNotFoundError: No module named '([a-zA-Z_]\w*)'",output)
-            if match:
-                name=match[1]
-                reqs=requirements(files)
-                dist=IMPORTS.get(name)
-                req=reqs.get(norm(dist or name),dist)
-                if req and not any(f in files for f in (name+".py",name+"/__init__.py")):
-                    fail,msg=install(base,[req],until,name)
-                    if fail:output+="\n安装未成功，原环境已保留。\n"+msg
-                    else:
-                        changes=[req]
-                        materialize(cwd, files, data)
-                        rc,output=launch(argv,cwd,until,False,input_bytes,active/"libs")
-                        if not rc:output_files=exports(cwd,data,before)
-        elif not rc:output_files=exports(cwd,data,before)
+        if rc:
+            versions=json.loads((active/"pins.json").read_text()) if active.exists() else {}
+            return dict(ok=True,engine="developer",exit_code=rc,output=output,network=online,installed=[],
+                        versions=versions,files=[])
+        changes=deps
+    input_bytes=json.dumps(data["input"],ensure_ascii=False).encode() if "input" in data else None
+    argv=["/bin/sh","-c",command]
+    cwd=SHARED_WORKSPACE
+    cwd.mkdir(mode=0o711,exist_ok=True)
+    owned(cwd)
+    materialize(cwd, files, data)
+    before=_workspace_snapshot(cwd)
+    rc,output=launch(argv,cwd,until,online,input_bytes,active/"libs")
+    if rc and data.get("repair") and not online and re.fullmatch(r"python3? (?:[\w./-]+\.py|-m (?:pytest|unittest)(?: [\w./-]+)*)",command):
+        match=re.search(r"ModuleNotFoundError: No module named '([a-zA-Z_]\w*)'",output)
+        if match:
+            name=match[1]
+            reqs=requirements(files)
+            dist=IMPORTS.get(name)
+            req=reqs.get(norm(dist or name),dist)
+            if req and not any(f in files for f in (name+".py",name+"/__init__.py")):
+                fail,msg=install(base,[req],until,name)
+                if fail:output+="\n安装未成功，原环境已保留。\n"+msg
+                else:
+                    changes.append(req)
+                    materialize(cwd, files, data)
+                    rc,output=launch(argv,cwd,until,False,input_bytes,active/"libs")
+                    if not rc:output_files=exports(cwd,data,before)
+    if not rc and not output_files:output_files=exports(cwd,data,before)
     versions=json.loads((active/"pins.json").read_text()) if active.exists() else {}
     return dict(ok=True,engine="developer",exit_code=rc,output=output,network=online,installed=changes,
                 versions=versions,files=output_files)

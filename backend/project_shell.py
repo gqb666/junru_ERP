@@ -42,13 +42,33 @@ def capability(tool):
 
 
 def packages(command):
-    if not re.match(r"^(?:python3?\s+-m\s+)?pip3?\s+install\b",command):return []
-    try:values=shlex.split(command)
-    except ValueError:raise Rule("请检查安装命令。",422,"TASK_INPUT") from None
-    deps=values[values.index("install")+1:]
-    need(deps and len(deps)<=30 and all(re.fullmatch(r"[a-zA-Z0-9][\w.-]{0,99}(?:==[\w.+-]{1,80})?",v,re.ASCII) for v in deps),
-         "请单独运行 pip install 包名，可指定 ==版本。",422,"TASK_INPUT")
-    return deps
+    matches=list(re.finditer(r"(?:python3?\s+-m\s+pip|pip3?)\s+install\b",command,re.I))
+    if not matches:return []
+    deps=[]
+    for match in matches:
+        tail=command[match.end():]
+        tail=re.split(r"&&|[;|]",tail,1)[0]
+        try:values=shlex.split(tail)
+        except ValueError:return []
+        for value in values:
+            if re.match(r"^\d?[<>]",value):break
+            if value.startswith("-"):break
+            if not re.fullmatch(r"[a-zA-Z0-9][\w.-]{0,99}(?:==[\w.+-]{1,80})?",value,re.ASCII):return []
+            deps.append(value)
+    return list(dict.fromkeys(deps))[:30]
+
+
+def strip_install_commands(command):
+    """Replace pip install clauses after the shared installer has run."""
+    start=re.match(r"\s*(?:python3?\s+-m\s+pip|pip3?)\s+install\b",command,re.I)
+    if start:
+        tail=command[start.end():]
+        separator=re.search(r"&&|[;|]",tail)
+        if separator:
+            return "true"+separator.group()+tail[separator.end():]
+        return "true"
+    pattern=re.compile(r"(?:python3?\s+-m\s+pip|pip3?)\s+install\b[^;&|]*(?P<sep>&&|[;|]|$)",re.I)
+    return pattern.sub(lambda match:"true"+match.group("sep"),command)
 
 
 def resolve_skill(turn, args):
@@ -98,15 +118,7 @@ def run(turn,args,records):
     command=args["command"].strip()
     need(command and "\0" not in command,"请提供有效命令。",422,"TASK_INPUT")
     full=getattr(turn,"full_access",False)
-    if full:
-        deps=[]
-    else:
-        try:
-            deps=packages(command)
-        except Rule:
-            # Invalid or compound install commands still run as authored. The
-            # model receives the raw shell result and decides how to repair it.
-            deps=[]
+    deps=packages(command)
     outputs=args.get("outputs",[])
     online=True if full and "network" not in args else args.get("network",False)
     source=args.get("source") or ("current" if args.get("tables") or args.get("columns") else None)
@@ -123,7 +135,7 @@ def run(turn,args,records):
         files=task_journal.unseal(row.tree)
         resources = skill_files(s, u, turn, args, files)
         env=runtime_env.environment_key(u.id,turn.directory_id or "")
-    job=dict(command=command,files=files,environment=env,packages=deps,network=online,
+    job=dict(command=strip_install_commands(command) if deps else command,files=files,environment=env,packages=deps,network=online,
              outputs=outputs,repair=not online)
     if resources:
         job["skill_files"] = resources

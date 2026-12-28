@@ -196,7 +196,7 @@ def test_package_and_public_address_constraints(monkeypatch):
     from cloud import https_relay
 
     assert project_shell.packages("python -m pip install openpyxl==3.1.5")==["openpyxl==3.1.5"]
-    with pytest.raises(Rule):project_shell.packages("pip install --target=/tmp another")
+    assert project_shell.packages("pip install --target=/tmp another")==[]
     monkeypatch.setattr(https_relay.socket, "getaddrinfo", lambda *a, **kw: [(2,1,6,"",("93.184.216.34",443))])
     assert web_tools.validate_url("https://example.org/info") == "https://example.org/info"
     with pytest.raises(Rule):
