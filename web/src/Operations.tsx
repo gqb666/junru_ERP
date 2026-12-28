@@ -93,6 +93,7 @@ export function AdMonitor(){
  const edit=can('edit_ads')
  const v=d.totals
  const rows=({rows:d.rows,stages:d.stages,tools:d.tools,plans:d.plans,stores:d.stores,breakdown:d.breakdown} as Record<string,AnyRow[]>)[tab]
+ const hasLedger=d.rows.length>0
  const common=tab==='rows'||tab==='stages'
  const columns:Column<AnyRow>[]=common?[{title:'投放期间',render:r=>r.start===r.end?r.start:r.start+' 至 '+r.end,sort:r=>r.start},
  ...cols('store:投放来源 '+(tab==='rows'?'tool:投放工具 ':'')+delivery+(tab==='rows'?' note:备注':''))]:
@@ -105,16 +106,16 @@ export function AdMonitor(){
    {edit&&<><Btn onClick={()=>importSheet(true)}>导入 Excel</Btn><Btn onClick={()=>open({kind:'plan'})}>月度计划</Btn><Btn variant="primary" onClick={()=>open({kind:'ad'})}><Plus size={16}/>登记投放</Btn></>}
   </PageTitle>
   <div className="metrics">
-   <Metric title="广告消耗" value={v.spend} note="月度预算" stat={amount(v.budget)} icon={<Wallet size={16}/>} onClick={()=>set('plans')}/>
-   <Metric title="广告询盘" value={v.leads} money={false} theme="blue" note="目标完成率" stat={percent(v.completion)} icon={<Target size={16}/>} onClick={()=>set('stores')}/>
-   <Metric title="询盘成本" value={v.lead_cost} theme="amber" note="询盘转化率" stat={percent(v.ctr)} icon={<MousePointerClick size={16}/>} onClick={()=>set('tools')}/>
+   <Metric title="广告消耗" value={hasLedger?v.spend:null} note={hasLedger?'月度预算':'台账状态'} stat={hasLedger?amount(v.budget):'未登记'} icon={<Wallet size={16}/>} onClick={()=>set('plans')}/>
+   <Metric title="广告询盘" value={hasLedger?v.leads:null} money={false} theme="blue" note={hasLedger?'目标完成率':'数据来源'} stat={hasLedger?percent(v.completion):'请查1688实时数据'} icon={<Target size={16}/>} onClick={()=>set('stores')}/>
+   <Metric title="询盘成本" value={hasLedger?v.lead_cost:null} theme="amber" note={hasLedger?'询盘转化率':'当前页面'} stat={hasLedger?percent(v.ctr):'仅显示登记台账'} icon={<MousePointerClick size={16}/>} onClick={()=>set('tools')}/>
   </div>
   <section className="card">
    <div className="tabbar"><Tabs value={tab} on={set} items={[['rows','投放明细'],['stages','阶段汇总'],['tools','工具对比'],['stores','店铺进度'],...(d.has_archive?[['breakdown','历史来源'] as [string,string]]:[]),['plans','费用计划']]}/><Protected/></div>
    {tab==='tools'&&rows.length>0&&<Chart chart={{title:'广告消耗对比',x:'工具',y:'消耗金额',kind:'bar',format:'¥',points:rows.map(x=>({label:x.tool,value:x.spend/100}))}}/>}
    {tab==='breakdown'&&<p className="jr-footnote">联营已停用。本月历史消耗已计入君如全店。</p>}
    <Table rows={rows} rowKey={x=>x.id||[x.store,x.source,x.tool,x.start,x.end].join('/')} id={'ads-'+tab} columns={columns} onRow={editable?x=>{if(x.store!=='1688君如联营')open(x)}:undefined}
-     empty={<Empty title={tab==='plans'?'本月还没有费用计划':'本月还没有投放数据'} help={edit?'按店铺和投放工具登记，系统会计算各阶段的询盘成本。':'切换月份查看其他记录。'}/>}/>
+     empty={tab==='plans'?<Empty title="本月还没有费用计划" help={edit?'按店铺和投放工具登记，系统会计算各阶段的询盘成本。':'切换月份查看其他记录。'}/>:<Empty title="本月尚未登记投放台账" help="这里展示的是内部登记台账，空表不代表店铺没有广告投放。需要真实平台数据时，请通过 1688 智能体查询授权店铺。" action={<Btn variant="link" onClick={()=>{window.location.hash='agent1688'}}>查询1688实时投放数据</Btn>}/>}/>
   </section>
   <p className="jr-footnote">投放工具报告的询盘量单独统计。实际成本低于计划时，成本偏差为正。</p>
   {importing&&<AdUpload close={()=>importSheet(false)}/>}
