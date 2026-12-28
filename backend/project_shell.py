@@ -25,12 +25,17 @@ def capability(tool):
         "导入的个人技能可用 skill_id 临时挂载到 skill/，如 python skill/scripts/main.py。"
         "outputs 只填写要交付的相对文件路径。命令可以自由组合 pip、npm、curl、脚本和文件生成，"
         "联网命令不能同时携带内部业务数据，避免把授权数据发送到公网。"
-        "系统原样回传退出码与全部输出，由模型判断每一步是否成功。",dict(
+        "处理本轮业务表时，使用 source=current 或 source=inputs，并在 tables 中填写完整表名，columns 只填写实际列名。"
+        "不要把表名写进脚本或凭空猜测。系统原样回传退出码与全部输出，由模型判断每一步是否成功。",dict(
             skill_id=dict(type="string",minLength=1,maxLength=48),
             skill_version=dict(type="integer",minimum=1),
             command=dict(type="string",minLength=1,maxLength=8192),
             network=dict(type="boolean",description="联网时设为 true。本地计算和传入业务数据时关闭。"),
             source=dict(type="string",enum=["results","current","previous","documents","inputs","ledger"]),
+            tables=dict(type="array",minItems=1,uniqueItems=True,items=dict(type="string",maxLength=31),
+                        description="从本轮可用表清单中选择完整表名"),
+            columns=dict(type="array",minItems=1,uniqueItems=True,items=dict(type="string",maxLength=100),
+                         description="只选择所选表实际存在的列"),
             outputs=dict(type="array",maxItems=10,uniqueItems=True,items=dict(type="string",maxLength=240))),["command"])
 
 
@@ -102,7 +107,7 @@ def run(turn,args,records):
             deps=[]
     outputs=args.get("outputs",[])
     online=True if full and "network" not in args else args.get("network",False)
-    source=args.get("source")
+    source=args.get("source") or ("current" if args.get("tables") or args.get("columns") else None)
     need(all(valid_path(p) for p in outputs),"输出文件须在项目内。",422,"TASK_INPUT")
     # Internal projections must never be sent to an online process.  This is
     # the data-boundary guard, independent of the command language or the

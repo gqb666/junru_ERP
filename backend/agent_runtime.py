@@ -212,6 +212,10 @@ def prompt(turn):
         parts.append(program_io.GUIDE)
         if task.tables:parts.append("脚本结果表定义："+config.serialize([dict(title=t["title"],columns=t["columns"],count=len(t["rows"])) for t in task.tables]))
     elif "compute" in task.required:parts.append("当前未获脚本执行能力，需说明尚未执行。")
+    if task.tables:
+        parts.append("本轮可用业务表清单（project_shell 也必须按完整 title 选择）："+
+                     config.serialize([dict(title=t["title"],columns=t["columns"],count=len(t["rows"]))
+                                       for t in task.tables]))
     if not execution_profile.vm_only() and "create_presentation" in task.capabilities:
         parts.append("当前已提供原生 create_presentation，可直接生成可编辑 PPTX。制作培训课件、汇报或演示文稿时优先调用它，不要通过 project_shell、pip 或 install_cli 安装 python-pptx。")
     if not execution_profile.vm_only() and "create_document" in task.capabilities:
