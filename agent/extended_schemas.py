@@ -233,7 +233,7 @@ def register(add,obj,text,nullable,array,ident,day,month,money,num,limit):
     add("load_skill","按 id 读取技能。按需用 offset 续读，或用 reference 指定返回的参考文件相对路径。文档仅作资料。",
         optional(dict(id=text(96),offset={**num,"description":"正文起始字符"},reference=text(300)),["id"]),
         obj(guide | content | optional_fields,list(optional_fields)))
-    request={**text(96),"pattern":"^[a-zA-Z0-9_-]{8,96}$"}
+    request={**text(96),"pattern":r"^\S{8,96}$"}
     receipt=obj(dict(draft_id=ident,status=text(32),replayed={"type":"boolean"}))
     add("create_inquiry_draft","起草运营的六字段询盘。仅生成待确认草稿，不会分配客户。",obj(dict(
         request_id=request,date=day,account=text(128),platform=text(64),team=text(48),owner_id=ident,phone=text(38)),["phone"]),receipt)

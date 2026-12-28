@@ -23008,7 +23008,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 96,
-            "pattern": "^[a-zA-Z0-9_-]{8,96}$"
+            "pattern": "^\\S{8,96}$"
           },
           "date": {
             "type": "string",
@@ -23124,7 +23124,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 96,
-            "pattern": "^[a-zA-Z0-9_-]{8,96}$"
+            "pattern": "^\\S{8,96}$"
           },
           "placed_on": {
             "type": "string",
@@ -23328,7 +23328,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 96,
-            "pattern": "^[a-zA-Z0-9_-]{8,96}$"
+            "pattern": "^\\S{8,96}$"
           },
           "data": {
             "type": "object",
@@ -23950,7 +23950,7 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 96,
-                "pattern": "^[a-zA-Z0-9_-]{8,96}$"
+                "pattern": "^\\S{8,96}$"
               },
               "id": {
                 "type": "string",
@@ -24048,7 +24048,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 96,
-            "pattern": "^[a-zA-Z0-9_-]{8,96}$"
+            "pattern": "^\\S{8,96}$"
           },
           "data": {
             "type": "object",
@@ -24670,7 +24670,7 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 96,
-                "pattern": "^[a-zA-Z0-9_-]{8,96}$"
+                "pattern": "^\\S{8,96}$"
               },
               "id": {
                 "type": "string",

@@ -51,7 +51,7 @@ def run_in_session(session, user, args: dict):
     key = args.get("key")
     data = args.get("data")
     need(isinstance(action, str) and action in BUSINESS_ACTIONS, "未知业务接口。", 404, "NOT_FOUND")
-    need(isinstance(key, str) and re.fullmatch(r"[A-Za-z0-9_-]{8,96}", key), "请求号无效。", 422, "INVALID_ARGUMENT")
+    need(isinstance(key, str) and re.fullmatch(r"\S{8,96}", key), "请求号无效。", 422, "INVALID_ARGUMENT")
     need(isinstance(data, dict), "业务接口 data 必须是对象。", 422, "INVALID_ARGUMENT")
     from . import app
 
