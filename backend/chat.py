@@ -430,7 +430,7 @@ class Turn:
 
     def resolve_sync(self,name,raw):
         knowledge.check_source(self, name, raw)
-        if name=="business_command":
+        if name in {"business_command","fill_business_table"}:
             check(name,raw)
             return raw
         if name==table_details.TOOL and self.prior_book and name in self.allowed:

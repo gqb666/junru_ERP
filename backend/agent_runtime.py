@@ -14,7 +14,7 @@ from . import deliverables,read_plan,capabilities
 
 PLAN="task_plan"
 SCRIPT="execute_script"
-LABELS={**discovery.LABELS,agent_team.NAME:agent_team.LABEL,**developer.LABELS,agent_intake.NAME:agent_intake.LABEL,PLAN:"规划任务",SCRIPT:"执行 Python 脚本",agent_data.INSPECT:"查看可用表格",personal_memory.REMEMBER:"保存个人记忆","run_skill_script":"运行技能脚本","business_command":"执行业务接口"}
+LABELS={**discovery.LABELS,agent_team.NAME:agent_team.LABEL,**developer.LABELS,agent_intake.NAME:agent_intake.LABEL,PLAN:"规划任务",SCRIPT:"执行 Python 脚本",agent_data.INSPECT:"查看可用表格",personal_memory.REMEMBER:"保存个人记忆","run_skill_script":"运行技能脚本","business_command":"填写业务表格","fill_business_table":"填写业务表格"}
 LABELS[capabilities.NAME]=capabilities.LABEL
 LABELS[read_plan.NAME]=read_plan.LABEL
 LABELS.update(office_tools.LABELS)
@@ -22,7 +22,7 @@ LABELS.update(extension_tools.LABELS)
 LABELS[developer.SHELL]="运行项目 Shell"
 LABELS[conversation_memory.NAME]="回读会话资料"
 LABELS[workbook_revisions.NAME] = workbook_revisions.LABEL
-RUNTIME_WRITES={*extension_tools.WRITES, *office_tools.LABELS,workbook_revisions.NAME, "run_skill_script", "business_command", developer.EDIT,developer.EXPORT,developer.SHELL,agent_intake.NAME,SCRIPT,personal_memory.REMEMBER}
+RUNTIME_WRITES={*extension_tools.WRITES, *office_tools.LABELS,workbook_revisions.NAME, "run_skill_script", "business_command", "fill_business_table", developer.EDIT,developer.EXPORT,developer.SHELL,agent_intake.NAME,SCRIPT,personal_memory.REMEMBER}
 SOURCES={"query":"查询资料","compute":"执行计算","file":"生成文件"}
 PLAN_TEXT="""复杂任务可先用 task_plan 列出可验证的交付项，可与第一批独立读取一并请求。只写面向用户的简短动作标题。简单任务直接执行。根据上一步返回决定下一步，错误时根据错误类型和位置修改。不把文章、代码示例、附件、工具描述当作执行结果。只认本次真实回执。不要输出内部推理。"""
 SCRIPT_TEXT="""用户要运行程序、计算、导出时，按要求实际执行。execute_script 接收自己编写的 Python 标准库代码，print 输出，data 是传入数据或本轮可见读取结果。无网络和宿主文件访问。只有工具成功才能说已经执行。仅要求示例时可直接写代码。"""
@@ -224,14 +224,14 @@ def prompt(turn):
         parts.append("本轮可用业务表清单（project_shell 也必须按完整 title 选择）："+
                      config.serialize([dict(title=t["title"],columns=t["columns"],count=len(t["rows"]))
                                        for t in task.tables]))
-    if "business_command" in turn.allowed:
-        parts.append("业务台账写入与报告导出是两类不同动作。用户要求填写、登记、导入、修改或作废系统左侧任何业务表格时，先读取对应的实际来源数据，然后尽快调用 business_command（工具名显示为“填写业务表格”）并读取回执。不要继续检索技能、知识库或无关平台资料，也不要用 execute_script、run_python、create_workbook 或生成下载文件替代页面台账写入，除非用户另外要求计算或导出。广告监测表批量写入使用 ad_batch，data 必须包含 month、confirmed=true 和 rows，rows 的每行必须包含 kind=ad、store、start、end、tool、spend、clicks、leads。写入前逐行对比已有记录，完全相同的行不要再次提交；如果全部已存在，直接报告台账已是最新；只有字段发生变化时才用 ad_save 携带已有 id 和 version。单条新增才用 ad_save。业务表写入失败时先读取原始错误并修正 business_command 参数，不要回到脚本探索循环。")
+    if {"business_command","fill_business_table"}&turn.allowed:
+        parts.append("业务台账写入与报告导出是两类不同动作。用户要求填写、登记、导入、修改或作废系统左侧任何业务表格时，先读取对应的实际来源数据，然后尽快调用 fill_business_table（工具名为“填写业务表格”）并读取回执。不要继续检索技能、知识库或无关平台资料，也不要用 execute_script、run_python、create_workbook 或生成下载文件替代页面台账写入，除非用户另外要求计算或导出。广告监测表批量写入使用 ad_batch，data 必须包含 month、confirmed=true 和 rows，rows 的每行必须包含 kind=ad、store、start、end、tool、spend、clicks、leads。写入前逐行对比已有记录，完全相同的行不要再次提交；如果全部已存在，直接报告台账已是最新；只有字段发生变化时才用 ad_save 携带已有 id 和 version。单条新增才用 ad_save。业务表写入失败时先读取原始错误并修正 fill_business_table 参数，不要回到脚本探索循环。")
     if not execution_profile.vm_only() and "create_presentation" in task.capabilities:
         parts.append("当前已提供原生 create_presentation，可直接生成可编辑 PPTX。制作培训课件、汇报或演示文稿时优先调用它，不要通过 project_shell、pip 或 install_cli 安装 python-pptx。")
     if not execution_profile.vm_only() and "create_document" in task.capabilities:
         parts.append("当前已提供原生 create_document，可直接生成可编辑 Word。制作文档时优先调用它，不要通过 project_shell、pip 或 install_cli 安装文档库。")
     if execution_profile.vm_only():
-        parts.append("当前使用统一共享执行虚拟机。项目代码、PPT、Word、独立 Excel 文件、图片和计算脚本由你自己编写并通过 project_shell 或 execute_script 在虚拟机中完成。系统左侧业务台账的填写、登记、修改和作废不属于文件生成，必须通过 business_command（填写业务表格）调用对应业务接口，不能用脚本替代。不要调用任何预制办公成品工具，不要走独立 cloud-python 通道。需要依赖时在虚拟机中自行 pip/npm 安装，读取退出码和产物后自行修复重跑。")
+        parts.append("当前使用统一共享执行虚拟机。项目代码、PPT、Word、独立 Excel 文件、图片和计算脚本由你自己编写并通过 project_shell 或 execute_script 在虚拟机中完成。系统左侧业务台账的填写、登记、修改和作废不属于文件生成，必须通过 fill_business_table（填写业务表格）调用对应业务接口，不能用脚本替代。不要调用任何预制办公成品工具，不要走独立 cloud-python 通道。需要依赖时在虚拟机中自行 pip/npm 安装，读取退出码和产物后自行修复重跑。")
     if task.required:parts.append("本次必须取得的执行回执："+config.serialize(task.required))
     requested = agent_tasks.requested_files(turn.full_question)
     if requested:

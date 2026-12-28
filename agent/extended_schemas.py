@@ -59,8 +59,8 @@ BUSINESS_ACTIONS=(
     "skill_create","skill_edit","skill_publish","skill_disable","skill_restore","skill_delete",
     "user","department","provider","rule","revoke_token",
 )
-EXTRA={**EXTRA,"business_command":"执行已授权业务接口"}
-WRITES={"request_accio_action","run_skill_script",*NATIVE,"write_file","create_workbook","draw_chart","run_python","create_inquiry_draft","create_slip_draft","business_command"}
+EXTRA={**EXTRA,"business_command":"执行已授权业务接口","fill_business_table":"填写业务表格"}
+WRITES={"request_accio_action","run_skill_script",*NATIVE,"write_file","create_workbook","draw_chart","run_python","create_inquiry_draft","create_slip_draft","business_command","fill_business_table"}
 DRAFTS={"create_inquiry_draft":"起草线上询盘","create_slip_draft":"起草历史群报单"}
 SCOPES={"accio":set(COMMERCE),"native":set(NATIVE),"playbooks":set(GUIDES)|set(SKILL_TOOLS),"files":set(FILES),"compute":{"run_python"},"shop":set(SHOP),"web":set(WEB),"intake":set(DRAFTS)}
 TABS={"daily":"每日下单登记","inquiries":"运营询盘","cash":"财务回款","contracts":"已审合同","follows":"跟进明细"}
@@ -295,5 +295,10 @@ def register(add,obj,text,nullable,array,ident,day,month,money,num,limit):
         "填写业务表格并调用君如协同已授权的业务写入接口。action 对应业务工作台的增改、审核、分配、作废或管理操作，data 原样传给同一业务校验器。"
         "用户说填写、登记、导入或修改运营分析页面的广告监测表时，先读取当月广告明细，再使用 action=ad_batch（data 传 month、confirmed=true、rows，每行含 kind=ad、store、start、end、tool、spend、clicks、leads）或 action=ad_save（单条新增/修改），不要把只读的 accio_ad_monitor 当成写入接口。"
         "accio_ad_monitor 只用于另行导出广告监测 Excel 报告。必须提供新的 key，重复请求会返回同一回执。接口会再次按当前账号、角色、表权限和版本校验。",
+        obj(dict(action=action_enum,key=request,data=command_data)),
+        command_output)
+    add("fill_business_table",
+        "填写业务表格。先读取实际来源数据，再按 action 调用君如协同业务工作台的新增、修改、审核、分配、作废或管理接口。不要用脚本或生成 Excel 代替台账写入。"
+        "广告监测表使用 ad_batch 或 ad_save，其余 action 字段与 business_command 相同。",
         obj(dict(action=action_enum,key=request,data=command_data)),
         command_output)
