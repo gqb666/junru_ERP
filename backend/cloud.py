@@ -19,7 +19,7 @@ from .models import uid
 from .deals import STORES
 from .store_sources import PROGRAMS
 
-LOCK=threading.BoundedSemaphore(2)
+LOCK=threading.BoundedSemaphore(max(2,int(os.environ.get("JUNRU_CLOUD_CONCURRENCY","6"))))
 SHOP_NAMES=tuple(k for k in STORES["1688"] if k not in PROGRAMS)
 PROFILE="netcatty.protected"
 

@@ -1238,15 +1238,16 @@ class DetachedChatStream(StreamingResponse):
     """Stream a server-owned run without coupling its lifetime to the browser.
 
     A browser tab is only a view of a task. If its HTTP reader is cancelled,
-    the producer keeps running and the task journal remains authoritative.
+    the producer keeps running and publishes frames to ``agent_core.events.broker``
+    so any reconnecting tab can replay missed events and tail live output.
     Explicit cancellation goes through ``/tasks/{id}/cancel`` instead.
     """
     interval=15
 
     def __init__(self, turn):
-        self.queue=asyncio.Queue()
-        self.connected=True
+        from .agent_core.events import broker
         self.turn=turn
+        self.stream=broker.open(turn.archive.key, actor_id=turn.actor, thread_id=turn.thread)
         super().__init__(self._body(),media_type="text/event-stream",
                          headers={"X-Accel-Buffering":"no",
                                   "X-Junru-Session-ID":turn.thread,
@@ -1255,18 +1256,13 @@ class DetachedChatStream(StreamingResponse):
     async def produce(self):
         try:
             async for frame in generate(self.turn):
-                if self.connected:
-                    await self.queue.put(frame)
+                self.stream.publish(frame)
         finally:
-            # A disconnected client has no consumer, but the sentinel keeps a
-            # normal response from waiting forever if the stream is still open.
-            await self.queue.put(None)
+            self.stream.close()
             DETACHED_RUNS.pop(self.turn.run_key,None)
 
     async def _body(self):
-        while True:
-            frame=await self.queue.get()
-            if frame is None:return
+        async for frame in self.stream.subscribe(after=0):
             yield frame
 
     async def stream_response(self, send):
@@ -1292,9 +1288,9 @@ class DetachedChatStream(StreamingResponse):
                 await write({"type":"http.response.body","body":frame.encode(),"more_body":True})
             await write({"type":"http.response.body","body":b"","more_body":False})
         except BaseException:
-            # Do not cancel producer. The task journal and final artifact are
-            # still needed after a tab closes or a proxy drops the connection.
-            self.connected=False
+            # Do not cancel producer. The event broker, task journal and final
+            # artifact remain available after a tab closes or a proxy drops.
+            pass
         finally:
             task.cancel()
             await asyncio.gather(task,return_exceptions=True)

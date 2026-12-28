@@ -9,6 +9,7 @@ from contextlib import AsyncExitStack
 import httpx
 
 from . import admin, config
+from .agent_core.usage import parse_usage
 from .core import Rule, need
 from .chat_protocol import MAX_PACKET_CHARS
 
@@ -250,7 +251,7 @@ class PublicUpdate:
         if text:yield "text",text
 
 
-async def stream(provider, model, messages, tools=None, *, streaming=True):
+async def stream(provider, model, messages, tools=None, *, streaming=True, meta=None):
     """Yield text immediately. Validate every tool call before emitting any of them."""
     base = admin.validate_base_url(provider.base_url, http_approval=provider.base_url)
     headers = {"Accept": "text/event-stream, application/json" if streaming else "application/json",
@@ -268,6 +269,8 @@ async def stream(provider, model, messages, tools=None, *, streaming=True):
     allowed = {t["function"]["name"] for t in tools or []}
     calls = {}
     tool_chars=0
+    reasoning_parts=[]
+    last_usage=None
     public=PublicText()
     public_progress=PublicText()
     update=PublicUpdate()
@@ -312,6 +315,10 @@ async def stream(provider, model, messages, tools=None, *, streaming=True):
                     if _timeout_frame(frame["error"]):raise model_timeout()
                     if over_context(str(frame["error"])[:4096]):raise context_limit()
                 need(isinstance(frame, dict) and not frame.get("error"), "模型服务返回异常，请重试", 502)
+                if frame.get("usage"):
+                    parsed_usage = parse_usage(frame.get("usage"))
+                    if parsed_usage is not None:
+                        last_usage = parsed_usage
                 choices = frame["choices"]
                 if choices == []:  # Usage-only frame.
                     continue
@@ -323,6 +330,13 @@ async def stream(provider, model, messages, tools=None, *, streaming=True):
                     need(finish in ("stop", "tool_calls"), "模型回复被截断或拦截，请调整问题后重试", 502)
                     complete = True
                 message = choice.get("delta") or choice.get("message") or {}
+                # Capture private reasoning in-memory only when caller passes meta
+                # (for multi-turn tool_calls replay on reasoning models). Never yield
+                # it as public text or progress.
+                if meta is not None:
+                    rc = message.get("reasoning_content")
+                    if isinstance(rc, str) and rc:
+                        reasoning_parts.append(rc)
                 # Only an explicit, display-ready progress channel is public.
                 # Never forward the provider's private reasoning fields.
                 progress=message.get("public_progress")
@@ -353,6 +367,11 @@ async def stream(provider, model, messages, tools=None, *, streaming=True):
             has_text=has_text or (kind=="text" and bool(part.strip()))
             yield kind,part
         need(has_text or calls, "模型未返回可用内容", 502,"EMPTY_COMPLETION")
+        if meta is not None:
+            if reasoning_parts:
+                meta["reasoning_content"] = "".join(reasoning_parts)
+            if last_usage is not None:
+                meta["usage"] = last_usage
         for item in _complete_calls(calls, allowed):
             yield item
     except (httpx.TimeoutException, TimeoutError):

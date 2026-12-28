@@ -616,6 +616,40 @@ async def resume(key:str,req:Request,d:dict):
     return chat.DetachedChatStream(turn)
 
 
+@router.get("/{key}/events")
+async def task_events(key: str, req: Request, after: int = 0):
+    """Reconnect to a live or recently-finished task SSE stream from ``after``."""
+    from .agent_core.events import broker
+    from . import chat
+
+    def check_owner():
+        with db.Session() as s:
+            u, row = visible(s, req, key)
+            return u.id, row.thread, row.state
+
+    actor_id, thread_id, _ = await anyio.to_thread.run_sync(check_owner)
+    stream = broker.get(key)
+    need(stream is not None and stream.actor_id == actor_id, "当前任务没有可续播的实时流。", 410, "STREAM_EXPIRED")
+    cursor = max(0, int(after))
+    header_id = req.headers.get("last-event-id", "").strip()
+    if header_id.isdigit():
+        cursor = max(cursor, int(header_id))
+
+    async def body():
+        async for frame in stream.subscribe(after=cursor):
+            yield frame
+
+    return chat.ChatStream(
+        body(),
+        media_type="text/event-stream",
+        headers={
+            "X-Accel-Buffering": "no",
+            "X-Junru-Session-ID": thread_id,
+            "X-Junru-Task-ID": key,
+        },
+    )
+
+
 @router.post("/{key}/cancel")
 def cancel(key:str,req:Request,d:dict):
     only(d,("version",))

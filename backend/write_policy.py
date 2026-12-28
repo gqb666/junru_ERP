@@ -61,7 +61,15 @@ def classify(name: str, *, granted: bool, confirmed: bool=False,
     return WriteDecision(Decision.ASK,"这项操作可能修改数据或运行命令。确认后仅执行本次操作。")
 
 
-_SHELL_CHANGES = re.compile(r"(?:\brm\b|\bdel\b|\bmove\b|\bmv\b|\bchmod\b|\bshutdown\b|\bgit\s+push\b|\bdocker\b|\bpip3?\s+install\b|network\s*=\s*true)")
+_SHELL_CHANGES = re.compile(
+    r"(?:\brm\b|\bdel\b|\bmove\b|\bmv\b|\bchmod\b|\bchown\b|\bshutdown\b|\bgit\s+(?:push|reset|clean)\b"
+    r"|\bdocker\b|\bpip3?\s+install\b|\bnpm\s+(?:install|i|publish)\b|\btee\s+"
+    r"|os\.(?:remove|unlink|rmdir)\b|shutil\.rmtree\b|(?:unlink|rm)Sync\b"
+    r"|(?:^|[^0-9&])>{1,2}\s*[^&\s]"
+    r"|\bcurl\b[^\n]*(?:-X\s*(?:POST|PUT|DELETE|PATCH)\b|--data\b|-d\s)"
+    r"|network\s*=\s*true)",
+    re.I,
+)
 
 
 def operation(spec, args):

@@ -22,9 +22,16 @@ _FILE_REQUESTS = (
 )
 
 
+_HOWTO_ONLY = re.compile(r"(?:怎么做|如何(?:制作|生成|导出|编写)|怎么写|教程|步骤是什么|思路是什么)", re.I)
+_DELIVERY_REQUEST = re.compile(r"(?:帮我|给我|请(?:帮我|给我)?(?:生成|导出|制作|撰写|写出|交付)|导出为|下载)", re.I)
+
+
 def requested_files(text):
     """Return requested output formats without choosing a business workflow."""
-    return tuple(kind for kind, pattern in _FILE_REQUESTS if pattern.search(text or ""))
+    raw = text or ""
+    if _HOWTO_ONLY.search(raw) and not _DELIVERY_REQUEST.search(raw):
+        return ()
+    return tuple(kind for kind, pattern in _FILE_REQUESTS if pattern.search(raw))
 
 
 def results(records,*,queries_only=False):

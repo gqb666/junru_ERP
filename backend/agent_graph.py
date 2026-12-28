@@ -20,6 +20,7 @@ from langsmith import tracing_context
 from . import (agent_flow, agent_result, agent_runtime, agent_tasks, artifacts, call_edits,
                chat, chat_media, config, lifecycle, step_notes, task_journal, tool_adapters,
                tool_recovery, turn_updates, workspace_files)
+from .agent_core.doom_loop import DoomLoopDetector
 from .core import Rule, need
 
 
@@ -59,6 +60,7 @@ class TurnContext:
     timed_out: bool = False
     corrections: set[str] = field(default_factory=set)
     repair_prompts: set[str] = field(default_factory=set)
+    doom: DoomLoopDetector = field(default_factory=DoomLoopDetector)
 
     @property
     def labels(self):
@@ -560,6 +562,15 @@ async def collect(state: ChatState, runtime: Runtime[TurnContext]):
             round=state["round_no"],result=result,resolved=job.args,subject=subject,title=job.title,
             repairable=job.repair,step=job.step,filter_label=job.args.get("status","")))
         lifecycle.after_record(ctx, job, result)
+        loop_alert = ctx.doom.observe(
+            job.name, job.raw, success=not job.error,
+            error_code=result.get("error_code", "") if job.error else "",
+        )
+        if loop_alert is not None:
+            turn.work_pending = loop_alert.guidance
+            if loop_alert.hard_stop:
+                turn.window.final_only = True
+                turn.task.incomplete = turn.task.incomplete or f"连续多次失败（{loop_alert.tool}），已停止无效重试"
     if ctx.pending and 'parallel' in ctx.pending[0]:
         del turn.task.queued[:len(ctx.batches[state["batch"]])]
     ctx.jobs=[]
@@ -570,7 +581,7 @@ async def collect(state: ChatState, runtime: Runtime[TurnContext]):
             runtime.stream_writer(chat.event("step",step=plan))
     await anyio.to_thread.run_sync(task_journal.checkpoint,ctx)
     allow=(state["allow_tools"] and not turn.scope_state.blocked
-           and not turn.unknown_effect and not turn.partial)
+           and not turn.unknown_effect and not turn.partial and not turn.window.final_only)
     index=state["batch"]+1
     return ChatState(batch=index,allow_tools=allow,more_batches=allow and not turn.partial and index<state["batch_count"])
 
@@ -690,8 +701,10 @@ async def stream_turn(turn,log):
                 if part["type"]=="custom":yield part["data"]
                 elif part["type"]=="values":completed=part["data"].get("completed",False)
     need(completed,"回复尚未保存，请核对会话记录。",502)
+    usage_snap = turn.window.usage.snapshot() if getattr(turn.window, "usage", None) and turn.window.usage.requests else None
     yield chat.event("done",thread_id=turn.thread,turn_id=turn.archive.key,sources=turn.evidence.sources,skill=turn.skill_name,
                      delivery=turn.task.delivery,
+                     **(dict(usage=usage_snap) if usage_snap else {}),
                      **(dict(question=turn.full_question) if turn.task.updates else {}),
                      model=turn.model,steps=log.steps,month=turn.month,attachments=list(turn.attachments),
                      folder=turn.directory_id, **(dict(project=turn.project_id) if turn.project_id else {}),

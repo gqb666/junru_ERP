@@ -6,6 +6,7 @@ import json
 import re
 from dataclasses import dataclass, field
 from typing import Callable
+from .agent_core.usage import UsageTracker
 from .core import Rule
 
 MAX_BYTES = 512 * 1024
@@ -28,6 +29,8 @@ class ModelWindow:
     photo_choices: dict[int, int] = field(default_factory=dict)
     photo_turn: int = 0
     thumbnails: tuple[str, ...] = ()
+    reasoning_by_round: dict[int, str] = field(default_factory=dict)
+    usage: UsageTracker = field(default_factory=UsageTracker)
 
 
 def encode(value):

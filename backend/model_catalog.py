@@ -77,6 +77,9 @@ def select(definitions, records, *, limit=None):
     else:
         names = list(indexed)
     tools = [indexed[n] if n in detailed or n.startswith("jr_mcp_") else brief(indexed[n]) for n in names]
+    # Keep deterministic tool ordering across rounds for provider KV-cache stability.
+    from .agent_core.cache import stable_tool_order
+    tools = stable_tool_order(tools)
     hidden = [key for key in indexed if key not in names]
     note = ""
     if hidden:

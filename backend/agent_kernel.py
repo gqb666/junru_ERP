@@ -25,7 +25,12 @@ _VALUE = re.compile(r"(?i)(bearer\s+|(?:token|password|secret|api[_-]?key)\s*[=:
 def preview_arguments(values):
     """Only a display copy crosses the UI boundary. Execute the sealed original."""
     def clean(key, value, depth):
-        if _PRIVATE.search(key) or key in {"code", "content", "data_json", "body", "markdown", "stdin"}:
+        if _PRIVATE.search(key):
+            return "[已隐藏]"
+        if key in {"code", "content", "data_json", "body", "markdown", "stdin"}:
+            if isinstance(value, str):
+                lines = value.count("\n") + (1 if value else 0)
+                return f"[已隐藏 · {lines} 行 / {len(value)} 字]"
             return "[已隐藏]"
         if depth >= 4:
             return "…"

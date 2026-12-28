@@ -1,9 +1,11 @@
 
 """Remote-only model adapter. Native tool selection, bounded continuation, no SQL or local answer builder."""
+import inspect
 import json
 import anyio
 from . import (knowledge, agent_runtime, agent_result, chat_model, config, agent_space,
                chat_uploads, excel_skill, shop_batch, table_details, prompt_policy, model_catalog)
+from .agent_core.cache import append_runtime_note
 from .core import Rule,day,need
 from . import context_compaction as memory_budget
 from .reports import month_shift
@@ -133,9 +135,12 @@ def messages(turn,records,*,plain=False,history=None,question=None):
     if getattr(turn,"collaborator",""):
         from .agent_team import CHILD
         system+="\n"+CHILD+"\n协作角色为"+turn.collaborator+"。"
+    # Dynamic per-round status (checklist, work_pending) is appended at the tail
+    # of the message list instead of mutating messages[0], preserving KV-cache.
+    tail_notes=[]
     if getattr(turn,"task",None) and turn.task.items:
-        system+="\n当前交付检查（只作状态核对）："+config.serialize(turn.task.checklist(turn,records))
-    if getattr(turn,"work_pending",""):system+="\n"+turn.work_pending
+        tail_notes.append("当前交付检查（只作状态核对）："+config.serialize(turn.task.checklist(turn,records)))
+    if getattr(turn,"work_pending",""):tail_notes.append(turn.work_pending)
     # Tool-specific methods are progressively disclosed by ToolSpec and Skill.
     if getattr(turn,"template",None):system+=turn.template.prompt()
     if turn.skill:
@@ -165,12 +170,19 @@ def messages(turn,records,*,plain=False,history=None,question=None):
     out = [dict(role="system", content=system), *memory, *input_messages(turn, question, material)]
     if not plain and records:
         # Reconstruct native tool messages from validated public calls and masked results.
+        reasoning_map = getattr(getattr(turn, "window", None), "reasoning_by_round", {}) or {}
         for round_id in dict.fromkeys(r["round"] for r in records):
             batch=[r for r in records if r["round"]==round_id]
             calls=[dict(type="function",id=r["id"],function=dict(name=r["tool"],
                         arguments=config.serialize(r["args"]))) for r in batch]
-            out.append(dict(role="assistant",content="",tool_calls=calls))
+            assistant_msg = dict(role="assistant",content="",tool_calls=calls)
+            rc = reasoning_map.get(round_id)
+            if rc:
+                assistant_msg["reasoning_content"] = rc
+            out.append(assistant_msg)
             out.extend(dict(role="tool",tool_call_id=r["id"],content=config.serialize(r["result"])) for r in batch)
+    if tail_notes:
+        out = append_runtime_note(out, "\n".join(tail_notes))
     return out
 
 
@@ -245,8 +257,10 @@ async def budgeted_prompt(turn, records, catalog, final):
                   "读取 section=question、number=0，按 offset 或 query 定位。\n"
                   + memory_budget.edges(question, ceiling//2))
     compressed = bool(turn.window.compact or turn.window.through)
+    usage_tracker = getattr(turn.window, "usage", None)
+    over_tokens = bool(usage_tracker and usage_tracker.over_token_budget(0.80))
     history = memory_budget.prompt_history(turn.memory, memory_budget.MAX_BYTES)
-    if not compressed:
+    if not compressed and not over_tokens:
         original = render(records, history, False)
         if memory_budget.cost(original, catalog) < ceiling:
             return original
@@ -289,8 +303,19 @@ async def budgeted_prompt(turn, records, catalog, final):
         history_budget = min(history_budget, memory_budget.MAX_BYTES//4)
     history = memory_budget.prompt_history(turn.memory, history_budget, summary)
     prompt = render(facts, history, True)
-    prompt[0]["content"] += "\n较长的历史和回执按需精简，完整数据仍可复用。保留本轮更正，勿重复成功的操作。"
+    prompt = append_runtime_note(prompt, "较长的历史和回执按需精简，完整数据仍可复用。保留本轮更正，勿重复成功的操作。")
     return prompt
+
+
+def _open_stream(provider, model, prompt, tools, *, streaming, meta):
+    try:
+        sig = inspect.signature(chat_model.stream)
+        accepts_meta = "meta" in sig.parameters
+    except (TypeError, ValueError):
+        accepts_meta = False
+    if accepts_meta:
+        return chat_model.stream(provider, model, prompt, tools, streaming=streaming, meta=meta)
+    return chat_model.stream(provider, model, prompt, tools, streaming=streaming)
 
 
 async def invoke(turn,records,allow_tools,*,repairing=False,retry_length=False):
@@ -303,14 +328,17 @@ async def invoke(turn,records,allow_tools,*,repairing=False,retry_length=False):
     tools=catalog if native and can_choose else None
     final=bool(records) and not can_choose and (turn.requests>=MAX_REQUESTS-1 or turn.window.final_only or repairing)
     prompt=await budgeted_prompt(turn,records,catalog,final)
+    # Keep messages[0] (system prompt) prefix-stable across tool rounds so
+    # provider KV-cache stays hot; append dynamic per-round instructions at tail.
+    round_notes=[]
     if retry_length:
-        prompt[0]["content"]+="\n上次模型输出未完成。保留本轮已核对的数据，勿重复已成功的操作。简洁完整地回答，不要复述输入。制表用连续区域填写样式和公式。"
+        round_notes.append("上次模型输出未完成。保留本轮已核对的数据，勿重复已成功的操作。简洁完整地回答，不要复述输入。制表用连续区域填写样式和公式。")
     if can_choose:
         prompt[0]["content"]+="\n独立只读操作可同轮并发。可用 search_capabilities 检索目录和展开完整参数。"
     if can_choose and records:
         if any(r["result"].get("error_code") == "WORKBOOK_LAYOUT" for r in records
                if r["round"] == records[-1]["round"]):
-            prompt[0]["content"] += "\n本次制表在保存前发现格式问题，原始输入仍可局部修改。"
+            round_notes.append("本次制表在保存前发现格式问题，原始输入仍可局部修改。")
         if any(not row["result"].get("success") and row.get("repairable")
                for row in records if row["round"] == records[-1]["round"]):
             prompt[0]["content"] += ("\n请根据工具错误修改调用参数或选择另一种已授权方法，勿重复相同调用。"
@@ -318,8 +346,8 @@ async def invoke(turn,records,allow_tools,*,repairing=False,retry_length=False):
                                      "不要重放已成功或结果不明的写操作。")
         previous = records[-1]
         if previous.get("tool") == "project_shell" and previous.get("result", {}).get("success"):
-            prompt[0]["content"] += (
-                "\n上一条共享虚拟机 Shell 已成功返回。请直接检查其输出与本次交付要求，"
+            round_notes.append(
+                "上一条共享虚拟机 Shell 已成功返回。请直接检查其输出与本次交付要求，"
                 "不要重复成功的 Shell 或继续做环境探查。只有明确存在错误、缺少产物或未完成交付时，"
                 "才编写下一段实际修复脚本；如果已经满足要求就直接作答并交付结果。")
     if (tools or records) and not planner and not repairing:
@@ -328,19 +356,23 @@ async def invoke(turn,records,allow_tools,*,repairing=False,retry_length=False):
     prompt[0]["content"] += tool_note
     if planner:prompt[0]["content"]+=json_instructions(turn,catalog)
     if repairing:
-        prompt[0]["content"]+=("\n请通过接口的 tool_calls 字段调用工具，正文不要写指令或 XML。"
-            if tools else "\n用用户提问的语言完整作答，不要输出工具参数或标记。缺少查询结果就说明未查到，不能猜测金额。")
+        round_notes.append("请通过接口的 tool_calls 字段调用工具，正文不要写指令或 XML。"
+            if tools else "用用户提问的语言完整作答，不要输出工具参数或标记。缺少查询结果就说明未查到，不能猜测金额。")
+    if round_notes:
+        prompt = append_runtime_note(prompt, "\n".join(round_notes))
     if not can_choose and not records and turn.allowed:
         raise Rule("模型未能完成查询，请重试或联系管理员检查模型服务。",502)
     provider,model=await anyio.to_thread.run_sync(turn.meter)
     turn.requests+=1
+    current_round = turn.requests
     emitted=False
     announced=False
     buf=""
     content=ModelContent()
     native_call=False
+    stream_meta={}
     try:
-        async for kind,value in chat_model.stream(provider,model,prompt,tools,streaming=turn.window.streaming):
+        async for kind,value in _open_stream(provider,model,prompt,tools,streaming=turn.window.streaming,meta=stream_meta):
             if kind=="progress":
                 announced=True
                 if not planner:yield kind,value
@@ -374,6 +406,13 @@ async def invoke(turn,records,allow_tools,*,repairing=False,retry_length=False):
                     if part:yield "text",part
         for event in content.finish(turn.allowed if tools else set(),native_call):
             yield event
+        if stream_meta:
+            usage = stream_meta.get("usage")
+            if usage is not None and hasattr(turn.window, "usage"):
+                turn.window.usage.record(usage, model=model)
+            rc = stream_meta.get("reasoning_content")
+            if rc and native_call and hasattr(turn.window, "reasoning_by_round"):
+                turn.window.reasoning_by_round[current_round] = rc
         return
     except (ProtocolError,chat_model.UnexpectedCalls) as exc:
         if isinstance(exc,chat_model.UnexpectedCalls) and not (records and exc.names<=turn.allowed):raise

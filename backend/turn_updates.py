@@ -69,7 +69,8 @@ def submit(req, key, data):
             if item["id"] == ident:
                 need(extra == item["text"], "这条补充已经改变。", 409)
                 return {"accepted": True}
-        need(box.accepting and not row.risk and row.checkpoint and turn.requests < 59,
+        from . import agent_flow
+        need(box.accepting and not row.risk and row.checkpoint and turn.requests < agent_flow.MAX_REQUESTS - 1,
              "这一步已在执行或即将结束，请稍后补充。", 409)
         need(sum(len(item["text"]) for item in known) + len(extra) <= 64000,
              "本次补充较长，请另发一条消息。")

@@ -20,7 +20,7 @@ type Update=
  | {type:'delta';text:string}
  | {type:'reset'}
  | {type:'error';message:string}
- | {type:'done';thread_id:string;turn_id?:string;question?:string;delivery?:Message['delivery'];incomplete?:string;project?:string;folder?:string;details?:Message['details'];sources:ChatSource[];skill:string;model:string;month:string;steps:ChatStep[];media?:Message['media'];attachments?:Message['attachments']}
+ | {type:'done';thread_id:string;turn_id?:string;question?:string;delivery?:Message['delivery'];incomplete?:string;project?:string;folder?:string;details?:Message['details'];sources:ChatSource[];skill:string;model:string;month:string;steps:ChatStep[];media?:Message['media'];attachments?:Message['attachments'];usage?:{prompt_tokens:number;completion_tokens:number;total_tokens:number;cached_tokens:number;reasoning_tokens:number;cache_hit_rate:number;context_window:number}}
 
 function authError(status:number){
  if(status===401||status===428)window.dispatchEvent(new CustomEvent('auth-reset',{detail:status}))
@@ -62,6 +62,36 @@ export async function readReply(base:string,body:object,signal:AbortSignal,emit:
  }finally{await reader.cancel().catch(()=>{})}
 }
 
+
+export async function tailTaskEvents(taskId:string,signal:AbortSignal,emit:(event:Update)=>void,after=0):Promise<boolean>{
+ const response=await fetch('/api/tasks/'+encodeURIComponent(taskId)+'/events?after='+Math.max(0,after),{
+  method:'GET',credentials:'same-origin',cache:'no-store',
+  headers:{'X-Junru':'workspace',Accept:'text/event-stream'},signal})
+ if(response.status===410||response.status===404)return false
+ if(!response.ok){authError(response.status);return false}
+ if(!response.body)return false
+ const reader=response.body.getReader(),decoder=new TextDecoder()
+ let buffered=''
+ try{
+  while(!signal.aborted){
+   const {value,done}=await reader.read()
+   buffered+=decoder.decode(value,{stream:!done})
+   const chunks=buffered.split(/\r?\n\r?\n/)
+   buffered=done?'':chunks.pop()||''
+   for(const chunk of chunks){
+    if(chunk.startsWith(': keep-alive')){emit({type:'keepalive'});continue}
+    const line=chunk.split(/\r?\n/).filter(v=>v.startsWith('data:')).map(v=>v.slice(5).trimStart()).join('\n')
+    if(!line)continue
+    let event:Update
+    try{event=JSON.parse(line)}catch{continue}
+    emit(event)
+    if(event.type==='done'||event.type==='error')return true
+   }
+   if(done)return true
+  }
+ }finally{await reader.cancel().catch(()=>{})}
+ return true
+}
 
 export type ConversationItem={
  id:string;title:string;channel:'chat'|'agent1688';profile:string;updated_at:string;pinned_at:string;running?:boolean;pending?:Pending['status']
@@ -261,17 +291,45 @@ function useChannel(shop:boolean){
      'tasks/'+interrupted+'/detail',undefined,abort.signal)
     if(abort.signal.aborted||item.thread!==attempt?.sessionId)return
     if(item.status==='running'){
-     // A background tab can outlive the browser request by several minutes.
-     // Keep the conversation live by replaying the latest durable checkpoint
-     // instead of leaving a red "recovering" screen with no visible progress.
-     // The server remains authoritative. These are only already-persisted
-     // public steps and sources, never an invented client-side update.
+     // First attempt live SSE reconnect to the server's monotonic event broker
+     // so the user receives real-time deltas and steps after a tab reload.
+     // Fall back to durable checkpoint polling if the live buffer expired.
      setAttempt(prior=>prior&&prior.taskId===taskId?{...prior,recovery:'checking',error:'',
        answer:item.answer||prior.answer,
        steps:item.steps?.length?item.steps:prior.steps,
        sources:item.sources?.length?item.sources:prior.sources,
        incomplete:item.incomplete||prior.incomplete}:prior)
-     timer=window.setTimeout(()=>void reconcile(round+1),Math.min(1000+round*250,5000))
+     let tailed=false
+     try{
+      tailed=await tailTaskEvents(taskId,abort.signal,event=>{
+       if(abort.signal.aborted)return
+       if(event.type==='step'){
+        setAttempt(prior=>{
+         if(!prior||prior.taskId!==taskId)return prior
+         const steps=prior.steps||[]
+         const idx=steps.findIndex(s=>s.id===event.step.id)
+         const next=idx>=0?steps.map((s,i)=>i===idx?event.step:s):[...steps,event.step]
+         return {...prior,steps:next}
+        })
+       }else if(event.type==='progress'){
+        setAttempt(prior=>{
+         if(!prior||prior.taskId!==taskId)return prior
+         const next=(prior.steps||[]).map(s=>s.id===event.id?{...s,caption:(s.caption||'')+event.text}:s)
+         return {...prior,steps:next}
+        })
+       }else if(event.type==='delta'){
+        setAttempt(prior=>prior&&prior.taskId===taskId?{...prior,answer:prior.answer+event.text}:prior)
+       }else if(event.type==='reset'){
+        setAttempt(prior=>prior&&prior.taskId===taskId?{...prior,answer:''}:prior)
+       }else if(event.type==='done'||event.type==='approval_required'){
+        load('refresh')
+       }else if(event.type==='error'){
+        review(event.message||'任务未完成')
+       }
+      })
+     }catch{/* Network interruption falls through to checkpoint reconcile. */}
+     if(abort.signal.aborted)return
+     timer=window.setTimeout(()=>void reconcile(round+1),tailed?500:Math.min(1000+round*250,5000))
      return
     }
     if(item.status==='paused'){
