@@ -112,6 +112,14 @@ class Task:
         return deliverables.checklist(turn,records,receipts(turn,records))
 
     def outstanding(self,turn,records):
+        # A generated artifact that failed read-back already has a concrete
+        # error receipt.  Let the normal repair candidate decide whether to
+        # retry, then allow the model to explain the incomplete delivery
+        # instead of re-opening the same file obligation forever.
+        if self.file_gaps and any(
+                r.get("result",{}).get("error_code") == "OUTPUT_INVALID"
+                for r in records):
+            return ""
         missing=[i["title"] for i in self.checklist(turn,records) if not i["done"]]
         if not missing:return ""
         return "缺少实际执行回执，继续完成「"+"」、「".join(missing)+"」。只补未完成的操作，勿重复写入。"
@@ -223,6 +231,10 @@ def prompt(turn):
     if execution_profile.vm_only():
         parts.append("当前使用统一共享执行虚拟机。所有代码、PPT、Word、Excel、图片和数据处理都必须由你自己编写脚本，通过 project_shell 或 execute_script 在虚拟机中完成。不要调用任何预制办公成品工具，不要走独立 cloud-python 通道。需要依赖时在虚拟机中自行 pip/npm 安装，读取退出码和产物后自行修复重跑。")
     if task.required:parts.append("本次必须取得的执行回执："+config.serialize(task.required))
+    requested = agent_tasks.requested_files(turn.full_question)
+    if requested:
+        names = {"docx":"Word", "pptx":"PPT", "xlsx":"Excel", "pdf":"PDF"}
+        parts.append("用户明确要求生成"+"、".join(names[k] for k in requested)+"文件。请把它作为最终交付：先编写并实际运行生成脚本，调用工具时填写 outputs，读取回执和文件后再作答。不要把脚本源码、Shell 命令或进度说明当成最终答复；若生成失败，读取退出码和 stderr，修复后重跑并明确说明结果。")
     return "\n".join(parts)
 
 

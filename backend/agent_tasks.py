@@ -10,6 +10,23 @@ GUIDANCE = """遇到批量、跨对象或多步骤任务，先按本轮原话判
 运行后对照原问题逐项检查范围、行数、空值、单位、合计、明细和文件。报错先看错误与输入字段，修改脚本重算，复用已取数据。只补缺少的部分，勿重复提交文件或外部操作。用户同时要明细和汇总时，正文要有实际明细，数量多时给前几行及完整入口，文件须包含全量所需明细。没有匹配、来源不全、缺权限或未成功的项目分别说清，不能只答已完成。"""
 
 
+# File wording is used only to give the model a concise execution reminder,
+# never to route the task or select a tool.  ``world`` is a common typo for
+# Word in chat and is deliberately accepted only in a document request
+# context.
+_FILE_REQUESTS = (
+    ("docx", re.compile(r"(?:导出|生成|制作|撰写|写出|下载|交付).{0,16}(?:word|world|docx|文档|报告)|(?:word|world|docx).{0,16}(?:文件|文档|报告)", re.I)),
+    ("pptx", re.compile(r"(?:导出|生成|制作|撰写|下载|交付).{0,16}(?:ppt|pptx|幻灯片|演示文稿)|(?:ppt|pptx|幻灯片|演示文稿).{0,16}(?:文件|文档)", re.I)),
+    ("xlsx", re.compile(r"(?:导出|生成|制作|下载|交付).{0,16}(?:excel|xlsx|工作簿|表格)|(?:excel|xlsx|工作簿).{0,16}(?:文件|表格)", re.I)),
+    ("pdf", re.compile(r"(?:导出|生成|制作|下载|交付).{0,16}(?:pdf|便携文档)|(?:pdf).{0,16}(?:文件|文档)", re.I)),
+)
+
+
+def requested_files(text):
+    """Return requested output formats without choosing a business workflow."""
+    return tuple(kind for kind, pattern in _FILE_REQUESTS if pattern.search(text or ""))
+
+
 def results(records,*,queries_only=False):
     """Exactly the successful read projections the model saw. No raw job data."""
     facts=[]

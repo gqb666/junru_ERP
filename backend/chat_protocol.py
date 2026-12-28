@@ -14,7 +14,19 @@ _MARKER = re.compile(r"(?:[<＜]|&lt;)\s*/?\s*[|｜]\s*DSML", re.I)
 _OPEN = re.compile(r"[<＜]\s*(/?)\s*[|｜]\s*DSML\s*[|｜]\s*(?=[a-z_])", re.I)
 # One complete structured response, including multi-sheet workbook cells.
 MAX_PACKET_CHARS = 2 * 1024 * 1024
-_CONTROL_LEAK = re.compile(r"【动作】|执行项目\s*Shell|```json\s*\{\s*['\"]command['\"]", re.I)
+# A model can leak an internal execution recipe without using the provider's
+# DSML envelope.  The common failure mode is a streamed fenced shell/Python
+# block containing a heredoc or an office-document save call.  Such text is a
+# control packet in this product, not a user-facing answer.  Keep the matcher
+# narrow enough that ordinary prose and short code examples remain valid.
+_CONTROL_LEAK = re.compile(
+    r"(?:【动作】|执行项目\s*Shell|```json\s*\{\s*['\"]command['\"]|"
+    r"```(?:bash|sh|shell|python|python3|py)\b[\s\S]{0,4096}"
+    r"(?:\bcat\s+>>?\s+[^\n`]+|\bpython3?\s+[^\n`]*(?:\.py|build_|generate_)|"
+    r"\b(?:from|import)\s+docx\b|\b(?:Document|Presentation)\s*\(|"
+    r"\.(?:save|savefig)\s*\(|\bpip\s+install\b))",
+    re.I,
+)
 
 
 class ProtocolError(Exception):
@@ -40,7 +52,9 @@ class ModelContent:
         self.recent = ""
 
     def feed(self, text: str) -> str:
-        self.recent=(self.recent+text)[-512:]
+        # Keep enough of a fenced block for a command that arrives in later
+        # stream frames.  The buffer is bounded and never persisted.
+        self.recent=(self.recent+text)[-4096:]
         # Tool plans and shell payloads belong in execution details. If a
         # provider starts emitting them as answer prose, reject the response
         # so the graph retries or falls back to verified facts instead of

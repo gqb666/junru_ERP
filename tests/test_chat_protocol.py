@@ -188,6 +188,24 @@ def test_internal_action_payload_is_not_saved_as_answer_text():
         buf.feed("【动作】创建 Word 报告\\n```json {\\\"command\\\":\\\"python3 build.py\\\"}```")
 
 
+@pytest.mark.parametrize("payload", [
+    "```bash\ncat >> build_doc.py <<'PY'\nfrom docx import Document\nPY\n```",
+    "```python\nfrom docx import Document\ndoc.save('outputs/report.docx')\n```",
+    "```sh\npython3 generate_report.py\n```",
+])
+def test_execution_recipe_is_not_saved_as_user_answer(payload):
+    buf=ModelContent()
+    with pytest.raises(ProtocolError):
+        buf.feed(payload)
+
+
+def test_execution_recipe_split_across_stream_frames_is_rejected():
+    buf=ModelContent()
+    buf.feed("```bash\n")
+    with pytest.raises(ProtocolError):
+        buf.feed("cat >> build_doc.py <<'PY'\nfrom docx import Document\nPY\n```")
+
+
 def test_dsml_cannot_call_non_readonly_or_unauthorized_tools(web,provider):
     for tool in ("create_order_draft","not_allowed"):
         provider.reply(packet(tool))

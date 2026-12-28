@@ -1,4 +1,6 @@
 """Test what the employee can actually use, independent of the text stream."""
+import pytest
+
 from backend import artifacts
 from test_agent import ask, fn, provider
 from test_task_journal import tasks
@@ -182,3 +184,14 @@ def test_first_plan_requirements_cannot_be_erased_as_temporary(web, provider):
     agent_runtime.plan(turn,dict(items=[dict(title="Word 报告",proof="file",file="docx",temporary=True)]))
     agent_runtime.plan(turn,dict(items=[dict(title="中间计算",proof="tool",tool="execute_script",temporary=True)],replace_steps=True))
     assert any(item["title"]=="Word 报告" and not item.get("temporary") for item in turn.task.items)
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("请撰写一份world并导出", ("docx",)),
+    ("生成PPT文件并给我下载", ("pptx",)),
+    ("把结果导出为Excel工作簿", ("xlsx",)),
+    ("写一份普通文字说明", ()),
+])
+def test_requested_file_formats_are_preserved_without_choosing_a_tool(text, expected):
+    from backend.agent_tasks import requested_files
+    assert requested_files(text) == expected
