@@ -321,4 +321,31 @@ def test_doom_loop_catches_interleaved_same_error_spiral():
     assert alert is not None and alert.kind == "error_budget" and alert.hard_stop
 
 
+def test_chat_model_streams_live_thinking_when_enabled(service):
+    from backend import chat_model
+
+    service.parts = [
+        delta({"reasoning_content": "先检查三店询盘数据，"}),
+        delta({"reasoning_content": "再计算各客服响应速度。"}),
+        delta({"content": "已完成核对。"}, "stop"),
+    ]
+    provider = SimpleNamespace(base_url=service.url, api_key="k")
+    meta = {}
+
+    async def collect():
+        return [ev async for ev in chat_model.stream(
+            provider, "deepseek-reasoner", [{"role": "user", "content": "hi"}],
+            meta=meta, stream_reasoning=True,
+        )]
+
+    events = asyncio.run(collect())
+    assert [e for e in events if e[0] == "thinking"] == [
+        ("thinking", "先检查三店询盘数据，"),
+        ("thinking", "再计算各客服响应速度。"),
+    ]
+    assert [e for e in events if e[0] == "text"] == [("text", "已完成核对。")]
+    assert meta["reasoning_content"] == "先检查三店询盘数据，再计算各客服响应速度。"
+
+
+
 

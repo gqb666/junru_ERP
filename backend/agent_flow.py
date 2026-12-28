@@ -310,12 +310,15 @@ async def budgeted_prompt(turn, records, catalog, final):
 def _open_stream(provider, model, prompt, tools, *, streaming, meta):
     try:
         sig = inspect.signature(chat_model.stream)
-        accepts_meta = "meta" in sig.parameters
+        params = sig.parameters
     except (TypeError, ValueError):
-        accepts_meta = False
-    if accepts_meta:
-        return chat_model.stream(provider, model, prompt, tools, streaming=streaming, meta=meta)
-    return chat_model.stream(provider, model, prompt, tools, streaming=streaming)
+        params = {}
+    extra = {}
+    if "meta" in params:
+        extra["meta"] = meta
+    if "stream_reasoning" in params:
+        extra["stream_reasoning"] = True
+    return chat_model.stream(provider, model, prompt, tools, streaming=streaming, **extra)
 
 
 async def invoke(turn,records,allow_tools,*,repairing=False,retry_length=False):
@@ -366,6 +369,9 @@ async def invoke(turn,records,allow_tools,*,repairing=False,retry_length=False):
         async for kind,value in _open_stream(provider,model,prompt,tools,streaming=turn.window.streaming,meta=stream_meta):
             if kind=="progress":
                 announced=True
+                if not planner:yield kind,value
+                continue
+            if kind=="thinking":
                 if not planner:yield kind,value
                 continue
             emitted=True

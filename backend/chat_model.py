@@ -251,7 +251,7 @@ class PublicUpdate:
         if text:yield "text",text
 
 
-async def stream(provider, model, messages, tools=None, *, streaming=True, meta=None):
+async def stream(provider, model, messages, tools=None, *, streaming=True, meta=None, stream_reasoning=False):
     """Yield text immediately. Validate every tool call before emitting any of them."""
     base = admin.validate_base_url(provider.base_url, http_approval=provider.base_url)
     headers = {"Accept": "text/event-stream, application/json" if streaming else "application/json",
@@ -330,13 +330,15 @@ async def stream(provider, model, messages, tools=None, *, streaming=True, meta=
                     need(finish in ("stop", "tool_calls"), "模型回复被截断或拦截，请调整问题后重试", 502)
                     complete = True
                 message = choice.get("delta") or choice.get("message") or {}
-                # Capture private reasoning in-memory only when caller passes meta
-                # (for multi-turn tool_calls replay on reasoning models). Never yield
-                # it as public text or progress.
-                if meta is not None:
-                    rc = message.get("reasoning_content")
-                    if isinstance(rc, str) and rc:
+                # Capture reasoning in-memory when caller passes meta (for multi-turn
+                # tool_calls replay on reasoning models) and optionally stream live
+                # thinking chunks to the step timeline when stream_reasoning=True.
+                rc = message.get("reasoning_content") or message.get("reasoning")
+                if isinstance(rc, str) and rc:
+                    if meta is not None:
                         reasoning_parts.append(rc)
+                    if stream_reasoning:
+                        yield "thinking", rc
                 # Only an explicit, display-ready progress channel is public.
                 # Never forward the provider's private reasoning fields.
                 progress=message.get("public_progress")

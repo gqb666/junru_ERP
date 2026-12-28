@@ -875,6 +875,13 @@ class Timeline:
         row["caption"]=row.get("caption","")+part
         return event("progress",id=row["id"],text=part)
 
+    def thinking(self,part):
+        row=self.steps[-1]
+        cur=row.get("thinking","")
+        if len(cur)<16000:
+            row["thinking"]=(cur+part)[:16000]
+        return event("thinking",id=row["id"],text=part)
+
     def reply(self):
         # Thinking time ends at the first displayable token, not at the end
         # of the entire answer. A provider preamble may later be reset.

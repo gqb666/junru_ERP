@@ -1,4 +1,4 @@
-import {memo,useEffect,useId,useState,type ReactNode} from 'react'
+import {memo,useEffect,useId,useRef,useState,type ReactNode} from 'react'
 import {AnimatePresence,motion,useReducedMotion} from 'motion/react'
 import {Check,ChevronRight,CircleAlert,FileSearch,Search,ShieldCheck,Sparkles,Square,Wallet} from 'lucide-react'
 import {type ChatStep,type Delivery} from './domain'
@@ -38,6 +38,20 @@ function Branch({show,id,children}:{show:boolean;id?:string;children:ReactNode})
  </AnimatePresence>
 }
 
+function ThinkingStream({text,live}:{text:string;live:boolean}){
+ const box=useRef<HTMLDivElement>(null)
+ useEffect(()=>{
+  const el=box.current
+  if(el&&live)el.scrollTop=el.scrollHeight
+ },[text,live])
+ return <div className={'agent-thinking'+(live?' is-streaming':'')}>
+  <div className="agent-thinking-body" ref={box}>
+   {text}
+   {live&&<span className="agent-thinking-cursor" aria-hidden="true"/>}
+  </div>
+ </div>
+}
+
 type State={live:boolean;stopped:boolean;answering:boolean}
 type StageProps=State&{step?:ChatStep;opening?:string;context?:string;english:boolean}
 const headingText=(text?:string)=>text?.trim().replace(/[。.]+$/,'').trimEnd()||''
@@ -48,8 +62,11 @@ const Stage=memo(function Stage({step:s,opening,context,live,stopped,answering,e
  const error=s?.status==='error'&&!s.recovered&&!s.skipped
  const phase=running?'running':interrupted?'stopped':error?'error':'done'
  const [choice,setChoice]=useState<{phase:string;open:boolean}>()
- // Public progress updates the heading in place. Details open only on request.
- const open=choice?.phase===phase?choice.open:false
+ const thinking=s?.thinking?.trim()||''
+ // OpenCode / WorkBuddy feel: auto-expand while live thinking is streaming,
+ // then smoothly fold when the step completes (still clickable to review).
+ const autoOpen=running&&!!thinking
+ const open=choice?.phase===phase?choice.open:autoOpen
  const Icon=error?CircleAlert:interrupted?Square:running?Sparkles:Check
  const reply=answering&&s?.status==='running'&&!stopped
  const full=s?.caption?.trim()||''
@@ -73,16 +90,18 @@ const Stage=memo(function Stage({step:s,opening,context,live,stopped,answering,e
  const status=error?(english?'This step was interrupted.':'这一步没有完成。'):
    interrupted?(english?'Stopped.':'已停止处理。'):reply?(english?'Writing the response.':'正在输出答复。'):
    running?(english?'Waiting for this step to finish.':'正在等待本步结果。'):(english?'Step completed.':'这一步已完成。')
- const note=rest||purpose||(!fact&&!reference&&status)
+ const note=rest||purpose||(!thinking&&!fact&&!reference&&status)
  return <li className={'agent-row'+(running?' running':'')+(error?' step-error':'')} data-stage={opening?'question':'review'} data-status={phase}>
   <button className="agent-stage agent-tool-line" type="button" aria-expanded={open} aria-controls={open?id:undefined}
     onClick={()=>setChoice({phase,open:!open})}>
    <span className="agent-line-icon"><Icon size={14}/></span>
    <span className={'agent-line-title'+(caption?' agent-stage-caption':'')}>{title}</span>
+   {thinking&&!error&&!interrupted&&<span className="agent-outcome">{running?(english?'Thinking':'思考中'):(english?'Thought':'思考过程')}</span>}
    {(error||interrupted)&&<span className="agent-outcome">{interrupted?'已停止':'未完成'}</span>}
    <ChevronRight size={13} className="agent-more"/>
   </button>
   <Branch show={open} id={id}>
+   {thinking&&<ThinkingStream text={thinking} live={running}/>}
    {note&&<span className="agent-note-text">{note}</span>}
    {fact&&<span className="agent-stage-fact">{fact}</span>}
    {reference&&<span className="agent-context">{reference}</span>}

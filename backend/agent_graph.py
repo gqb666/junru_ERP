@@ -194,6 +194,9 @@ async def model(state: ChatState, runtime: Runtime[TurnContext]):
                     last_at=clock()
                 progress_size+=len(value)
                 emit(log.progress(value))
+            elif kind=="thinking":
+                if not isinstance(value,str) or not value:continue
+                emit(log.thinking(value))
             elif kind=="format_error":
                 ctx.timed_out=value=="MODEL_TIMEOUT"
                 return ChatState(decision="fallback")

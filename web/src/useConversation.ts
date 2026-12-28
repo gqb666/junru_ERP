@@ -16,6 +16,7 @@ type Update=
  | {type:'keepalive'}
  | {type:'step';step:ChatStep}
  | {type:'progress';id:string;text:string}
+ | {type:'thinking';id:string;text:string}
  | {type:'reply';duration_ms:number}
  | {type:'delta';text:string}
  | {type:'reset'}
@@ -317,6 +318,12 @@ function useChannel(shop:boolean){
          const next=(prior.steps||[]).map(s=>s.id===event.id?{...s,caption:(s.caption||'')+event.text}:s)
          return {...prior,steps:next}
         })
+       }else if(event.type==='thinking'){
+        setAttempt(prior=>{
+         if(!prior||prior.taskId!==taskId)return prior
+         const next=(prior.steps||[]).map(s=>s.id===event.id?{...s,thinking:((s.thinking||'')+event.text).slice(-16000)}:s)
+         return {...prior,steps:next}
+        })
        }else if(event.type==='delta'){
         setAttempt(prior=>prior&&prior.taskId===taskId?{...prior,answer:prior.answer+event.text}:prior)
        }else if(event.type==='reset'){
@@ -482,6 +489,8 @@ function useChannel(shop:boolean){
      turn.steps=prior.some(s=>s.id===event.step.id)?prior.map(s=>s.id===event.step.id?event.step:s):[...prior,event.step]
     }else if(event.type==='progress'){
      turn.steps=turn.steps?.map(s=>s.id===event.id?{...s,caption:(s.caption||'')+event.text}:s)
+    }else if(event.type==='thinking'){
+     turn.steps=turn.steps?.map(s=>s.id===event.id?{...s,thinking:((s.thinking||'')+event.text).slice(-16000)}:s)
     }else if(event.type==='reply')turn.replyMs=event.duration_ms
     else if(event.type==='delta')turn.answer+=event.text
     else if(event.type==='reset'){turn.answer='';turn.replyMs=undefined}
