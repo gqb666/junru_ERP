@@ -23438,7 +23438,7 @@
               "key",
               "replayed"
             ],
-            "additionalProperties": false
+            "additionalProperties": true
           }
         },
         "required": [
