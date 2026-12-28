@@ -224,6 +224,8 @@ def prompt(turn):
         parts.append("本轮可用业务表清单（project_shell 也必须按完整 title 选择）："+
                      config.serialize([dict(title=t["title"],columns=t["columns"],count=len(t["rows"]))
                                        for t in task.tables]))
+    if "business_command" in turn.allowed:
+        parts.append("业务台账写入与报告导出是两类不同动作。用户说填写、登记、导入或修改页面中的表格时，优先自主选择 business_command 调用对应 action 写入同一业务接口并读取回执；用户明确要求导出独立 Excel 报告时，才选择 accio_ad_monitor 或 create_workbook。不要把生成下载文件当成页面台账已经填写。")
     if not execution_profile.vm_only() and "create_presentation" in task.capabilities:
         parts.append("当前已提供原生 create_presentation，可直接生成可编辑 PPTX。制作培训课件、汇报或演示文稿时优先调用它，不要通过 project_shell、pip 或 install_cli 安装 python-pptx。")
     if not execution_profile.vm_only() and "create_document" in task.capabilities:

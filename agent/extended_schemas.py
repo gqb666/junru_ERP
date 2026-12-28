@@ -149,7 +149,7 @@ def register(add,obj,text,nullable,array,ident,day,month,money,num,limit):
     artifact=obj({**meta["properties"],"engine":enum("accio-cli"),"summary":text(480)})
     add("accio_workbook_check","静态检查本人附上的 XLSX 工作簿，检查引用不存在或停用工作表、失效公式与图表结构，给出问题明细 Excel。不计算公式，不修改原件，不能核实业务口径。",
         obj(dict(file_id=ident)),artifact)
-    add("accio_ad_monitor","用已审核的云端脚本，按月、可选店铺，汇总可见的广告监测表，生成含点击成本、转化率和询盘成本公式的 Excel。仅在需要制表时使用。",
+    add("accio_ad_monitor","只读汇总可见的广告投放数据并生成一份独立 Excel 报告，包含点击成本、转化率和询盘成本公式。它不会填写或修改运营分析页面的广告监测表。用户要求导出报告时使用。",
         optional(dict(month=month,store=text(64)),["month"]),artifact)
     add("accio_inquiry_check","复核某日的 1688 运营询盘台账。按确认首询关系核对重复与历史复询，生成 Excel，不改台账。可指定店铺。",
         optional(dict(date=day,store=text(64)),["date"]),artifact)
@@ -249,6 +249,7 @@ def register(add,obj,text,nullable,array,ident,day,month,money,num,limit):
         "required":["action","key","replayed"],"additionalProperties":True}
     add("business_command",
         "调用君如协同已授权的业务写接口。action 对应业务工作台的增改、审核、分配、作废或管理操作，data 原样传给同一业务校验器。"
-        "必须提供新的 key，重复请求会返回同一回执。接口会再次按当前账号、角色、表权限和版本校验。",
+        "用户说填写、登记、导入或修改运营分析页面的广告监测表时，使用 action=ad_batch（批量新增）或 action=ad_save（单条新增/修改），不要把只读的 accio_ad_monitor 当成写入接口。"
+        "accio_ad_monitor 只用于另行导出广告监测 Excel 报告。必须提供新的 key，重复请求会返回同一回执。接口会再次按当前账号、角色、表权限和版本校验。",
         obj(dict(action=action_enum,key=request,data=command_data)),
         command_output)
