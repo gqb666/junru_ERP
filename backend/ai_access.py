@@ -52,7 +52,7 @@ TOOL_NAMES.update({k:v[3] for k,v in REPORTS.items()})
 TOOL_NAMES.update(EXTRA)
 TOOL_RIGHTS.update({k:flag for flag,tools in SCOPES.items() for k in tools if k in EXTRA})
 TOOL_RIGHTS["business_command"]="query"
-TOOL_NAMES["business_command"]="业务接口写操作"
+TOOL_NAMES["business_command"]="填写业务表格"
 ENABLED={
     "owner":BASE_KEYS|{"monthly","inquiry","deals","cash"},
     "admin":{"chat","library","skill_create","skill_delete","external","entry","query","web"},
