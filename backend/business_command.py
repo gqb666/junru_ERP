@@ -71,7 +71,13 @@ def run_in_session(session, user, args: dict):
         month = operations.period(data.get("month"))
         existing = operations.entries(session, user, month, month, conflicts=True)
         fields = ("kind", "store", "start", "end", "tool", "spend", "clicks", "leads", "note")
-        normalized = [operations.clean(item) for item in data.get("rows", [])]
+        writable = {"kind", "store", "start", "end", "tool", "spend", "clicks", "leads", "note"}
+        # Read projections often carry display-only columns such as cpc,
+        # ctr, source or label. They are useful for reasoning but cannot be
+        # written to the ledger. Keep the writable subset before applying the
+        # normal business validator.
+        normalized = [operations.clean({k: v for k, v in item.items() if k in writable})
+                      for item in data.get("rows", [])]
         def same(left, right):
             return all(left.get(k) == right.get(k) for k in fields)
         fresh = [item for item in normalized if not any(same(item, row) for row in existing)]
