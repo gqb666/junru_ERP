@@ -225,7 +225,7 @@ def prompt(turn):
                      config.serialize([dict(title=t["title"],columns=t["columns"],count=len(t["rows"]))
                                        for t in task.tables]))
     if {"business_command","fill_business_table"}&turn.allowed:
-        parts.append("业务台账写入与报告导出是两类不同动作。用户要求填写、登记、导入、修改或作废系统左侧任何业务表格时，先读取对应的实际来源数据，然后尽快调用 fill_business_table（工具名为“填写业务表格”）并读取回执。不要继续检索技能、知识库或无关平台资料，也不要用 execute_script、run_python、create_workbook 或生成下载文件替代页面台账写入，除非用户另外要求计算或导出。广告监测表批量写入使用 ad_batch，data 必须包含 month、confirmed=true 和 rows，rows 的每行必须包含 kind=ad、store、start、end、tool、spend、clicks、leads。写入前逐行对比已有记录，完全相同的行不要再次提交；如果全部已存在，直接报告台账已是最新；只有字段发生变化时才用 ad_save 携带已有 id 和 version。单条新增才用 ad_save。业务表写入失败时先读取原始错误并修正 fill_business_table 参数，不要回到脚本探索循环。")
+        parts.append("业务台账写入与报告导出是两类不同动作。用户要求填写、登记、导入、修改或作废系统左侧任何业务表格时，这是本轮最高优先级：一旦已经取得一项实际来源数据，下一次工具调用必须是 fill_business_table（工具名为“填写业务表格”）或读取同一请求的回执，禁止继续 search_skills、load_skill、search_knowledge、口径检索或无关查询。不要用 execute_script、run_python、create_workbook 或生成下载文件替代页面台账写入，除非用户另外要求计算或导出。广告监测表批量写入使用 ad_batch，data 必须包含 month、confirmed=true 和 rows，rows 的每行必须包含 kind=ad、store、start、end、tool、spend、clicks、leads。写入前逐行对比已有记录，完全相同的行不要再次提交；如果全部已存在，直接报告台账已是最新；只有字段发生变化时才用 ad_save 携带已有 id 和 version。单条新增才用 ad_save。业务表写入失败时先读取原始错误并修正 fill_business_table 参数，不要回到脚本探索循环。")
     if not execution_profile.vm_only() and "create_presentation" in task.capabilities:
         parts.append("当前已提供原生 create_presentation，可直接生成可编辑 PPTX。制作培训课件、汇报或演示文稿时优先调用它，不要通过 project_shell、pip 或 install_cli 安装 python-pptx。")
     if not execution_profile.vm_only() and "create_document" in task.capabilities:

@@ -298,7 +298,7 @@ def register(add,obj,text,nullable,array,ident,day,month,money,num,limit):
         obj(dict(action=action_enum,key=request,data=command_data)),
         command_output)
     add("fill_business_table",
-        "填写业务表格。先读取实际来源数据，再按 action 调用君如协同业务工作台的新增、修改、审核、分配、作废或管理接口。不要用脚本或生成 Excel 代替台账写入。"
+        "填写业务表格。用户明确要求填写、登记、导入、修改或作废时，取得来源数据后立即调用本工具，不要继续搜索技能、知识库或口径。再按 action 调用君如协同业务工作台的新增、修改、审核、分配、作废或管理接口。不要用脚本或生成 Excel 代替台账写入。"
         "广告监测表使用 ad_batch 或 ad_save，其余 action 字段与 business_command 相同。",
         obj(dict(action=action_enum,key=request,data=command_data)),
         command_output)
