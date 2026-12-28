@@ -324,7 +324,7 @@ export function Chat(){
         message={m} attempt={m===attempt?attempt:undefined} locked={locked} decline={chat.decline}
         recheck={m===attempt?chat.recheck:undefined}
         approveSession={m===attempt&&attempt.approval?()=>{
-         chooseAccess('full')
+         chat.chooseAccess('full')
          if(attempt.resume)void chat.send(m.question,'','',[],attempt.approval?.approval_id,attempt.sessionId)
          else send(m.question,attempt.selection,attempt.skill,attempt.files,attempt.approval?.approval_id,attempt.sessionId)
         }:undefined}
