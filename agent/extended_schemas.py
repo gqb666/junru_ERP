@@ -243,9 +243,12 @@ def register(add,obj,text,nullable,array,ident,day,month,money,num,limit):
         ["request_id","placed_on","name","amount","product"]),receipt)
     action_enum=enum(*BUSINESS_ACTIONS)
     command_data={"type":"object","additionalProperties":True,"maxProperties":80}
+    command_output={"type":"object","properties":dict(
+        action=action_enum,key=request,id=text(96),message=text(500),
+        replayed={"type":"boolean"},status=text(40)),
+        "required":["action","key","replayed"],"additionalProperties":True}
     add("business_command",
         "调用君如协同已授权的业务写接口。action 对应业务工作台的增改、审核、分配、作废或管理操作，data 原样传给同一业务校验器。"
         "必须提供新的 key，重复请求会返回同一回执。接口会再次按当前账号、角色、表权限和版本校验。",
         obj(dict(action=action_enum,key=request,data=command_data)),
-        obj(dict(action=action_enum,key=request,id=text(96),message=text(500),replayed={"type":"boolean"},status=text(40)),
-            ["id","message","status"]))
+        command_output)
