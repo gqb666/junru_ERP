@@ -13,8 +13,8 @@ from sqlalchemy import select
 
 from agent.extended_schemas import BUSINESS_ACTIONS
 from . import config, db
-from .core import Rule, get, need, require, trace, uid
-from .models import Draft, RequestLog, User
+from .core import get, need, require, trace
+from .models import Draft, RequestLog, User, uid
 
 
 def _actor(session, actor: str):
