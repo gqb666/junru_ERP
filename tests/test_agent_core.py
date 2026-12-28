@@ -329,12 +329,11 @@ def test_chat_model_streams_live_thinking_when_enabled(service):
         delta({"reasoning_content": "再计算各客服响应速度。"}),
         delta({"content": "已完成核对。"}, "stop"),
     ]
-    provider = SimpleNamespace(base_url=service.url, api_key="k")
     meta = {}
 
     async def collect():
         return [ev async for ev in chat_model.stream(
-            provider, "deepseek-reasoner", [{"role": "user", "content": "hi"}],
+            service.provider, "deepseek-reasoner", [{"role": "user", "content": "hi"}],
             meta=meta, stream_reasoning=True,
         )]
 
