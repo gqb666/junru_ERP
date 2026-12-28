@@ -205,10 +205,9 @@ def run(data,on_chunk=None):
         if folder.is_dir():shutil.rmtree(folder)
     online=data.get("network",False)
     if type(online) is not bool:raise ValueError("invalid network mode")
-    if "input" in data and (online or data.get("packages")):raise ValueError("networked input")
     command=data["command"]
     if not 0<len(command)<=65536 or "\x00" in command:raise ValueError("bad command")
-    until=time.monotonic()+105
+    until=time.monotonic()+180
     changes=[]
     output_files=[]
     deps=data.get("packages",[])
@@ -227,7 +226,7 @@ def run(data,on_chunk=None):
     materialize(cwd, files, data)
     before=_workspace_snapshot(cwd)
     rc,output=launch(argv,cwd,until,online,input_bytes,active/"libs",on_chunk=on_chunk)
-    if rc and data.get("repair") and not online and re.fullmatch(r"python3? (?:[\w./-]+\.py|-m (?:pytest|unittest)(?: [\w./-]+)*)",command):
+    if rc and data.get("repair") and re.fullmatch(r"python3? (?:[\w./-]+\.py|-m (?:pytest|unittest)(?: [\w./-]+)*)",command):
         match=re.search(r"ModuleNotFoundError: No module named '([a-zA-Z_]\w*)'",output)
         if match:
             name=match[1]
@@ -288,6 +287,6 @@ def exports(cwd,data,before=None):
         if not file.resolve().is_relative_to(cwd) or file.is_symlink() or not file.is_file():continue
         info=file.stat()
         total+=info.st_size
-        if total>4*1024**2 or info.st_nlink!=1 or info.st_uid!=UID:raise ValueError("invalid result")
+        if total>16*1024**2 or info.st_nlink!=1 or info.st_uid!=UID:raise ValueError("invalid result")
         output.append(dict(name=file.name,body=base64.b64encode(file.read_bytes()).decode()))
     return output

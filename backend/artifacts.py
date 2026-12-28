@@ -15,7 +15,7 @@ from .models import uid,now
 from .core import Rule,access,need,txt
 
 LOCK=threading.RLock()
-LIMIT=5*1024*1024
+LIMIT=20*1024*1024
 FILE_TYPES=("txt","md","json","csv","tsv","xlsx","pdf","docx","pptx","zip")
 WRITABLE=("txt","md","json","csv","tsv")
 GENERATED=("png","py","js","ts","html","css","xml","sql","log","diff","zip")

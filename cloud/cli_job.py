@@ -157,8 +157,8 @@ def execute(base, data, until):
     argv = ([sys.executable, "-B"] if meta["manager"] == "pip" else [NODE, "--max-old-space-size=150"])
     online = data.get("network", False)
     inputs = data.get("files", {})
-    if type(online) is not bool or (online and inputs):
-        raise ValueError("请分开使用联网操作与本地输入文件。")
+    if type(online) is not bool:
+        raise ValueError("联网参数无效。")
     cwd = shell.SHARED_WORKSPACE
     cwd.mkdir(mode=0o711, parents=True, exist_ok=True)
     for filename, body in inputs.items():

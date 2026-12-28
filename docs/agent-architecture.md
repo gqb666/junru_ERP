@@ -97,8 +97,9 @@ flowchart TD
    - `mcp_import.py`、`add_mcp` 与 `POST /api/personal/import-mcp-batch` 支持 `mcpServers / servers / mcp`、单服务对象、JSONC 注释、非 Bearer 鉴权头、对话内直接粘贴 JSON 导入及前端「一键测试并全部导入」；
    - `skill_packages.py`、`POST /api/personal/skill-package-batch`、`POST /api/personal/skill-from-url` 及 `project_shell.py` 实现 20 MB / 600 文件上限、技能库顶栏「导入技能包」一键入口、从 GitHub/HTTPS 链接直接拉取、多技能 ZIP「一键导入全部」，以及选中技能后自动将配套脚本挂载到工作区 `skill/` 目录；
    - `GET /api/work/cli`、`POST /api/work/cli/install` 与 `SkillCenter.tsx` 新增 Web 端「工作区 CLI 工具箱」一键查看与安装 `pip/npm` 命令。
-4. **流式 Shell 终端、Token 状态栏与即时 Steering**：
+4. **流式 Shell 终端、Token 状态栏、即时 Steering 与彻底解除 VM 人为限制**：
    - `cloud/sandbox.py`、`cloud/developer_worker.py`、`cloud/project_shell.py`、`backend/cloud.py` 与 `AgentSteps.tsx` 打通 Unix Socket NDJSON 流式 `tool_output` 事件，运行 `project_shell` 时在步骤卡片内实时滚屏展示 stdout/stderr 终端输出。
+   - 彻底移除 `project_shell` 与 `cli_job` 中「联网与内部数据/输入文件不能同时使用」的互斥限制；联网模式下同样开启缺包自动补装；单次 Shell 超时放宽至 180s（Socket 200s），导出成品上限提升至 16 MB、附件/成品库上限提升至 20 MB、Nginx `client_max_body_size` 提升至 25m、Socket 传输上限提升至 24 MB。
    - `Turn.save` 持久化每轮 `usage` 快照，`AgentSteps.tsx` 头部展示 Token 总量、缓存命中率与上下文窗口悬浮明细。
    - `agent_graph.py` 在模型思考/正文流式期间检测到 `turn_updates.pending` 时立即软中止陈旧生成并切换至用户最新补充指令；审批卡片新增「本对话自动允许」一键切入完全访问并继续。
 

@@ -74,9 +74,9 @@ def main():
             with sock:
                 sock.settimeout(12)
                 try:
-                    raw=sock.makefile("rb").read(7*1024*1024+1)
+                    raw=sock.makefile("rb").read(24*1024*1024+1)
                     stream_mode=False
-                    if len(raw)<=7*1024*1024:
+                    if len(raw)<=24*1024*1024:
                         try:
                             meta=json.loads(raw)
                             stream_mode=bool(meta.get("action")=="shell" and meta.get("stream") is True)

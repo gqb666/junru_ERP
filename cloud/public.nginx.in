@@ -46,7 +46,7 @@ http {
     if ($ssl_server_name != "__HOST__") { return 421; }
     if ($http_host != "__HOST__:__PORT__") { return 421; }
     if ($request_method !~ ^(GET|POST|HEAD)$) { return 405; }
-    client_max_body_size 7300000;
+    client_max_body_size 25m;
     limit_conn perip 60;
     proxy_http_version 1.1;
     proxy_set_header Connection "";
