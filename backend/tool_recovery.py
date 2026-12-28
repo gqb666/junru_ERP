@@ -71,6 +71,8 @@ def stops_scope(turn, job, code):
         return not turn.external[job.name]["spec"].get("readonly", False)
     if code == "SOURCE_SCOPE" or code in TRANSIENT or job.name in {"web_fetch", "web_search"}:
         return False
+    if job.name == "fill_business_table" and code in {"INVALID_ARGUMENT", "TASK_INPUT"}:
+        return False
     if job.name in {"create_workbook", "extend_workbook", "draw_chart", "run_python", "execute_script",
                    "load_skill", "search_skills", "inspect_tables", "batch_read_tools", "run_skill_script"}:
         return False

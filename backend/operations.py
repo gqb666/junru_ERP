@@ -23,7 +23,7 @@ def count(n,label):
 def store_name(raw):
     value=txt(raw,"店铺",64)
     need(not retired(value),"联营已停用，历史记录仅供查询。")
-    need(value in STORES,"请从线上店铺或平台中选择")
+    need(value in STORES,"请从线上店铺或平台中选择：" + "、".join(STORES))
     return value
 
 def doc(row):

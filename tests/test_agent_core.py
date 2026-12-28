@@ -201,3 +201,31 @@ def test_chat_model_stream_captures_reasoning_and_usage_in_meta_without_leaking(
     assert meta["reasoning_content"] == "step 1 think -> step 2"
     assert meta["usage"].prompt_tokens == 1234
     assert meta["usage"].cached_tokens == 1000
+
+
+def test_double_pipe_dsml_packet_is_detected_and_decoded():
+    from backend.chat_protocol import ModelContent, ProtocolError, contains_packet
+
+    packet = (
+        '<｜｜DSML｜｜ calls>'
+        '<｜｜DSML｜｜ invoke name="fill_business_table">'
+        '<｜｜DSML｜｜ parameter name="action" string="true">ad_batch</｜｜DSML｜｜ parameter>'
+        '</｜｜DSML｜｜ invoke>'
+        '</｜｜DSML｜｜ calls>'
+    )
+    assert contains_packet(packet)
+
+    # When tools are enabled, decode cleanly into a structured call.
+    mc = ModelContent()
+    emitted = "".join(mc.feed(packet[i:i + 5]) for i in range(0, len(packet), 5))
+    assert emitted == ""
+    assert mc.finish({"fill_business_table"}, native=False) == [
+        ("call", {"name": "fill_business_table", "arguments": {"action": "ad_batch"}})
+    ]
+
+    # When tools are disabled, reject as ProtocolError instead of leaking prose.
+    mc2 = ModelContent()
+    assert mc2.feed(packet) == ""
+    with pytest.raises(ProtocolError):
+        mc2.finish(set(), native=False)
+

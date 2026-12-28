@@ -10,8 +10,8 @@ from .core import Rule
 # Some OpenAI-compatible gateways return a whole DeepSeek tool envelope in
 # message.content. Accept it only as a complete, standalone, typed message from
 # the model while tool selection is enabled. Never scan user text for commands.
-_MARKER = re.compile(r"(?:[<＜]|&lt;)\s*/?\s*[|｜]\s*DSML", re.I)
-_OPEN = re.compile(r"[<＜]\s*(/?)\s*[|｜]\s*DSML\s*[|｜]\s*(?=[a-z_])", re.I)
+_MARKER = re.compile(r"(?:[<＜]|&lt;)\s*/?\s*[|｜]+\s*DSML", re.I)
+_OPEN = re.compile(r"[<＜]\s*(/?)\s*[|｜]+\s*DSML\s*[|｜]+\s*(?=[a-z_])", re.I)
 # One complete structured response, including multi-sheet workbook cells.
 MAX_PACKET_CHARS = 2 * 1024 * 1024
 # A model can leak an internal execution recipe without using the provider's
@@ -41,6 +41,7 @@ def _possible_prefix(tail: str) -> bool:
     # Hold a partial delimiter at the end of a chunk. Release ordinary text,
     # including '< 5', as soon as it can no longer start a control packet.
     compact = ''.join(tail.casefold().split()).replace('＜','<').replace('｜','|')
+    compact = re.sub(r'\|+', '|', compact)
     return any(prefix.startswith(compact) for prefix in ('<|dsml','</|dsml','&lt;|dsml','&lt;/|dsml'))
 
 
