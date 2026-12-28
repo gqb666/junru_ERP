@@ -242,14 +242,36 @@ def register(add,obj,text,nullable,array,ident,day,month,money,num,limit):
         address=text(200),amount=money,rate=text(15),client_type=text(80),name=text(140),number=text(100),owner_id=ident,note=text(300)),
         ["request_id","placed_on","name","amount","product"]),receipt)
     action_enum=enum(*BUSINESS_ACTIONS)
-    command_data={"type":"object","additionalProperties":True,"maxProperties":80}
+    ad_row={"type":"object","properties":{
+        "kind":{"type":"string","enum":["ad"],"description":"广告投放明细行固定填写 ad"},
+        "store":text(64),"start":day,"end":day,"tool":text(60),
+        "spend":money,"clicks":{"type":"integer","minimum":0},
+        "leads":{"type":"integer","minimum":0},"note":text(240)},
+        "required":["kind","store","start","end","tool","spend","clicks","leads"],
+        "additionalProperties":False}
+    command_data={"type":"object","properties":{
+        "kind":{"type":"string","enum":["ad","plan"]},"store":text(64),
+        "start":day,"end":day,"tool":text(60),"spend":money,
+        "clicks":{"type":"integer","minimum":0},"leads":{"type":"integer","minimum":0},
+        "month":month,"confirmed":{"type":"boolean"},
+        "rows":{"type":"array","minItems":1,"maxItems":400,"items":ad_row,
+                "description":"ad_batch 的广告明细行。每行都要含 kind、店铺、同月开始/结束日期、工具、消耗、点击次数和广告询盘量。"},
+        "target":{"type":["integer","null"],"minimum":0},
+        "phone_leads":{"type":["integer","null"],"minimum":0},
+        "wangwang_leads":{"type":["integer","null"],"minimum":0},
+        "budget":money,"unit_goal":money,"platform_fee":money,
+        "ad_discount":money,"platform_discount":money,
+        "id":ident,"version":{"type":"integer","minimum":0},"note":text(240)},
+        "additionalProperties":True,"maxProperties":80,
+        "description":"ad_batch 批量填写广告监测表必须传 month、confirmed=true 和 rows。ad_save 单条新增/修改直接传一条 kind=ad 记录。不要只传空对象。"
+    }
     command_output={"type":"object","properties":dict(
         action=action_enum,key=request,id=text(96),message=text(500),
         replayed={"type":"boolean"},status=text(40)),
         "required":["action","key","replayed"],"additionalProperties":True}
     add("business_command",
         "调用君如协同已授权的业务写接口。action 对应业务工作台的增改、审核、分配、作废或管理操作，data 原样传给同一业务校验器。"
-        "用户说填写、登记、导入或修改运营分析页面的广告监测表时，使用 action=ad_batch（批量新增）或 action=ad_save（单条新增/修改），不要把只读的 accio_ad_monitor 当成写入接口。"
+        "用户说填写、登记、导入或修改运营分析页面的广告监测表时，先读取当月广告明细，再使用 action=ad_batch（data 传 month、confirmed=true、rows，每行含 kind=ad、store、start、end、tool、spend、clicks、leads）或 action=ad_save（单条新增/修改），不要把只读的 accio_ad_monitor 当成写入接口。"
         "accio_ad_monitor 只用于另行导出广告监测 Excel 报告。必须提供新的 key，重复请求会返回同一回执。接口会再次按当前账号、角色、表权限和版本校验。",
         obj(dict(action=action_enum,key=request,data=command_data)),
         command_output)

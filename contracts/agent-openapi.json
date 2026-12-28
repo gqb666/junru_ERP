@@ -57817,7 +57817,7 @@
     "/agent/business_command": {
       "post": {
         "operationId": "business_command",
-        "summary": "调用君如协同已授权的业务写接口。action 对应业务工作台的增改、审核、分配、作废或管理操作，data 原样传给同一业务校验器。用户说填写、登记、导入或修改运营分析页面的广告监测表时，使用 action=ad_batch（批量新增）或 action=ad_save（单条新增/修改），不要把只读的 accio_ad_monitor 当成写入接口。accio_ad_monitor 只用于另行导出广告监测 Excel 报告。必须提供新的 key，重复请求会返回同一回执。接口会再次按当前账号、角色、表权限和版本校验。",
+        "summary": "调用君如协同已授权的业务写接口。action 对应业务工作台的增改、审核、分配、作废或管理操作，data 原样传给同一业务校验器。用户说填写、登记、导入或修改运营分析页面的广告监测表时，先读取当月广告明细，再使用 action=ad_batch（data 传 month、confirmed=true、rows，每行含 kind=ad、store、start、end、tool、spend、clicks、leads）或 action=ad_save（单条新增/修改），不要把只读的 accio_ad_monitor 当成写入接口。accio_ad_monitor 只用于另行导出广告监测 Excel 报告。必须提供新的 key，重复请求会返回同一回执。接口会再次按当前账号、角色、表权限和版本校验。",
         "requestBody": {
           "required": true,
           "content": {
@@ -57875,8 +57875,186 @@
                   },
                   "data": {
                     "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "ad",
+                          "plan"
+                        ]
+                      },
+                      "store": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64,
+                        "pattern": "\\S"
+                      },
+                      "start": {
+                        "type": "string",
+                        "format": "date",
+                        "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+                      },
+                      "end": {
+                        "type": "string",
+                        "format": "date",
+                        "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+                      },
+                      "tool": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 60,
+                        "pattern": "\\S"
+                      },
+                      "spend": {
+                        "type": "string",
+                        "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                      },
+                      "clicks": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "leads": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "month": {
+                        "type": "string",
+                        "pattern": "^[1-9][0-9]{3}-(0[1-9]|1[0-2])$",
+                        "description": "业务年月 YYYY-MM，例如 2027-09"
+                      },
+                      "confirmed": {
+                        "type": "boolean"
+                      },
+                      "rows": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 400,
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "ad"
+                              ],
+                              "description": "广告投放明细行固定填写 ad"
+                            },
+                            "store": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 64,
+                              "pattern": "\\S"
+                            },
+                            "start": {
+                              "type": "string",
+                              "format": "date",
+                              "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+                            },
+                            "end": {
+                              "type": "string",
+                              "format": "date",
+                              "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$"
+                            },
+                            "tool": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 60,
+                              "pattern": "\\S"
+                            },
+                            "spend": {
+                              "type": "string",
+                              "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                            },
+                            "clicks": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "leads": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "note": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 240,
+                              "pattern": "\\S"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "store",
+                            "start",
+                            "end",
+                            "tool",
+                            "spend",
+                            "clicks",
+                            "leads"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "description": "ad_batch 的广告明细行。每行都要含 kind、店铺、同月开始/结束日期、工具、消耗、点击次数和广告询盘量。"
+                      },
+                      "target": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0
+                      },
+                      "phone_leads": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0
+                      },
+                      "wangwang_leads": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0
+                      },
+                      "budget": {
+                        "type": "string",
+                        "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                      },
+                      "unit_goal": {
+                        "type": "string",
+                        "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                      },
+                      "platform_fee": {
+                        "type": "string",
+                        "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                      },
+                      "ad_discount": {
+                        "type": "string",
+                        "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                      },
+                      "platform_discount": {
+                        "type": "string",
+                        "pattern": "^-?(0|[1-9][0-9]{0,19})\\.[0-9]{2}$"
+                      },
+                      "id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64,
+                        "pattern": "^[a-zA-Z0-9_-]+$"
+                      },
+                      "version": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "note": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 240,
+                        "pattern": "\\S"
+                      }
+                    },
                     "additionalProperties": true,
-                    "maxProperties": 80
+                    "maxProperties": 80,
+                    "description": "ad_batch 批量填写广告监测表必须传 month、confirmed=true 和 rows。ad_save 单条新增/修改直接传一条 kind=ad 记录。不要只传空对象。"
                   }
                 },
                 "required": [
