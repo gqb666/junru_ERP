@@ -443,15 +443,17 @@ def parse_tables(value):
     if isinstance(value,dict):value=[value]
     need(isinstance(value,list) and 1<=len(value)<=30,"脚本需返回表格。",422,"BATCH_INPUT")
     result=[]
-    for item in value:
-        need(isinstance(item,dict) and isinstance(item.get("title"),str) and item["title"].strip()
-             and len(item["title"])<=31,"脚本每张表需要标题。",422,"BATCH_INPUT")
+    for idx,item in enumerate(value,1):
+        need(isinstance(item,dict),"脚本每张表需要标题。",422,"BATCH_INPUT")
+        raw_title = str(item.get("title") or f"分析结果{idx}").strip()
+        need(bool(raw_title),"脚本每张表需要标题。",422,"BATCH_INPUT")
+        title = raw_title[:31]
         cols,rows=item.get("columns"),item.get("rows")
         need(isinstance(cols,list) and isinstance(rows,list),"列名和数据行均须为数组。",422,"BATCH_INPUT")
         for number,row in enumerate(rows,1):
             if not isinstance(row,list) or len(row)!=len(cols):
                 raise Rule(f"第 {number} 行与表头不一致，表头有 {len(cols)} 列，每行请按相同顺序输出，空值用 null。",422,"BATCH_INPUT")
-        table=excel.custom(cols,rows,item["title"])
+        table=excel.custom(cols,rows,title)
         if "formats" in item:
             fmts=item["formats"]
             need(isinstance(fmts,list) and len(fmts)==len(cols) and all(f in ("s","#","¥","%") for f in fmts)
@@ -460,6 +462,37 @@ def parse_tables(value):
             table.formats[:]=fmts
         result.append(dataset(table))
     return result
+
+
+def _coerce_script_output(raw: str):
+    """Accept native Python stdout (table JSON, list of dicts, plain dict, or text)."""
+    text = (raw or "").strip()
+    need(bool(text), "脚本未输出任何内容。请使用 current 修正后重试。", 422, "BATCH_INPUT")
+    if text.startswith("```") and text.endswith("```"):
+        text = re.sub(r"^```(?:json)?\s*", "", text[:-3], flags=re.I).strip()
+    try:
+        value = json.loads(text)
+    except (ValueError, TypeError, RecursionError, OverflowError):
+        return parse_tables([{"title": "脚本输出", "columns": ["输出"], "rows": [[text[:24000]]]}])
+    # 1. Native {title, columns, rows} or list of such tables
+    try:
+        return parse_tables(value)
+    except (Rule, ValueError, TypeError):
+        pass
+    # 2. List of record dicts -> auto-convert to table
+    if isinstance(value, list) and value and all(isinstance(r, dict) for r in value):
+        cols = list(dict.fromkeys(k for r in value for k in r.keys()))
+        if cols:
+            rows = [[r.get(c) if type(r.get(c)) in (str, int, float, bool, type(None))
+                     else json.dumps(r.get(c), ensure_ascii=False) for c in cols] for r in value]
+            return parse_tables([{"title": "分析结果", "columns": [str(c) for c in cols], "rows": rows}])
+    # 3. Plain key-value dict -> auto-convert to 2-column table
+    if isinstance(value, dict) and value:
+        rows = [[str(k), v if type(v) in (str, int, float, bool, type(None))
+                 else json.dumps(v, ensure_ascii=False)] for k, v in value.items()]
+        return parse_tables([{"title": "分析结果", "columns": ["指标", "数值"], "rows": rows}])
+    # 4. Any other JSON literal
+    return parse_tables([{"title": "脚本输出", "columns": ["输出"], "rows": [[text[:24000]]]}])
 
 
 def calculate(turn,code,tables):
@@ -472,18 +505,13 @@ def calculate(turn,code,tables):
         result=(project_shell.require_inline_success(project_shell.run_inline(turn,code,data))
                 if execution_profile.vm_only()
                 else cloud.request(dict(action="python",entry="tables",code=code,data=data)))
-        raw=result["stdout"]
-        raw=raw.strip()
-        if raw.startswith("```") and raw.endswith("```"):
-            raw=re.sub(r"^```(?:json)?\s*","",raw[:-3],flags=re.I)
-        value=json.loads(raw)
-        return parse_tables(value)
+        return _coerce_script_output(result.get("stdout", ""))
     except Rule as exc:
         if exc.code=="JOB_FAILED" or exc.status==422:
             raise Rule(exc.message+" 请调整代码或选择必要列后重新计算，使用 current 复用已取数据。",422,"BATCH_INPUT") from None
         raise
     except (ValueError,TypeError,RecursionError,OverflowError):
-        raise Rule("脚本须输出含 title、columns 和 rows 的 JSON 表。请使用 current 修正后重试。",422,"BATCH_INPUT") from None
+        raise Rule("脚本输出解析失败，请使用 current 修正后重试。",422,"BATCH_INPUT") from None
 
 
 def primary(tables,args,default):

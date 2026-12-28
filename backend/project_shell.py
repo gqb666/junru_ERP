@@ -288,6 +288,14 @@ def run_actor(user, code, data):
 
 
 def require_inline_success(result):
-    need(result.get("success") is True,
-         "共享虚拟机脚本执行失败，请读取退出码和输出后修复并重跑。", 422, "JOB_FAILED")
-    return result
+    if result.get("success") is True:
+        return result
+    code_value = result.get("exit_code")
+    out = (result.get("output") or result.get("stdout") or "").strip()
+    tail = out[-1500:] if len(out) > 1500 else out
+    detail = f"共享虚拟机脚本执行失败（退出码 {code_value}）"
+    if tail:
+        detail += f"：\n{tail}"
+    else:
+        detail += "，请读取退出码和输出后修复并重跑。"
+    raise Rule(detail, 422, "JOB_FAILED")

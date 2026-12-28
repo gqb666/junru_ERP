@@ -100,6 +100,7 @@ flowchart TD
 4. **流式 Shell 终端、Token 状态栏、即时 Steering 与彻底解除 VM 人为限制**：
    - `cloud/sandbox.py`、`cloud/developer_worker.py`、`cloud/project_shell.py`、`backend/cloud.py` 与 `AgentSteps.tsx` 打通 Unix Socket NDJSON 流式 `tool_output` 事件，运行 `project_shell` 时在步骤卡片内实时滚屏展示 stdout/stderr 终端输出。
    - 彻底移除 `project_shell` 与 `cli_job` 中「联网与内部数据/输入文件不能同时使用」的互斥限制；联网模式下同样开启缺包自动补装；单次 Shell 超时放宽至 180s（Socket 200s），导出成品上限提升至 16 MB、附件/成品库上限提升至 20 MB、Nginx `client_max_body_size` 提升至 25m、Socket 传输上限提升至 24 MB。
+   - `project_shell.require_inline_success` 报错时直接透出真实退出码与脚本 stderr/stdout 末尾 1500 字（不再盲报失败）；`shop_batch._coerce_script_output` 取消强制 `{title, columns, rows}` 输出限制，自动兼容对象数组、键值 JSON、纯文本/Markdown 输出及超 31 字表名。
    - `Turn.save` 持久化每轮 `usage` 快照，`AgentSteps.tsx` 头部展示 Token 总量、缓存命中率与上下文窗口悬浮明细。
    - `agent_graph.py` 在模型思考/正文流式期间检测到 `turn_updates.pending` 时立即软中止陈旧生成并切换至用户最新补充指令；审批卡片新增「本对话自动允许」一键切入完全访问并继续。
 

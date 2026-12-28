@@ -412,6 +412,36 @@ def test_step_log_tool_output_emits_sse_and_caps_buffer():
     asyncio.run(run())
 
 
+def test_inline_script_failure_exposes_traceback_and_flexible_stdout_coercion():
+    from backend import project_shell, shop_batch
+    from backend.core import Rule
+
+    # 1. require_inline_success must surface real exit_code + stderr/stdout tail
+    with pytest.raises(Rule) as exc:
+        project_shell.require_inline_success(
+            {"success": False, "exit_code": 1, "output": "Traceback...\nKeyError: 'spend'"}
+        )
+    assert "退出码 1" in exc.value.message
+    assert "KeyError: 'spend'" in exc.value.message
+
+    # 2. _coerce_script_output accepts list-of-dicts, plain dict, plain text, and >31-char titles
+    t_list = shop_batch._coerce_script_output('[{"store": "1688君梦", "spend": 120.5}]')
+    assert t_list[0]["columns"] == ["store", "spend"] and t_list[0]["rows"] == [["1688君梦", 120.5]]
+
+    t_dict = shop_batch._coerce_script_output('{"总消耗": 500, "询盘": 12}')
+    assert t_dict[0]["columns"] == ["指标", "数值"] and len(t_dict[0]["rows"]) == 2
+
+    t_text = shop_batch._coerce_script_output("12月消耗环比增长 18.2%，建议保持预算。")
+    assert t_text[0]["title"] == "脚本输出" and "18.2%" in t_text[0]["rows"][0][0]
+
+    long_title = "这是一个超过三十一个字符长度限制的超级详细店铺广告趋势对比分析报告标题"
+    t_long = shop_batch._coerce_script_output(
+        f'{{"title": "{long_title}", "columns": ["a"], "rows": [[1]]}}'
+    )
+    assert len(t_long[0]["title"]) <= 31
+
+
+
 
 
 
