@@ -1181,7 +1181,18 @@ async def generate(turn):
         yield event("error",message="本次对话未完成，请稍后重试。")
     finally:
         try:
-            with anyio.CancelScope(shield=True):await anyio.to_thread.run_sync(task_journal.pause,turn)
+            with anyio.CancelScope(shield=True):
+                try:
+                    await anyio.to_thread.run_sync(task_journal.pause,turn)
+                except Exception as exc:
+                    # A transient MySQL/container restart must not make the
+                    # detached producer task itself fail.  The sealed
+                    # checkpoint remains the source of truth and startup/read
+                    # reconciliation will move the stale running row to a
+                    # resumable state once the database is reachable again.
+                    import logging
+                    logging.getLogger("junru").warning(
+                        "task pause deferred session=%s (%s)",turn.thread,type(exc).__name__)
         finally:
             from . import turn_updates
             turn_updates.release(turn)

@@ -10,7 +10,7 @@ import base64
 from collections import defaultdict
 from contextlib import contextmanager
 from dataclasses import asdict
-from datetime import date
+from datetime import date,datetime,timezone
 import json
 import zlib
 
@@ -27,6 +27,11 @@ from .models import CodeProject,Draft,TaskRun,now,uid
 router=APIRouter(prefix="/api/tasks")
 INSTANCE=uid()
 MISSING="这项任务已删除或不可见。"
+# A model request is bounded by chat_model.TOTAL_SECONDS and tool calls have
+# shorter deadlines.  A running row that has not checkpointed for this long is
+# therefore a lost worker/DB reconnect, rather than a live turn.  It is made
+# resumable from its last sealed checkpoint on the next read or startup.
+STALE_AFTER_SECONDS=390
 
 
 @contextmanager
@@ -160,7 +165,24 @@ def pause(turn):
 
 def recover(s):
     """The application has one ASGI process per workspace. Recover after restart."""
+    current=datetime.now(timezone.utc)
     for row in s.scalars(select(TaskRun).where(TaskRun.state=="running",TaskRun.lease!=INSTANCE)):
+        row.state="blocked" if row.risk else "image" if row.has_images else "paused"
+        if row.state!="paused":row.checkpoint=None
+        row.updated=now()
+        row.version+=1
+    # A process can lose its DB connection while the detached producer is
+    # finishing.  In that case its lease still names this process but no
+    # checkpoint has advanced.  Reconcile the stale lease to the same
+    # resumable state rather than leaving the conversation permanently
+    # labelled as running.
+    for row in s.scalars(select(TaskRun).where(TaskRun.state=="running",TaskRun.lease==INSTANCE)):
+        try:
+            age=(current-datetime.fromisoformat(row.updated)).total_seconds()
+        except (TypeError,ValueError):
+            age=STALE_AFTER_SECONDS+1
+        if age<=STALE_AFTER_SECONDS:
+            continue
         row.state="blocked" if row.risk else "image" if row.has_images else "paused"
         if row.state!="paused":row.checkpoint=None
         row.updated=now()
@@ -519,6 +541,11 @@ def public(row):
 @router.get("")
 def tasks(req:Request):
     from . import chat
+    # Reconcile a lost detached producer before rendering the queue.  This is
+    # intentionally a no-op for fresh rows and keeps a browser reconnect from
+    # being trapped behind a stale `running` label.
+    with transaction() as journal:
+        recover(journal)
     with db.Session() as s:
         u=auth.current(req,s)
         scopes={}
@@ -554,6 +581,8 @@ def tasks(req:Request):
 @router.get("/{key}/detail")
 def detail(key:str,req:Request):
     from . import chat
+    with transaction() as journal:
+        recover(journal)
     with db.Session() as s:
         u,row=visible(s,req,key)
         if row.state == "approval" and row.checkpoint:

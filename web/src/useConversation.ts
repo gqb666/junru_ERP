@@ -262,7 +262,15 @@ function useChannel(shop:boolean){
     if(abort.signal.aborted||item.thread!==attempt?.sessionId)return
     if(item.status==='running'){
      // A background tab can outlive the browser request by several minutes.
-     // Keep reconciling the server-owned task until it reaches a terminal state.
+     // Keep the conversation live by replaying the latest durable checkpoint
+     // instead of leaving a red "recovering" screen with no visible progress.
+     // The server remains authoritative. These are only already-persisted
+     // public steps and sources, never an invented client-side update.
+     setAttempt(prior=>prior&&prior.taskId===taskId?{...prior,recovery:'checking',error:'',
+       answer:item.answer||prior.answer,
+       steps:item.steps?.length?item.steps:prior.steps,
+       sources:item.sources?.length?item.sources:prior.sources,
+       incomplete:item.incomplete||prior.incomplete}:prior)
      timer=window.setTimeout(()=>void reconcile(round+1),Math.min(1000+round*250,5000))
      return
     }
