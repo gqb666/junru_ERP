@@ -10,6 +10,7 @@ _LIMIT=32*1024**2
 _BLOCKED="请移除宏、嵌入对象和外部链接后再上传"
 _PLAIN="文件内容与扩展名不符，请选择原始文本文件"
 _EXT=re.compile(r"(?:^|/)(?:externallinks|macrosheets|intlmacrosheets|embeddings|activex|querytables)/|vbaproject|(?:^|/)connections\.xml$")
+_PRINTER_SETTINGS=re.compile(r"(?:ppt|xl|word)/printersettings/printersettings\d+\.bin$")
 
 
 def plain(data):
@@ -56,18 +57,23 @@ def office_package(data, kind, max_parts=600):
                 if kind == "pptx" and re.fullmatch(r"ppt/embeddings/[^/]+\.xlsx", key):
                     spreadsheet(z.read(part))
                     continue
-                need(not (_EXT.search(key) or key.endswith((".bin",".vba",".exe",".dll"))),_BLOCKED)
+                if _PRINTER_SETTINGS.fullmatch(key):
+                    continue
+                need(not (_EXT.search(key) or key.endswith((".bin",".vba",".exe",".dll"))),
+                     f"{_BLOCKED}（{part.filename}）")
                 if not key.endswith((".xml",".rels")):continue
                 blob=z.read(part)
                 # OOXML documents may use UTF-16. No DTD or custom XML entities are needed.
-                need(not re.search(rb"<!\s*(?:doctype|entity)",blob.replace(b"\x00",b""),re.I),_BLOCKED)
+                need(not re.search(rb"<!\s*(?:doctype|entity)",blob.replace(b"\x00",b""),re.I),
+                     f"{_BLOCKED}（{part.filename}）")
                 if key.endswith(".rels") or key=="[content_types].xml":
                     for node in ElementTree.fromstring(blob):
                         attr={k.casefold():v.casefold().strip() for k,v in node.attrib.items()}
                         link_type=attr.get("contenttype","")+attr.get("type","")
                         target=attr.get("target","")
                         need(attr.get("targetmode")!="external" and not re.match(r"^(?:[a-z][a-z0-9+.-]*:|//|\\)",target)
-                             and not any(w in link_type for w in ("macroenabled","vbaproject","macrosheet","externallink","oleobject","activex")),_BLOCKED)
+                             and not any(w in link_type for w in ("macroenabled","vbaproject","macrosheet","externallink","oleobject","activex")),
+                             f"{_BLOCKED}（{part.filename}）")
                         if (key=="[content_types].xml" and attr.get("partname")=="/"+main_path
                             and link_type==f"application/vnd.openxmlformats-officedocument.{family}.main+xml"):
                             main=True

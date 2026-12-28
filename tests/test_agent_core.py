@@ -241,3 +241,53 @@ def test_fill_business_table_outcome_handles_message_without_summary():
     }) == "已导入 3 条投放"
 
 
+def test_pptx_printer_settings_bin_allowed_while_vba_project_blocked():
+    import io
+    from zipfile import ZipFile, ZIP_DEFLATED
+    from backend import upload_validation
+    from backend.core import Rule
+
+    def make_pptx(extra_part: tuple[str, bytes] | None = None) -> bytes:
+        buf = io.BytesIO()
+        with ZipFile(buf, "w", ZIP_DEFLATED) as z:
+            z.writestr(
+                "[Content_Types].xml",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                '<Override PartName="/ppt/presentation.xml" '
+                'ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>'
+                '</Types>',
+            )
+            z.writestr("_rels/.rels", '<?xml version="1.0" encoding="UTF-8"?><Relationships/>')
+            z.writestr("ppt/presentation.xml", '<?xml version="1.0" encoding="UTF-8"?><presentation/>')
+            z.writestr("ppt/_rels/presentation.xml.rels", '<?xml version="1.0" encoding="UTF-8"?><Relationships/>')
+            if extra_part:
+                z.writestr(extra_part[0], extra_part[1])
+        return buf.getvalue()
+
+    # Standard python-pptx default.pptx includes ppt/printerSettings/printerSettings1.bin.
+    upload_validation.office_package(
+        make_pptx(("ppt/printerSettings/printerSettings1.bin", b"\x00\x01printer")),
+        "pptx",
+    )
+
+    # Real macros (vbaProject.bin) must still be rejected with the exact part name.
+    with pytest.raises(Rule) as exc:
+        upload_validation.office_package(
+            make_pptx(("ppt/vbaProject.bin", b"macro")),
+            "pptx",
+        )
+    assert "vbaProject.bin" in exc.value.message
+
+
+def test_doom_loop_catches_interleaved_same_error_spiral():
+    d = DoomLoopDetector()
+    alert = None
+    for i in range(6):
+        alert = d.observe("project_shell", {"command": f"build_v{i}.py"}, success=False, error_code="INVALID_ARGUMENT")
+        # Interleaved diagnostic read succeeds; must NOT reset same-error budget!
+        d.observe("project_files", {"action": "list"}, success=True)
+    assert alert is not None and alert.kind == "error_budget" and alert.hard_stop
+
+
+

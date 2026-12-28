@@ -35,8 +35,11 @@ class DoomLoopDetector:
     repeat_threshold: int = 3
     tool_failure_threshold: int = 4
     global_failure_threshold: int = 8
+    same_error_warn_threshold: int = 4
+    same_error_stop_threshold: int = 6
     _call_counts: dict[str, int] = field(default_factory=dict)
     _tool_fail_streak: dict[str, int] = field(default_factory=dict)
+    _error_totals: dict[tuple[str, str], int] = field(default_factory=dict)
     _global_fail_streak: int = 0
 
     def observe(self, tool: str, args: Any, *, success: bool, error_code: str = "") -> LoopAlert | None:
@@ -61,6 +64,9 @@ class DoomLoopDetector:
 
         self._tool_fail_streak[tool] = self._tool_fail_streak.get(tool, 0) + 1
         self._global_fail_streak += 1
+        err_key = (tool, error_code or "ERROR")
+        err_total = self._error_totals.get(err_key, 0) + 1
+        self._error_totals[err_key] = err_total
 
         if self._global_fail_streak >= self.global_failure_threshold:
             return LoopAlert(
@@ -72,6 +78,30 @@ class DoomLoopDetector:
                     "请停止无效重试，基于目前已核实的事实说明阻塞原因和下一步建议。"
                 ),
                 hard_stop=True,
+            )
+
+        if err_total >= self.same_error_stop_threshold:
+            return LoopAlert(
+                kind="error_budget",
+                tool=tool,
+                count=err_total,
+                guidance=(
+                    f"工具 {tool} 本轮已累计 {err_total} 次因同类错误（{error_code or 'ERROR'}）失败。"
+                    "请立即停止重复尝试，直接向用户说明阻塞原因和已完成的进度。"
+                ),
+                hard_stop=True,
+            )
+
+        if err_total >= self.same_error_warn_threshold:
+            return LoopAlert(
+                kind="error_budget",
+                tool=tool,
+                count=err_total,
+                guidance=(
+                    f"工具 {tool} 本轮已累计 {err_total} 次出现同类错误（{error_code or 'ERROR'}）。"
+                    "请勿继续微调重跑，必须排查根因、改用其他已授权方案，或直接说明缺口。"
+                ),
+                hard_stop=False,
             )
 
         if self._call_counts[sig] >= self.repeat_threshold:
