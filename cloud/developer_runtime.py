@@ -85,7 +85,7 @@ def stage(root,docker,safe,user,base,revision):
         test=bundle/"test"
         tools=bundle/"tools"/"bin"
         for d in [bundle,git,node,test,tools]:
-            d.mkdir()
+            d.mkdir(parents=True,exist_ok=True)
             d.chmod(0o755)
         binary=Path("/usr/bin/git")
         paths=subprocess.check_output(["/usr/bin/ldd",str(binary)],env={"PATH":"/usr/bin:/bin","LC_ALL":"C"},text=True)
