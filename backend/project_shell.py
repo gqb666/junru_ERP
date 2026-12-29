@@ -1,6 +1,7 @@
 """Project shell transport and export verification. No host commands."""
 import base64
 import json
+import inspect
 import re
 import shlex
 import zlib
@@ -11,7 +12,7 @@ from .core import Rule,need,trace
 
 
 def capability(tool):
-    return tool("project_shell","在君如协同共享的独立执行虚拟机运行 POSIX Shell。所有获授权成员使用同一个持久工作目录，"
+    return tool("project_shell","在君如协同独立执行虚拟机运行 POSIX Shell。每个成员、项目和会话有隔离的持久工作目录，"
         "脚本、生成文件和已安装依赖可在后续对话继续使用。network=true 可通过代理访问公网 HTTP/HTTPS，"
         "可自行选择网站、API 和下载地址，无需用户预先提供域名。可用 Python urllib.request。"
         "独立 pip install 包名 或 包名==版本 安装到当前成员本工作区的共享 Python 环境，"
@@ -29,7 +30,7 @@ def capability(tool):
         "不要把表名写进脚本或凭空猜测。系统原样回传退出码与全部输出，由模型判断每一步是否成功。",dict(
             skill_id=dict(type="string",minLength=1,maxLength=48),
             skill_version=dict(type="integer",minimum=1),
-            command=dict(type="string",minLength=1,maxLength=65536),
+             command=dict(type="string",minLength=1,maxLength=120000),
             network=dict(type="boolean",description="联网时设为 true（完全访问模式下默认开启）。"),
             source=dict(type="string",enum=["results","current","previous","documents","inputs","ledger"]),
             tables=dict(type="array",minItems=1,uniqueItems=True,items=dict(type="string",maxLength=31),
@@ -138,6 +139,8 @@ def run(turn,args,records):
     outputs=args.get("outputs",[])
     online=True if full and "network" not in args else args.get("network",False)
     source=args.get("source") or ("current" if args.get("tables") or args.get("columns") else None)
+    need(source not in {"ledger","results","current","previous","documents","inputs"} or turn is not None,
+         "业务输入必须来自当前已授权会话。",422,"TASK_INPUT")
     need(all(valid_path(p) for p in outputs),"输出文件须在项目内。",422,"TASK_INPUT")
     with task_journal.transaction() as s:
         u=turn.verify(s)
@@ -147,7 +150,9 @@ def run(turn,args,records):
         files=task_journal.unseal(row.tree)
         resources = skill_files(s, u, turn, args, files)
         env=runtime_env.environment_key(u.id,turn.directory_id or "")
-    job=dict(command=strip_install_commands(command) if deps else command,files=files,environment=env,packages=deps,network=online,
+        workspace=runtime_env.workspace_key(u.id,turn.directory_id or "",row.id,turn.thread)
+    job=dict(command=strip_install_commands(command) if deps else command,files=files,environment=env,workspace=workspace,
+             packages=deps,network=online,
              outputs=outputs,repair=True)
     if resources:
         job["skill_files"] = resources
@@ -157,7 +162,12 @@ def run(turn,args,records):
     need(len(body)<24*1024**2,"请先筛选命令输入。",422,"TASK_INPUT")
     on_chunk=getattr(turn,"_tool_output_cb",None)
     wire=dict(action="shell",payload=base64.b64encode(zlib.compress(body,3)).decode("ascii"))
-    try:result=cloud.request(wire,on_chunk=on_chunk) if on_chunk is not None else cloud.request(wire)
+    request_fn=cloud.request
+    try:
+        supports_callback="on_chunk" in inspect.signature(request_fn).parameters
+    except (TypeError,ValueError):
+        supports_callback=False
+    try:result=request_fn(wire,on_chunk=on_chunk) if on_chunk is not None and supports_callback else request_fn(wire)
     except Rule as e:
         if e.code=="CLOUD_UNAVAILABLE":turn.unknown_effect=True
         raise
@@ -181,7 +191,7 @@ def run(turn,args,records):
     installed=result.get("installed",[])
     if installed:title+=" · 已安装 "+ "、".join(installed)
     data=dict(command=command,summary=title,exit_code=code,test=test,version=turn.project_version,
-              installed=installed,versions=result.get("versions",{}),network=online,output=output,files=[],
+               installed=installed,versions=result.get("versions",{}),metrics=result.get("metrics",{}),network=online,output=output,files=[],
               expected_outputs=expected,returned_outputs=[i["name"] for i in received])
     if zero:data["test_observation"]="没有发现测试用例"
     if not complete:data["missing_outputs"]=[name for name in expected if name not in {i["name"] for i in received}]
@@ -242,12 +252,15 @@ def run(turn,args,records):
     return data
 
 
-def _run_shared(code, data, actor_id=""):
+def _run_shared(code, data, actor_id="", thread_id="", directory_id="", project_id="inline"):
     from . import runtime_env
     body = dict(
         command="python3 .junru_inline.py",
         files={".junru_inline.py": "import json,sys\ndata=json.load(sys.stdin)\n" + code},
-        environment=runtime_env.environment_key(actor_id),
+        # Inline calculations use the immutable shared dependency layer.  Their
+        # files and caches remain isolated by the workspace key below.
+        environment=runtime_env.environment_key(),
+        workspace=runtime_env.workspace_key(actor_id, directory_id, project_id, thread_id or "inline"),
         network=False,
         input=data,
         outputs=[],
@@ -261,7 +274,7 @@ def _run_shared(code, data, actor_id=""):
          "未收到可核验的共享虚拟机回执。", 502, "JOB_FAILED")
     return dict(stdout=output, output=output, engine="shared-vm", exit_code=code_value,
                 success=code_value == 0, installed=result.get("installed", []),
-                files=result.get("files", []))
+                 files=result.get("files", []), metrics=result.get("metrics", {}))
 
 
 def run_inline(turn, code, data):
@@ -277,14 +290,15 @@ def run_inline(turn, code, data):
     with db.Session() as s:
         user = turn.verify(s)
         need(ai_access.permitted(user, "run_python"), "计算权限已变化。", 403)
-    return _run_shared(code, data, getattr(user, "id", ""))
+    return _run_shared(code, data, getattr(user, "id", ""), getattr(turn, "thread", ""),
+                       getattr(turn, "directory_id", ""), getattr(turn, "project_id", "inline"))
 
 
 def run_actor(user, code, data):
     """Compatibility API path that also uses the shared VM in production."""
     from . import ai_access
     need(ai_access.permitted(user, "run_python"), "计算权限已变化。", 403)
-    return _run_shared(code, data, getattr(user, "id", ""))
+    return _run_shared(code, data, getattr(user, "id", ""), "actor", "", "inline")
 
 
 def require_inline_success(result):

@@ -60,7 +60,7 @@ def definition(turn):
     if turn.batch.compute:
         fields["source"]["enum"].extend(["results","provided"])
         fields["source"]["description"]+=" 处理本轮已返回的普通查询或附件用 results。只用用户提供的数据写脚本时用 provided，数据写入脚本。"
-        fields["code"]=dict(type="string",minLength=1,maxLength=12000,
+        fields["code"]=dict(type="string",minLength=1,maxLength=120000,
             description="隔离 Python 3 标准库。data 为表列表，每表 title、columns、rows。用 print(json.dumps(...,ensure_ascii=False)) 输出 {title,columns,rows} 或这些对象的列表，可附与列等长的 formats，取值 s、#、¥、%（0 到 1 的小数）。禁止文件和网络操作。")
     return dict(type="function",function=dict(name=NAME,description="全量读取多店、跨日数据，复用或计算已有表格。选 queries 批量查询，inquiries 逐日合并账号，或 source 复用结果。可写 code 自定义处理或直接导出。",
         parameters=dict(type="object",properties=fields,additionalProperties=False)))

@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import resource
 import select
+import shutil
 import signal
 import subprocess
 import sys
@@ -61,8 +62,15 @@ def reap():
 
 def launch(argv,root,deadline,input_bytes=None):
     owned(root)
-    env={"LANG":"C.UTF-8","PATH":"/usr/local/bin:/usr/bin:/bin","HOME":str(root),
-         "TMPDIR":str(root),"PYTEST_DISABLE_PLUGIN_AUTOLOAD":"1","GIT_CONFIG_NOSYSTEM":"1",
+    temp_root=Path(tempfile.mkdtemp(dir=WORK,prefix="tmp-"))
+    owned(temp_root)
+    (temp_root/"cache").mkdir(mode=0o700)
+    owned(temp_root/"cache")
+    env={"LANG":"C.UTF-8","PATH":"/opt/developer/tools/bin:/opt/developer/git:/opt/developer/node:/usr/local/bin:/usr/bin:/bin",
+         "HOME":str(temp_root),"TMPDIR":str(temp_root),"TEMP":str(temp_root),"TMP":str(temp_root),
+         "XDG_CACHE_HOME":str(temp_root/"cache"),"PIP_CACHE_DIR":str(temp_root/"cache"),
+         "LD_LIBRARY_PATH":"/opt/developer/tools/lib:/opt/developer/git:/opt/developer/node",
+         "PYTEST_DISABLE_PLUGIN_AUTOLOAD":"1","GIT_CONFIG_NOSYSTEM":"1",
          "GIT_CONFIG_GLOBAL":"/dev/null","GIT_TERMINAL_PROMPT":"0","GIT_TEMPLATE_DIR":"/nonexistent"}
     if argv[0]=="python":
         command=[sys.executable,"-B","-s",*argv[1:]]
@@ -106,6 +114,7 @@ def launch(argv,root,deadline,input_bytes=None):
         if proc.poll() is None:proc.kill()
         proc.wait()
         proc.stdout.close()
+        shutil.rmtree(temp_root,ignore_errors=True)
         reap()
 
 
@@ -122,7 +131,13 @@ def job(request,on_chunk=None):
         from project_shell import run
         return run(data,on_chunk=on_chunk)
     deadline=time.monotonic()+12
+    started=time.monotonic()
+    usage_before=resource.getrusage(resource.RUSAGE_CHILDREN)
     with tempfile.TemporaryDirectory(dir=WORK,prefix="repo-") as folder:
         value=json.dumps(data["input"],ensure_ascii=False,allow_nan=False).encode("utf8") if "input" in data else None
         result=execute(data,Path(folder),lambda argv,root:launch(argv,root,deadline,value))
+    after=resource.getrusage(resource.RUSAGE_CHILDREN)
+    result["metrics"]=dict(duration_ms=max(0,int((time.monotonic()-started)*1000)),
+                           cpu_ms=max(0,int((after.ru_utime+after.ru_stime-usage_before.ru_utime-usage_before.ru_stime)*1000)),
+                           memory_kb=max(0,int(after.ru_maxrss)))
     return dict(ok=True,engine="developer",network=False,**result)

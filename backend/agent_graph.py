@@ -208,6 +208,13 @@ async def model(state: ChatState, runtime: Runtime[TurnContext]):
             elif kind=="reset":
                 ctx.reset(emit)
             elif kind=="call":
+                # Explicit plan mode is a user-facing contract.  Do not let a
+                # provider jump straight to a write or query before the plan
+                # receipt has been recorded.
+                if getattr(turn,"plan_mode",False) and not turn.task.items:
+                    raw_name=value.get("name") if isinstance(value,dict) else ""
+                    if raw_name != agent_runtime.PLAN:
+                        continue
                 try:
                     item=proposed_call(turn,value,state["allow_tools"])
                 except Rule as exc:
@@ -249,6 +256,12 @@ async def model(state: ChatState, runtime: Runtime[TurnContext]):
                 ctx.masked+=value
                 if not (hold or retryable or ungrounded):ctx.delta(emit,turn.evidence.visible(value))
     await anyio.to_thread.run_sync(turn.checkpoint)
+    if getattr(turn,"plan_mode",False) and not turn.task.items and not any(
+            item.get("name")==agent_runtime.PLAN for item in ctx.pending):
+        turn.work_pending="当前为计划模式，请先调用 task_plan 列出 3–5 个可验证步骤。"
+        emit(log.finish("等待任务计划"))
+        return ChatState(decision="retry",stage="先列计划",description="先列出可验证步骤，再执行第一步。",
+                         round_no=turn.requests+1,retrying=False,repairing=False,retry_length=False)
     close_input = not ctx.pending or any(
         task_journal.effect_for(turn, call["name"], call["arguments"]) for call in ctx.pending
     )
@@ -720,9 +733,12 @@ async def stream_turn(turn,log):
                 elif part["type"]=="values":completed=part["data"].get("completed",False)
     need(completed,"回复尚未保存，请核对会话记录。",502)
     usage_snap = turn.window.usage.snapshot() if getattr(turn.window, "usage", None) and turn.window.usage.requests else None
+    limits=dict(model_remaining=max(0,agent_flow.MAX_REQUESTS-turn.requests),
+                tool_remaining=max(0,agent_flow.MAX_CALLS-turn.attempts),
+                model_limit=agent_flow.MAX_REQUESTS,tool_limit=agent_flow.MAX_CALLS)
     yield chat.event("done",thread_id=turn.thread,turn_id=turn.archive.key,sources=turn.evidence.sources,skill=turn.skill_name,
                      delivery=turn.task.delivery,
-                     **(dict(usage=usage_snap) if usage_snap else {}),
+                      **(dict(usage=usage_snap) if usage_snap else {}),limits=limits,
                      **(dict(question=turn.full_question) if turn.task.updates else {}),
                      model=turn.model,steps=log.steps,month=turn.month,attachments=list(turn.attachments),
                      folder=turn.directory_id, **(dict(project=turn.project_id) if turn.project_id else {}),

@@ -1,7 +1,7 @@
 import {memo,useEffect,useId,useRef,useState,type ReactNode} from 'react'
 import {AnimatePresence,motion,useReducedMotion} from 'motion/react'
 import {Check,ChevronRight,CircleAlert,FileSearch,Search,ShieldCheck,Sparkles,Square,Wallet} from 'lucide-react'
-import {type ChatStep,type Delivery} from './domain'
+import {type ChatStep,type Delivery,type LimitsInfo} from './domain'
 import {ToolInspection} from './ToolInspection'
 
 const duration=(n:number)=>(Math.max(100,n)/1000).toFixed(1)+' 秒'
@@ -192,8 +192,8 @@ const Activity=memo(function Activity({step:s,live,stopped}:State&{step:ChatStep
  </li>
 })
 
-type Props=State&{steps:ChatStep[];delivery?:Delivery;usage?:{prompt_tokens:number;completion_tokens:number;total_tokens:number;cached_tokens:number;reasoning_tokens:number;cache_hit_rate:number;context_window:number};waiting?:boolean;question:string;error:boolean;startedAt?:number;replyMs?:number}
-const AgentSteps=memo(function AgentSteps({steps,delivery,usage,waiting,question,live,answering,stopped,error,startedAt,replyMs}:Props){
+type Props=State&{steps:ChatStep[];delivery?:Delivery;usage?:{prompt_tokens:number;completion_tokens:number;total_tokens:number;cached_tokens:number;reasoning_tokens:number;cache_hit_rate:number;context_window:number};limits?:LimitsInfo;waiting?:boolean;question:string;error:boolean;startedAt?:number;replyMs?:number}
+const AgentSteps=memo(function AgentSteps({steps,delivery,usage,limits,waiting,question,live,answering,stopped,error,startedAt,replyMs}:Props){
  const id=useId()
  const reduce=useReducedMotion()
  const [manual,setManual]=useState<{live:boolean;open:boolean}>()
@@ -234,6 +234,9 @@ const AgentSteps=memo(function AgentSteps({steps,delivery,usage,waiting,question
    {!live&&usage&&usage.total_tokens>0&&<span className="agent-usage"
      title={`输入 ${usage.prompt_tokens.toLocaleString()} · 输出 ${usage.completion_tokens.toLocaleString()} · 缓存 ${usage.cached_tokens.toLocaleString()} · 窗口 ${formatTokens(usage.context_window)}`}>
      {formatTokens(usage.total_tokens)} tok{usage.cache_hit_rate>0?` · 缓存 ${Math.round(usage.cache_hit_rate*100)}%`:''}
+   </span>}
+   {!live&&limits&&<span className="agent-usage" title={`模型剩余 ${limits.model_remaining}/${limits.model_limit} · 工具剩余 ${limits.tool_remaining}/${limits.tool_limit}`}>
+    余 {limits.model_remaining}/{limits.tool_remaining}
    </span>}
    {live&&startedAt!==undefined?<LiveClock start={startedAt}/>:elapsed>0&&<span className="agent-time">{duration(elapsed)}</span>}
    <ChevronRight size={14} className="agent-chevron"/>

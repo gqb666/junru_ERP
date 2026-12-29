@@ -160,7 +160,7 @@ def register(add,obj,text,nullable,array,ident,day,month,money,num,limit):
         obj(dict(name=text(110),text={"type":"string","maxLength":12000},offset=num,total=num,more={"type":"boolean"})))
     add("download_file","分段下载本人文件，按字节 offset 读取 base64 内容。",obj(dict(file_id=ident,offset=num),["offset"]),
         obj(dict(name=text(110),base64=text(270000),offset=num,total=num,more={"type":"boolean"})))
-    add("write_file","新建个人 txt、md、csv、tsv 或 json 文件。同名文件也保留独立副本，不能指定路径。",obj(dict(name=text(105),content=text(64000))),meta)
+    add("write_file","新建个人 txt、md、csv、tsv 或 json 文件。同名文件也保留独立副本，不能指定路径。",obj(dict(name=text(105),content={"type":"string","maxLength":256000})),meta)
     datasets=enum(*TABS)
     datasets["description"]="按表名取授权数据。"+"、".join(k+"="+v for k,v in TABS.items())
     custom=dict(columns=array(text(64),40),rows=array(array({"type":["string","number","null"],"maxLength":4000},40),2000))
@@ -206,7 +206,7 @@ def register(add,obj,text,nullable,array,ident,day,month,money,num,limit):
                   if name=="create_workbook" else "生成可交互图表及带原生图表的 Excel，x、y 使用中文列标题。可传 dataset 或 columns 与等宽 rows。")+
             "只保存到本人文件区。",inp,book_meta if name=="create_workbook" else meta)
     add("run_python","仅在用户请求计算或运行脚本时使用。云端隔离 Python 3 标准库，输入 data 是解析后的 data_json，用 print 输出。无网络、无系统文件访问。",
-        obj(dict(code=text(12000),data_json=text(64000)),["data_json"]),obj(dict(stdout={"type":"string","maxLength":48000},engine=text(40))))
+        obj(dict(code={"type":"string","minLength":1,"maxLength":120000},data_json={"type":"string","maxLength":256000}),["data_json"]),obj(dict(stdout={"type":"string","maxLength":48000},engine=text(40))))
     add("list_1688_stores","按当前账号列出 1688 实体店和智能体查询状态。仅查已授权的 1688 店铺，君如联营仅限历史台账。",obj({}),obj(dict(total=num,items=array(obj(dict(store=text(64),status=text(40))),100))))
     stats=array(obj(dict(label=text(60),value=scalar,format=enum("s","¥","%","#"))),16)
     report=obj(dict(store=text(100),action=text(60),at=text(52),window=text(120),title=text(84),note={"type":"string","maxLength":640},
@@ -271,7 +271,8 @@ def register(add,obj,text,nullable,array,ident,day,month,money,num,limit):
         "wangwang_leads":{"type":["integer","null"],"minimum":0},
         "budget":money,"unit_goal":money,"platform_fee":money,
         "ad_discount":money,"platform_discount":money,
-        "id":ident,"version":{"type":"integer","minimum":0},"note":text(240)},
+        "id":ident,"ids":{"type":"array","minItems":1,"maxItems":400,"items":ident},
+        "version":{"type":"integer","minimum":0},"note":text(240)},
         "additionalProperties":True,"maxProperties":80,
         "description":"按 action 传业务字段，不要只传空对象。ad_batch 批量填写广告监测表必须传 month、confirmed=true 和 rows，每行含 kind=ad、store、start、end、tool、spend、clicks、leads；ad_save 单条新增/修改直接传一条 kind=ad 或 kind=plan 记录。inquiry 传 date、account、platform、team、owner_id、phone；inquiry_review 传 id、version、status、reason、first_id；customer 传 name、owner_id、date、contact、phone、bucket；follow 传 customer_id、version、stage、content、date；assign 传 customer_id、version、owner_id、reason、agreed。order 传合同字段及 lines=[{product,amount}]；review 传 id、version、decision、reason；deal 传 id、version、extra（won_on、lead_on、store、client_type、address、rate、period_label）；receipt 传 number、payer、posted_on、amount、splits=[{sale_id,amount}]，退款再传 original_id；allocate 传 id、version、splits；change 传 id、version、effective_on、direction、amount、reason；goal 传 owner_id、month、target；budget 传 customer_id、version、bucket、month、sales、cash；table_note 传 table、month、version、text。"
     }

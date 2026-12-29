@@ -24,6 +24,21 @@ function approvalSummary(value:Attempt['approval']):string{
  return rows.slice(0,6).join('，')||'无参数'
 }
 
+function approvalDiff(value:Attempt['approval']){
+ const diff=value?.diff
+ if(!diff)return null
+ const counts=diff.counts?Object.entries(diff.counts).map(([k,n])=>k+' '+n).join(' · '):''
+ const sample=(diff.changes||[]).slice(0,4).map((row,i)=>{
+  const after=row.after as Record<string,unknown>|undefined
+  return <li key={i}>{row.status==='unchanged'?'沿用已有记录':'新增记录'}{after?.store?' · '+String(after.store):''}{after?.start?' · '+String(after.start):''}{after?.tool?' · '+String(after.tool):''}</li>
+ })
+ return <div className="confirmation-diff" aria-label="写入前差异预览">
+  <b>写入前差异预览</b><span>{diff.summary||counts||'已生成变更预览'}</span>
+  {sample.length>0&&<ul>{sample}</ul>}
+  {(diff.changes?.length||0)>sample.length&&<small>另有 {(diff.changes?.length||0)-sample.length} 行，提交后仍按服务端校验。</small>}
+ </div>
+}
+
 function SourceLink({source:s}:{source:ChatSource}){
  const {data:d,refresh,show,go,can}=useApp()
  if(s.url){
@@ -85,7 +100,7 @@ export function Answer({message:m,attempt,locked,retry,approveSession,recheck,de
    classNames={{avatar:'jr-answer-avatar',body:'jr-answer-body',content:'jr-answer-content'}} avatar={<Mark size={29}/>}
    content={m.answer} contentRender={()=><div className={'chat-reply'+(fresh.current?' chat-fresh':'')}>
     {streaming&&attempt.transfer?<span role="status" className="photo-transfer">{attempt.transfer}</span>:
-     (streaming||!!steps.length)&&<AgentSteps steps={steps} delivery={m.delivery} usage={m.usage} waiting={!!attempt?.approval} question={m.question} live={streaming&&!answering} answering={answering}
+     (streaming||!!steps.length)&&<AgentSteps steps={steps} delivery={m.delivery} usage={m.usage} limits={m.limits} waiting={!!attempt?.approval} question={m.question} live={streaming&&!answering} answering={answering}
       startedAt={attempt?.startedAt} replyMs={attempt?.replyMs} stopped={!!attempt?.stopped} error={!!attempt?.error}/>}
     {m.answer&&<MessageBody text={m.answer} media={m.media} streaming={streaming} buyers={buyers} onBuyer={buyers?.length?openBuyer:undefined}/>}
     {m.details&&can('query')&&(m.details.books?can('files'):route==='agent1688'&&can('shop'))&&<Suspense fallback={null}><ResultTables key={m.details.turn} details={m.details}/></Suspense>}
@@ -95,6 +110,7 @@ export function Answer({message:m,attempt,locked,retry,approveSession,recheck,de
       <div><strong>{attempt.approval.tool_label||attempt.approval.tool_name}</strong>
        {attempt.approval.tool_label&&<code>{attempt.approval.tool_name}</code>}</div>
       <p>{approvalSummary(attempt.approval)}</p>
+      {approvalDiff(attempt.approval)}
       <small>{attempt.approval.reason||'确认后才会执行此操作。'}</small>
      </section>:attempt?.error&&<Notice kind="error">{attempt.error}</Notice>}
     {attempt?.recovery==='checking'&&<small role="status">正在核对已执行的操作…</small>}

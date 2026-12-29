@@ -17,7 +17,7 @@ type Memo={id:string;text:string;updated:string;version:number;channel:Channel;p
 type Directory=ReturnType<typeof useFolders>
 type Section='runs'|'memory'|'workflows'
 const labels={chat:'业务聊天',agent1688:'1688 智能体'}
-type Approval={approval_id:string;tool_name:string;reason:string;arguments:Record<string,unknown>}
+type Approval={approval_id:string;tool_name:string;reason:string;arguments:Record<string,unknown>;diff?:{summary?:string;count?:number;counts?:Record<string,number>;changes?:Record<string,unknown>[]}}
 const unfinished=['paused','approval','image','blocked','incomplete','advanced']
 
 function EditMemory({item,folders,close,refresh}:{item?:Memo;folders:Directory;close:()=>void;refresh:()=>void}){
@@ -193,6 +193,8 @@ export function TaskCenter(){
        {action&&!active&&<div className="task-approval">
         <b>{action.tool_name}</b> · {action.reason}
         <p><code>{JSON.stringify(action.arguments)}</code></p>
+         {action.diff&&<div className="task-approval-diff"><strong>写入前差异</strong><span>{action.diff.summary||'已生成变更预览'}</span>
+          {!!action.diff.changes?.length&&<small>预览 {action.diff.changes.length} 行，提交时仍会重新校验版本。</small>}</div>}
         <Btn variant="warn" className="sm" disabled={!!live} onClick={()=>void resume(r,action.approval_id)}>确认并继续</Btn>
        </div>}
        {(r.progress.plan||[]).map((i,k)=><p key={k}>{i.done?<Check size={14}/>:'○'} {i.title}</p>)}

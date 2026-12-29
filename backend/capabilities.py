@@ -6,6 +6,17 @@ from .core import Rule,need
 NAME="search_capabilities"
 LABEL="查找可用技能和工具"
 
+# Small, stable scenario bundles keep the model from repeatedly searching a
+# 70+ tool catalog for the same business workflow.  Members still receive only
+# tools granted in the current turn.
+PACKS={
+    "weekly_report":("周报 月报 汇报",("list_orders","sales_summary","cash_summary","online_compare","create_workbook")),
+    "inquiry_review":("询盘 客户 线索",("list_inquiries","inquiry_summary","shop_1688_inquiry_compare","shop_1688_inquiry_details","execute_script")),
+    "ad_review":("广告 投放 复盘",("ad_monitor","shop_1688_ad_compare","shop_1688_ad_matrix","shop_1688_ad_trend","create_workbook")),
+    "finance_reconcile":("回款 收款 财务 对账",("list_payments","cash_summary","receivables","execute_script")),
+    "project_repair":("项目 代码 测试 修复",("project_files","project_edit","project_command","project_shell","project_export")),
+}
+
 
 def definition(tool):
     return tool(NAME,"跨技能、MCP、内置工具和已开放的平台查询按业务关键词检索。只查目录，"
@@ -55,6 +66,14 @@ def run(turn,args):
                     if key in g:row[key]=g[key]
                 results.append(row)
     catalog=getattr(turn,"tool_catalog",None) or tool_registry.build_catalog(turn)
+    available={descriptor.name:descriptor for descriptor in catalog if descriptor.name in turn.allowed}
+    for ident,(keywords,tools) in PACKS.items():
+        if not any(word in normalized for word in keywords.split()):
+            continue
+        selected=[name for name in tools if name in available]
+        if selected:
+            results.append(dict(kind="bundle",name=ident,title=keywords.split()[0]+"工作包",
+                                tools=selected,description="按场景按需加载的已授权工具集合"))
     for descriptor in catalog:
         key=descriptor.name
         if key==NAME or key not in turn.allowed:continue

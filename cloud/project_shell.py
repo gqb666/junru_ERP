@@ -5,6 +5,10 @@ import json
 import os
 from pathlib import Path
 import re
+try:
+    import resource
+except ImportError:  # pragma: no cover - the worker itself runs on Linux
+    resource=None
 import select
 import shutil
 import subprocess
@@ -37,6 +41,29 @@ IMPORTS.update({k:k for k in ("openpyxl pandas numpy requests httpx scipy xlrd x
                               "jinja2 pythonjsonlogger chardet pytest rich tenacity pytz tqdm charset_normalizer").split()})
 
 
+def workspace_path(data):
+    """Resolve the per-member/per-conversation checkout inside the VM.
+
+    The application signs this key from the authenticated member, folder,
+    project and conversation.  A malformed or missing key must never fall
+    back to the old process-wide directory because that would let two chats
+    overwrite each other's source files.
+    """
+    key=data.get("workspace")
+    if not isinstance(key,str) or not re.fullmatch(r"[a-f0-9]{64}",key):
+        raise ValueError("invalid workspace")
+    return SHARED_WORKSPACE/key
+
+
+def _metrics(start, before):
+    if resource is None or before is None:
+        return dict(duration_ms=max(0,int((time.monotonic()-start)*1000)),cpu_ms=None,memory_kb=None)
+    after=resource.getrusage(resource.RUSAGE_CHILDREN)
+    return dict(duration_ms=max(0,int((time.monotonic()-start)*1000)),
+                cpu_ms=max(0,int((after.ru_utime+after.ru_stime-before.ru_utime-before.ru_stime)*1000)),
+                memory_kb=max(0,int(after.ru_maxrss)))
+
+
 @contextmanager
 def proxy(online):
     if not online:
@@ -57,14 +84,23 @@ def proxy(online):
 
 
 def launch(argv,cwd,until,online=False,input_bytes=None,packages=None,installer=False,on_chunk=None):
-    env=dict(PATH="/usr/local/bin:/usr/bin:/bin",HOME=str(cwd),LANG="C.UTF-8",TMPDIR=str(cwd),
+    started=time.monotonic()
+    usage_before=resource.getrusage(resource.RUSAGE_CHILDREN) if resource else None
+    temp_root=Path(tempfile.mkdtemp(dir=WORK,prefix="tmp-"))
+    owned(temp_root)
+    (temp_root/"cache").mkdir(mode=0o700)
+    owned(temp_root/"cache")
+    env=dict(PATH="/opt/developer/tools/bin:/opt/developer/git:/opt/developer/node:/usr/local/bin:/usr/bin:/bin",
+             HOME=str(temp_root),LANG="C.UTF-8",TMPDIR=str(temp_root),TEMP=str(temp_root),TMP=str(temp_root),
+             XDG_CACHE_HOME=str(temp_root/"cache"),PIP_CACHE_DIR=str(temp_root/"cache"),
+             LD_LIBRARY_PATH="/opt/developer/tools/lib:/opt/developer/git:/opt/developer/node",
              PYTHONDONTWRITEBYTECODE="1",PYTHONNOUSERSITE="1",GIT_CONFIG_NOSYSTEM="1",
              GIT_CONFIG_GLOBAL="/dev/null",PYTEST_DISABLE_PLUGIN_AUTOLOAD="1",NODE_DISABLE_COLORS="1")
     if argv[0] == str(RUNTIME / "node" / "node"):
-        env.update(PATH="/opt/developer/node:" + env["PATH"], LD_LIBRARY_PATH="/opt/developer/node")
+        env.update(PATH="/opt/developer/tools/bin:/opt/developer/node:" + env["PATH"], LD_LIBRARY_PATH="/opt/developer/tools/lib:/opt/developer/node:/opt/developer/git")
     if not installer:
         env.update(PYTHONPATH=":".join([str(packages),str(RUNTIME/"test")]),
-                   PATH="/opt/developer/node:"+env["PATH"],LD_LIBRARY_PATH="/opt/developer/node")
+                   PATH="/opt/developer/tools/bin:/opt/developer/node:"+env["PATH"],LD_LIBRARY_PATH="/opt/developer/tools/lib:/opt/developer/node:/opt/developer/git")
     with proxy(online) as routing,tempfile.TemporaryFile(dir=WORK) as stdin:
         if input_bytes is not None:
             stdin.write(input_bytes)
@@ -115,6 +151,7 @@ def launch(argv,cwd,until,online=False,input_bytes=None,packages=None,installer=
             proc.wait()
             proc.stdout.close()
             reap()
+            shutil.rmtree(temp_root,ignore_errors=True)
 
 
 def norm(p):
@@ -191,7 +228,10 @@ def materialize(cwd, files, data):
 
 def run(data,on_chunk=None):
     reap()
+    started=time.monotonic()
+    usage_before=resource.getrusage(resource.RUSAGE_CHILDREN) if resource else None
     if not re.fullmatch("[a-f0-9]{64}",data["environment"]):raise ValueError("invalid project")
+    cwd=workspace_path(data)
     files=data["files"]
     validate_tree(files)
     ROOT.chmod(0o711)
@@ -206,7 +246,7 @@ def run(data,on_chunk=None):
     online=data.get("network",False)
     if type(online) is not bool:raise ValueError("invalid network mode")
     command=data["command"]
-    if not 0<len(command)<=65536 or "\x00" in command:raise ValueError("bad command")
+    if not 0<len(command)<=120000 or "\x00" in command:raise ValueError("bad command")
     until=time.monotonic()+180
     changes=[]
     output_files=[]
@@ -216,11 +256,10 @@ def run(data,on_chunk=None):
         if rc:
             versions=json.loads((active/"pins.json").read_text()) if active.exists() else {}
             return dict(ok=True,engine="developer",exit_code=rc,output=output,network=online,installed=[],
-                        versions=versions,files=[])
+                        versions=versions,files=[],metrics=_metrics(started,usage_before))
         changes=deps
     input_bytes=json.dumps(data["input"],ensure_ascii=False).encode() if "input" in data else None
     argv=["/bin/sh","-c",command]
-    cwd=SHARED_WORKSPACE
     cwd.mkdir(mode=0o711,exist_ok=True)
     owned(cwd)
     materialize(cwd, files, data)
@@ -244,7 +283,7 @@ def run(data,on_chunk=None):
     if not rc and not output_files:output_files=exports(cwd,data,before)
     versions=json.loads((active/"pins.json").read_text()) if active.exists() else {}
     return dict(ok=True,engine="developer",exit_code=rc,output=output,network=online,installed=changes,
-                versions=versions,files=output_files)
+                versions=versions,files=output_files,metrics=_metrics(started,usage_before))
 
 
 def _workspace_snapshot(cwd):

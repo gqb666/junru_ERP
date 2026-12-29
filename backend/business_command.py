@@ -45,6 +45,48 @@ def _check_action(session, user, action: str, data: dict):
         require(user, right)
 
 
+def preview(turn, tool_name: str, args: dict) -> dict:
+    """Build a bounded write-ahead diff without changing business tables.
+
+    The preview is advisory and is regenerated under the current user's live
+    grants.  The actual handler still validates versions inside its write lock.
+    """
+    action=args.get("action")
+    data=args.get("data")
+    if not isinstance(action,str) or not isinstance(data,dict):
+        return {}
+    with db.Session() as session:
+        user=_actor(session, turn.actor)
+        _check_action(session,user,action,data)
+        if action != "ad_batch":
+            return dict(action=action,summary="将执行一项已授权的业务变更",changes=[
+                {"field":key,"after":value} for key,value in list(data.items())
+                if key not in {"confirmed","progress"}
+            ][:20])
+        from . import operations
+        month=operations.period(data.get("month"))
+        fields=("kind","store","start","end","tool","spend","clicks","leads","note")
+        writable=set(fields)
+        requested=[]
+        for item in data.get("rows",[])[:50]:
+            if not isinstance(item,dict):continue
+            raw={key:value for key,value in item.items() if key in writable}
+            try:requested.append(operations.clean(raw))
+            except Exception:continue
+        existing=operations.entries(session,user,month,month,conflicts=True)
+        def same(left,right):return all(left.get(k)==right.get(k) for k in fields)
+        changes=[]
+        for row in requested:
+            old=next((item for item in existing if same(item,row)),None)
+            changes.append(dict(status="unchanged" if old else "new",after=row,
+                                before=old if old else None))
+        counts={"new":sum(x["status"]=="new" for x in changes),
+                "unchanged":sum(x["status"]=="unchanged" for x in changes)}
+        return dict(action=action,month=month,count=len(requested),counts=counts,
+                    summary=f"将新增 {counts['new']} 行，重复 {counts['unchanged']} 行",
+                    changes=changes)
+
+
 def run_in_session(session, user, args: dict):
     """Execute inside an existing workspace write transaction."""
     action = args.get("action")
@@ -59,6 +101,15 @@ def run_in_session(session, user, args: dict):
     need(isinstance(key, str) and re.fullmatch(r"\S{1,96}", key), "请求号无效。", 422, "INVALID_ARGUMENT")
     need(isinstance(data, dict), "业务接口 data 必须是对象。", 422, "INVALID_ARGUMENT")
     from . import app
+
+    planned_diff = None
+    if action == "ad_batch":
+        try:
+            planned_diff = preview(type("PreviewTurn", (), {"actor": user.id})(), "fill_business_table", args)
+        except Exception:
+            planned_diff = None
+    before_marketing_ids=set(session.scalars(select(Draft.id).filter_by(
+        actor_id=user.id,origin="marketing"))) if action == "ad_batch" else set()
 
     fingerprint = config.hash_body(dict(action=action, key=key, data=data))
     existing = session.scalar(select(RequestLog).filter_by(actor_id=user.id, key="agent:" + key))
@@ -104,6 +155,19 @@ def run_in_session(session, user, args: dict):
     else:
         result = app.COMMANDS[action](session, user, data)
     reply = dict(result or {})
+    if action == "ad_batch":
+        # Capture the exact records created by this request for a later batch
+        # undo.  The business handler has already run inside this transaction.
+        session.flush()
+        from .models import Draft
+        rows=[row for row in session.scalars(select(Draft).filter_by(
+            actor_id=user.id,origin="marketing",status="已登记"))
+              if row.id not in before_marketing_ids and row.created_at and
+              row.model_name == str(data.get("month", ""))]
+        # The key is idempotent, so returning a bounded undo manifest is safe.
+        reply["undo"]={"action":"ad_void","ids":[row.id for row in rows]}
+        if planned_diff:
+            reply["diff"] = planned_diff
     record = RequestLog(id=uid(), actor_id=user.id, key="agent:" + key,
                         payload_hash=fingerprint, reply=reply)
     session.add(record)

@@ -5,7 +5,7 @@ import re
 from sqlalchemy import select
 from sqlalchemy.orm import defer
 
-from . import artifacts,config,db,projects
+from . import artifacts,config,db,projects,task_journal
 from .core import Rule,need,trace
 from .models import CodeProject
 
@@ -65,6 +65,30 @@ def bind(turn,row):
     turn.archive.project=row.id
 
 
+def project_rules(row, limit=20000):
+    """Read explicit project-level AGENTS.md files from the sealed snapshot.
+
+    Only files with the conventional name are treated as rules.  Everything
+    else in a project remains data that the model must inspect on request.
+    """
+    files=task_journal.unseal(row.tree)
+    selected=[]
+    for path in sorted(files):
+        if path == "AGENTS.md" or path.endswith("/AGENTS.md"):
+            selected.append((path,files[path]))
+    if not selected:return ""
+    parts=[]; used=0
+    # Root rules come first, followed by nested rules in path order.
+    for path,content in selected:
+        if not isinstance(content,str) or not content.strip():continue
+        remaining=max(0,limit-used)
+        if not remaining:break
+        body=content[:remaining]
+        parts.append(f"[{path}]\n{body}")
+        used+=len(body)
+    return "\n\n".join(parts)
+
+
 def workspace_project(s,u,turn,*,create=False):
     """Resolve one unambiguous copy in this member's folder. No global default."""
     if turn.project_id:return projects.project(s,u,turn.project_id,lock=create)
@@ -90,10 +114,14 @@ def configure(s,u,turn,key,flags):
         row=projects.project(s,u,key,light=True)
         need(row.folder==turn.directory_id,"项目已移出当前工作区，请重新选择。",409,"STALE_VERSION")
         bind(turn,row)
+        # Read the sealed tree once during turn preparation so every model
+        # request in this conversation receives the same project contract.
+        row.tree = projects.project(s,u,key).tree
+        turn.project_rules = project_rules(row)
     if not turn.allowed:return
     tool=agent_runtime.tool
     path=dict(type="string",maxLength=240)
-    body=dict(type="string",maxLength=64000)
+    body=dict(type="string",maxLength=256000)
     turn.task.capabilities.update({
         BROWSE:tool(BROWSE,"列出项目文件、读取原文、全库文字搜索或查看与原仓库的差异。offset 是文档字符或结果行偏移。",
             dict(op=dict(type="string",enum=["list","read","search","diff"]),path=path,

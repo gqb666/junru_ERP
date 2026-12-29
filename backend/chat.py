@@ -232,7 +232,7 @@ def history(s,req,shop=False):
                 record["project"] = msg["project"]
             if "folder" in msg:
                 record["folder"] = msg["folder"]
-        message={k:msg[k] for k in ("question","answer","project","folder","sources","skill","steps","model","month","retryable","attachments","plan","incomplete","delivery") if k in msg}
+        message={k:msg[k] for k in ("question","answer","project","folder","sources","skill","steps","model","month","retryable","attachments","plan","incomplete","delivery","usage","limits") if k in msg}
         message["turn_id"]=item.id
         meta=msg.get("batch") if shop else None
         if not meta or table_details.permitted(u,meta):
@@ -347,6 +347,8 @@ class Turn:
     preferences:list=field(default_factory=list)
     project_id:str=''
     project_version:int=0
+    project_rules:str=''
+    plan_mode:bool=False
     collaborator:str=''
     platform:discovery.Context|None=None
     # One registry is built for the whole turn so local and remote adapters
@@ -592,6 +594,10 @@ class Turn:
         msg["delivery"] = self.task.delivery
         if getattr(self.window, "usage", None) and self.window.usage.requests:
             msg["usage"] = self.window.usage.snapshot()
+        from . import agent_flow
+        msg["limits"] = dict(model_remaining=max(0,agent_flow.MAX_REQUESTS-self.requests),
+                             tool_remaining=max(0,agent_flow.MAX_CALLS-self.attempts),
+                             model_limit=agent_flow.MAX_REQUESTS,tool_limit=agent_flow.MAX_CALLS)
         if self.attachments:msg["attachments"]=list(self.attachments)
         if self.images and self.template and any(self.template.styles):
             msg["sheet_styles"]=self.template.styles
@@ -780,6 +786,7 @@ def prepare(s,req,d,shop=False):
     need(not d.get("approval_id"), "请从原任务确认操作。", 409, "STALE_VERSION")
     from . import agent_team
     turn.directory_id=folder or ""
+    turn.plan_mode=bool(re.search(r"(?:计划模式|规划模式|先做计划|先规划|先列计划)", text))
     knowledge.settle(turn)
     public=bool(kb and kb.public)
     if not public:turn.preferences=personal_memory.read(s,u,turn)

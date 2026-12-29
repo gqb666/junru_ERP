@@ -269,6 +269,38 @@ def command(req:Request,d:dict,res:Response):
     auth.acknowledge_grants(req,res,u,grant_change)
     return result
 
+
+@app.post("/api/command/undo")
+def undo_command(req:Request,d:dict,res:Response):
+    """Undo a previously committed batch when its receipt contains a manifest."""
+    only(d,("key","undo_key"))
+    original_key=txt(d.get("key"),"原请求号",96)
+    undo_key=txt(d.get("undo_key"),"撤销请求号",96)
+    need(re.fullmatch(r"[\w-]{8,96}",original_key,re.ASCII) and
+         re.fullmatch(r"[\w-]{8,96}",undo_key,re.ASCII),"请求号无效。",422,"INVALID_ARGUMENT")
+    need(req.headers.get("idempotency-key",undo_key)==undo_key,"请求号不一致",409,"CONFLICT")
+    with db.write() as (s,ws):
+        u=command_actor(req,s)
+        original=s.scalar(select(RequestLog).filter_by(actor_id=u.id,key=original_key))
+        need(original and original.payload_hash,"原业务请求不存在或已关闭。",404,"NOT_FOUND")
+        manifest=(original.reply or {}).get("undo")
+        need(isinstance(manifest,dict) and manifest.get("action")=="ad_void" and manifest.get("ids"),
+             "该业务操作没有可撤销的批次。",409,"UNDO_UNAVAILABLE")
+        record=s.scalar(select(RequestLog).filter_by(actor_id=u.id,key=undo_key))
+        if record:
+            need(record.payload_hash,"撤销请求已关闭。",409,"KEY_CLOSED")
+            return {**record.reply,"replayed":True}
+        require(u,"edit_ads")
+        result=operations.void(s,u,dict(ids=manifest["ids"]))
+        reply=dict(result,original_key=original_key,undone=True)
+        record=RequestLog(id=uid(),actor_id=u.id,key=undo_key,
+                          payload_hash=config.hash_body(dict(key=undo_key,original_key=original_key)),reply=reply)
+        s.add(record)
+        original.reply=dict(original.reply,undone=True)
+        res.headers["X-Junru-Receipt"]=undo_key
+        res.headers["X-Junru-Revision"]=str(ws.revision+1)
+    return reply
+
 @app.post("/api/personal/skill-package")
 def preview_skill(req: Request, files: list[UploadFile] = File(...), entry: str = Form("")):
     from . import skill_packages

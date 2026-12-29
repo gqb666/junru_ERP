@@ -12,7 +12,7 @@ type Saved=ChatThread&{pending?:Pending}
 export type Attempt=Message&{resume?:Resume;recovery?:'checking'|'review';taskId?:string;sessionId?:string;transfer?:string;error:string;stopped:boolean;selection:string;files:MessageFile[];startedAt:number;replyMs?:number;approval?:Extract<Update,{type:'approval_required'}>}
 type Update=
  | {type:'session';id:string;taskId?:string}
- | {type:'approval_required';task_id?:string;version?:number;thread_id?:string;tool_name:string;tool_label?:string;arguments:Record<string,unknown>;reason:string;approval_id:string}
+ | {type:'approval_required';task_id?:string;version?:number;thread_id?:string;tool_name:string;tool_label?:string;arguments:Record<string,unknown>;reason:string;approval_id:string;diff?:{summary?:string;count?:number;counts?:Record<string,number>;changes?:Record<string,unknown>[]}}
  | {type:'keepalive'}
  | {type:'step';step:ChatStep}
  | {type:'progress';id:string;text:string}
@@ -22,7 +22,7 @@ type Update=
  | {type:'delta';text:string}
  | {type:'reset'}
  | {type:'error';message:string}
- | {type:'done';thread_id:string;turn_id?:string;question?:string;delivery?:Message['delivery'];incomplete?:string;project?:string;folder?:string;details?:Message['details'];sources:ChatSource[];skill:string;model:string;month:string;steps:ChatStep[];media?:Message['media'];attachments?:Message['attachments'];usage?:{prompt_tokens:number;completion_tokens:number;total_tokens:number;cached_tokens:number;reasoning_tokens:number;cache_hit_rate:number;context_window:number}}
+ | {type:'done';thread_id:string;turn_id?:string;question?:string;delivery?:Message['delivery'];incomplete?:string;project?:string;folder?:string;details?:Message['details'];sources:ChatSource[];skill:string;model:string;month:string;steps:ChatStep[];media?:Message['media'];attachments?:Message['attachments'];usage?:{prompt_tokens:number;completion_tokens:number;total_tokens:number;cached_tokens:number;reasoning_tokens:number;cache_hit_rate:number;context_window:number};limits?:Message['limits']}
 
 function authError(status:number){
  if(status===401||status===428)window.dispatchEvent(new CustomEvent('auth-reset',{detail:status}))
@@ -475,7 +475,7 @@ function useChannel(shop:boolean){
     if(event.type==='done'){
      finished=true
      bindAccess(event.thread_id)
-     const message:Message={turn_id:event.turn_id,renderKey:turn.renderKey,delivery:event.delivery,usage:event.usage,incomplete:event.incomplete,details:event.details,media:event.media,attachments:event.attachments||attachments,question:event.question||value,answer:turn.answer,sources:event.sources||[],skill:event.skill||'',
+     const message:Message={turn_id:event.turn_id,renderKey:turn.renderKey,delivery:event.delivery,usage:event.usage,limits:event.limits,incomplete:event.incomplete,details:event.details,media:event.media,attachments:event.attachments||attachments,question:event.question||value,answer:turn.answer,sources:event.sources||[],skill:event.skill||'',
        model:event.model,month:event.month,steps:event.steps||turn.steps}
      const thread:ChatThread={id:event.thread_id,project:event.project,folder:event.folder,title:selected?.title||value.slice(0,60),updated_at:new Date().toISOString(),
        messages:[...(selected?.messages||[]),message]}

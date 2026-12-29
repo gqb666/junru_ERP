@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import resource
 import shutil
 import sys
 import tempfile
@@ -20,6 +21,13 @@ VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+_-]{0,79}")
 NODE = str(RUNTIME / "node" / "node")
 NPM_MAIN = str(RUNTIME / "node" / "npm" / "bin" / "npm-cli.js")
 MAX_BYTES = 512 * 1024**2
+
+
+def _metrics(start, before):
+    after=resource.getrusage(resource.RUSAGE_CHILDREN)
+    return dict(duration_ms=max(0,int((time.monotonic()-start)*1000)),
+                cpu_ms=max(0,int((after.ru_utime+after.ru_stime-before.ru_utime-before.ru_stime)*1000)),
+                memory_kb=max(0,int(after.ru_maxrss)))
 
 
 def public(meta):
@@ -159,7 +167,7 @@ def execute(base, data, until):
     inputs = data.get("files", {})
     if type(online) is not bool:
         raise ValueError("联网参数无效。")
-    cwd = shell.SHARED_WORKSPACE
+    cwd = shell.workspace_path(data)
     cwd.mkdir(mode=0o711, parents=True, exist_ok=True)
     for filename, body in inputs.items():
         if not valid_path(filename):
@@ -176,6 +184,8 @@ def execute(base, data, until):
 
 def run(data):
     reap()
+    started=time.monotonic()
+    usage_before=resource.getrusage(resource.RUSAGE_CHILDREN)
     if not re.fullmatch("[a-f0-9]{64}", data["environment"]):
         raise ValueError("invalid workspace")
     shell.ROOT.chmod(0o711)
@@ -188,7 +198,7 @@ def run(data):
     until = time.monotonic() + 105
     action = data["cli"]
     result = dict(ok=True, engine="cli", exit_code=0, output="", files=[],
-                  network=action == "install" or data.get("network", False))
+                  metrics={},network=action == "install" or data.get("network", False))
     try:
         if action == "install":
             result["installed"] = install(base, data, until)
@@ -201,4 +211,5 @@ def run(data):
     except ValueError as exc:
         message = str(exc).replace(str(base), "[工作区]")
         result.update(exit_code=1, output=message[:1800])
+    result["metrics"]=_metrics(started,usage_before)
     return result

@@ -234,7 +234,7 @@ def checkpoint_data(ctx):
     sc=turn.scope_state
     runtime = (turn.resume_state or {}).get("runtime_version", 2)
     checkpoint=dict(runtime_version=runtime,text=turn.text,month=turn.month,last=turn.last,policy=turn.policy,skill=turn.skill_id,
-        project=turn.project_id,documents=list(turn.documents),thread=turn.thread,requests=turn.requests,attempts=turn.attempts,
+         project=turn.project_id,project_rules=getattr(turn,"project_rules",""),documents=list(turn.documents),thread=turn.thread,requests=turn.requests,attempts=turn.attempts,
         compact_through=turn.window.through, receipt_summary=turn.window.summary,
         photo_turn=turn.window.photo_turn,
         steps=[s for s in ctx.log.steps if s["status"]!="running"],
@@ -365,6 +365,7 @@ def restore(ctx):
     if not data:
         return
     turn.task.updates = list(data.get("updates", ()))
+    turn.project_rules = data.get("project_rules", getattr(turn, "project_rules", ""))
     if "evidence" not in data:
         return
     ev=data["evidence"]

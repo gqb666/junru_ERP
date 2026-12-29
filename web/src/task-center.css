@@ -28,6 +28,8 @@
 .task-details{grid-column:1/-1;background:var(--surface-soft);border-radius:10px;overflow-wrap:anywhere;padding:14px 18px}
 .task-details p{margin:0 0 8px;line-height:1.5}
 .task-details small{color:var(--muted)}
+.task-approval-diff{display:grid;gap:3px;margin:8px 0;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+.task-approval-diff span,.task-approval-diff small{color:var(--muted)}
 .task-memo{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;line-height:1.65}
 .task-memo+.task-meta{padding-left:0}
 @media(max-width:900px){

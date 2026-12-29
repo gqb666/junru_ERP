@@ -127,8 +127,13 @@ def start_egress():
 def start_sandbox(runtime):
     docker("run","-d",*common(CALC),"--network=none","--read-only","--cap-drop=ALL","--cap-add=SETUID",
         "--cap-add=SETGID","--cap-add=CHOWN","--cap-add=DAC_OVERRIDE","--cap-add=KILL","--pids-limit=32","--cpus=.75",
-        "--memory=512m","--memory-swap=512m","-v",f"{SITE}/socket:/srv/channel",
-        "--init","--ipc=none","--tmpfs=/jobs:rw,noexec,nosuid,nodev,size=192m,mode=711",
+        "--memory=512m","--memory-swap=512m","--shm-size=256m","-v",f"{SITE}/socket:/srv/channel",
+        # Keep a private IPC namespace with an explicit shared-memory mount.
+        # ``--ipc=none`` removes /dev/shm entirely and breaks multiprocessing,
+        # pandas and libraries which use POSIX shared memory by default.
+        "--init","--ipc=private","--tmpfs=/jobs:rw,noexec,nosuid,nodev,size=192m,mode=711",
+        "--tmpfs=/tmp:rw,nosuid,nodev,size=64m,mode=1777",
+        "--tmpfs=/cache:rw,nosuid,nodev,size=64m,mode=1777",
         "-v","junru-shared-vm:/shared-vm",
         "-v",f"{SITE}/egress:/srv/egress:ro","-v","junru-project-deps:/environments",
         "-v",f"{REL}/cloud/project_shell.py:/srv/project_shell.py:ro",

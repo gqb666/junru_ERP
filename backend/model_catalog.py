@@ -33,6 +33,8 @@ def requested(records):
             for hit in row["result"].get("data", {}).get("items", ()):
                 if hit.get("kind") in {"tool", "mcp"}:
                     hits.append(hit["name"])
+                elif hit.get("kind") == "bundle":
+                    hits.extend(hit.get("tools", ()))
     return list(dict.fromkeys(hits))
 
 

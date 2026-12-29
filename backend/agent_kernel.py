@@ -50,13 +50,14 @@ class ConfirmationRequired(Rule):
     """A single high-risk tool call that must be approved by the user."""
 
     def __init__(self, tool_name: str, arguments: dict[str, Any], reason: str,
-                 approval_id: str):
+                 approval_id: str, diff: dict[str, Any] | None = None):
         self.tool_name=tool_name
         self.arguments=dict(arguments)
         self.reason=reason
         self.approval_id=approval_id
+        self.diff=diff or {}
         self.payload=dict(tool_name=tool_name,arguments=preview_arguments(arguments),reason=reason,
-                          approval_id=approval_id)
+                          approval_id=approval_id,**({"diff":self.diff} if self.diff else {}))
         super().__init__("当前操作需要确认后才能继续。",409,"APPROVAL_REQUIRED")
 
 
@@ -189,7 +190,17 @@ class AgentKernel:
                 return WriteDecision(Decision.ALLOW, "本次对话已选择完全访问", automatic=True)
             approval_id = self.approval_id(session, name, arguments)
             if approval_id not in confirmed:
-                raise ConfirmationRequired(name, arguments, policy.reason, approval_id)
+                diff = None
+                if name in {"business_command", "fill_business_table"} and hasattr(session, "actor"):
+                    try:
+                        from . import business_command
+                        diff = business_command.preview(session, name, arguments)
+                    except Exception:
+                        # Preview is advisory.  A failed preview must not
+                        # bypass the normal confirmation gate or disclose raw
+                        # business data.
+                        diff = None
+                raise ConfirmationRequired(name, arguments, policy.reason, approval_id, diff)
             return WriteDecision(Decision.ALLOW, "已确认副作用操作", confirmed=True)
         return policy
 

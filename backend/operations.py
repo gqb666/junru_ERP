@@ -88,14 +88,19 @@ def save(s,u,d):
 
 def void(s,u,d):
     require(u,"edit_ads")
-    only(d,("id","version"))
-    row=get(s,Draft,d.get("id"))
-    need(row.kind in (AD,PLAN) and row.origin=="marketing" and row.status=="已登记" and allowed(u,row),"无权操作",403,"FORBIDDEN")
-    check_version(row,d.get("version"))
-    need(not retired(canonical_ad(doc(row))["store"]),"历史联营记录仅供查询。")
-    row.status="已作废";row.version+=1
-    trace(s,u,"作废投放或计划",row.id,row.model_name)
-    return dict(message="记录已作废，已从统计中移除")
+    only(d,("id","ids","version"))
+    ids=d.get("ids") or ([d.get("id")] if d.get("id") else [])
+    need(isinstance(ids,list) and 0<len(ids)<=400,"请提供要作废的记录。",422,"TASK_INPUT")
+    changed=[]
+    for ident in ids:
+        row=get(s,Draft,ident)
+        need(row.kind in (AD,PLAN) and row.origin=="marketing" and row.status=="已登记" and allowed(u,row),"无权操作",403,"FORBIDDEN")
+        check_version(row,d.get("version"))
+        need(not retired(canonical_ad(doc(row))["store"]),"历史联营记录仅供查询。")
+        row.status="已作废";row.version+=1
+        changed.append(row.id)
+        trace(s,u,"作废投放或计划",row.id,row.model_name)
+    return dict(message=("记录已作废，已从统计中移除" if len(changed)==1 else f"已作废 {len(changed)} 条记录，已从统计中移除"),count=len(changed),ids=changed)
 
 def unit(total,n):
     return None if not n or total is None else int((Decimal(total)/n).quantize(Decimal("1"),rounding=ROUND_HALF_UP))

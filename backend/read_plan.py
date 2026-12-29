@@ -22,8 +22,8 @@ def capability(tool,turn):
     return tool(NAME,"用本轮编写的 Python 生成独立的只读请求。print 输出一个 JSON 数组，"
         '每项为 {"name":"工具名","arguments":{参数}}。data 为 data_json 或本轮查询结果。系统逐条执行并返回，'
         "再用 execute_script 处理结果。工具调用共用剩余额度。可选工具为 "+"、".join(choices(turn)),
-        dict(code=dict(type="string",minLength=1,maxLength=12000),source=dict(type="string",enum=["provided","results"]),
-             data_json=dict(type="string",maxLength=64000)),["code"])
+             dict(code=dict(type="string",minLength=1,maxLength=120000),source=dict(type="string",enum=["provided","results"]),
+             data_json=dict(type="string",maxLength=256000)),["code"])
 
 
 def run(turn,args,records):

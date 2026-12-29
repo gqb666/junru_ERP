@@ -115,7 +115,8 @@ def request(job,*,on_chunk=None):
     need(len(payload)<=limit,"输入数据过多，请先筛选")
     need(LOCK.acquire(timeout=4),"云端正在执行其他任务，请稍后再试",503,"CLOUD_UNAVAILABLE")
     try:
-        if mode()=="server":res=server(payload,job["action"],on_chunk=on_chunk if use_stream else None)
+        if mode()=="server":
+            res=server(payload,job["action"],on_chunk=on_chunk) if use_stream else server(payload,job["action"])
         elif mode()=="netcatty":
             profile=config.read_secret(config.HOME/PROFILE)
             res=asyncio.run(asyncio.wait_for(exchange(payload,profile,long_job=job["action"]=="shell"),timeout=150 if job["action"]=="shell" else 65))
