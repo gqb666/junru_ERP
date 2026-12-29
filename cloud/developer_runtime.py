@@ -104,6 +104,9 @@ def stage(root,docker,safe,user,base,revision):
         npm_wrapper=tools/"npm"
         npm_wrapper.write_text("#!/bin/sh\nexec /opt/developer/node/node /opt/developer/node/npm/bin/npm-cli.js \"$@\"\n",encoding="utf8")
         npm_wrapper.chmod(0o555)
+        git_wrapper=tools/"git"
+        git_wrapper.write_text("#!/bin/sh\nexec /opt/developer/git/loader --library-path /opt/developer/git /opt/developer/git/git \"$@\"\n",encoding="utf8")
+        git_wrapper.chmod(0o555)
         stage_test_packages(packages/"site311",test)
         for f in test.rglob("*"):f.chmod(0o755 if f.is_dir() else 0o444)
         reviewed=packages/"developer-tools"/"bin"

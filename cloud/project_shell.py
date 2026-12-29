@@ -93,14 +93,13 @@ def launch(argv,cwd,until,online=False,input_bytes=None,packages=None,installer=
     env=dict(PATH="/opt/developer/tools/bin:/opt/developer/git:/opt/developer/node:/usr/local/bin:/usr/bin:/bin",
              HOME=str(temp_root),LANG="C.UTF-8",TMPDIR=str(temp_root),TEMP=str(temp_root),TMP=str(temp_root),
              XDG_CACHE_HOME=str(temp_root/"cache"),PIP_CACHE_DIR=str(temp_root/"cache"),
-             LD_LIBRARY_PATH="/opt/developer/tools/lib:/opt/developer/git:/opt/developer/node",
              PYTHONDONTWRITEBYTECODE="1",PYTHONNOUSERSITE="1",GIT_CONFIG_NOSYSTEM="1",
              GIT_CONFIG_GLOBAL="/dev/null",PYTEST_DISABLE_PLUGIN_AUTOLOAD="1",NODE_DISABLE_COLORS="1")
     if argv[0] == str(RUNTIME / "node" / "node"):
-        env.update(PATH="/opt/developer/tools/bin:/opt/developer/node:" + env["PATH"], LD_LIBRARY_PATH="/opt/developer/tools/lib:/opt/developer/node:/opt/developer/git")
+        env.update(PATH="/opt/developer/tools/bin:/opt/developer/node:" + env["PATH"], LD_LIBRARY_PATH="/opt/developer/node")
     if not installer:
         env.update(PYTHONPATH=":".join([str(packages),str(RUNTIME/"test")]),
-                   PATH="/opt/developer/tools/bin:/opt/developer/node:"+env["PATH"],LD_LIBRARY_PATH="/opt/developer/tools/lib:/opt/developer/node:/opt/developer/git")
+                   PATH="/opt/developer/tools/bin:/opt/developer/node:"+env["PATH"],LD_LIBRARY_PATH="/opt/developer/node")
     with proxy(online) as routing,tempfile.TemporaryFile(dir=WORK) as stdin:
         if input_bytes is not None:
             stdin.write(input_bytes)

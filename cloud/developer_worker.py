@@ -69,7 +69,6 @@ def launch(argv,root,deadline,input_bytes=None):
     env={"LANG":"C.UTF-8","PATH":"/opt/developer/tools/bin:/opt/developer/git:/opt/developer/node:/usr/local/bin:/usr/bin:/bin",
          "HOME":str(temp_root),"TMPDIR":str(temp_root),"TEMP":str(temp_root),"TMP":str(temp_root),
          "XDG_CACHE_HOME":str(temp_root/"cache"),"PIP_CACHE_DIR":str(temp_root/"cache"),
-         "LD_LIBRARY_PATH":"/opt/developer/tools/lib:/opt/developer/git:/opt/developer/node",
          "PYTEST_DISABLE_PLUGIN_AUTOLOAD":"1","GIT_CONFIG_NOSYSTEM":"1",
          "GIT_CONFIG_GLOBAL":"/dev/null","GIT_TERMINAL_PROMPT":"0","GIT_TEMPLATE_DIR":"/nonexistent"}
     if argv[0]=="python":
